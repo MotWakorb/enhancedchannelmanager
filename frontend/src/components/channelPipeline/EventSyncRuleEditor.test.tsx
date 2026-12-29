@@ -8,7 +8,7 @@
  * apply/attach control.
  */
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import {
@@ -120,6 +120,9 @@ describe('EventSyncRuleEditor', () => {
       stubGroupSettings({ 1: true, 2: false });
       render(<EventSyncRuleEditor rule={EXISTING_RULE} onSave={vi.fn()} onCancel={vi.fn()} />);
 
+      // The threshold lives on step 2 (Matching); a `hidden` step cannot take
+      // focus (jsdom >= 30 enforces display:none ancestors, as browsers do).
+      await goToStep(user, 2);
       await user.click(screen.getByText('Score threshold'));
       const input = screen.getByLabelText(/attach threshold/i);
       await user.clear(input);
@@ -136,6 +139,9 @@ describe('EventSyncRuleEditor', () => {
       stubGroupSettings({ 1: true, 2: false });
       render(<EventSyncRuleEditor rule={EXISTING_RULE} onSave={vi.fn()} onCancel={vi.fn()} />);
 
+      // The threshold lives on step 2 (Matching); a `hidden` step cannot take
+      // focus (jsdom >= 30 enforces display:none ancestors, as browsers do).
+      await goToStep(user, 2);
       await user.click(screen.getByText('Score threshold'));
       const input = screen.getByLabelText(/attach threshold/i);
       await user.clear(input);
@@ -152,6 +158,9 @@ describe('EventSyncRuleEditor', () => {
       const onSave = vi.fn();
       render(<EventSyncRuleEditor rule={EXISTING_RULE} onSave={onSave} onCancel={vi.fn()} />);
 
+      // The threshold lives on step 2 (Matching); a `hidden` step cannot take
+      // focus (jsdom >= 30 enforces display:none ancestors, as browsers do).
+      await goToStep(user, 2);
       await user.click(screen.getByText('Score threshold'));
       const input = screen.getByLabelText(/attach threshold/i);
       await user.clear(input);
@@ -425,6 +434,22 @@ describe('EventSyncRuleEditor', () => {
   });
 
   describe('stale-dateless demote guard (bead jqwfq)', () => {
+    it('keeps stale attachment cleanup off by default and saves explicit opt-in', async () => {
+      const user = userEvent.setup();
+      seedGroups();
+      stubGroupSettings({ 1: true, 2: false });
+      const onSave = vi.fn();
+      render(<EventSyncRuleEditor rule={EXISTING_RULE} onSave={onSave} onCancel={vi.fn()} />);
+      await user.click(screen.getByRole('button', { name: /3.*Behavior/ }));
+      const toggle = screen.getByTestId('event-sync-detach-stale-streams');
+      expect(toggle).not.toBeChecked();
+      await user.click(toggle);
+      expect(screen.getByText('Stale attachment cleanup', { selector: '.badge' })).toBeInTheDocument();
+      expect(screen.queryByText(/No risk flags set/)).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      expect(onSave.mock.calls[0][0].event_sync_config.detach_stale_streams).toBe(true);
+    });
     it('defaults ON, is disabled without the date assumption, and omits the key', async () => {
       const user = userEvent.setup();
       seedGroups();
@@ -1039,7 +1064,9 @@ describe('EventSyncRuleEditor', () => {
       const onSave = vi.fn();
       render(<EventSyncRuleEditor rule={apiRule} onSave={onSave} onCancel={vi.fn()} />);
 
-      // Edit the first custom shared pattern's title regex.
+      // Edit the first custom shared pattern's title regex (step 2, Matching;
+      // a field on a `hidden` step cannot take focus).
+      await goToStep(user, 2);
       await user.click(screen.getByText('Custom shared pattern (regex fallback)'));
       const titleInput = screen.getAllByLabelText('Title pattern')
         .find(el => el.id.includes('-custom-title'))!;
@@ -1071,6 +1098,7 @@ describe('EventSyncRuleEditor', () => {
       const onSave = vi.fn();
       render(<EventSyncRuleEditor rule={apiRule} onSave={onSave} onCancel={vi.fn()} />);
 
+      await goToStep(user, 2);
       await user.click(screen.getByText('Per-group pattern overrides'));
       // Open the secondary group's override editor and change its title.
       await user.click(screen.getByText(/Secondary Events/, { selector: 'summary' }));
@@ -1096,6 +1124,7 @@ describe('EventSyncRuleEditor', () => {
       stubGroupSettings({ 1: true, 2: false });
       render(<EventSyncRuleEditor rule={apiRule} onSave={vi.fn()} onCancel={vi.fn()} />);
 
+      await goToStep(user, 2);
       await user.click(screen.getByText('Custom shared pattern (regex fallback)'));
       const sharedIndicator = screen.getByTestId('custom-shared-extras');
       expect(sharedIndicator).toHaveTextContent(/preserved as saved/i);
@@ -1114,6 +1143,7 @@ describe('EventSyncRuleEditor', () => {
       const onSave = vi.fn();
       render(<EventSyncRuleEditor rule={EXISTING_RULE} onSave={onSave} onCancel={vi.fn()} />);
 
+      await goToStep(user, 2);
       await user.click(screen.getByText('Custom shared pattern (regex fallback)'));
       const customTitle = screen.getAllByLabelText('Title pattern')
         .find(el => el.id.includes('-custom-title'))!;
@@ -1207,6 +1237,218 @@ describe('EventSyncRuleEditor', () => {
       await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
       const saved = onSave.mock.calls[0][0].event_sync_config;
       expect(saved).not.toHaveProperty('dummy_epg_profile_id');
+    });
+  });
+
+  describe('keep auto-sync master stream first (bead g73sm)', () => {
+    const SORTED_RULE: Partial<ChannelPipelineRule> = {
+      ...EXISTING_RULE,
+      stream_sort_field: 'smart_sort',
+    };
+
+    function withConfig(extra: Record<string, unknown>): Partial<ChannelPipelineRule> {
+      return {
+        ...SORTED_RULE,
+        event_sync_config: {
+          ...EXISTING_RULE.event_sync_config!,
+          ...extra,
+        },
+      };
+    }
+
+    async function openStreamOrder(user: ReturnType<typeof userEvent.setup>) {
+      await goToStep(user, 3);
+      await user.click(screen.getByText('Stream order', { selector: 'summary' }));
+    }
+
+    it('is shown and saves even with no stream order (the probe reorder honours it)', async () => {
+      const user = userEvent.setup();
+      seedGroups();
+      stubGroupSettings({ 1: true, 2: false });
+      const onSave = vi.fn();
+      render(<EventSyncRuleEditor rule={EXISTING_RULE} onSave={onSave} onCancel={vi.fn()} />);
+
+      await openStreamOrder(user);
+      const checkbox = screen.getByTestId('event-sync-pin-master-stream-first');
+      expect(checkbox).not.toBeChecked();
+      expect(screen.getByText(/even with no stream order set/)).toBeInTheDocument();
+      await user.click(checkbox);
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      const saved = onSave.mock.calls[0][0];
+      expect(saved.stream_sort_field).toBe('');
+      expect(saved.event_sync_config.pin_master_stream_first).toBe(true);
+    });
+
+    it('absent key with parse-from-stream off: unchecked by default and omitted on save', async () => {
+      const user = userEvent.setup();
+      seedGroups();
+      stubGroupSettings({ 1: true, 2: false });
+      const onSave = vi.fn();
+      render(<EventSyncRuleEditor rule={SORTED_RULE} onSave={onSave} onCancel={vi.fn()} />);
+
+      await openStreamOrder(user);
+      expect(screen.getByTestId('event-sync-pin-master-stream-first')).not.toBeChecked();
+      expect(screen.getByTestId('event-sync-pin-master-stream-default')).toHaveTextContent(
+        /default/i
+      );
+
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      expect(onSave.mock.calls[0][0].event_sync_config).not.toHaveProperty(
+        'pin_master_stream_first'
+      );
+    });
+
+    it('absent key follows parse-from-stream: checked when it is on, still omitted on save', async () => {
+      const user = userEvent.setup();
+      seedGroups();
+      stubGroupSettings({ 1: true, 2: false });
+      const onSave = vi.fn();
+      render(
+        <EventSyncRuleEditor
+          rule={withConfig({ parse_master_from_stream: true })}
+          onSave={onSave}
+          onCancel={vi.fn()}
+        />
+      );
+
+      await openStreamOrder(user);
+      expect(screen.getByTestId('event-sync-pin-master-stream-first')).toBeChecked();
+
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      const saved = onSave.mock.calls[0][0].event_sync_config;
+      expect(saved.parse_master_from_stream).toBe(true);
+      expect(saved).not.toHaveProperty('pin_master_stream_first');
+    });
+
+    it('describes the checkbox with its helper and a live status line', async () => {
+      const user = userEvent.setup();
+      seedGroups();
+      stubGroupSettings({ 1: true, 2: false });
+      render(
+        <EventSyncRuleEditor
+          rule={withConfig({ parse_master_from_stream: true })}
+          onSave={vi.fn()}
+          onCancel={vi.fn()}
+        />
+      );
+
+      await openStreamOrder(user);
+      const checkbox = screen.getByTestId('event-sync-pin-master-stream-first');
+      const ids = (checkbox.getAttribute('aria-describedby') ?? '').split(/\s+/);
+      expect(ids).toHaveLength(2);
+      const [hint, status] = ids.map(i => document.getElementById(i));
+      expect(hint).toHaveTextContent(/only the streams ECM attached are sorted below it/);
+      expect(status).toBe(screen.getByTestId('event-sync-pin-master-stream-status'));
+      expect(status).toHaveAttribute('aria-live', 'polite');
+      expect(status).toHaveTextContent(
+        'Using the default (on) because “Read master event time from the attached stream” is on.'
+      );
+      expect(
+        screen.getByText('Why keep the master stream first?', { selector: 'summary' })
+      ).toBeInTheDocument();
+    });
+
+    it('checking it emits an explicit true', async () => {
+      const user = userEvent.setup();
+      seedGroups();
+      stubGroupSettings({ 1: true, 2: false });
+      const onSave = vi.fn();
+      render(<EventSyncRuleEditor rule={SORTED_RULE} onSave={onSave} onCancel={vi.fn()} />);
+
+      await openStreamOrder(user);
+      await user.click(screen.getByTestId('event-sync-pin-master-stream-first'));
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      expect(onSave.mock.calls[0][0].event_sync_config.pin_master_stream_first).toBe(true);
+    });
+
+    it('round-trips an explicit false that overrides parse-from-stream', async () => {
+      const user = userEvent.setup();
+      seedGroups();
+      stubGroupSettings({ 1: true, 2: false });
+      const onSave = vi.fn();
+      render(
+        <EventSyncRuleEditor
+          rule={withConfig({ parse_master_from_stream: true, pin_master_stream_first: false })}
+          onSave={onSave}
+          onCancel={vi.fn()}
+        />
+      );
+
+      await openStreamOrder(user);
+      expect(screen.getByTestId('event-sync-pin-master-stream-first')).not.toBeChecked();
+
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      expect(onSave.mock.calls[0][0].event_sync_config.pin_master_stream_first).toBe(false);
+    });
+
+    it('the rule-intent sentence says the master stream stays first only when the pin is on', async () => {
+      seedGroups();
+      stubGroupSettings({ 1: true, 2: false });
+      const { unmount } = render(
+        <EventSyncRuleEditor rule={SORTED_RULE} onSave={vi.fn()} onCancel={vi.fn()} />
+      );
+      expect(await screen.findByTestId('event-sync-intent')).not.toHaveTextContent(
+        /keeping the auto-sync stream first/i
+      );
+      unmount();
+
+      render(
+        <EventSyncRuleEditor
+          rule={withConfig({ parse_master_from_stream: true })}
+          onSave={vi.fn()}
+          onCancel={vi.fn()}
+        />
+      );
+      expect(await screen.findByTestId('event-sync-intent')).toHaveTextContent(
+        /keeping the auto-sync stream first/i
+      );
+    });
+
+    it('"Use default" clears an explicit value so the key is omitted again', async () => {
+      const user = userEvent.setup();
+      seedGroups();
+      stubGroupSettings({ 1: true, 2: false });
+      const onSave = vi.fn();
+      render(
+        <EventSyncRuleEditor
+          rule={withConfig({ pin_master_stream_first: true })}
+          onSave={onSave}
+          onCancel={vi.fn()}
+        />
+      );
+
+      await openStreamOrder(user);
+      expect(screen.getByTestId('event-sync-pin-master-stream-first')).toBeChecked();
+      expect(screen.getByTestId('event-sync-pin-master-stream-status')).toHaveTextContent(
+        'You chose this. The default would be off.'
+      );
+      await user.click(
+        screen.getByRole('button', {
+          name: 'Use default for Keep auto-sync master stream at position 1',
+        })
+      );
+      // Back on the default, which follows parse-from-stream (off here).
+      const checkbox = screen.getByTestId('event-sync-pin-master-stream-first');
+      expect(checkbox).not.toBeChecked();
+      expect(screen.queryByTestId('event-sync-pin-master-stream-reset')).toBeNull();
+      // The button unmounted; focus must land on the option, not <body>.
+      expect(checkbox).toHaveFocus();
+      expect(screen.getByTestId('event-sync-pin-master-stream-status')).toHaveTextContent(
+        'Using the default (off) because “Read master event time from the attached stream” is off.'
+      );
+
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      expect(onSave.mock.calls[0][0].event_sync_config).not.toHaveProperty(
+        'pin_master_stream_first'
+      );
     });
   });
 
@@ -2033,7 +2275,8 @@ describe('EventSyncRuleEditor', () => {
       };
       render(<EventSyncRuleEditor rule={rule} onSave={onSave} onCancel={vi.fn()} />);
 
-      expect(screen.getByText(/Dates are inclusive UTC calendar days/)).toBeInTheDocument();
+      expect(screen.getByText('Active date window (optional), in UTC')).toBeInTheDocument();
+      expect(screen.getByText(/Dates are inclusive calendar days in UTC\. To use your local days, choose a timezone in Settings → General → Timezone\./)).toBeInTheDocument();
       expect(screen.getByText(/does not undo prior changes/)).toBeInTheDocument();
       expect(screen.getByLabelText('Start date')).toHaveValue('2026-09-01');
       expect(screen.getByLabelText('End date')).toHaveValue('2027-02-15');
@@ -2044,6 +2287,148 @@ describe('EventSyncRuleEditor', () => {
         active_from: '2026-09-01',
         active_until: '2027-02-15',
       }));
+    });
+
+    // enhancedchannelmanager-e0mbg (PR #716 review item 6): the date-window
+    // editor's validation focus, Review summary and accessible invalid state.
+    describe('active date window completeness (e0mbg)', () => {
+      const WINDOW_ERROR = 'End date must be on or after start date';
+
+      async function renderWithWindow(from: string, until: string, onSave = vi.fn()) {
+        seedGroups();
+        stubGroupSettings({ 1: true, 2: false });
+        const rule = { ...EXISTING_RULE, active_from: from || undefined, active_until: until || undefined };
+        const user = userEvent.setup();
+        render(<EventSyncRuleEditor rule={rule} onSave={onSave} onCancel={vi.fn()} />);
+        return { user, onSave };
+      }
+
+      it('marks both date inputs aria-invalid and describes them with the error when end < start', async () => {
+        await renderWithWindow('2026-09-10', '2026-09-01');
+        const start = screen.getByLabelText('Start date');
+        const end = screen.getByLabelText('End date');
+        for (const input of [start, end]) {
+          expect(input).toHaveAttribute('aria-invalid', 'true');
+          const ids = (input.getAttribute('aria-describedby') ?? '').split(' ');
+          const described = ids.map(i => document.getElementById(i)?.textContent ?? '').join(' ');
+          expect(described).toContain(WINDOW_ERROR);
+        }
+      });
+
+      it.each([
+        ['both blank', '', ''],
+        ['open-ended', '2026-09-01', ''],
+        ['same day', '2026-09-01', '2026-09-01'],
+        ['ordered', '2026-09-01', '2026-09-30'],
+      ])('does not mark the inputs invalid for a valid window (%s)', async (_label, from, until) => {
+        await renderWithWindow(from, until);
+        for (const input of [screen.getByLabelText('Start date'), screen.getByLabelText('End date')]) {
+          expect(input).not.toHaveAttribute('aria-invalid', 'true');
+          expect((input.getAttribute('aria-describedby') ?? '')).not.toMatch(/window-error/);
+        }
+        expect(screen.queryByText(WINDOW_ERROR, { selector: '.field-error' })).toBeNull();
+      });
+
+      it('clears aria-invalid as soon as the end date is corrected', async () => {
+        await renderWithWindow('2026-09-10', '2026-09-01');
+        fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2026-09-20' } });
+        expect(screen.getByLabelText('End date')).not.toHaveAttribute('aria-invalid', 'true');
+        expect(screen.getByLabelText('Start date')).not.toHaveAttribute('aria-invalid', 'true');
+      });
+
+      it('Save from another step with an invalid window returns to Step 1 and focuses the End date', async () => {
+        const { user, onSave } = await renderWithWindow('2026-09-10', '2026-09-01');
+        await goToStep(user, 2);
+        expect(screen.getByTestId('event-sync-step-2')).toHaveAttribute('aria-current', 'step');
+        await user.click(screen.getByRole('button', { name: 'Save' }));
+
+        expect(onSave).not.toHaveBeenCalled();
+        expect(screen.getByTestId('event-sync-step-1')).toHaveAttribute('aria-current', 'step');
+        await waitFor(() => expect(screen.getByLabelText('End date')).toHaveFocus());
+        expect(screen.getByRole('alert')).toHaveTextContent(WINDOW_ERROR);
+      });
+
+      it('Save from the Review step with an invalid window also lands on the End date in Step 1', async () => {
+        const { user, onSave } = await renderWithWindow('2026-09-10', '2026-09-01');
+        await goToStep(user, 4);
+        await user.click(screen.getByRole('button', { name: 'Save' }));
+        expect(onSave).not.toHaveBeenCalled();
+        expect(screen.getByTestId('event-sync-step-1')).toHaveAttribute('aria-current', 'step');
+        await waitFor(() => expect(screen.getByLabelText('End date')).toHaveFocus());
+      });
+
+      it('Save from Step 1 with an invalid window keeps focus routing on the End date', async () => {
+        const { user, onSave } = await renderWithWindow('2026-09-10', '2026-09-01');
+        await user.click(screen.getByRole('button', { name: 'Save' }));
+        expect(onSave).not.toHaveBeenCalled();
+        await waitFor(() => expect(screen.getByLabelText('End date')).toHaveFocus());
+      });
+
+      it('the Review step states the active window', async () => {
+        const { user } = await renderWithWindow('2026-09-01', '2026-09-30');
+        await goToStep(user, 4);
+        const review = within(screen.getByTestId('event-sync-review'));
+        const term = review.getByText('Active window');
+        expect(term.closest('.event-sync-review-row')).toHaveTextContent('2026-09-01 to 2026-09-30, in UTC');
+      });
+
+      it.each([
+        ['', '', /always active/i],
+        ['2026-09-01', '', /from 2026-09-01 in UTC, no end date/i],
+        ['', '2026-09-30', /until 2026-09-30 in UTC, no start date/i],
+      ])('the Review step words an open window (%s / %s)', async (from, until, expected) => {
+        const { user } = await renderWithWindow(from, until);
+        await goToStep(user, 4);
+        const review = within(screen.getByTestId('event-sync-review'));
+        expect(review.getByText('Active window').closest('.event-sync-review-row')).toHaveTextContent(expected);
+      });
+
+      it.each([
+        ['2026-09-01', '2026-09-30', '2026-09-01 to 2026-09-30, in US: Central Time (CT)'],
+        ['2026-09-01', '', 'From 2026-09-01 in US: Central Time (CT), no end date'],
+        ['', '2026-09-30', 'Until 2026-09-30 in US: Central Time (CT), no start date'],
+      ])('oo2mx: the Review step names the configured zone (%s / %s)', async (from, until, expected) => {
+        seedGroups();
+        stubGroupSettings({ 1: true, 2: false });
+        const rule = { ...EXISTING_RULE, active_from: from || undefined, active_until: until || undefined };
+        const user = userEvent.setup();
+        render(
+          <EventSyncRuleEditor rule={rule} onSave={vi.fn()} onCancel={vi.fn()} userTimezone="America/Chicago" />,
+        );
+
+        expect(screen.getByText('Active date window (optional), in US: Central Time (CT)')).toBeInTheDocument();
+        expect(screen.getByText(
+          /^Dates are inclusive calendar days in US: Central Time \(CT\), the timezone set in Settings → General → Timezone\. Blank dates/,
+        )).toBeInTheDocument();
+        await goToStep(user, 4);
+        const review = within(screen.getByTestId('event-sync-review'));
+        expect(review.getByText('Active window').closest('.event-sync-review-row')).toHaveTextContent(expected);
+      });
+
+      it('oo2mx: an invalid zone reads as UTC in the legend, hint and Review step', async () => {
+        seedGroups();
+        stubGroupSettings({ 1: true, 2: false });
+        const rule = { ...EXISTING_RULE, active_from: '2026-09-01', active_until: '2026-09-30' };
+        const user = userEvent.setup();
+        render(<EventSyncRuleEditor rule={rule} onSave={vi.fn()} onCancel={vi.fn()} userTimezone="Not/AZone" />);
+
+        expect(screen.getByText('Active date window (optional), in UTC')).toBeInTheDocument();
+        expect(screen.getByText(/^Dates are inclusive calendar days in UTC\. To use your local days/)).toBeInTheDocument();
+        await goToStep(user, 4);
+        const review = within(screen.getByTestId('event-sync-review'));
+        expect(review.getByText('Active window').closest('.event-sync-review-row'))
+          .toHaveTextContent('2026-09-01 to 2026-09-30, in UTC');
+      });
+
+      it('the Review step flags an invalid window and its jump-back goes to Step 1', async () => {
+        const { user } = await renderWithWindow('2026-09-10', '2026-09-01');
+        await goToStep(user, 4);
+        const row = within(screen.getByTestId('event-sync-review')).getByText('Active window')
+          .closest('.event-sync-review-row') as HTMLElement;
+        expect(row).toHaveTextContent(WINDOW_ERROR);
+        await user.click(within(row).getByRole('button', { name: 'Edit Active window' }));
+        expect(screen.getByTestId('event-sync-step-1')).toHaveAttribute('aria-current', 'step');
+      });
     });
   });
 });

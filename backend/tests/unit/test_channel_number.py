@@ -270,7 +270,7 @@ class TestValidateChannelNumber:
         assert validate_channel_number(1.1) == 1.1
 
     def test_rejects_rather_than_rounding(self):
-        """The PO chose rejection over silent normalisation."""
+        """The maintainer chose rejection over silent normalisation."""
         with pytest.raises(InvalidChannelNumberError):
             validate_channel_number(1.05)
 

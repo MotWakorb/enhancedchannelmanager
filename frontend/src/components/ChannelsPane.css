@@ -320,8 +320,8 @@
   font-size: var(--type-body-size);
   font-weight: 500;
   color: var(--text-secondary);
-  background-color: var(--button-secondary-bg);
-  border: 1px solid var(--border-color);
+  background-color: var(--button-bg);
+  border: 1px solid var(--border-primary);
   border-radius: 4px;
   cursor: pointer;
   transition: all 0.15s;
@@ -1092,7 +1092,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0.5rem;
+  /* Leave the 1.5rem grid track wide enough for the full checkbox glyph. */
+  padding: 0.5rem 0;
   color: var(--text-muted);
   cursor: pointer;
   /* Reset button styles -- the selector is a real <button role="checkbox">
@@ -1472,11 +1473,13 @@
   color: #a855f7;
 }
 
-.channel-streams-count.has-low-fps {
+.channel-streams-count.has-low-fps,
+.channel-streams-count.has-low-bitrate {
   color: #f59e0b;
 }
 
-.channel-streams-count .low-fps-icon {
+.channel-streams-count .low-fps-icon,
+.channel-streams-count .low-bitrate-icon {
   font-size: var(--icon-badge);
   color: #f59e0b;
 }
@@ -1538,7 +1541,7 @@
   /* Capped so the Edit Mode immediacy note WRAPS instead of laying itself out
      on one line and dragging the menu with it: measured at 535px against a
      180px natural width at the 1280px minimum viewport, and ~693px at 1600px
-     (bead enhancedchannelmanager-kz089 follow-up, PO decision 2026-08-16). The
+     (bead enhancedchannelmanager-kz089 follow-up, policy decision of 2026-08-16). The
      note keeps its full wording — being unmissable is its purpose — so the box
      is what gives. Pinned by e2e/edit-mode-immediacy-surfaces.spec.ts arm 3,
      which asserts the cap AND that the note answered it by wrapping rather
@@ -2008,7 +2011,7 @@
 }
 
 .clear-stats-btn:hover {
-  color: var(--error-color, #e74c3c);
+  color: var(--danger-text);
   background: rgba(231, 76, 60, 0.1);
 }
 
@@ -2090,6 +2093,16 @@
   padding: 2px 4px;
 }
 
+/* ECM-side probe error (q7yir): not a stream failure, so warning, not red */
+.meta-tag.probe-error {
+  background: var(--warning-bg);
+  color: var(--warning-text);
+  cursor: help;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 4px;
+}
+
 .meta-tag.stream-stale {
   background: var(--warning-bg);
   color: var(--warning-text);
@@ -2139,7 +2152,7 @@
 /* Idle opacity is 0.75, not 0.5. This is an icon-only button with no adjacent
    label, so the glyph IS the affordance and WCAG 1.4.11's 3:1 non-text floor
    applies to it — see `docs/css_guidelines.md` -> "opacity de-emphasises the
-   group, not the ink". PO decision on bead `enhancedchannelmanager-dlavh`: raise
+   group, not the ink". Policy decision on bead `enhancedchannelmanager-dlavh`: raise
    the opacity rather than swap to a lighter ink token, so the de-emphasised
    intent survives while the control stays findable.
 
@@ -2272,7 +2285,7 @@
 /* `.modal-btn.cancel` and `.modal-btn.primary` are gone; `.modal-btn-secondary`
    and `.modal-btn-primary` in ModalBase.css own them now, and the 22 markup
    sites in this file and StreamsPane.tsx were migrated to that spelling
-   (bead enhancedchannelmanager-xhldy, PO decision 2 — see the variant-naming
+   (bead enhancedchannelmanager-xhldy, policy decision 2 — see the variant-naming
    note above `.modal-btn` in ModalBase.css).
    NOT render-neutral, deliberately — these buttons converge on the canonical
    treatment the app's other 108 modal buttons already use:
@@ -3536,7 +3549,7 @@
   font-size: var(--type-meta-size);
   line-height: var(--type-meta-line-height);
   font-weight: var(--type-meta-weight);
-  color: var(--error-color, #ef4444);
+  color: var(--danger-text);
   font-style: italic;
 }
 
@@ -4648,7 +4661,7 @@
   /* Capped so the Edit Mode immediacy note WRAPS instead of laying itself out
      on one line and dragging the menu with it: measured at 535px against a
      180px natural width at the 1280px minimum viewport, and ~693px at 1600px
-     (bead enhancedchannelmanager-kz089 follow-up, PO decision 2026-08-16). The
+     (bead enhancedchannelmanager-kz089 follow-up, policy decision of 2026-08-16). The
      note keeps its full wording — being unmissable is its purpose — so the box
      is what gives. Pinned by e2e/edit-mode-immediacy-surfaces.spec.ts arm 3,
      which asserts the cap AND that the note answered it by wrapping rather
@@ -5227,7 +5240,7 @@
   width: 72px;
   padding: 0.25rem 0.375rem;
   background-color: var(--bg-tertiary, #1a1a2e);
-  border: 1px solid var(--border-color, #3a3a5a);
+  border: 1px solid var(--border-primary);
   border-radius: var(--radius-lg);
   color: var(--text-primary);
   font-size: var(--type-body-size);

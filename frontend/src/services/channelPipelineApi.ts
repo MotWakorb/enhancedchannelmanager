@@ -15,8 +15,10 @@ import type {
   RulesListResponse,
   ExecutionsListResponse,
   ChannelPipelineExecution,
+  ExecutionLogFilterCategory,
   ValidationResult,
   RunPipelineEnqueuedResponse,
+  RollbackPreviewResponse,
   RollbackResponse,
   RestoreSnapshotResponse,
   SchemaResponse,
@@ -45,6 +47,23 @@ function fetchText(url: string, options?: RequestInit): Promise<string> {
 // =============================================================================
 // Rules CRUD
 // =============================================================================
+
+export interface PipelineRulesYamlResponse {
+  yaml_content: string;
+  revision: string;
+}
+
+export function getPipelineRulesYaml(): Promise<PipelineRulesYamlResponse> {
+  return fetchJson(`${API_BASE}/channel-pipeline/rules/yaml`);
+}
+
+export function savePipelineRulesYaml(
+  body: PipelineRulesYamlResponse & { confirm_deletions: boolean },
+): Promise<PipelineRulesYamlResponse> {
+  return fetchJson(`${API_BASE}/channel-pipeline/rules/yaml`, {
+    method: 'PUT', body: JSON.stringify(body),
+  });
+}
 
 /**
  * Get all channel pipeline rules.
@@ -229,12 +248,35 @@ export async function getTemplateVariables(): Promise<TemplateVariableSchema[]> 
 export async function runChannelPipeline(options?: {
   dryRun?: boolean;
   ruleIds?: number[];
+  /** Dry run only: predict AS the unattended M3U refresh (dpwds, GH #1018). */
+  previewTrigger?: 'm3u_refresh';
+  /** Abandons the request client-side; a run the server already queued still runs. */
+  signal?: AbortSignal;
 }): Promise<RunPipelineEnqueuedResponse> {
   return fetchJson<RunPipelineEnqueuedResponse>(`${API_BASE}/channel-pipeline/run`, {
     method: 'POST',
+    signal: options?.signal,
     body: JSON.stringify({
       dry_run: options?.dryRun ?? false,
       rule_ids: options?.ruleIds,
+      preview_trigger: options?.previewTrigger,
+    }),
+  });
+}
+
+/** Enqueue an atomically validated run containing exactly the selected rules. */
+export async function runSelectedChannelPipelineRules(options: {
+  ruleIds: number[];
+  dryRun?: boolean;
+  /** Abandons the request client-side; a run the server already queued still runs. */
+  signal?: AbortSignal;
+}): Promise<RunPipelineEnqueuedResponse> {
+  return fetchJson<RunPipelineEnqueuedResponse>(`${API_BASE}/channel-pipeline/run-selected`, {
+    method: 'POST',
+    signal: options.signal,
+    body: JSON.stringify({
+      dry_run: options.dryRun ?? false,
+      rule_ids: options.ruleIds,
     }),
   });
 }
@@ -273,26 +315,76 @@ export async function getChannelPipelineExecutions(params?: {
 /**
  * Get a single execution by ID.
  */
-export async function getChannelPipelineExecution(id: number): Promise<ChannelPipelineExecution> {
-  return fetchJson<ChannelPipelineExecution>(`${API_BASE}/channel-pipeline/executions/${id}`);
+export async function getChannelPipelineExecution(id: number, signal?: AbortSignal): Promise<ChannelPipelineExecution> {
+  return fetchJson<ChannelPipelineExecution>(`${API_BASE}/channel-pipeline/executions/${id}`, signal ? { signal } : undefined);
 }
 
 /**
  * Get full execution details including entities and execution log.
  */
-export async function getExecutionDetails(id: number): Promise<ChannelPipelineExecution> {
+export async function getExecutionDetails(
+  id: number,
+  params?: {
+    search?: string;
+    categories?: ExecutionLogFilterCategory[];
+    limit?: number;
+    offset?: number;
+  },
+  signal?: AbortSignal,
+): Promise<ChannelPipelineExecution> {
+  const query = buildQuery({
+    include_entities: true,
+    include_log: true,
+    log_search: params?.search,
+    log_categories: params?.categories?.slice().sort().join(','),
+    log_limit: params?.limit,
+    log_offset: params?.offset,
+  });
   return fetchJson<ChannelPipelineExecution>(
-    `${API_BASE}/channel-pipeline/executions/${id}?include_entities=true&include_log=true`
+    `${API_BASE}/channel-pipeline/executions/${id}${query}`,
+    { signal },
   );
 }
 
 /**
  * Rollback an execution.
+ *
+ * Status codes:
+ *   - 200 — rollback performed (``success: false`` with ``retryable: true``
+ *     when some changes could not be reverted; call again to retry).
+ *   - 400 — guard failure (already rolled back, dry-run, nothing to undo).
+ *   - 409 — the execution has a pre-run snapshot and ``confirm`` was not set,
+ *     a rollback or snapshot restore of this execution is already in
+ *     progress (bead hjtln.20), or the run is still running (bead hjtln.22).
+ *     In the last two cases nothing was changed.
  */
-export async function rollbackChannelPipelineExecution(id: number): Promise<RollbackResponse> {
-  return fetchJson<RollbackResponse>(`${API_BASE}/channel-pipeline/executions/${id}/rollback`, {
+export async function rollbackChannelPipelineExecution(
+  id: number,
+  confirm = false,
+): Promise<RollbackResponse> {
+  // `confirm` acknowledges a run with a pre-run snapshot. The UI sends it only
+  // to retry an incomplete surgical Event Sync revert (bead hjtln.19).
+  const query = confirm ? '?confirm=true' : '';
+  return fetchJson<RollbackResponse>(`${API_BASE}/channel-pipeline/executions/${id}/rollback${query}`, {
     method: 'POST',
   });
+}
+
+/**
+ * Preview what a rollback would do to channel fields, without doing it (bead
+ * hjtln.30). Read-only. Lists the channel number, logo, tvg_id, EPG and
+ * stream-profile values the rollback would restore over a change made after
+ * the run, the fields it cannot restore, and restored numbers another channel
+ * uses (beads 96wbv and rmjpm). `field_restores_checked` is false when the
+ * rollback does not restore those fields at all (a snapshot run, or one it
+ * would refuse).
+ *
+ * Status codes: 200 — preview; 404 — unknown execution.
+ */
+export async function previewChannelPipelineRollback(id: number): Promise<RollbackPreviewResponse> {
+  return fetchJson<RollbackPreviewResponse>(
+    `${API_BASE}/channel-pipeline/executions/${id}/rollback-preview`,
+  );
 }
 
 /**
@@ -313,6 +405,9 @@ export async function rollbackChannelPipelineExecution(id: number): Promise<Roll
  *   - 200 — restore attempted (check ``success`` and ``failed_channels``).
  *   - 400 — ``confirm`` not set, or the execution is a dry-run / already reverted.
  *   - 404 — no snapshot for this execution (use ``/rollback`` instead).
+ *   - 409 — a rollback or snapshot restore of this execution is already in
+ *     progress (bead hjtln.20), or the run is still running (bead hjtln.22);
+ *     nothing was changed.
  */
 export async function restoreChannelPipelineSnapshot(id: number): Promise<RestoreSnapshotResponse> {
   return fetchJson<RestoreSnapshotResponse>(

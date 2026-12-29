@@ -59,6 +59,17 @@ def register(mcp: FastMCP):
     async def run_task(task_id: str) -> str:
         """Run a scheduled task immediately.
 
+        The server refuses some tasks to MCP with a 403: each one makes a change
+        MCP may not make through its own route, or is privileged. A human
+        operator runs those from the ECM UI. Cancelling or scheduling them is
+        refused the same way.
+
+        Refused for MCP: auto_creation, cleanup, dbas_backup, dbas_restore,
+        journal_noise_purge, m3u_digest, yaml_backup.
+        Every per-target sync task (dbas_sync_<sync target id>) is refused too.
+        popularity_calculation and stats_v2_rollup run with their
+        stored configuration only.
+
         Args:
             task_id: The task ID to run (e.g., 'm3u_refresh', 'stream_probe')
         """
@@ -78,6 +89,16 @@ def register(mcp: FastMCP):
     @mcp.tool()
     async def cancel_task(task_id: str) -> str:
         """Cancel a currently running task.
+
+        The server refuses to cancel some tasks for MCP with a 403, the same
+        tasks ``run_task`` refuses. A human operator cancels those from the
+        ECM UI.
+
+        Refused for MCP: auto_creation, cleanup, dbas_backup, dbas_restore,
+        journal_noise_purge, m3u_digest, yaml_backup.
+        Every per-target sync task (dbas_sync_<sync target id>) is refused too.
+        popularity_calculation and stats_v2_rollup may be cancelled; MCP runs
+        them with their stored configuration only.
 
         Args:
             task_id: The task ID to cancel
@@ -181,6 +202,18 @@ def register(mcp: FastMCP):
     ) -> str:
         """Create a new schedule for a task.
 
+        The server refuses to schedule some tasks for MCP with a 403, the same
+        tasks ``run_task`` refuses. A human operator schedules those from the
+        ECM UI.
+
+        Refused for MCP: auto_creation, cleanup, dbas_backup, dbas_restore,
+        journal_noise_purge, m3u_digest, yaml_backup.
+        Every per-target sync task (dbas_sync_<sync target id>) is refused too.
+        The server also refuses, with a 403 naming them, parameters MCP may
+        not pass the task: popularity_calculation and stats_v2_rollup take
+        none (they run with their stored configuration), and every other task
+        takes only its own operator settings.
+
         The backend supports these schedule types (a cron-expression form does
         NOT exist — passing one was silently rejected: drift fixed in bd-vtghg
         Phase 2, hence this signature change from ``cron_expression``):
@@ -237,6 +270,16 @@ def register(mcp: FastMCP):
     @mcp.tool()
     async def delete_task_schedule(task_id: str, schedule_id: int) -> str:
         """Delete a task schedule.
+
+        The server refuses to delete the schedules of some tasks for MCP with
+        a 403, the same tasks ``run_task`` refuses. A human operator deletes
+        those from the ECM UI.
+
+        Refused for MCP: auto_creation, cleanup, dbas_backup, dbas_restore,
+        journal_noise_purge, m3u_digest, yaml_backup.
+        Every per-target sync task (dbas_sync_<sync target id>) is refused too.
+        The schedules of popularity_calculation and stats_v2_rollup may be
+        deleted; MCP schedules them with their stored configuration only.
 
         Args:
             task_id: The task ID the schedule belongs to

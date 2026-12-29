@@ -72,11 +72,8 @@ function makeMinimalProps(): React.ComponentProps<typeof ChannelManagerTab> {
     channels: [],
     selectedChannelId: null,
     onChannelSelect: vi.fn(),
-    onChannelUpdate: vi.fn(),
     onChannelDrop: vi.fn().mockResolvedValue(undefined),
     onBulkStreamDrop: vi.fn().mockResolvedValue(undefined),
-    onChannelReorder: vi.fn().mockResolvedValue(undefined),
-    onCreateChannel: vi.fn(),
     onDeleteChannel: vi.fn().mockResolvedValue(undefined),
     channelsLoading: false,
     channelSearch: '',
@@ -107,10 +104,8 @@ function makeMinimalProps(): React.ComponentProps<typeof ChannelManagerTab> {
     canRedo: false,
     undoCount: 0,
     redoCount: 0,
-    lastChange: null,
     savePoints: [],
     hasUnsavedChanges: false,
-    isOperationPending: false,
     onUndo: vi.fn(),
     onRedo: vi.fn(),
     onCreateSavePoint: vi.fn(),
@@ -301,6 +296,22 @@ describe('ChannelManagerTab — workspace source states', () => {
     vi.mocked(api.getPendingMerges).mockResolvedValue({
       merges: [], total: 0, page: 1, page_size: 1, total_pages: 0,
     });
+  });
+
+  // Bead enhancedchannelmanager-3p7jg: while an M3U refresh ECM started is
+  // still running, the Streams pane says so instead of looking finished.
+  it('says an M3U refresh is in flight above the Streams pane, naming the accounts', () => {
+    render(<ChannelManagerTab {...makeMinimalProps()} pendingM3URefreshNames={['Infinity', 'Backup']} />);
+    const status = screen.getAllByRole('status').find((el) => /M3U refresh in progress/.test(el.textContent ?? ''));
+    expect(status).toHaveTextContent(
+      'M3U refresh in progress for Infinity and Backup. The stream list updates when it finishes.',
+    );
+    expect(screen.getByTestId('streams-pane')).toBeInTheDocument();
+  });
+
+  it('shows no refresh status when none is in flight', () => {
+    render(<ChannelManagerTab {...makeMinimalProps()} pendingM3URefreshNames={[]} />);
+    expect(screen.queryByText(/M3U refresh in progress/)).toBeNull();
   });
 
   it('keeps both panes present for populated and true-empty settled data', () => {

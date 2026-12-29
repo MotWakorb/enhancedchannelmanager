@@ -31,6 +31,7 @@ class ToolSafety(str, Enum):
 # Inventory generated from the actual FastMCP registry on 2026-08-17 and kept
 # explicit so registry drift fails closed. Aliases are inventory entries too.
 _ALL_TOOLS = frozenset("""
+get_m3u_change_exclusions list_m3u_change_groups update_m3u_change_exclusions
 accept_channel_merge add_sd_lineup add_stream add_stream_to_channel add_tags_to_group
 analyze_auto_creation_rules analyze_channel_pipeline_rules apply_normalization_to_channels
 apply_profile_to_channels assign_channel_numbers audit_epg_duplicates build_channel_lineup
@@ -67,8 +68,9 @@ list_m3u_accounts list_normalization_rules list_notifications list_pending_chann
 list_saved_backups list_sd_lineups list_stream_profiles list_streams list_sync_targets
 list_tag_groups list_task_schedules list_tasks mark_notifications_read match_channels_epg
 match_streams_to_channels merge_channels preview_channels_csv preview_dummy_epg
+preview_channel_pipeline_rollback
 preview_event_sync preview_fuzzy_matches probe_bulk_streams probe_single_stream probe_streams
-refresh_all_epg refresh_all_m3u refresh_epg refresh_m3u remove_sd_lineup
+refresh_all_epg refresh_all_m3u refresh_epg refresh_m3u remove_sd_lineup rename_channel_group
 remove_stream_from_channel reorder_streams reset_channel_pipeline_circuit_breaker
 reset_probe_state restore_auto_creation_snapshot restore_backup restore_channel_pipeline_snapshot
 restore_dbas_backup_saved rollback_auto_creation rollback_channel_pipeline run_auto_creation
@@ -500,6 +502,12 @@ def install_safety_policy(mcp) -> None:
                         if key != "confirmation_token"
                     }
                     return await _run(clean_arguments, context=context, convert_result=convert_result)
+            if _name == "update_channel":
+                from tools.channels import missing_number_baseline
+
+                refusal = missing_number_baseline(arguments)
+                if refusal:
+                    return present(refusal)
             oversized = _oversized_batch(arguments)
             if oversized:
                 field, count = oversized
@@ -519,11 +527,15 @@ def install_safety_policy(mcp) -> None:
                 "run_channel_pipeline", "run_auto_creation",
                 "apply_normalization_to_channels", "clear_emby_logos",
             }
-            resolved = (
-                _stored_resolution(supplied)
-                if supplied and server_planned
-                else await _resolve_targets(_name, arguments, _run)
-            )
+            # Resolution can call the backend before the claimed tool handler
+            # runs. Authenticate that mutation-free preview too; this does not
+            # validate a confirmation or authorize the subsequent mutation.
+            with claim_context(_name, ToolSafety.DESTRUCTIVE.value, confirmed=False):
+                resolved = (
+                    _stored_resolution(supplied)
+                    if supplied and server_planned
+                    else await _resolve_targets(_name, arguments, _run)
+                )
             if resolved is None:
                 return present("Confirmation token was already used or is unknown; request a new preview.")
             resolved_count = _resolved_count(resolved, server_planned=server_planned)

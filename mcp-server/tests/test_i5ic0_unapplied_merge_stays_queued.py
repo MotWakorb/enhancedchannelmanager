@@ -1,6 +1,6 @@
 """The MCP accept tool relays the queue state the backend reported.
 
-Bead ``enhancedchannelmanager-i5ic0``, PO decision 2026-08-16. A merge ECM
+Bead ``enhancedchannelmanager-i5ic0``, policy decision of 2026-08-16. A merge ECM
 could not apply no longer leaves the queue: the row stays ``pending``, carries
 ``unapplied_reason``, and a later accept on it is an ordinary accept rather
 than an idempotent replay.

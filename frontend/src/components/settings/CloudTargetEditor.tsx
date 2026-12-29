@@ -13,17 +13,17 @@ interface CloudTargetEditorProps {
   onSaved: () => void;
 }
 
-// OneDrive and Dropbox are deferred this release (no SSRF hardening yet —
-// PO decision 2026-07-25): they stay visible but disabled so operators are
-// not invited to configure targets that only fail at Test Connection.
-// Existing onedrive/dropbox rows still render and edit — the provider select
-// is disabled while editing, so the disabled options never block an edit.
-const PROVIDER_OPTIONS = [
+// Every provider is offered: OneDrive since bead td9iy and Dropbox since bead
+// nponj. A provider the backend defers would be listed with `disabled: true`
+// so operators are not invited to configure targets that only fail at Test
+// Connection; the provider select is disabled while editing, so a disabled
+// option never blocks an edit of an existing row.
+const PROVIDER_OPTIONS: { value: string; label: string; disabled?: boolean }[] = [
   { value: 's3', label: 'Amazon S3 / S3-Compatible' },
   { value: 'gdrive', label: 'Google Drive' },
   { value: 'webdav', label: 'WebDAV (Nextcloud, ownCloud, NAS)' },
-  { value: 'onedrive', label: 'OneDrive (not yet supported)', disabled: true },
-  { value: 'dropbox', label: 'Dropbox (not yet supported)', disabled: true },
+  { value: 'onedrive', label: 'OneDrive' },
+  { value: 'dropbox', label: 'Dropbox' },
 ];
 
 interface CredentialField {
@@ -32,6 +32,8 @@ interface CredentialField {
   type: 'text' | 'password' | 'textarea';
   placeholder?: string;
   required?: boolean;
+  /** Shown under the box and linked to it with aria-describedby. */
+  hint?: string;
 }
 
 const PROVIDER_FIELDS: Record<string, CredentialField[]> = {
@@ -44,7 +46,9 @@ const PROVIDER_FIELDS: Record<string, CredentialField[]> = {
   ],
   gdrive: [
     { key: 'service_account_json', label: 'Service Account JSON', type: 'textarea', required: true },
-    { key: 'folder_id', label: 'Folder ID', type: 'text', placeholder: 'Google Drive folder ID' },
+    // Required: `GDriveAdapter` reads `credentials["folder_id"]` and fails
+    // without it, and the backend now refuses a set that lacks it.
+    { key: 'folder_id', label: 'Folder ID', type: 'text', placeholder: 'Google Drive folder ID', required: true },
   ],
   webdav: [
     { key: 'base_url', label: 'WebDAV URL', type: 'text', placeholder: 'https://nas.example.com/remote.php/dav/files/admin', required: true },
@@ -55,14 +59,54 @@ const PROVIDER_FIELDS: Record<string, CredentialField[]> = {
     { key: 'client_id', label: 'Client ID', type: 'password', required: true },
     { key: 'client_secret', label: 'Client Secret', type: 'password', required: true },
     { key: 'tenant_id', label: 'Tenant ID', type: 'text', required: true },
-    { key: 'drive_id', label: 'Drive ID', type: 'text' },
+    // Required (bead …-hqn9c): app-only sign-in has no default drive, so a
+    // target without one can never upload; the backend refuses it too.
+    {
+      key: 'drive_id',
+      label: 'Drive ID',
+      type: 'text',
+      required: true,
+      hint: 'ECM signs in as an app, which has no default drive, so name the drive. Its ID often starts with b!.',
+    },
     { key: 'folder_path', label: 'Folder Path', type: 'text', placeholder: '/exports' },
   ],
+  // A refresh token and the app key (bead nponj): Dropbox's access tokens
+  // expire after a few hours, so a scheduled backup needs the refresh token.
+  // The app secret is left blank for an app that uses PKCE. The API still
+  // accepts a legacy long-lived `access_token`.
   dropbox: [
-    { key: 'access_token', label: 'Access Token', type: 'password', required: true },
-    { key: 'app_key', label: 'App Key', type: 'password' },
-    { key: 'app_secret', label: 'App Secret', type: 'password' },
+    { key: 'refresh_token', label: 'Refresh Token', type: 'password', required: true },
+    { key: 'app_key', label: 'App Key', type: 'password', required: true },
+    { key: 'app_secret', label: 'App Secret', type: 'password', placeholder: '(blank for a PKCE app)' },
   ],
+};
+
+/**
+ * Where the Upload Path sits for each provider (bead …-v3h1u). Every adapter
+ * treats it as a folder inside the provider's own root, so the hint names
+ * that root.
+ */
+const UPLOAD_PATH_HINTS: Record<ProviderType, string> = {
+  s3: 'The folder inside the bucket. Use / for the top of the bucket.',
+  gdrive: 'The folder inside the Folder ID below, created if missing. Use / for that folder itself.',
+  webdav: 'The folder under the WebDAV URL below. Use / for the URL itself.',
+  onedrive: 'The folder inside the Folder Path below, or inside the drive root if that is blank. Use / for the Folder Path itself.',
+  dropbox: 'The folder in Dropbox. Use / for the top level.',
+};
+
+/**
+ * Older spellings of a credential key that the adapter still reads for a
+ * target saved with them. A box counts as stored when its value sits under
+ * either spelling, so the editor marks it "currently set" and asks before a
+ * replacement set clears it. Saving always writes the box's own key.
+ *
+ * - OneDrive `upload_folder_path`: the adapter's original key; the editor has
+ *   always sent `folder_path`, now canonical (bead …-hn5pn).
+ * - WebDAV `url`: the legacy spelling of `base_url` (`webdav_adapter.py`).
+ */
+const LEGACY_CREDENTIAL_KEYS: Record<string, Record<string, string>> = {
+  onedrive: { folder_path: 'upload_folder_path' },
+  webdav: { base_url: 'url' },
 };
 
 export function CloudTargetEditor({ target, onClose, onSaved }: CloudTargetEditorProps) {
@@ -80,12 +124,17 @@ export function CloudTargetEditor({ target, onClose, onSaved }: CloudTargetEdito
   // surfaced for WebDAV (the self-signed-NAS case); the API rejects
   // credentials.insecure so this flag is the single policy source.
   const [insecure, setInsecure] = useState(target?.insecure ?? false);
+  // The operator's explicit "yes, clear those stored optional values" for a
+  // replacement set that leaves them out (bead …-ybr3u).
+  const [confirmClear, setConfirmClear] = useState(false);
 
   const isEditing = !!target;
   const fields = PROVIDER_FIELDS[providerType] || [];
 
   const updateCred = (key: string, value: string) => {
     setCredentials(prev => ({ ...prev, [key]: value }));
+    // A confirmation covers the set it was given for, not a later one.
+    setConfirmClear(false);
   };
 
   /**
@@ -106,8 +155,12 @@ export function CloudTargetEditor({ target, onClose, onSaved }: CloudTargetEdito
    * enough to tell the operator which boxes they have to retype — and no more
    * (same trick as `authModeOf` in `SyncTargetsCard.tsx`).
    */
-  const hasStoredCred = (key: string): boolean =>
-    isEditing && target?.credentials?.[key] !== undefined && target.credentials[key] !== '';
+  const hasStoredCred = (key: string): boolean => {
+    if (!isEditing) return false;
+    const stored = target?.credentials ?? {};
+    const legacyKey = LEGACY_CREDENTIAL_KEYS[providerType]?.[key];
+    return [key, legacyKey].some(k => k !== undefined && stored[k] !== undefined && stored[k] !== '');
+  };
 
   const credPlaceholder = (field: CredentialField): string => {
     if (!isEditing) return field.placeholder || '';
@@ -145,6 +198,45 @@ export function CloudTargetEditor({ target, onClose, onSaved }: CloudTargetEdito
     return fields.filter(f => f.required && !creds[f.key]);
   };
 
+  /**
+   * Stored OPTIONAL values a replacement set would clear (bead …-ybr3u).
+   *
+   * The required check above does not look at optional keys, and the route
+   * replaces the whole set, so typing a new WebDAV URL alone used to clear
+   * the stored username and password, and retyping the S3 keys cleared a
+   * stored region and endpoint, with nothing but the static hint to say so.
+   * Clearing is legitimate (moving WebDAV to anonymous), so it is not
+   * forbidden; it has to be confirmed. An optional box with no stored value
+   * is not listed: nothing becomes mandatory.
+   */
+  const storedOptionalsCleared = (creds: Record<string, string>): CredentialField[] => {
+    if (!isEditing || Object.keys(creds).length === 0) return [];
+    return fields.filter(f => !f.required && !creds[f.key] && hasStoredCred(f.key));
+  };
+
+  const refuseUnconfirmedClear = (cleared: CredentialField[]) => {
+    notifications.error(
+      `${cleared.map(f => f.label).join(', ')} currently hold stored values that ` +
+        'this new credential set would clear. Retype them to keep them, or tick ' +
+        '"Clear the stored values I left blank" to clear them.',
+    );
+  };
+
+  /** Refuses, with the reason, an edited set that may not be tested or saved; true when refused. */
+  const refuseEditedSet = (creds: Record<string, string>): boolean => {
+    const missing = missingRequiredCreds(creds);
+    if (missing.length > 0) {
+      refusePartialCredentials(missing);
+      return true;
+    }
+    const cleared = storedOptionalsCleared(creds);
+    if (cleared.length > 0 && !confirmClear) {
+      refuseUnconfirmedClear(cleared);
+      return true;
+    }
+    return false;
+  };
+
   const refusePartialCredentials = (missing: CredentialField[]) => {
     notifications.error(
       `Enter every required credential in full: ${missing.map(f => f.label).join(', ')}. ` +
@@ -168,12 +260,10 @@ export function CloudTargetEditor({ target, onClose, onSaved }: CloudTargetEdito
     // pass while telling the operator nothing about what they just typed.
     // The CREATE path keeps its field-by-field "test as you go" affordance —
     // there is no stored set there to misrepresent.
-    if (isEditing) {
-      const missing = missingRequiredCreds(creds);
-      if (missing.length > 0) {
-        refusePartialCredentials(missing);
-        return;
-      }
+    // The same holds for a set that would clear stored optional values
+    // without the operator's confirmation: it is not what would be saved.
+    if (isEditing && refuseEditedSet(creds)) {
+      return;
     }
 
     setTesting(true);
@@ -213,12 +303,8 @@ export function CloudTargetEditor({ target, onClose, onSaved }: CloudTargetEdito
         notifications.error(`Required: ${missingRequired.map(f => f.label).join(', ')}`);
         return;
       }
-    } else {
-      const missing = missingRequiredCreds(creds);
-      if (missing.length > 0) {
-        refusePartialCredentials(missing);
-        return;
-      }
+    } else if (refuseEditedSet(creds)) {
+      return;
     }
 
     setSaving(true);
@@ -252,6 +338,7 @@ export function CloudTargetEditor({ target, onClose, onSaved }: CloudTargetEdito
   };
 
   const busy = saving || testing;
+  const pendingClear = storedOptionalsCleared(buildCredentials());
   const closeEditor = () => { if (!busy) onClose(); };
 
   return (
@@ -278,8 +365,18 @@ export function CloudTargetEditor({ target, onClose, onSaved }: CloudTargetEdito
               />
             </div>
             <div className="modal-form-group">
-              <label>Upload Path</label>
-              <input type="text" value={uploadPath} onChange={e => setUploadPath(e.target.value)} placeholder="/" />
+              <label htmlFor="cloud-target-upload-path">Upload Path</label>
+              <input
+                id="cloud-target-upload-path"
+                type="text"
+                value={uploadPath}
+                onChange={e => setUploadPath(e.target.value)}
+                placeholder="/"
+                aria-describedby="cloud-target-upload-path-hint"
+              />
+              <p className="form-hint" id="cloud-target-upload-path-hint">
+                {UPLOAD_PATH_HINTS[providerType]}
+              </p>
             </div>
 
             <div className="cloud-target-credentials">
@@ -294,7 +391,8 @@ export function CloudTargetEditor({ target, onClose, onSaved }: CloudTargetEdito
                   Stored credentials cannot be read back. Leave every box blank to
                   keep them unchanged — entering any value <strong>replaces the
                   whole set</strong>, so retype every field this target needs.
-                  Anything left blank is cleared.
+                  A box left blank is cleared, and clearing a stored value has to
+                  be confirmed.
                 </p>
               )}
               {fields.map(field => (
@@ -317,10 +415,25 @@ export function CloudTargetEditor({ target, onClose, onSaved }: CloudTargetEdito
                       value={getCredValue(field.key)}
                       onChange={e => updateCred(field.key, e.target.value)}
                       placeholder={credPlaceholder(field)}
+                      aria-describedby={field.hint ? `cloud-cred-hint-${field.key}` : undefined}
                     />
+                  )}
+                  {field.hint && (
+                    <p className="form-hint" id={`cloud-cred-hint-${field.key}`}>{field.hint}</p>
                   )}
                 </div>
               ))}
+              {pendingClear.length > 0 && (
+                <label className="modal-checkbox-label">
+                  <input
+                    type="checkbox"
+                    data-testid="cloud-target-confirm-clear"
+                    checked={confirmClear}
+                    onChange={e => setConfirmClear(e.target.checked)}
+                  />
+                  Clear the stored values I left blank: {pendingClear.map(f => f.label).join(', ')}
+                </label>
+              )}
             </div>
 
             {providerType === 'webdav' && (

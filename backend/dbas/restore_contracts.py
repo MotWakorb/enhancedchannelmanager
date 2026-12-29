@@ -45,11 +45,11 @@ import logging
 from collections.abc import Iterable, Sequence
 from datetime import datetime, timezone
 from enum import Enum
-from typing import ClassVar
+from typing import ClassVar, Literal
 
 from pydantic import BaseModel, Field
 
-from credential_sentinel import credential_path_is_operator_actionable
+from credential_sentinel import credential_field_labels, credential_path_is_operator_actionable
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +78,13 @@ class EntityType(str, Enum):
     """
 
     M3U_ACCOUNT = "m3u_account"            # …-0i2vt.10 (Phase-2 first entity; producer of remap)
+    # …-56kbr. An M3U account's profiles, restored through Dispatcharr's own
+    # ``/api/m3u/accounts/<id>/profiles/`` endpoints after the account step
+    # (``dbas/m3u_account_profiles.py``). Not a plan category of its
+    # own: the rows come from each account's ``profiles``. Ledgered with the
+    # account as ``LedgerEntry.parent_id``, because a profile is deleted under
+    # its account's URL.
+    M3U_ACCOUNT_PROFILE = "m3u_account_profile"
     EPG_SOURCE = "epg_source"              # …-0i2vt.11 (Phase-2; restored after M3U, before Channels)
     CHANNEL_GROUP = "channel_group"        # …-0i2vt.12 (producer of remap)
     CHANNEL_PROFILE = "channel_profile"    # …-0i2vt.12 (producer of remap)
@@ -121,8 +128,45 @@ class EntityType(str, Enum):
     # ``categories/settings.yaml`` had no importer at all. Same report-only,
     # never-ledgered shape as SETTINGS.
     ECM_SETTINGS = "ecm_settings"
-    USER = "user"                          # …-l1p4p (crown-jewel, opt-in)
+    # ECM's OWN alert methods (#1027 review finding 3): the Discord, Telegram,
+    # email and ntfy destinations. Since GH #1026 the shared Discord webhook and
+    # Telegram bot are rows here instead of settings.json fields. ECM-local like
+    # ECM_SETTINGS: written to journal.db, never ledgered, never synced.
+    ALERT_METHOD = "alert_method"
+    USER = "user"                        # …-l1p4p (crown-jewel, opt-in)
     LOGO = "logo"                          # …-0i2vt.15 (streaming upload; 3-tier match)
+
+
+# What a restore note calls each category (bead …-dyxdz): (one, several). The
+# same words as the restore summary's category headings (ENTITY_LABELS in
+# frontend RestoreCompleteSummary.tsx), in sentence case. A note never prints
+# an EntityType value; tests/dbas/test_dyxdz_restore_note_wording.py fails if
+# a member has no entry.
+_ENTITY_TYPE_NAMES: dict[EntityType, tuple[str, str]] = {
+    EntityType.M3U_ACCOUNT: ("M3U account", "M3U accounts"),
+    EntityType.M3U_ACCOUNT_PROFILE: ("M3U account profile", "M3U account profiles"),
+    EntityType.EPG_SOURCE: ("EPG source", "EPG sources"),
+    EntityType.CHANNEL_GROUP: ("channel group", "channel groups"),
+    EntityType.CHANNEL_PROFILE: ("channel profile", "channel profiles"),
+    EntityType.STREAM_PROFILE: ("stream profile", "stream profiles"),
+    EntityType.CHANNEL: ("channel", "channels"),
+    EntityType.STREAM: ("stream", "streams"),
+    EntityType.USER_AGENT: ("user agent", "user agents"),
+    EntityType.SERVER_GROUP: ("server group", "server groups"),
+    EntityType.DVR_RULE: ("DVR rule", "DVR rules"),
+    EntityType.UPCOMING_RECORDING: ("upcoming recording", "upcoming recordings"),
+    EntityType.SETTINGS: ("Dispatcharr setting", "Dispatcharr settings"),
+    EntityType.ECM_SETTINGS: ("ECM setting", "ECM settings"),
+    EntityType.ALERT_METHOD: ("alert method", "alert methods"),
+    EntityType.USER: ("user", "users"),
+    EntityType.LOGO: ("logo", "logos"),
+}
+
+
+def entity_type_name(entity_type: EntityType, count: int = 2) -> str:
+    """The operator's name for a category, singular when ``count`` is 1 (bead …-dyxdz)."""
+    one, several = _ENTITY_TYPE_NAMES[entity_type]
+    return one if count == 1 else several
 
 
 class RestoreActionKind(str, Enum):
@@ -157,6 +201,18 @@ class SkipReason(str, Enum):
     # divergence in CONTENTS is reported separately, after channels, as
     # :attr:`RestoreReport.channel_group_drift`.
     ALREADY_EXISTS_NAME_MATCH = "already_exists_name_match"
+    # A stream matcher chose a destination row for reuse, not a row update or
+    # proof that all archived fields are identical. Fuzzy warnings remain separate.
+    EXISTING_STREAM_REUSED = "existing_stream_reused"
+    # An existing channel whose stream list differs from the archive and whose
+    # rewrite was rejected. The row is not identical and was not changed; the
+    # rejection is counted once, as the STREAM category's failure.
+    STREAM_ATTACHMENT_REWRITE_FAILED = "stream_attachment_rewrite_failed"
+    # An existing channel whose archived streams could not all be resolved on
+    # the destination (a placeholder create failed), so nothing was written and
+    # the row is not known to match the archive. The unresolved streams are
+    # counted as STREAM failures.
+    STREAM_ATTACHMENT_INCOMPLETE = "stream_attachment_incomplete"
     EXCLUDED_BY_OPERATOR = "excluded_by_operator"           # category opt-out / selection
     CURRENT_ADMIN_PRESERVED = "current_admin_preserved"     # …-l1p4p D11 guard
     UNSUPPORTED_IN_THIS_VERSION = "unsupported_in_this_version"  # e.g. plugins (ADR-012 D10)
@@ -173,6 +229,16 @@ class SkipReason(str, Enum):
     # counting it would put a permanent non-zero beside every restore of an
     # archive older than its own recordings — bead …-15g1j's crying wolf.
     SCHEDULE_ALREADY_PAST = "schedule_already_past"
+    # A LOGO whose archived url is neither an absolute http(s) address nor a
+    # Dispatcharr ``/data`` path — typically a relative provider path copied
+    # verbatim from an EPG ``icon_url`` (bead …-v4bh6, GH #1061). The SOURCE
+    # Dispatcharr's cache endpoint 404s on it too, so there were no bytes to
+    # archive and nothing a restore could point at. NEVER A SHORTFALL, for the
+    # same reason as SCHEDULE_ALREADY_PAST: a replica missing an image the source
+    # could not serve has lost nothing (policy decision of 2026-12-02). Written only by
+    # :meth:`RestoreReport.record_logo_source_unavailable`, which also keeps the
+    # informational aggregate :attr:`RestoreReport.logos_source_unavailable`.
+    LOGO_SOURCE_UNAVAILABLE = "logo_source_unavailable"
     # A required remap target is missing AND the run was asked to deliver it —
     # so the replica is missing something the operator selected. Its aggregate,
     # :attr:`RestoreReport.entities_blocked_by_dependency`, is a member of
@@ -192,6 +258,35 @@ class SkipReason(str, Enum):
     # See :meth:`RestoreReport.record_dependency_unresolved`, the one place that
     # decides it.
     DEPENDENCY_DESELECTED = "dependency_deselected"
+    # The archived row carries a URL its Save refuses (bead …-nnvl1): an EPG
+    # source whose url is not http or https (``config.url_scheme_refusal``).
+    # The destination would fetch it, so the row is not written; it is skipped,
+    # not failed, so one such row does not roll the whole restore back, and a
+    # note names the source for the operator to add again.
+    URL_REFUSED = "url_refused"
+    # An alert method whose webhook URL or ntfy server the outbound address
+    # policy refuses on this install, or whose host does not resolve (bead
+    # …-lbkez). The answer depends on the install's mode and network, not on
+    # the row, so it is skipped, not failed: ``alert_method`` is a fatal
+    # category, and one such row used to roll the whole restore back. A note
+    # names the method; it never names the host or the address.
+    DESTINATION_REFUSED = "destination_refused"
+    # An ECM setting held back because its server address was refused (bead
+    # …-38uza): an archived Emby, Plex or Jellyfin base URL or SMTP host that
+    # Save would refuse, and the secret and login that go with it. The live
+    # values are kept, and a report note names the service and the reason.
+    # Used to be reported as ALREADY_EXISTS_IDENTICAL, which was untrue: the
+    # archive's value differed. Not a shortfall: it is what the run
+    # deliberately did not write.
+    SERVER_ADDRESS_REFUSED = "server_address_refused"
+    # An M3U account profile whose URL patterns were not sent (bead …-56kbr):
+    # they hold the account's login and the backup does not carry it, or the
+    # account already exists with a login the backup does not carry, so the
+    # backup's patterns would be applied to the destination's login. A note
+    # names the account and the profile for the operator to set up by hand.
+    # Not a shortfall: like a credential left for re-entry, it is what the run
+    # deliberately did not carry.
+    PROFILE_PATTERNS_WITHHELD = "profile_patterns_withheld"
 
 
 class FailureReason(str, Enum):
@@ -278,7 +373,7 @@ class RestoreOutcome(str, Enum):
         restore learned the rule with this bead and the cross-instance sync,
         running on the same orchestrator and sharing the outcome downgrade, kept
         announcing "Task Failed" for a run whose only shortfall was a channel
-        left unable to play (PO decision 2026-08-19).
+        left unable to play (policy decision of 2026-08-19).
 
         Keyed on the OUTCOME rather than on any particular shortfall, because
         :attr:`COMPLETED_WITH_FAILURES` already MEANS "ran to completion and
@@ -402,6 +497,16 @@ class SkipDetail(BaseModel):
         default=None,
         description="The entity's id in the export archive, when known.",
     )
+    # Bead …-260mc L2: a LOGO_SOURCE_UNAVAILABLE row names the channels that
+    # used the logo, the same drill-down a logo miss carries. A NEW channel is
+    # created without a logo; a channel that already existed on the destination
+    # keeps the logo it had, so without this list nothing told the operator
+    # which channels the source showed with no image. Empty for every other
+    # skip reason. ADDITIVE — older reports simply lack it.
+    channels: "list[LogoMissChannel]" = Field(
+        default_factory=list,
+        description="Channels that used this logo (LOGO_SOURCE_UNAVAILABLE rows only).",
+    )
 
 
 class FailureDetail(BaseModel):
@@ -436,6 +541,10 @@ class LogoMissChannel(BaseModel):
         description="Destination Dispatcharr channel id, when known. Never a provisional dry-run id.",
     )
     name: str = Field(description="Operator-facing channel name — never a secret.")
+
+
+# SkipDetail names LogoMissChannel before it is defined.
+SkipDetail.model_rebuild()
 
 
 class LogoMissDetail(BaseModel):
@@ -514,6 +623,15 @@ class CredentialReentryDetail(BaseModel):
         default_factory=list,
         description="Credential FIELD NAMES left unset, in document order. Names only, never values.",
     )
+    # Bead 5z0l7: what the restore summary shows for ``fields``, each the name
+    # the operator's page uses ("Dispatcharr API key", not
+    # ``dispatcharr_api_key``), from credential_sentinel.credential_field_label.
+    # One label per secret, so a field and its legacy mirror read once.
+    # ADDITIVE optional: empty on a report written before it existed.
+    field_labels: list[str] = Field(
+        default_factory=list,
+        description="Operator names for the fields, each once, in order (5z0l7).",
+    )
     source_export_id: int | None = Field(
         default=None,
         description="The entity's id in the export archive, when known.",
@@ -588,6 +706,36 @@ class EpgLinkMissDetail(BaseModel):
     tvg_id: str = Field(
         default="",
         description="The archived tvg_id that resolved to no destination EPG row.",
+    )
+    epg_source: str = Field(
+        default="",
+        description=(
+            "Name of the EPG source the channel used on the source instance. "
+            "Empty when the archive does not record it."
+        ),
+    )
+    reason: str = Field(
+        default="",
+        description="Why the link could not be made, in operator terms.",
+    )
+
+
+class EpgLinkCorrectionDetail(BaseModel):
+    """One channel moved off a guide row in the wrong EPG source.
+
+    A channel can sit on the destination linked to a guide row in a different
+    source than the one it uses on the source instance, because two sources
+    carried the same ``tvg_id`` and an earlier relink picked the wrong one. The
+    relink moves it back to its own source and records the move here, by name.
+    """
+
+    channel_id: int | None = Field(default=None)
+    name: str = Field(description="Operator-facing channel name, never a secret.")
+    from_epg_source: str = Field(
+        description="EPG source the channel was linked to before this run."
+    )
+    to_epg_source: str = Field(
+        description="EPG source the channel uses on the source instance."
     )
 
 
@@ -673,6 +821,31 @@ class ReattachPopulation(BaseModel):
             "REATTACH_NAMED_CHANNEL_CAP. The count above is not capped."
         ),
     )
+    # Bead …-zyp63. OVERWRITE compares before it writes: a pre-existing channel
+    # already holding the archive's value is not rewritten, and one whose value
+    # changed after this run read it is left with the newer value. ADDITIVE
+    # optional fields — no CONTRACT_VERSION bump.
+    unchanged_channels: int = Field(
+        default=0,
+        description=(
+            "Pre-existing channels that already held the archive's reference, "
+            "so nothing was written."
+        ),
+    )
+    changed_since_read_channels: int = Field(
+        default=0,
+        description=(
+            "Pre-existing channels left as found because their reference changed "
+            "on the destination after this run read it."
+        ),
+    )
+    changed_since_read_channels_named: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Names of the channels counted in changed_since_read_channels, "
+            "capped at REATTACH_NAMED_CHANNEL_CAP. The count is not capped."
+        ),
+    )
 
     def name_existing(self, label: str) -> None:
         """Count one overwritten pre-existing channel, naming it up to the cap."""
@@ -685,6 +858,12 @@ class ReattachPopulation(BaseModel):
         self.preserved_channels += 1
         if len(self.preserved_channels_named) < REATTACH_NAMED_CHANNEL_CAP:
             self.preserved_channels_named.append(label)
+
+    def name_changed_since_read(self, label: str) -> None:
+        """Count one channel left as found because it changed after the read."""
+        self.changed_since_read_channels += 1
+        if len(self.changed_since_read_channels_named) < REATTACH_NAMED_CHANNEL_CAP:
+            self.changed_since_read_channels_named.append(label)
 
 
 class ProfileMembershipDriftDetail(BaseModel):
@@ -1055,6 +1234,45 @@ class RestoreReport(BaseModel):
         description="Per-logo detail (id + name) for each unresolved logo (…-qhui4).",
     )
 
+    # Logos the SOURCE could not serve either (bead …-v4bh6, GH #1061): a url
+    # that is neither absolute http(s) nor a Dispatcharr ``/data`` path. Not
+    # re-created and NOT a logo miss — deliberately NOT a member of
+    # DELIVERY_SHORTFALL_FIELDS (policy decision of 2026-12-02): the replica lacks
+    # nothing the source had. INFORMATIONAL, so the operator can see the number
+    # without it degrading the outcome or raising the red banner. The named
+    # drill-down is the LOGO category's ``skip_details`` rows carrying
+    # ``SkipReason.LOGO_SOURCE_UNAVAILABLE``; both are written by
+    # :meth:`record_logo_source_unavailable`, so they cannot disagree. Counted
+    # identically on a dry run and an apply. ADDITIVE optional — no
+    # CONTRACT_VERSION bump.
+    logos_source_unavailable: int = Field(
+        default=0,
+        description=(
+            "Archived logos whose source url Dispatcharr cannot serve (neither "
+            "absolute http(s) nor /data). Informational; not re-created and not "
+            "a logo miss."
+        ),
+    )
+
+    # Archived logos that had candidate destination logos but no single
+    # unambiguous one (bead …-5j4sd): several destination logos, or several
+    # archived logos, shared the name or filename. Each was NOT bound to a
+    # guessed destination logo; it took the normal miss path instead (uploaded,
+    # re-created by URL, or reported), so its own outcome is counted where that
+    # path counts it. INFORMATIONAL and deliberately NOT a member of
+    # DELIVERY_SHORTFALL_FIELDS: nothing was lost by declining to guess.
+    # Counted identically on a dry run and an apply. Written only by
+    # :meth:`record_logo_ambiguous_match`. ADDITIVE optional — no
+    # CONTRACT_VERSION bump.
+    logos_ambiguous_match: int = Field(
+        default=0,
+        description=(
+            "Archived logos not matched to an existing destination logo because "
+            "several logos shared their name or filename. Informational; each "
+            "was treated as new rather than bound to a guess."
+        ),
+    )
+
     # Entities the run was asked to deliver and did not, because a dependency
     # they need is not on the destination (bead …-4mkoe). A DELIVERY_SHORTFALL
     # member; the reasoning for its membership is on the declaration above.
@@ -1246,6 +1464,19 @@ class RestoreReport(BaseModel):
         default_factory=list,
         description="Which channels restored with no EPG link, and the tvg_id that missed.",
     )
+    # Work done, not a loss: a corrected channel ends the run MATCHING the
+    # source, so this is deliberately not in DELIVERY_SHORTFALL_FIELDS.
+    epg_links_corrected: int = Field(
+        default=0,
+        description=(
+            "Channels moved from a guide row in the wrong EPG source to their "
+            "own source's row."
+        ),
+    )
+    epg_link_correction_details: list[EpgLinkCorrectionDetail] = Field(
+        default_factory=list,
+        description="Which channels were moved, and between which EPG sources.",
+    )
 
     # How each reattach pass split across "channels this restore created" and
     # "channels that already existed" (…-dfkbn, PR review W1). Populated on the
@@ -1386,6 +1617,26 @@ class RestoreReport(BaseModel):
     # that are facts about the SOURCE and do not mean the destination went
     # unread. Sanitized (status code + error class, never a URL, body or
     # credential). ADDITIVE optional — no CONTRACT_VERSION bump.
+    # Pre-flight refused the plan, so nothing ran and no outcome exists. The
+    # reasons are in ``preflight_refusal_reasons``; this is the structured
+    # signal callers map to an error code. Additive and optional, so no
+    # CONTRACT_VERSION bump.
+    preflight_refused: bool = Field(
+        default=False,
+        description=(
+            "True when pre-flight refused the plan before any importer ran. "
+            "The outcome stays null and the reasons are in "
+            "preflight_refusal_reasons."
+        ),
+    )
+    # Bead 9bspb: the reasons themselves, as a field. They used to be notes
+    # with a "pre-flight refused: " prefix that the task summary and the
+    # restore summary page found by prefix matching, which tied the wording of
+    # a note to three matchers. Additive and optional.
+    preflight_refusal_reasons: list[str] = Field(
+        default_factory=list,
+        description="Each reason pre-flight refused the plan for. Operator text, no secrets.",
+    )
     destination_unreadable: str | None = Field(
         default=None,
         description=(
@@ -1393,6 +1644,34 @@ class RestoreReport(BaseModel):
             "describe (auth rejected, rate-limited, unreachable, or aborted "
             "before any read). A report carrying this is never a success, and "
             "its counts describe the source, not the destination. No secrets."
+        ),
+    )
+    # Bead 9bspb: every failed destination read, in order; the first is also
+    # ``destination_unreadable``. They used to be "destination not read: "
+    # notes the restore summary page found by matching. Additive and optional.
+    destination_read_failures: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Each failed destination read, in order (the first is also "
+            "destination_unreadable). Sanitized, no secrets."
+        ),
+    )
+
+    # Which cross-instance sync gate stopped the cycle before any work ran
+    # (enhancedchannelmanager-xyfdv). The sync journal row of such a cycle says
+    # ``aborted``; without this marker a gate-aborted PREVIEW reached the task
+    # wrapper looking like a finished one (``is_dry_run=True``, no outcome),
+    # and the only trace of the abort was notes text. ``destination_unreadable``
+    # cannot stand in for it: a preview that passed both gates and then lost an
+    # importer read carries that marker too, and it completed. Additive and
+    # optional, so no CONTRACT_VERSION bump.
+    aborted_by_gate: Literal["freshness", "destination_read"] | None = Field(
+        default=None,
+        description=(
+            "Set when a cross-instance sync gate aborted the cycle before any "
+            "plan or write: 'freshness' (target stale, revoked or disabled) "
+            "or 'destination_read' (the destination refused its readback "
+            "probe). Such a run's outcome is 'aborted', in preview and apply."
         ),
     )
 
@@ -1521,6 +1800,78 @@ class RestoreReport(BaseModel):
             self.entities_blocked_by_dependency += 1
         return reason
 
+    def record_logo_source_unavailable(
+        self,
+        *,
+        label: str,
+        source_export_id: int | None,
+        is_dry_run: bool,
+        channels: "list[LogoMissChannel] | None" = None,
+    ) -> None:
+        """Record ONE logo the source could not serve (bead …-v4bh6, GH #1061).
+
+        The one place that writes both the LOGO category's
+        ``LOGO_SOURCE_UNAVAILABLE`` skip row and the informational aggregate
+        :attr:`logos_source_unavailable`, so the count and its drill-down cannot
+        drift. Never touches :attr:`logo_misses`: the classification is
+        :func:`dbas.importers.logos.logo_source_kind`'s, and a logo it calls
+        unserveable is not a loss (policy decision of 2026-12-02).
+
+        Args:
+            label: Operator-facing logo name. Never the url (a path is a leak class).
+            source_export_id: The archive logo id, if any.
+            is_dry_run: Whether this is a preview (counts ``would_skip``).
+            channels: The channels that used the logo (bead …-260mc L2), the
+                same rows a logo miss's drill-down carries.
+        """
+        cat = self.category(EntityType.LOGO)
+        if is_dry_run:
+            cat.would_skip += 1
+        else:
+            cat.skipped += 1
+        cat.skip_details.append(
+            SkipDetail(
+                reason=SkipReason.LOGO_SOURCE_UNAVAILABLE,
+                label=label,
+                source_export_id=source_export_id,
+                channels=list(channels or []),
+            )
+        )
+        self.logos_source_unavailable += 1
+
+    def record_logo_ambiguous_match(self) -> None:
+        """Count ONE archived logo the match declined to guess (bead …-5j4sd).
+
+        Called by :func:`dbas.importers.logos.import_logos` when
+        :func:`~dbas.importers.logos.plan_logo_matches` finds candidates but no
+        unambiguous one, in a dry run and an apply alike. Touches nothing else:
+        the logo's real outcome (created, failed, source unavailable) is
+        recorded by the path it then takes.
+        """
+        self.logos_ambiguous_match += 1
+
+    def logo_source_unavailable_ids(self) -> set[int]:
+        """Archive logo ids recorded by :meth:`record_logo_source_unavailable`.
+
+        Read by :func:`dbas.channel_reattach.reattach_channel_logos` so a channel
+        whose archived logo the source could not serve is not recorded as a logo
+        MISS by the reattach pass either. Derived from the skip rows rather than
+        kept as a parallel list, so it cannot disagree with them.
+        """
+        ids: set[int] = set()
+        for cat in self.categories:
+            if cat.entity_type != EntityType.LOGO:
+                continue
+            for detail in cat.skip_details:
+                source_id = detail.source_export_id
+                if (
+                    detail.reason == SkipReason.LOGO_SOURCE_UNAVAILABLE
+                    and isinstance(source_id, int)
+                    and not isinstance(source_id, bool)
+                ):
+                    ids.add(source_id)
+        return ids
+
     def record_credential_reentry(
         self,
         entity_type: EntityType,
@@ -1529,6 +1880,7 @@ class RestoreReport(BaseModel):
         *,
         source_export_id: int | None = None,
         destination_id: int | None = None,
+        method_type: str | None = None,
     ) -> None:
         """Record that one entity needs a credential re-entered (bead …-6pilh).
 
@@ -1554,6 +1906,8 @@ class RestoreReport(BaseModel):
             fields: Credential FIELD NAMES left unset. Names only, never values.
             source_export_id: The entity's id in the export archive, when known.
             destination_id: The destination id, or ``None`` on a dry-run.
+            method_type: For an alert method, its type, which picks the
+                field labels its form uses (bead 5z0l7).
         """
         if not fields:
             return
@@ -1573,6 +1927,7 @@ class RestoreReport(BaseModel):
                 entity_type=entity_type,
                 label=label,
                 fields=list(fields),
+                field_labels=credential_field_labels(entity_type, fields, method_type=method_type),
                 source_export_id=source_export_id,
                 destination_id=destination_id,
             )
@@ -1844,12 +2199,39 @@ class RestoreReport(BaseModel):
         name: str,
         channel_id: int | None = None,
         tvg_id: str = "",
+        epg_source: str = "",
+        reason: str = "",
     ) -> None:
         """Record ONE channel restored without its guide link (…-dfkbn item 2)."""
         self.epg_link_miss_details.append(
-            EpgLinkMissDetail(channel_id=channel_id, name=name, tvg_id=tvg_id)
+            EpgLinkMissDetail(
+                channel_id=channel_id,
+                name=name,
+                tvg_id=tvg_id,
+                epg_source=epg_source,
+                reason=reason,
+            )
         )
         self.epg_links_unrestored = len(self.epg_link_miss_details)
+
+    def record_epg_link_corrected(
+        self,
+        *,
+        name: str,
+        from_epg_source: str,
+        to_epg_source: str,
+        channel_id: int | None = None,
+    ) -> None:
+        """Record ONE channel moved from a wrong-source guide row to its own."""
+        self.epg_link_correction_details.append(
+            EpgLinkCorrectionDetail(
+                channel_id=channel_id,
+                name=name,
+                from_epg_source=from_epg_source,
+                to_epg_source=to_epg_source,
+            )
+        )
+        self.epg_links_corrected = len(self.epg_link_correction_details)
 
     def record_profile_membership_drift(
         self,
@@ -2149,6 +2531,11 @@ class LedgerEntry(BaseModel):
     entity_type: EntityType
     destination_id: int = Field(description="The id the destination instance assigned on create.")
     label: str = Field(description="Operator-facing identifier for audit/UX — never a secret.")
+    # …-56kbr. The destination id of the entity this one lives under, for a type
+    # whose delete URL names its parent (an M3U account profile is deleted at
+    # ``/api/m3u/accounts/<parent_id>/profiles/<destination_id>/``). ``None`` for
+    # every other type, and on a ledger written before the field existed.
+    parent_id: int | None = Field(default=None)
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     # Set True once a compensating DELETE has succeeded (or returned 404 ==
     # already-gone). Idempotency marker: a re-run skips already-compensated rows.
@@ -2210,6 +2597,8 @@ class RollbackLedger(BaseModel):
         entity_type: EntityType,
         destination_id: int,
         label: str,
+        *,
+        parent_id: int | None = None,
     ) -> LedgerEntry:
         """Append a created-entity entry with the next monotonic sequence.
 
@@ -2223,6 +2612,8 @@ class RollbackLedger(BaseModel):
             entity_type: The created entity's type.
             destination_id: The id the destination instance assigned.
             label: Operator-facing identifier — never a secret.
+            parent_id: The destination id of the entity this one lives under,
+                for a type deleted under its parent's URL (bead …-56kbr).
 
         Returns:
             The appended :class:`LedgerEntry`.
@@ -2232,6 +2623,7 @@ class RollbackLedger(BaseModel):
             entity_type=entity_type,
             destination_id=destination_id,
             label=label,
+            parent_id=parent_id,
         )
         self.entries.append(entry)
         return entry

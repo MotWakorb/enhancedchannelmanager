@@ -403,6 +403,7 @@ def test_no_stale_build_version_literal_in_product_code():
 # --------------------------------------------------------------------------
 # Clause 3 — the documented set and the discovered set are the same set
 # --------------------------------------------------------------------------
+@pytest.mark.docs_content
 def test_documented_touchpoints_and_discovered_touchpoints_are_the_same_set():
     """INVARIANT: docs/versioning.md's Touchpoints table == what the scan finds.
 
@@ -458,6 +459,7 @@ def test_documented_touchpoints_and_discovered_touchpoints_are_the_same_set():
         assert not bad, _format_disagreements(canonical, bad)
 
 
+@pytest.mark.docs_content
 def test_package_lock_is_documented_as_a_non_touchpoint():
     """The deliberate exclusion is recorded where a reader will look.
 
@@ -478,6 +480,7 @@ def test_package_lock_is_documented_as_a_non_touchpoint():
         )
 
 
+@pytest.mark.docs_content
 def test_versioning_doc_does_not_claim_a_ci_guard_that_was_removed():
     """The doc must not tell a reader they are protected by a deleted job.
 
@@ -620,6 +623,7 @@ class TestGuardMechanics:
         assert "backend/routers/backup.py:120" in message
         assert "0.18.1-0141" in message
 
+    @pytest.mark.docs_content
     def test_repo_root_resolution_finds_the_canonical_file(self):
         # If this fails, every other clause in this module is passing
         # vacuously against the wrong tree.

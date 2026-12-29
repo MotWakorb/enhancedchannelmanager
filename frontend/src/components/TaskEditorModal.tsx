@@ -5,8 +5,12 @@ import type { TaskStatus, TaskSchedule, TaskScheduleCreate, TaskScheduleUpdate, 
 import type { EPGSource, M3UAccount, ChannelGroup } from '../types';
 import type { ChannelPipelineRule } from '../types/channelPipeline';
 import { logger } from '../utils/logger';
+import { isDisplayableM3UAccount } from '../utils/m3uAccountVisibility';
 import { ScheduleEditor } from './ScheduleEditor';
 import { ModalOverlay } from './ModalOverlay';
+import { BackupRetentionFields } from './BackupRetentionFields';
+import { CleanupSettingsRetentionFields } from './CleanupSettingsRetentionFields';
+import type { CleanupSettingsRetention } from './CleanupSettingsRetentionFields';
 import { useOwnedDialog } from '../hooks/useOwnedDialog';
 import { useNotifications } from '../contexts/NotificationContext';
 import { useBackupDestinationPrompt } from '../contexts/BackupDestinationPromptContext';
@@ -22,13 +26,42 @@ interface TaskEditorModalProps {
   onSaved: () => void;
   /** Open with the Add Schedule sub-editor already showing (vkktd.4 Fix-it path). */
   openAddSchedule?: boolean;
+  /**
+   * The signed-in user is not an administrator. Every task write is
+   * admin-only (beads j15fw, vrjwg), so the editor opens read-only.
+   */
+  readOnly?: boolean;
 }
 
-export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: TaskEditorModalProps) {
+/** The notice the Settings pages show a non-admin (bead 69z37). */
+const ADMIN_ONLY_NOTICE =
+  'Only an administrator can change these settings. They apply to every ECM user, so they are read-only for your account.';
+
+export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule, readOnly = false }: TaskEditorModalProps) {
   const { titleId: taskTitleId, containerRef: taskContainerRef } = useOwnedDialog();
   // Task state
   const [enabled, setEnabled] = useState(task.enabled);
   const [taskConfig, setTaskConfig] = useState<Record<string, unknown>>(task.config || {});
+  const [taskConfigDirty, setTaskConfigDirty] = useState(false);
+  const updateTaskConfig = (config: Record<string, unknown>) => {
+    setTaskConfig(config);
+    setTaskConfigDirty(true);
+  };
+
+  // Backup retention inputs invalid (blocks Save; bead 1vm5r)
+  const [retentionInvalid, setRetentionInvalid] = useState(false);
+
+  // Database Cleanup windows stored in the global settings, not the task
+  // config (bead zbnw7): loaded with getSettings, saved with saveSettings.
+  const isCleanupTask = task.task_id === 'cleanup';
+  const [settingsRetentionState, setSettingsRetentionState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [settingsRetention, setSettingsRetention] = useState<CleanupSettingsRetention | null>(null);
+  const [settingsRetentionDirty, setSettingsRetentionDirty] = useState(false);
+  const [settingsRetentionInvalid, setSettingsRetentionInvalid] = useState(false);
+  const updateSettingsRetention = useCallback((values: CleanupSettingsRetention) => {
+    setSettingsRetention(values);
+    setSettingsRetentionDirty(true);
+  }, []);
 
   // Alert configuration state
   const [sendAlerts, setSendAlerts] = useState(task.send_alerts ?? true);
@@ -40,12 +73,13 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
   const [sendToEmail, setSendToEmail] = useState(task.send_to_email ?? true);
   const [sendToDiscord, setSendToDiscord] = useState(task.send_to_discord ?? true);
   const [sendToTelegram, setSendToTelegram] = useState(task.send_to_telegram ?? true);
+  const [sendToWebhook, setSendToWebhook] = useState(task.send_to_webhook ?? true);
   const [showNotifications, setShowNotifications] = useState(task.show_notifications ?? true);
 
   // Schedules state
   const [schedules, setSchedules] = useState<TaskSchedule[]>(task.schedules || []);
   const [editingSchedule, setEditingSchedule] = useState<TaskSchedule | null>(null);
-  const [isAddingSchedule, setIsAddingSchedule] = useState(!!openAddSchedule);
+  const [isAddingSchedule, setIsAddingSchedule] = useState(!!openAddSchedule && !readOnly);
   const { titleId: addScheduleTitleId, containerRef: addScheduleContainerRef } = useOwnedDialog(isAddingSchedule);
   const { titleId: editScheduleTitleId, containerRef: editScheduleContainerRef } = useOwnedDialog(Boolean(editingSchedule));
 
@@ -54,6 +88,9 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
   const [m3uAccounts, setM3uAccounts] = useState<M3UAccount[]>([]);
   const [channelGroups, setChannelGroups] = useState<ChannelGroup[]>([]);
   const [channelPipelineRules, setChannelPipelineRules] = useState<ChannelPipelineRule[]>([]);
+  const [channelPipelineRuleState, setChannelPipelineRuleState] = useState<'loading' | 'ready' | 'empty' | 'error'>(
+    task.task_id === 'auto_creation' ? 'loading' : 'ready'
+  );
   const [backupSections, setBackupSections] = useState<{key: string; label: string}[]>([]);
 
   // Settings for default parameter values (stream_probe)
@@ -105,7 +142,16 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
           loaders.push(api.getM3UAccounts().then(setM3uAccounts));
         }
         if (sources.has('auto_creation_rules')) {
-          loaders.push(channelPipelineApi.getChannelPipelineRules().then(setChannelPipelineRules));
+          setChannelPipelineRuleState('loading');
+          loaders.push(channelPipelineApi.getChannelPipelineRules().then((rules) => {
+            setChannelPipelineRules(rules);
+            setChannelPipelineRuleState(
+              rules.some(rule => rule.enabled && rule.runnable !== false) ? 'ready' : 'empty'
+            );
+          }).catch((error) => {
+            logger.error('Failed to load Channel Pipeline rules', error);
+            setChannelPipelineRuleState('error');
+          }));
         }
         if (sources.has('backup_sections')) {
           loaders.push(api.getExportSections().then(setBackupSections));
@@ -139,7 +185,7 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
     }
 
     // M3U accounts (for m3u_refresh) - exclude "custom" account
-    const filteredM3uAccounts = m3uAccounts.filter(a => a.name.toLowerCase() !== 'custom');
+    const filteredM3uAccounts = m3uAccounts.filter(isDisplayableM3UAccount);
     if (filteredM3uAccounts.length > 0) {
       options['m3u_accounts'] = filteredM3uAccounts.map(a => ({
         value: a.id,
@@ -156,11 +202,13 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
     }
 
     // Channel pipeline rules (for auto_creation)
-    if (channelPipelineRules.length > 0) {
-      options['auto_creation_rules'] = channelPipelineRules.map(r => ({
+    const enabledPipelineRules = channelPipelineRules.filter(
+      r => r.enabled && r.runnable !== false
+    );
+    if (enabledPipelineRules.length > 0) {
+      options['auto_creation_rules'] = enabledPipelineRules.map(r => ({
         value: r.id,
         label: r.name,
-        badge: r.enabled ? undefined : 'disabled',
       }));
     }
 
@@ -198,6 +246,32 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
 
     return defaults;
   }, [task.task_id, channelGroups, settings]);
+
+  useEffect(() => {
+    if (!isCleanupTask) return;
+    let cancelled = false;
+    api.getSettings().then((loaded) => {
+      if (cancelled) return;
+      const values: CleanupSettingsRetention = {
+        m3u_snapshot_days: loaded.m3u_snapshot_days,
+        m3u_change_log_days: loaded.m3u_change_log_days,
+        unique_client_connection_days: loaded.unique_client_connection_days,
+      };
+      // A backend older than this bundle does not return them: show the
+      // load message rather than inputs that would post undefined.
+      if (!Object.values(values).every((v) => Number.isInteger(v))) {
+        setSettingsRetentionState('error');
+        return;
+      }
+      setSettingsRetention(values);
+      setSettingsRetentionState('ready');
+    }).catch((err) => {
+      if (cancelled) return;
+      logger.error('Failed to load cleanup retention settings', err);
+      setSettingsRetentionState('error');
+    });
+    return () => { cancelled = true; };
+  }, [isCleanupTask]);
 
   // Refresh schedules from server
   const refreshSchedules = useCallback(async () => {
@@ -246,12 +320,22 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
         send_to_email: sendToEmail,
         send_to_discord: sendToDiscord,
         send_to_telegram: sendToTelegram,
+        send_to_webhook: sendToWebhook,
         show_notifications: showNotifications,
       };
 
       // Include task-specific configuration
-      if (Object.keys(taskConfig).length > 0) {
+      if (taskConfigDirty) {
         config.config = taskConfig;
+      }
+
+      // Cleanup windows held in the global settings (bead zbnw7). Saved on a
+      // fresh copy of the stored settings so this cannot undo a change made
+      // elsewhere while the editor was open, and before the task so a refused
+      // settings save leaves the editor open with nothing half-saved.
+      if (isCleanupTask && settingsRetentionDirty && settingsRetention) {
+        const latest = await api.getSettings();
+        await api.saveSettings({ ...latest, ...settingsRetention });
       }
 
       await api.updateTask(task.task_id, config);
@@ -446,6 +530,15 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
             {task.task_description}
           </div>
 
+          {/* Every task write is admin-only (beads j15fw, vrjwg), so a
+              non-admin sees the whole editor read-only. */}
+          {readOnly && (
+            <p className="settings-load-status" role="note" data-testid="task-editor-admin-only-notice">
+              {ADMIN_ONLY_NOTICE}
+            </p>
+          )}
+          <fieldset className="settings-load-fields" disabled={readOnly}>
+
           {/* Enable/Disable Task */}
           <div className="enable-section">
             <label className="enable-label">
@@ -544,11 +637,17 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
                         </span>
                       </div>
                     )}
+                    {schedule.selection_error && (
+                      <div className="schedule-stale-warning" role="alert">
+                        <span className="material-icons" aria-hidden="true">warning</span>
+                        <span>{schedule.selection_error}</span>
+                      </div>
+                    )}
 
                     {/* Actions */}
                     <div className="schedule-actions">
                       {/* Run Now button - only for stream_probe */}
-                      {task.task_id === 'stream_probe' && (
+                      {(task.task_id === 'stream_probe' || task.task_id === 'auto_creation') && (
                         <button
                           className={`schedule-action-btn run ${runningSchedules.has(schedule.id) ? 'running' : ''}`}
                           onClick={() => handleRunSchedule(schedule)}
@@ -658,7 +757,10 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
                     </div>
                   </div>
                   <div className="alert-subsection">
-                    <div className="alert-subsection-label">Notification Channels</div>
+                    {/* GH #1026: each toggle covers every Alert Methods
+                        destination of that type (Webhook: every generic
+                        webhook, 0m06f.7.1); ntfy has no per-task toggle. */}
+                    <div className="alert-subsection-label">Notification Channels (all destinations of each type)</div>
                     <div className="alert-type-toggles">
                       <label className="alert-toggle">
                         <input
@@ -684,6 +786,14 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
                         />
                         <span>Telegram</span>
                       </label>
+                      <label className="alert-toggle">
+                        <input
+                          type="checkbox"
+                          checked={sendToWebhook}
+                          onChange={(e) => setSendToWebhook(e.target.checked)}
+                        />
+                        <span>Webhook</span>
+                      </label>
                     </div>
                   </div>
                 </>
@@ -703,7 +813,7 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
                     min={1}
                     max={365}
                     value={(taskConfig.probe_history_days as number) || 30}
-                    onChange={(e) => setTaskConfig({ ...taskConfig, probe_history_days: parseInt(e.target.value) || 30 })}
+                    onChange={(e) => updateTaskConfig({ ...taskConfig, probe_history_days: parseInt(e.target.value) || 30 })}
                   />
                 </div>
                 <div className="retention-item">
@@ -713,7 +823,7 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
                     min={1}
                     max={365}
                     value={(taskConfig.task_history_days as number) || 30}
-                    onChange={(e) => setTaskConfig({ ...taskConfig, task_history_days: parseInt(e.target.value) || 30 })}
+                    onChange={(e) => updateTaskConfig({ ...taskConfig, task_history_days: parseInt(e.target.value) || 30 })}
                   />
                 </div>
                 <div className="retention-item">
@@ -723,7 +833,7 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
                     min={1}
                     max={365}
                     value={(taskConfig.journal_days as number) || 30}
-                    onChange={(e) => setTaskConfig({ ...taskConfig, journal_days: parseInt(e.target.value) || 30 })}
+                    onChange={(e) => updateTaskConfig({ ...taskConfig, journal_days: parseInt(e.target.value) || 30 })}
                   />
                 </div>
                 {/* bd-ia28g: three new retention fields for the
@@ -737,7 +847,7 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
                     min={1}
                     max={365}
                     value={(taskConfig.auto_creation_blob_days as number) || 30}
-                    onChange={(e) => setTaskConfig({ ...taskConfig, auto_creation_blob_days: parseInt(e.target.value) || 30 })}
+                    onChange={(e) => updateTaskConfig({ ...taskConfig, auto_creation_blob_days: parseInt(e.target.value) || 30 })}
                   />
                   <small className="form-hint">
                     NULLs out execution_log / dry_run_results / created_entities /
@@ -752,7 +862,7 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
                     min={1}
                     max={365}
                     value={(taskConfig.health_checks_days as number) || 7}
-                    onChange={(e) => setTaskConfig({ ...taskConfig, health_checks_days: parseInt(e.target.value) || 7 })}
+                    onChange={(e) => updateTaskConfig({ ...taskConfig, health_checks_days: parseInt(e.target.value) || 7 })}
                   />
                   <small className="form-hint">
                     High-frequency polling data; loses diagnostic value
@@ -767,23 +877,67 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
                     min={1}
                     max={365}
                     value={(taskConfig.notifications_days as number) || 30}
-                    onChange={(e) => setTaskConfig({ ...taskConfig, notifications_days: parseInt(e.target.value) || 30 })}
+                    onChange={(e) => updateTaskConfig({ ...taskConfig, notifications_days: parseInt(e.target.value) || 30 })}
                   />
                   <small className="form-hint">
                     Uses each row's expires_at if set; otherwise deletes when
                     older than this many days by created_at.
                   </small>
                 </div>
+                <div className="retention-item">
+                  <label htmlFor="event-sync-review-retention-days">
+                    Event Sync pending review retention (days)
+                  </label>
+                  <input
+                    id="event-sync-review-retention-days"
+                    type="number"
+                    min={0}
+                    max={3650}
+                    step={1}
+                    value={(taskConfig.event_sync_review_retention_days as number) ?? 0}
+                    onChange={(e) => updateTaskConfig({
+                      ...taskConfig,
+                      event_sync_review_retention_days: Number.parseInt(e.target.value, 10),
+                    })}
+                  />
+                  <small className="form-hint">
+                    0 disables automatic deletion. Otherwise, each cleanup pass
+                    deletes at most 200 pending items last seen strictly before
+                    the 1-3650 day cutoff. Accepted and rejected decisions stay.
+                  </small>
+                </div>
+                {settingsRetentionState === 'ready' && settingsRetention && (
+                  <CleanupSettingsRetentionFields
+                    initial={settingsRetention}
+                    onChange={updateSettingsRetention}
+                    onInvalidChange={setSettingsRetentionInvalid}
+                  />
+                )}
+                {settingsRetentionState === 'error' && (
+                  <small className="form-hint form-hint-error" role="status">
+                    Could not load the M3U and client connection retention settings.
+                    Close and reopen this editor to change them.
+                  </small>
+                )}
                 <label className="config-checkbox">
                   <input
                     type="checkbox"
                     checked={taskConfig.vacuum_db !== false}
-                    onChange={(e) => setTaskConfig({ ...taskConfig, vacuum_db: e.target.checked })}
+                    onChange={(e) => updateTaskConfig({ ...taskConfig, vacuum_db: e.target.checked })}
                   />
                   <span>Compact database after cleanup</span>
                 </label>
               </div>
             </div>
+          )}
+
+          {/* Task-Specific Configuration: DBAS backup retention (bead 1vm5r). */}
+          {task.task_id === BACKUP_TASK_ID && (
+            <BackupRetentionFields
+              config={taskConfig}
+              onChange={updateTaskConfig}
+              onInvalidChange={setRetentionInvalid}
+            />
           )}
 
           {/* Task-Specific Configuration: Journal Noise Purge
@@ -802,7 +956,7 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
                     min={1}
                     max={365}
                     value={(taskConfig.retention_days as number) || 3}
-                    onChange={(e) => setTaskConfig({ ...taskConfig, retention_days: parseInt(e.target.value) || 3 })}
+                    onChange={(e) => updateTaskConfig({ ...taskConfig, retention_days: parseInt(e.target.value) || 3 })}
                   />
                   <small className="form-hint">
                     Automated-noise journal entries older than this many days
@@ -816,7 +970,7 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
                   <input
                     type="checkbox"
                     checked={taskConfig.purge_watch_events !== false}
-                    onChange={(e) => setTaskConfig({ ...taskConfig, purge_watch_events: e.target.checked })}
+                    onChange={(e) => updateTaskConfig({ ...taskConfig, purge_watch_events: e.target.checked })}
                   />
                   <span>Watch start/stop events</span>
                 </label>
@@ -828,7 +982,7 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
                   <input
                     type="checkbox"
                     checked={taskConfig.purge_pipeline_rule_pairs !== false}
-                    onChange={(e) => setTaskConfig({ ...taskConfig, purge_pipeline_rule_pairs: e.target.checked })}
+                    onChange={(e) => updateTaskConfig({ ...taskConfig, purge_pipeline_rule_pairs: e.target.checked })}
                   />
                   <span>Channel Pipeline rule create/delete entries</span>
                 </label>
@@ -842,7 +996,7 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
                   <input
                     type="checkbox"
                     checked={taskConfig.purge_run_on_refresh_skipped !== false}
-                    onChange={(e) => setTaskConfig({ ...taskConfig, purge_run_on_refresh_skipped: e.target.checked })}
+                    onChange={(e) => updateTaskConfig({ ...taskConfig, purge_run_on_refresh_skipped: e.target.checked })}
                   />
                   <span>Run-on-refresh suppression notices</span>
                 </label>
@@ -855,7 +1009,7 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
                   <input
                     type="checkbox"
                     checked={taskConfig.purge_task_start_complete !== false}
-                    onChange={(e) => setTaskConfig({ ...taskConfig, purge_task_start_complete: e.target.checked })}
+                    onChange={(e) => updateTaskConfig({ ...taskConfig, purge_task_start_complete: e.target.checked })}
                   />
                   <span>Scheduled-task start/complete entries</span>
                 </label>
@@ -869,6 +1023,7 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
             </div>
           )}
 
+          </fieldset>
         </div>
 
         {/* Footer */}
@@ -879,7 +1034,7 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
           <button
             className="modal-btn modal-btn-primary"
             onClick={handleSaveTask}
-            disabled={saving}
+            disabled={readOnly || saving || retentionInvalid || settingsRetentionInvalid}
           >
             {saving ? 'Saving...' : 'Save Changes'}
           </button>
@@ -904,6 +1059,7 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
               parameterSchema={task.task_id === 'cleanup' ? [] : parameterSchema}
               parameterOptions={parameterOptions}
               defaultParameters={defaultParameters}
+              parameterSourceStatus={{ auto_creation_rules: channelPipelineRuleState }}
             />
           </div>
         </ModalOverlay>
@@ -927,6 +1083,8 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
               taskId={task.task_id}
               parameterSchema={task.task_id === 'cleanup' ? [] : parameterSchema}
               parameterOptions={parameterOptions}
+              defaultParameters={defaultParameters}
+              parameterSourceStatus={{ auto_creation_rules: channelPipelineRuleState }}
             />
           </div>
         </ModalOverlay>

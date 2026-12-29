@@ -413,7 +413,9 @@ async def test_saved_plain_backup_is_owner_only(tmp_path):
     payload = io.BytesIO(b"safe redacted archive")
     with (
         patch.object(backup_mod, "BACKUPS_DIR", tmp_path),
-        patch.object(backup_mod, "_create_backup_zip", return_value=payload),
+        patch.object(
+            backup_mod, "_write_backup_zip", side_effect=lambda out: out.write(payload.getvalue())
+        ),
         patch.object(
             backup_mod,
             "_get_backup_filename",
@@ -634,6 +636,10 @@ def test_a_symlink_at_a_local_artifact_path_is_not_followed(tmp_path):
     """
     victim = tmp_path / "victim.txt"
     victim.write_text("do not truncate me")
+    # Deliberately permissive precondition, independent of the runner's umask.
+    # A symlink-following opener must still be caught if it fchmods the target.
+    victim.chmod(0o644)
+    assert stat.S_IMODE(victim.stat().st_mode) == 0o644
 
     for label, opener in (
         ("routers.backup", backup_mod._open_private_binary),
@@ -741,3 +747,7 @@ def test_seeded_config_dir_really_contains_the_material_the_proofs_deny(tmp_path
     assert (
         tmp_path / "m3u_uploads" / "provider.m3u"
     ).read_text() == FAKE_PLAYLIST_STREAM_URL
+
+
+# Bead 1pqgo: a restore looks up an archived outbound host; never on the network.
+pytestmark = pytest.mark.usefixtures("no_real_dns")

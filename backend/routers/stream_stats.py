@@ -3,7 +3,6 @@ Stream stats router — stream probe stats, probe operations, sort, dismiss/clea
 
 Extracted from main.py (Phase 3 of v0.13.0 backend refactor).
 """
-import asyncio
 import logging
 import time
 from datetime import datetime, timedelta
@@ -12,15 +11,35 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import or_
 
-from config import get_settings
+from auth import require_admin_for
+from config import get_settings, stream_sort_point_rules_for_evaluator
 from database import get_session
+from log_utils import redact_exception, redact_exception_text
 from dispatcharr_client import get_client
+from provider_stream_scan import scan_provider_streams
 from services.notification_service import task_start_alerts_enabled
 from stream_prober import StreamProber, ensure_prober
+from smart_sort_evaluator import stream_metadata_criteria
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/stream-stats", tags=["Stream Stats"])
+
+# bead vrjwg: removing struck-out streams edits every channel in Dispatcharr,
+# and clearing probe results deletes history every user's stream health views
+# read, so both are admin-only. The MCP principal is admitted by the gate (the
+# shipped cleanup_struck_out_streams tool calls the remove route).
+_ADMIN_STRUCK_OUT_REMOVE = require_admin_for("remove struck-out streams from channels")
+_ADMIN_PROBE_RESULTS_CLEAR = require_admin_for("clear stream probe results")
+
+# bead 5k016: there is one stream probe at a time for the whole install, and
+# each loads every provider it reaches, so starting and steering one is
+# admin-only. Dismissing a failure hides it from every user's list. The MCP
+# principal is admitted by these gates; ``auth.mcp_capabilities`` decides which
+# it reaches (the probe and dismiss tools call start, cancel, reset, dismiss).
+_ADMIN_PROBE_START = require_admin_for("probe streams")
+_ADMIN_PROBE_CONTROL = require_admin_for("cancel, pause, resume or reset a stream probe")
+_ADMIN_PROBE_DISMISS = require_admin_for("dismiss stream probe failures")
 
 
 # Pydantic models co-located with the router
@@ -82,7 +101,7 @@ async def get_all_stream_stats():
     try:
         return StreamProber.get_all_stats()
     except Exception as e:
-        logger.exception("[STREAM-STATS] Failed to get stream stats: %s", e)
+        logger.error("[STREAM-STATS] Failed to get stream stats: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -93,7 +112,9 @@ async def get_stream_stats_summary():
     try:
         return StreamProber.get_stats_summary()
     except Exception as e:
-        logger.exception("[STREAM-STATS] Failed to get stream stats summary: %s", e)
+        logger.error(
+            "[STREAM-STATS] Failed to get stream stats summary: %s", redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -157,13 +178,13 @@ async def get_struck_out_streams():
 
         return {"streams": result, "threshold": threshold, "enabled": True}
     except Exception as e:
-        logger.exception("[STREAM-STATS] Failed to get struck-out streams: %s", e)
+        logger.error("[STREAM-STATS] Failed to get struck-out streams: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
     finally:
         session.close()
 
 
-@router.post("/struck-out/remove")
+@router.post("/struck-out/remove", dependencies=[_ADMIN_STRUCK_OUT_REMOVE])
 async def remove_struck_out_streams(request: RemoveStruckOutRequest):
     """Remove struck-out streams from all channels they belong to."""
     logger.debug("[STREAM-STATS] POST /api/stream-stats/struck-out/remove - %d streams", len(request.stream_ids))
@@ -212,7 +233,9 @@ async def remove_struck_out_streams(request: RemoveStruckOutRequest):
             "stream_ids": request.stream_ids,
         }
     except Exception as e:
-        logger.exception("[STREAM-STATS] Failed to remove struck-out streams: %s", e)
+        logger.error(
+            "[STREAM-STATS] Failed to remove struck-out streams: %s", redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -259,19 +282,18 @@ async def get_stale_streams(days: int = 7):
 
         provider_stale_by_id: dict[int, dict] = {}
         provider_stream_ids: set[int] = set()
-        fetched = 0
-        page = 1
-        while True:
-            result = await client.get_streams(page=page, page_size=1000)
-            page_streams = result.get("results", [])
-            fetched += len(page_streams)
+
+        def _collect(_page: int, page_streams: list[dict]) -> None:
             for s in page_streams:
                 provider_stream_ids.add(s["id"])
                 if s.get("is_stale"):
                     provider_stale_by_id[s["id"]] = s
-            if fetched >= result.get("count", 0) or not page_streams:
-                break
-            page += 1
+
+        # Bounded concurrent walk shared with /api/streams/stale-ids (bead
+        # 3s8xh.1); it was one 1000-row page at a time. Dispatcharr has no
+        # stale-only filter, and this endpoint needs every id anyway for the
+        # orphan check below.
+        fetched = await scan_provider_streams(client, _collect)
         elapsed_ms = (time.time() - start) * 1000
         logger.debug(
             "[STREAM-STATS] Scanned %s provider streams (%s provider-stale) in %.1fms",
@@ -351,7 +373,7 @@ async def get_stale_streams(days: int = 7):
 
         return {"streams": result, "threshold_days": days}
     except Exception as e:
-        logger.exception("[STREAM-STATS] Failed to get stale streams: %s", e)
+        logger.error("[STREAM-STATS] Failed to get stale streams: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
     finally:
         session.close()
@@ -375,9 +397,13 @@ async def compute_sort(request: ComputeSortRequest):
     if request.mode == "smart":
         sort_priority = [c for c in settings.stream_sort_priority if settings.stream_sort_enabled.get(c, False)]
         sort_enabled = {c: True for c in sort_priority}
+        sort_strategy = settings.stream_sort_strategy
+        point_rules = stream_sort_point_rules_for_evaluator(settings)
     elif request.mode in valid_criteria:
         sort_priority = [request.mode]
         sort_enabled = {request.mode: True}
+        sort_strategy = "priority"
+        point_rules = ()
     else:
         raise HTTPException(status_code=400, detail=f"Invalid sort mode: {request.mode}")
 
@@ -410,9 +436,15 @@ async def compute_sort(request: ComputeSortRequest):
     stream_m3u_map = {}
     custom_stream_ids: set[int] = set()
     catchup_stream_ids: set[int] = set()
-    needs_m3u = "m3u_priority" in sort_priority
-    needs_custom = "custom_streams" in sort_priority
-    needs_catchup = "catchup" in sort_priority
+    stream_metadata_known_ids: set[int] = set()
+    metadata_criteria = stream_metadata_criteria(
+        sort_strategy,
+        priority_criteria=sort_priority,
+        point_rules=point_rules,
+    )
+    needs_m3u = "m3u_priority" in metadata_criteria
+    needs_custom = "custom_streams" in metadata_criteria
+    needs_catchup = "catchup" in metadata_criteria
     if needs_m3u or needs_custom or needs_catchup:
         try:
             client = get_client()
@@ -426,6 +458,7 @@ async def compute_sort(request: ComputeSortRequest):
                 stream_id = s.get("id", s.get("stream_id"))
                 if stream_id is None:
                     continue
+                stream_metadata_known_ids.add(int(stream_id))
                 if needs_m3u:
                     stream_m3u_map[int(stream_id)] = extract_m3u_account_id(s.get("m3u_account"))
                 if needs_custom and s.get("is_custom"):
@@ -433,7 +466,10 @@ async def compute_sort(request: ComputeSortRequest):
                 if needs_catchup and s.get("is_catchup"):
                     catchup_stream_ids.add(int(stream_id))
         except Exception as e:
-            logger.warning("[STREAM-STATS-SORT] Failed to fetch stream data for sort: %s", e)
+            logger.warning(
+                "[STREAM-STATS-SORT] Failed to fetch stream data for sort: %s",
+                redact_exception_text(e),
+            )
 
     # Sort each channel
     results = []
@@ -454,10 +490,19 @@ async def compute_sort(request: ComputeSortRequest):
             deprioritize_failed_streams=deprioritize_failed,
             deprioritize_black_screen=getattr(settings, 'deprioritize_black_screen', True),
             deprioritize_low_fps=getattr(settings, 'deprioritize_low_fps', True),
+            deprioritize_low_bitrate=settings.deprioritize_low_bitrate,
+            deprioritize_unstable=settings.deprioritize_unstable,
+            deprioritize_stalled=settings.deprioritize_stalled,
             failed_stream_sort_order=getattr(settings, 'failed_stream_sort_order', None),
             channel_name=f"channel-{ch.channel_id}",
             custom_stream_ids=custom_stream_ids,
             catchup_stream_ids=catchup_stream_ids,
+            stream_sort_strategy=sort_strategy,
+            stream_sort_point_rules=point_rules,
+            stream_metadata_known_ids=stream_metadata_known_ids,
+            # Bead ghevq: the tie order applies to the direct one-field modes
+            # too, exactly as the old stream-ID tie-break did.
+            stream_sort_tie_order=settings.stream_sort_tie_order,
         )
         changed = sorted_ids != ch.stream_ids
         results.append(ChannelSortResult(
@@ -487,7 +532,9 @@ async def get_dismissed_stream_stats():
         stream_ids = [s.stream_id for s in dismissed]
         return {"dismissed_stream_ids": stream_ids, "count": len(stream_ids)}
     except Exception as e:
-        logger.exception("[STREAM-STATS] Failed to get dismissed stream stats: %s", e)
+        logger.error(
+            "[STREAM-STATS] Failed to get dismissed stream stats: %s", redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
     finally:
         session.close()
@@ -505,7 +552,9 @@ async def get_stream_stats_by_id(stream_id: int):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[STREAM-STATS] Failed to get stream stats for %s: %s", stream_id, e)
+        logger.error(
+            "[STREAM-STATS] Failed to get stream stats for %s: %s", stream_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -520,13 +569,15 @@ async def get_stream_stats_by_ids(request: BulkStreamIdsRequest):
     try:
         return StreamProber.get_stats_by_stream_ids(request.stream_ids)
     except Exception as e:
-        logger.error("[STREAM-STATS] Failed to get stream stats by IDs: %s", e)
+        logger.error(
+            "[STREAM-STATS] Failed to get stream stats by IDs: %s", redact_exception_text(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
 # NOTE: /probe/bulk and /probe/all MUST be defined BEFORE /probe/{stream_id}
 # to avoid the path parameter matching "bulk" or "all" as a stream_id
-@router.post("/probe/bulk")
+@router.post("/probe/bulk", dependencies=[_ADMIN_PROBE_START])
 async def probe_bulk_streams(request: BulkProbeRequest):
     """Start an on-demand background probe for a specific list of streams.
 
@@ -550,30 +601,13 @@ async def probe_bulk_streams(request: BulkProbeRequest):
         logger.error("[STREAM-STATS-PROBE] Stream prober not available - returning 503")
         raise HTTPException(status_code=503, detail="Stream prober not available")
 
-    # Single-probe-at-a-time guard: do NOT start a second probe over a running
-    # one (it would clobber the shared progress/results envelope). Report that a
-    # probe is already in progress so the caller can poll the existing run.
-    if prober._probing_in_progress:
-        logger.info("[STREAM-STATS-PROBE] Probe already in progress - rejecting bulk start")
-        return {
-            "status": "already_running",
-            "message": "A probe is already in progress; check /probe/progress",
-        }
-
     # The "probe started" alert is info-level; a manual probe should only push it
     # externally when the stream_probe task opted into info alerts (GH #462).
     start_send_alerts = task_start_alerts_enabled("stream_probe")
 
-    async def run_bulk_probe_with_logging():
-        """Wrapper to catch and log any errors from the background bulk probe."""
-        try:
-            logger.info("[STREAM-STATS-PROBE] Background bulk probe task starting (%d streams)...", len(request.stream_ids))
-            await prober.probe_streams_by_ids(request.stream_ids, start_send_alerts=start_send_alerts)
-            logger.info("[STREAM-STATS-PROBE] Background bulk probe task completed successfully")
-        except Exception as e:
-            logger.exception("[STREAM-STATS-PROBE] Background bulk probe task failed: %s", e)
-
-    asyncio.create_task(run_bulk_probe_with_logging())
+    result = prober.schedule_probe(stream_ids=request.stream_ids, start_send_alerts=start_send_alerts)
+    if result["status"] != "started":
+        return result
     logger.debug("[STREAM-STATS-PROBE] Background bulk probe task created, returning response")
     return {
         "status": "started",
@@ -582,13 +616,20 @@ async def probe_bulk_streams(request: BulkProbeRequest):
     }
 
 
-@router.post("/probe/all")
-async def probe_all_streams_endpoint(request: ProbeAllRequest = ProbeAllRequest()):
+@router.post("/probe/all", dependencies=[_ADMIN_PROBE_START])
+async def probe_all_streams_endpoint(
+    request: ProbeAllRequest = ProbeAllRequest(),
+):
     """Trigger probe for all streams (background task).
 
     Optionally filter by channel groups or specific stream IDs.
     If channel_groups is empty, probes all groups.
     If stream_ids is provided, probes only those specific streams (useful for re-probing failed streams).
+
+    Admin-only (bead 5k016), so the M3U refresh that
+    ``refresh_m3us_before_probe`` runs first is never a non-admin's: the
+    handler no longer skips it by role, as it did for a non-admin since bead
+    f88y3.10.
     """
     logger.debug("[STREAM-STATS-PROBE] POST /api/stream-stats/probe/all - groups=%s, stream_ids=%d", request.channel_groups, len(request.stream_ids) if request.stream_ids else 0)
 
@@ -599,33 +640,24 @@ async def probe_all_streams_endpoint(request: ProbeAllRequest = ProbeAllRequest(
         logger.error("[STREAM-STATS-PROBE] Stream prober not available - returning 503")
         raise HTTPException(status_code=503, detail="Stream prober not available")
 
-    # If a probe is already "in progress" (possibly stuck), reset it first
-    if prober._probing_in_progress:
-        logger.warning("[STREAM-STATS-PROBE] Probe state shows in_progress - resetting before starting new probe")
-        prober.force_reset_probe_state()
-
     # Info-level "probe started" alert: gate external dispatch on the stream_probe
     # task's (send_alerts AND alert_on_info), even for this manual trigger (GH #462).
     start_send_alerts = task_start_alerts_enabled("stream_probe")
 
-    async def run_probe_with_logging():
-        """Wrapper to catch and log any errors from the probe task."""
-        try:
-            logger.info("[STREAM-STATS-PROBE] Background probe task starting...")
-            await prober.probe_all_streams(
-                channel_groups_override=request.channel_groups or None,
-                skip_m3u_refresh=request.skip_m3u_refresh,
-                stream_ids_filter=request.stream_ids or None,
-                start_send_alerts=start_send_alerts,
-            )
-            logger.info("[STREAM-STATS-PROBE] Background probe task completed successfully")
-        except Exception as e:
-            logger.exception("[STREAM-STATS-PROBE] Background probe task failed with error: %s", e)
+    skip_m3u_refresh = request.skip_m3u_refresh
 
-    # Start background task with optional group filter
+    # Both endpoints use the same synchronous owner claim, including queued
+    # workers and a reset owner still draining. Starting never resets another run.
+    result = prober.schedule_probe(
+        channel_groups_override=request.channel_groups or None,
+        skip_m3u_refresh=skip_m3u_refresh,
+        stream_ids_filter=request.stream_ids or None,
+        start_send_alerts=start_send_alerts,
+    )
+    if result["status"] != "started":
+        return result
     stream_ids_msg = ", stream_ids: %s" % len(request.stream_ids) if request.stream_ids else ""
-    logger.info("[STREAM-STATS-PROBE] Starting background probe task (groups: %s, skip_m3u_refresh: %s%s)", request.channel_groups or 'all', request.skip_m3u_refresh, stream_ids_msg)
-    asyncio.create_task(run_probe_with_logging())
+    logger.info("[STREAM-STATS-PROBE] Starting background probe task (groups: %s, skip_m3u_refresh: %s%s)", request.channel_groups or 'all', skip_m3u_refresh, stream_ids_msg)
     logger.debug("[STREAM-STATS-PROBE] Background task created, returning response")
     return {"status": "started", "message": "Background probe started"}
 
@@ -663,7 +695,7 @@ async def get_probe_history():
     return prober.get_probe_history()
 
 
-@router.post("/probe/cancel")
+@router.post("/probe/cancel", dependencies=[_ADMIN_PROBE_CONTROL])
 async def cancel_probe():
     """Cancel an in-progress probe operation."""
     logger.debug("[STREAM-STATS-PROBE] POST /api/stream-stats/probe/cancel")
@@ -674,7 +706,7 @@ async def cancel_probe():
     return prober.cancel_probe()
 
 
-@router.post("/probe/pause")
+@router.post("/probe/pause", dependencies=[_ADMIN_PROBE_CONTROL])
 async def pause_probe():
     """Pause an in-progress probe operation.
 
@@ -690,7 +722,7 @@ async def pause_probe():
     return prober.pause_probe()
 
 
-@router.post("/probe/resume")
+@router.post("/probe/resume", dependencies=[_ADMIN_PROBE_CONTROL])
 async def resume_probe():
     """Resume a paused probe operation."""
     logger.debug("[STREAM-STATS-PROBE] POST /api/stream-stats/probe/resume")
@@ -701,7 +733,7 @@ async def resume_probe():
     return prober.resume_probe()
 
 
-@router.post("/probe/reset")
+@router.post("/probe/reset", dependencies=[_ADMIN_PROBE_CONTROL])
 async def reset_probe_state():
     """Force reset the probe state if it gets stuck."""
     logger.debug("[STREAM-STATS-PROBE] POST /api/stream-stats/probe/reset")
@@ -712,7 +744,7 @@ async def reset_probe_state():
     return prober.force_reset_probe_state()
 
 
-@router.post("/dismiss")
+@router.post("/dismiss", dependencies=[_ADMIN_PROBE_DISMISS])
 async def dismiss_stream_stats(request: DismissStatsRequest):
     """Dismiss probe failures for the specified streams.
 
@@ -739,13 +771,13 @@ async def dismiss_stream_stats(request: DismissStatsRequest):
         return {"dismissed": updated, "stream_ids": request.stream_ids}
     except Exception as e:
         session.rollback()
-        logger.exception("[STREAM-STATS] Failed to dismiss stream stats: %s", e)
+        logger.error("[STREAM-STATS] Failed to dismiss stream stats: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
     finally:
         session.close()
 
 
-@router.post("/clear")
+@router.post("/clear", dependencies=[_ADMIN_PROBE_RESULTS_CLEAR])
 async def clear_stream_stats(request: ClearStatsRequest):
     """Clear (delete) probe stats for the specified streams.
 
@@ -768,13 +800,13 @@ async def clear_stream_stats(request: ClearStatsRequest):
         return {"cleared": deleted, "stream_ids": request.stream_ids}
     except Exception as e:
         session.rollback()
-        logger.exception("[STREAM-STATS] Failed to clear stream stats: %s", e)
+        logger.error("[STREAM-STATS] Failed to clear stream stats: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
     finally:
         session.close()
 
 
-@router.post("/clear-all")
+@router.post("/clear-all", dependencies=[_ADMIN_PROBE_RESULTS_CLEAR])
 async def clear_all_stream_stats():
     """Clear (delete) all probe stats for all streams.
 
@@ -792,13 +824,15 @@ async def clear_all_stream_stats():
         return {"cleared": deleted}
     except Exception as e:
         session.rollback()
-        logger.exception("[STREAM-STATS] Failed to clear all stream stats: %s", e)
+        logger.error(
+            "[STREAM-STATS] Failed to clear all stream stats: %s", redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
     finally:
         session.close()
 
 
-@router.post("/probe/{stream_id}")
+@router.post("/probe/{stream_id}", dependencies=[_ADMIN_PROBE_START])
 async def probe_single_stream(stream_id: int):
     """Trigger on-demand probe for a single stream."""
     logger.debug("[STREAM-STATS-PROBE] POST /api/stream-stats/probe/%s", stream_id)
@@ -822,12 +856,15 @@ async def probe_single_stream(stream_id: int):
 
         logger.debug("[STREAM-STATS-PROBE] Probing single stream %s", stream_id)
         result = await prober.probe_stream(
-            stream_id, stream.get("url"), stream.get("name")
+            stream_id, stream.get("url"), stream.get("name"), stream=stream
         )
     except HTTPException:
         raise
     except Exception as e:
-        logger.error("[STREAM-STATS-PROBE] Failed to probe stream %s: %s", stream_id, e)
+        logger.error(
+            "[STREAM-STATS-PROBE] Failed to probe stream %s: %s",
+            stream_id, redact_exception_text(e),
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
     logger.info("[STREAM-STATS-PROBE] Single stream probe completed for %s", stream_id)

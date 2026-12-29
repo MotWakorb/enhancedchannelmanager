@@ -116,6 +116,11 @@ import logging
 from datetime import datetime, timezone
 
 from dbas.archive_keys import as_instant
+from dbas.dispatcharr_validation import (
+    SETTINGS_NEEDING_DESTINATION,
+    adjust_setting,
+    needs_destination_value,
+)
 from dbas.restore_contracts import (
     EntityType,
     FailureDetail,
@@ -127,6 +132,7 @@ from dbas.restore_contracts import (
     SkipReason,
 )
 from dispatcharr_client import DispatcharrClient
+from log_utils import redact_exception_text, stored_exception_text
 
 logger = logging.getLogger(__name__)
 
@@ -306,7 +312,7 @@ def _build_create_payload(archive_record: dict) -> dict:
 def _failure_reason_for(exc: Exception) -> FailureReason:
     """Classify a create failure: name/uniqueness conflict -> CONFLICT, else
     UPSTREAM_API_ERROR. (Inspects only the exception text, never a credential.)"""
-    text = str(exc).lower()
+    text = str(exc).lower()  # local-exception-text: classification only; the text is never stored
     if "already exists" in text or "unique" in text or "conflict" in text:
         return FailureReason.CONFLICT
     return FailureReason.UPSTREAM_API_ERROR
@@ -317,12 +323,14 @@ def _sanitize_failure(exc: Exception, generic: str) -> str:
 
     An upstream error body can echo a value; if the text mentions a URL or a
     credential marker, fall back to a generic message rather than risk a leak.
+    The text starts from the upstream status and scrubbed body fields, or
+    ``generic``, never the raw exception text (enhancedchannelmanager-f88y3.14).
     """
-    text = (str(exc) or "").strip()
+    text = stored_exception_text(exc, fallback=generic)
     lowered = text.lower()
     if "http" in lowered or any(m in lowered for m in DANGEROUS_SETTING_KEY_MARKERS):
         return generic
-    return text or generic
+    return text
 
 
 def _safe_key_label(index: int, name) -> str:
@@ -405,7 +413,9 @@ async def import_user_agents(
     try:
         existing = await client.get_user_agents()
     except Exception as exc:
-        logger.warning("[DBAS-SETTINGS] Could not list existing user agents: %s", exc)
+        logger.warning(
+            "[DBAS-SETTINGS] Could not list existing user agents: %s", redact_exception_text(exc)
+        )
         existing = []
     existing_by_name = _index_existing_by_name(existing)
 
@@ -651,7 +661,9 @@ async def import_dvr_rules(
     try:
         existing = await client.get_dvr_rules()
     except Exception as exc:
-        logger.warning("[DBAS-SETTINGS] Could not list existing DVR rules: %s", exc)
+        logger.warning(
+            "[DBAS-SETTINGS] Could not list existing DVR rules: %s", redact_exception_text(exc)
+        )
         existing = []
     # Both indexes are a SNAPSHOT of the destination taken once, before the loop,
     # and are never updated as this run creates rows — the same pre-existing
@@ -911,7 +923,9 @@ async def import_upcoming_recordings(
     try:
         existing = await client.get_recordings()
     except Exception as exc:
-        logger.warning("[DBAS-SETTINGS] Could not list existing recordings: %s", exc)
+        logger.warning(
+            "[DBAS-SETTINGS] Could not list existing recordings: %s", redact_exception_text(exc)
+        )
         existing = []
     existing_by_identity = _index_existing_recordings(existing)
 
@@ -1013,6 +1027,39 @@ async def import_upcoming_recordings(
 # ===========================================================================
 
 
+class _DestinationSettingValues:
+    """The destination's current settings values, read once and only if asked.
+
+    Used to keep the destination's own M3U hash key or proxy values when the
+    backup's are unusable (bead …-wh220). A failed read answers ``None`` for
+    every key, and the adjustment falls back to Dispatcharr's defaults. Values
+    are never logged.
+    """
+
+    def __init__(self, client: DispatcharrClient):
+        self._client = client
+        self._values: dict | None = None
+
+    async def get(self, setting_name: str):
+        if self._values is None:
+            self._values = {}
+            try:
+                rows = await self._client.get_core_settings()
+            except Exception as exc:  # noqa: BLE001 - best-effort read
+                logger.warning(
+                    "[DBAS-SETTINGS] Could not read destination settings values (%s); "
+                    "using Dispatcharr defaults where the backup's are unusable.",
+                    type(exc).__name__,
+                )
+                rows = []
+            if isinstance(rows, dict):
+                rows = rows.get("results") or []
+            for row in rows if isinstance(rows, list) else []:
+                if isinstance(row, dict) and isinstance(row.get("key"), str):
+                    self._values[row["key"]] = row.get("value")
+        return self._values.get(setting_name)
+
+
 async def _apply_settings_blob(
     *,
     archive_settings: dict,
@@ -1047,6 +1094,7 @@ async def _apply_settings_blob(
     scope). NEVER logs/echoes a setting VALUE.
     """
     cat = report.category(SETTINGS_CATEGORY_TYPE)
+    destination_values = _DestinationSettingValues(client)
 
     if not selected:
         logger.info("[DBAS-SETTINGS] %s not selected; skipping.", source_label)
@@ -1147,6 +1195,18 @@ async def _apply_settings_blob(
                 _safe_key_label(setting_index, setting_name),
             )
             continue
+
+        # Fix or report what a newer destination would refuse (bead …-wh220).
+        # Runs before the dry-run branch so the preview reports the same notes
+        # and sends nothing the apply would not.
+        if setting_name in SETTINGS_NEEDING_DESTINATION:
+            destination_value = None
+            if needs_destination_value(setting_name, setting_value):
+                destination_value = await destination_values.get(setting_name)
+            setting_value, adjust_notes = adjust_setting(
+                setting_name, setting_value, destination_value
+            )
+            report.notes.extend(f"{source_label}: {note}" for note in adjust_notes)
 
         if is_dry_run:
             cat.would_update += 1

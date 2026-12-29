@@ -23,7 +23,7 @@ distinguishes them:
 
 so bucket (b)'s predicate is ``automated_client IS NOT FALSE``.
 
-PO decision 2026-07-19 (gjb01): two further buckets, same task, same
+Policy decision of 2026-07-19 (gjb01): two further buckets, same task, same
 settings surface, defaulting to enabled at the shared retention:
 
 (c) Auto-creation run-on-refresh suppression notices —
@@ -795,4 +795,5 @@ class TestJournalNoisePurgeTaskExecute:
             result = await JournalNoisePurgeTask().execute()
 
         assert result.success is False
-        assert "boom" in (result.error or "")
+        # f88y3.14: the stored error is the safe mapping, not the raw text.
+        assert result.error == "RuntimeError (see the server log for details)"

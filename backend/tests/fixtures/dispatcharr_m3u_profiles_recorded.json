@@ -1,0 +1,129 @@
+{
+  "capture": {
+    "source": "Live reads and writes against a throwaway Dispatcharr (container zz-throwaway-pr5-dispatcharr, --rm, anonymous /data volume, DISPATCHARR_SAFE_MODE=true, port bound to 127.0.0.1) from ghcr.io/dispatcharr/dispatcharr@sha256:0885574e929b77e7b7d2f5ab9715b0b731dc84757411a9543aeb6acef35673f5. Bead enhancedchannelmanager-56kbr.",
+    "fixture_kind": "literal slice of real responses",
+    "captured_at": "2026-12-25",
+    "dispatcharr_version": "0.35.1",
+    "version_read_from": "GET /api/core/version/ -> {\"version\": \"0.35.1\", \"timestamp\": null}",
+    "redaction": "Every login was synthetic and generated for the run. Each is replaced by a marker (<ACCOUNT_USERNAME>, <ACCOUNT_PASSWORD>, <ALT_USERNAME>, <ALT_PASSWORD>); nothing else was edited except that the account create and account PATCH responses are cut to the fields shown, the profile list is cut to id/name/is_default, the nested 'account' summary is cut from each profile after the first, and the 500 HTML page is summarized. The server_url points at a closed local port.",
+    "what_it_proves": "Request and response shapes of the profile endpoints on this build, and the behaviours the restore relies on: the account create returns its auto-created default profile (name \"<account name> Default\", identity patterns ^(.*)$ / $1, max_streams copied from the account); a non-default PATCH without both patterns is refused 400; the default profile refuses max_streams and is_active (400) and takes its max_streams from the account; a duplicate profile name on one account answers 500 and an invalid regex is stored as sent (201), so ECM checks both before sending. It also shows that is_default=true on a create makes a second default, which is why the restore never sends is_default, and that a DELETE of the default profile succeeds (204; upstream's default-delete guard is defined on the serializer, where the viewset never calls it), which is why only profiles the restore created are ever ledgered for rollback. It does not prove how any real provider behaves."
+  },
+  "steps": [
+    {
+      "step": "create XC account",
+      "request": {"method": "POST", "path": "/api/m3u/accounts/", "json": {"name": "zz-synth XC", "server_url": "http://127.0.0.1:9", "account_type": "XC", "username": "<ACCOUNT_USERNAME>", "password": "<ACCOUNT_PASSWORD>", "max_streams": 2, "is_active": false}},
+      "status": 201,
+      "response": {"id": 2, "name": "zz-synth XC", "account_type": "XC", "max_streams": 2, "profiles": [
+        {"id": 2, "name": "zz-synth XC Default", "max_streams": 2, "is_active": true, "is_default": true, "current_viewers": 0, "search_pattern": "^(.*)$", "replace_pattern": "$1", "custom_properties": {}, "exp_date": null, "account": {"id": 2, "name": "zz-synth XC", "account_type": "XC", "is_xtream_codes": true}}
+      ]}
+    },
+    {
+      "step": "create non-default profile",
+      "request": {"method": "POST", "path": "/api/m3u/accounts/2/profiles/", "json": {"name": "zz-synth Alt", "max_streams": 3, "is_active": false, "search_pattern": "^(.*)/<ACCOUNT_USERNAME>/<ACCOUNT_PASSWORD>/(.*)$", "replace_pattern": "$1/<ALT_USERNAME>/<ALT_PASSWORD>/$2"}},
+      "status": 201,
+      "response": {"id": 3, "name": "zz-synth Alt", "max_streams": 3, "is_active": false, "is_default": false, "current_viewers": 0, "search_pattern": "^(.*)/<ACCOUNT_USERNAME>/<ACCOUNT_PASSWORD>/(.*)$", "replace_pattern": "$1/<ALT_USERNAME>/<ALT_PASSWORD>/$2", "custom_properties": {}, "exp_date": null}
+    },
+    {
+      "step": "create profile without patterns",
+      "request": {"method": "POST", "path": "/api/m3u/accounts/2/profiles/", "json": {"name": "zz-synth NoPatterns", "max_streams": 1}},
+      "status": 400,
+      "response": {"search_pattern": ["This field is required for non-default profiles."]}
+    },
+    {
+      "step": "create profile with a duplicate name",
+      "request": {"method": "POST", "path": "/api/m3u/accounts/2/profiles/", "json": {"name": "zz-synth Alt", "search_pattern": "^(.*)$", "replace_pattern": "$1"}},
+      "status": 500,
+      "response": "<html> Server Error (500) page"
+    },
+    {
+      "step": "create profile with an invalid regex",
+      "request": {"method": "POST", "path": "/api/m3u/accounts/2/profiles/", "json": {"name": "zz-synth BadRegex", "search_pattern": "^(unclosed", "replace_pattern": "$1"}},
+      "status": 201,
+      "response": {"id": 5, "name": "zz-synth BadRegex", "max_streams": 0, "is_active": true, "is_default": false, "current_viewers": 0, "search_pattern": "^(unclosed", "replace_pattern": "$1", "custom_properties": {}, "exp_date": null}
+    },
+    {
+      "step": "delete invalid-regex profile",
+      "request": {"method": "DELETE", "path": "/api/m3u/accounts/2/profiles/5/", "json": null},
+      "status": 204,
+      "response": ""
+    },
+    {
+      "step": "create profile sending is_default true",
+      "request": {"method": "POST", "path": "/api/m3u/accounts/2/profiles/", "json": {"name": "zz-synth ClaimsDefault", "is_default": true, "search_pattern": "^(.*)$", "replace_pattern": "$1"}},
+      "status": 201,
+      "response": {"id": 6, "name": "zz-synth ClaimsDefault", "max_streams": 0, "is_active": true, "is_default": true, "current_viewers": 0, "search_pattern": "^(.*)$", "replace_pattern": "$1", "custom_properties": {}, "exp_date": null}
+    },
+    {
+      "step": "list profiles after is_default create",
+      "request": {"method": "GET", "path": "/api/m3u/accounts/2/profiles/", "json": null},
+      "status": 200,
+      "response": [{"id": 2, "name": "zz-synth XC Default", "is_default": true}, {"id": 3, "name": "zz-synth Alt", "is_default": false}, {"id": 6, "name": "zz-synth ClaimsDefault", "is_default": true}]
+    },
+    {
+      "step": "delete is_default-claiming profile",
+      "request": {"method": "DELETE", "path": "/api/m3u/accounts/2/profiles/6/", "json": null},
+      "status": 204,
+      "response": ""
+    },
+    {
+      "step": "patch non-default with max_streams only",
+      "request": {"method": "PATCH", "path": "/api/m3u/accounts/2/profiles/3/", "json": {"max_streams": 5}},
+      "status": 400,
+      "response": {"search_pattern": ["This field is required for non-default profiles."]}
+    },
+    {
+      "step": "patch non-default with max_streams and both patterns",
+      "request": {"method": "PATCH", "path": "/api/m3u/accounts/2/profiles/3/", "json": {"max_streams": 5, "is_active": true, "search_pattern": "^(.*)/<ACCOUNT_USERNAME>/<ACCOUNT_PASSWORD>/(.*)$", "replace_pattern": "$1/<ALT_USERNAME>/<ALT_PASSWORD>/$2"}},
+      "status": 200,
+      "response": {"id": 3, "name": "zz-synth Alt", "max_streams": 5, "is_active": true, "is_default": false, "current_viewers": 0, "search_pattern": "^(.*)/<ACCOUNT_USERNAME>/<ACCOUNT_PASSWORD>/(.*)$", "replace_pattern": "$1/<ALT_USERNAME>/<ALT_PASSWORD>/$2", "custom_properties": {}, "exp_date": null}
+    },
+    {
+      "step": "patch default name and patterns",
+      "request": {"method": "PATCH", "path": "/api/m3u/accounts/2/profiles/2/", "json": {"name": "zz-synth XC Default renamed", "search_pattern": "^(.*)$", "replace_pattern": "$1"}},
+      "status": 200,
+      "response": {"id": 2, "name": "zz-synth XC Default renamed", "max_streams": 2, "is_active": true, "is_default": true, "current_viewers": 0, "search_pattern": "^(.*)$", "replace_pattern": "$1", "custom_properties": {}, "exp_date": null}
+    },
+    {
+      "step": "patch default max_streams",
+      "request": {"method": "PATCH", "path": "/api/m3u/accounts/2/profiles/2/", "json": {"max_streams": 9}},
+      "status": 400,
+      "response": ["Default profiles can only modify name, notes, expiration, and URL patterns. Cannot modify: max_streams"]
+    },
+    {
+      "step": "patch default is_active",
+      "request": {"method": "PATCH", "path": "/api/m3u/accounts/2/profiles/2/", "json": {"is_active": false}},
+      "status": 400,
+      "response": ["Default profiles can only modify name, notes, expiration, and URL patterns. Cannot modify: is_active"]
+    },
+    {
+      "step": "patch account max_streams",
+      "request": {"method": "PATCH", "path": "/api/m3u/accounts/2/", "json": {"max_streams": 4}},
+      "status": 200,
+      "response": {"id": 2, "max_streams": 4}
+    },
+    {
+      "step": "get default after account max_streams",
+      "request": {"method": "GET", "path": "/api/m3u/accounts/2/profiles/2/", "json": null},
+      "status": 200,
+      "response": {"id": 2, "name": "zz-synth XC Default renamed", "max_streams": 4, "is_active": true, "is_default": true, "current_viewers": 0, "search_pattern": "^(.*)$", "replace_pattern": "$1", "custom_properties": {}, "exp_date": null}
+    },
+    {
+      "step": "delete default",
+      "request": {"method": "DELETE", "path": "/api/m3u/accounts/2/profiles/2/", "json": null},
+      "status": 204,
+      "response": ""
+    },
+    {
+      "step": "delete non-default",
+      "request": {"method": "DELETE", "path": "/api/m3u/accounts/2/profiles/3/", "json": null},
+      "status": 204,
+      "response": ""
+    },
+    {
+      "step": "delete non-default again (gone)",
+      "request": {"method": "DELETE", "path": "/api/m3u/accounts/2/profiles/3/", "json": null},
+      "status": 404,
+      "response": {"detail": "No M3UAccountProfile matches the given query."}
+    }
+  ]
+}

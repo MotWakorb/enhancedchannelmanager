@@ -1,6 +1,6 @@
 """A restore that completed and rolled nothing back is a WARNING, not a failure.
 
-Beads ``enhancedchannelmanager-daziw`` (PO decision 2) and
+Beads ``enhancedchannelmanager-daziw`` (policy decision 2) and
 ``enhancedchannelmanager-cwmid``. Two layers:
 
 1. **The task layer** (:mod:`tasks.dbas_restore`) — the one-line summary an
@@ -58,6 +58,9 @@ from dbas.restore_contracts import EntityType, RestoreOutcome, RestoreReport
 from tasks.dbas_restore import DbasRestoreTask
 
 from tests.tasks.test_dbas_restore_task import _make_task, _write_artifact
+
+# DbasRestoreTask reads only in-pool artifacts (bead iuf0f).
+pytestmark = pytest.mark.usefixtures("restore_pool_is_tmp_path")
 
 
 def _logo_failure_report() -> RestoreReport:
@@ -120,19 +123,19 @@ class TestSummaryMessageWording:
         Calling that "NO playable stream" is the mislabel this bead removes.
         """
         result = await _run_apply(tmp_path, _apply_report(holding=1, unplayable=0))
-        assert "1 channel(s) still hold a placeholder stream" in result.message
+        assert "1 channel still holds a placeholder stream" in result.message
         assert "NO playable stream" not in result.message
 
     async def test_an_unplayable_channel_is_named_as_such(self, tmp_path):
         result = await _run_apply(tmp_path, _apply_report(holding=1, unplayable=1))
-        assert "1 channel(s) have NO playable stream" in result.message
+        assert "1 channel has NO playable stream" in result.message
         # No redundant second clause when every holder is unplayable.
         assert "still hold a placeholder stream" not in result.message
 
     async def test_both_populations_read_clearly_together(self, tmp_path):
         result = await _run_apply(tmp_path, _apply_report(holding=3, unplayable=1))
         assert (
-            "1 channel(s) have NO playable stream (of 3 still holding a "
+            "1 channel has NO playable stream (of 3 still holding a "
             "placeholder stream)" in result.message
         )
 
@@ -257,7 +260,7 @@ class _DegradedTask(TaskScheduler):
         now = datetime.utcnow()
         return TaskResult(
             success=False,
-            message="Restore applied: 32 created, 0 failed; 1 channel(s) have NO playable stream",
+            message="Restore applied: 32 created, 0 failed; 1 channel has NO playable stream",
             started_at=now,
             completed_at=now,
             total_items=32,
@@ -356,7 +359,7 @@ async def _capture_completion_notification(test_engine, monkeypatch, task_cls):
 async def test_a_degraded_result_alerts_as_a_warning(
     test_engine, monkeypatch, _registered_degraded_task
 ):
-    """PO decision 2: unplayable channels are a warning, not "Task Failed"."""
+    """Policy decision 2: unplayable channels are a warning, not "Task Failed"."""
     kwargs = await _capture_completion_notification(
         test_engine, monkeypatch, _DegradedTask
     )

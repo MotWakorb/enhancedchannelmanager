@@ -13,8 +13,12 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
+from auth import ResolveIsHumanAdminIfEnabled
 from cache import get_cache
 from dispatcharr_client import get_client
+from log_utils import redact_exception, redact_exception_text
+from provider_stream_scan import scan_pages, scan_provider_streams
+from services.m3u_account_read import m3u_accounts_read_shape
 from stream_normalization import (
     enrich_stream,
     sort_streams_by_quality,
@@ -33,6 +37,7 @@ router = APIRouter(tags=["Streams"])
 # opt-in (include_assignment) calls cheap without serving badly stale linkage.
 ASSIGNMENT_INDEX_CACHE_KEY = "stream_channel_assignment_index"
 ASSIGNMENT_INDEX_TTL_SECONDS = 45
+ASSIGNMENT_INDEX_PAGE_SIZE = 100
 
 # Cache key + TTL for the provider-stale stream id set (bead
 # enhancedchannelmanager-po78p / GH #696). Dispatcharr flags a stream
@@ -42,6 +47,28 @@ ASSIGNMENT_INDEX_TTL_SECONDS = 45
 # repeated pane loads/refreshes from re-scanning every stream on each render.
 PROVIDER_STALE_IDS_CACHE_KEY = "provider_stale_stream_ids"
 PROVIDER_STALE_IDS_TTL_SECONDS = 300
+
+# Stale-while-revalidate for the same set (bead enhancedchannelmanager-3s8xh.1).
+# On a large instance the full scan can take longer than the 30s request
+# budget; the old handler was then cancelled with a 504 before it wrote the
+# cache, so every page load repeated the whole scan. Now:
+# - every successful scan also writes a "last good" copy, kept up to
+#   PROVIDER_STALE_IDS_MAX_AGE_SECONDS;
+# - once the fresh entry expires, callers get the last good copy at once while
+#   one background refresh runs (single flight: concurrent callers share it);
+# - a caller with nothing to serve waits up to PROVIDER_STALE_IDS_WAIT_SECONDS
+#   (under the 30s middleware budget), then gets 503 + Retry-After while the
+#   scan keeps going and fills the cache for the next call;
+# - the background scan itself is bounded by PROVIDER_STALE_IDS_SCAN_TIMEOUT_SECONDS.
+PROVIDER_STALE_IDS_LAST_GOOD_KEY = "provider_stale_stream_ids_last_good"
+PROVIDER_STALE_IDS_MAX_AGE_SECONDS = 24 * 60 * 60
+PROVIDER_STALE_IDS_WAIT_SECONDS = 20.0
+PROVIDER_STALE_IDS_RETRY_AFTER_SECONDS = 15
+PROVIDER_STALE_IDS_SCAN_TIMEOUT_SECONDS = 600.0
+
+# The one in-flight stale-ids refresh, if any. Held here (a strong reference)
+# so the event loop cannot garbage-collect a running task.
+_stale_ids_refresh_task: Optional[asyncio.Task] = None
 
 
 class StreamSortOrder(str, Enum):
@@ -90,15 +117,21 @@ async def _get_stream_channel_index() -> dict[int, list[int]]:
 
     client = get_client()
     start = time.time()
-    all_channels: list[dict] = []
-    page = 1
-    while True:
-        result = await client.get_channels(page=page, page_size=100)
-        page_channels = result.get("results", [])
-        all_channels.extend(page_channels)
-        if len(all_channels) >= result.get("count", 0) or not page_channels:
-            break
-        page += 1
+    # Bounded concurrent walk (bead enhancedchannelmanager-3s8xh.2): the
+    # pages used to be fetched one after another, which on a large instance
+    # put tens of sequential round trips in front of stream-usage. Pages land
+    # out of order, so they are keyed by page number and stitched back in
+    # Dispatcharr's order to keep channel-encounter order below.
+    by_page: dict[int, list[dict]] = {}
+
+    async def _fetch(page: int, size: int) -> dict:
+        return await client.get_channels(page=page, page_size=size)
+
+    def _collect(page: int, channels: list[dict]) -> None:
+        by_page[page] = channels
+
+    await scan_pages(_fetch, _collect, page_size=ASSIGNMENT_INDEX_PAGE_SIZE)
+    all_channels: list[dict] = [ch for page in sorted(by_page) for ch in by_page[page]]
 
     index: dict[int, list[int]] = {}
     for ch in all_channels:
@@ -244,7 +277,7 @@ async def get_streams(
         )
         return result
     except Exception as e:
-        logger.exception("[STREAMS] Failed to fetch streams: %s", e)
+        logger.error("[STREAMS] Failed to fetch streams: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -320,8 +353,80 @@ async def get_streams_by_ids(request: BulkStreamIdsRequest):
                 _apply_assignment(result, index)
         return result
     except Exception as e:
-        logger.exception("[STREAMS] Failed to get streams by IDs: %s", e)
+        logger.error("[STREAMS] Failed to get streams by IDs: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
+
+
+async def _scan_stale_stream_ids() -> dict:
+    """Walk every provider stream once and build the stale-ids payload.
+
+    Dispatcharr's stream list has no stale-only filter (see
+    provider_stream_scan), so this is a full scan, made with bounded
+    concurrent page fetches. Ids are reported in Dispatcharr's page order
+    even though pages complete out of order.
+    """
+    client = get_client()
+    start = time.time()
+    by_page: dict[int, list[tuple[int, Optional[str]]]] = {}
+
+    def _collect(page: int, streams: list[dict]) -> None:
+        by_page[page] = [(s["id"], s.get("last_seen")) for s in streams if s.get("is_stale")]
+
+    fetched = await scan_provider_streams(client, _collect)
+    stale_ids: list[int] = []
+    last_seen: dict[int, Optional[str]] = {}
+    for page in sorted(by_page):
+        for sid, seen in by_page[page]:
+            if sid not in last_seen:
+                stale_ids.append(sid)
+            last_seen[sid] = seen
+    elapsed_ms = (time.time() - start) * 1000
+    logger.debug(
+        "[STREAMS] Scanned %d provider streams (%d stale) in %.1fms",
+        fetched, len(stale_ids), elapsed_ms,
+    )
+    return {
+        "stale_stream_ids": stale_ids,
+        "last_seen": last_seen,
+        "count": len(stale_ids),
+    }
+
+
+async def _refresh_stale_stream_ids() -> dict:
+    """One bounded scan; on success writes both the fresh and last-good entries."""
+    async with asyncio.timeout(PROVIDER_STALE_IDS_SCAN_TIMEOUT_SECONDS):
+        response = await _scan_stale_stream_ids()
+    cache = get_cache()
+    cache.set(PROVIDER_STALE_IDS_CACHE_KEY, response)
+    cache.set(PROVIDER_STALE_IDS_LAST_GOOD_KEY, response)
+    return response
+
+
+def _on_stale_ids_refresh_done(task: asyncio.Task) -> None:
+    global _stale_ids_refresh_task
+    if _stale_ids_refresh_task is task:
+        _stale_ids_refresh_task = None
+    if task.cancelled():
+        logger.warning("[STREAMS] Stale-ids refresh was cancelled")
+        return
+    error = task.exception()  # also marks a background failure as retrieved
+    if error is not None:
+        logger.warning("[STREAMS] Stale-ids refresh failed: %s", redact_exception(error))
+
+
+def _start_stale_ids_refresh() -> asyncio.Task:
+    """Return the in-flight stale-ids refresh, starting one if none is running.
+
+    Single flight: every caller that arrives while a scan is running shares
+    it, so N page loads cost one scan, not N.
+    """
+    global _stale_ids_refresh_task
+    task = _stale_ids_refresh_task
+    if task is None or task.done():
+        task = asyncio.create_task(_refresh_stale_stream_ids())
+        task.add_done_callback(_on_stale_ids_refresh_done)
+        _stale_ids_refresh_task = task
+    return task
 
 
 @router.get("/api/streams/stale-ids")
@@ -330,13 +435,22 @@ async def get_stale_stream_ids(bypass_cache: bool = False):
 
     Dispatcharr flags a stream stale (+ ``last_seen``) when its own M3U
     refresh no longer re-matches it in the source playlist. This endpoint
-    pages through ``client.get_streams()`` (same paged-scan shape as
-    ``stream_stats.get_stale_streams``, see
-    backend/routers/stream_stats.py:263-274) and returns just the stale id
-    set + last-seen timestamps, cheaply enough for the Channels/Streams pane
-    to decorate rows without an N+1 against Dispatcharr. Cached for
-    PROVIDER_STALE_IDS_TTL_SECONDS; pass ``bypass_cache=True`` to force a
-    fresh scan.
+    walks every provider stream (``provider_stream_scan``, bounded concurrent
+    page fetches; Dispatcharr offers no stale-only filter) and returns just
+    the stale id set + last-seen timestamps, cheaply enough for the
+    Channels/Streams pane to decorate rows without an N+1 against Dispatcharr.
+
+    Caching (bead enhancedchannelmanager-3s8xh.1):
+
+    - within PROVIDER_STALE_IDS_TTL_SECONDS of a scan: the cached result;
+    - after that: the last good result immediately, while one shared
+      background scan refreshes it (a failed refresh keeps the last good);
+    - with nothing cached: wait for the shared scan up to
+      PROVIDER_STALE_IDS_WAIT_SECONDS. Past that, 503 with ``Retry-After``;
+      the scan carries on and the next call is served from its result.
+    - ``bypass_cache=True``: never served from cache. Waits for a scan (joining
+      one already running, which reads Dispatcharr now rather than a cached
+      copy) under the same budget; a failed scan is a 500, never the last good.
     """
     logger.debug("[STREAMS] GET /api/streams/stale-ids bypass_cache=%s", bypass_cache)
     cache = get_cache()
@@ -346,47 +460,49 @@ async def get_stale_stream_ids(bypass_cache: bool = False):
         if cached is not None:
             logger.debug("[STREAMS] Cache HIT for stale-ids (%d stale)", cached.get("count", 0))
             return cached
-
-    client = get_client()
-    try:
-        start = time.time()
-        stale_ids: list[int] = []
-        last_seen: dict[int, Optional[str]] = {}
-        fetched = 0
-        page = 1
-        while True:
-            result = await client.get_streams(page=page, page_size=1000)
-            page_streams = result.get("results", [])
-            fetched += len(page_streams)
-            for s in page_streams:
-                if s.get("is_stale"):
-                    sid = s["id"]
-                    stale_ids.append(sid)
-                    last_seen[sid] = s.get("last_seen")
-            if fetched >= result.get("count", 0) or not page_streams:
-                break
-            page += 1
-        elapsed_ms = (time.time() - start) * 1000
-        logger.debug(
-            "[STREAMS] Scanned %d provider streams (%d stale) in %.1fms",
-            fetched, len(stale_ids), elapsed_ms,
+        last_good = cache.get(
+            PROVIDER_STALE_IDS_LAST_GOOD_KEY, ttl=PROVIDER_STALE_IDS_MAX_AGE_SECONDS
         )
+        if last_good is not None:
+            _start_stale_ids_refresh()
+            logger.debug(
+                "[STREAMS] Serving last good stale-ids (%d stale) while refreshing",
+                last_good.get("count", 0),
+            )
+            return last_good
 
-        response = {
-            "stale_stream_ids": stale_ids,
-            "last_seen": last_seen,
-            "count": len(stale_ids),
-        }
-        cache.set(PROVIDER_STALE_IDS_CACHE_KEY, response)
-        return response
+    task = _start_stale_ids_refresh()
+    try:
+        # shield: when this request gives up (our wait, or the middleware's
+        # 30s budget cancelling the handler) the shared scan keeps running.
+        return await asyncio.wait_for(
+            asyncio.shield(task), timeout=PROVIDER_STALE_IDS_WAIT_SECONDS
+        )
+    except asyncio.TimeoutError:
+        if task.done() and not task.cancelled() and task.exception() is not None:
+            # The scan's own timeout, not our wait: a failure, not "in progress".
+            logger.error(
+                "[STREAMS] Failed to fetch stale stream ids: %s",
+                redact_exception(task.exception()),
+            )
+            raise HTTPException(status_code=500, detail="Internal server error")
+        logger.warning(
+            "[STREAMS] Stale-ids scan still running after %.0fs; returning 503",
+            PROVIDER_STALE_IDS_WAIT_SECONDS,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Stale-stream scan in progress; retry shortly",
+            headers={"Retry-After": str(PROVIDER_STALE_IDS_RETRY_AFTER_SECONDS)},
+        )
     except Exception as e:
-        logger.exception("[STREAMS] Failed to fetch stale stream ids: %s", e)
+        logger.error("[STREAMS] Failed to fetch stale stream ids: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.get("/api/providers", tags=["Providers"])
-async def get_providers():
-    """List M3U accounts (legacy endpoint)."""
+async def get_providers(sees_locators: bool = ResolveIsHumanAdminIfEnabled):
+    """List M3U accounts (legacy endpoint), without their passwords (bead nqob0)."""
     logger.debug("[STREAMS] GET /api/providers")
     client = get_client()
     try:
@@ -394,7 +510,7 @@ async def get_providers():
         result = await client.get_m3u_accounts()
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[STREAMS] Fetched M3U accounts in %.1fms", elapsed_ms)
-        return result
+        return m3u_accounts_read_shape(result, sees_locators=sees_locators)
     except Exception as e:
         raise HTTPException(status_code=500, detail="Internal server error")
 
@@ -424,7 +540,9 @@ async def get_provider_catchup_status():
     try:
         accounts = await client.get_m3u_accounts()
     except Exception as e:
-        logger.warning("[STREAMS] catchup-status: could not list M3U accounts: %s", e)
+        logger.warning(
+            "[STREAMS] catchup-status: could not list M3U accounts: %s", redact_exception_text(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
     async def _probe(account: dict):
@@ -443,7 +561,7 @@ async def get_provider_catchup_status():
         except Exception as e:
             logger.warning(
                 "[STREAMS] catchup-status: probe failed for account %s: %s",
-                account_id, e,
+                account_id, redact_exception_text(e),
             )
             return account_id, {"has_catchup": False, "catchup_days": None}
 

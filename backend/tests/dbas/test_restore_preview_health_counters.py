@@ -100,6 +100,7 @@ async def test_fresh_target_preview_predicts_the_logo_split_it_used_to_read_zero
         remap=_fresh_target_remap(),
         archive_channels=_fresh_target_channels(),
         created_source_ids={101, 102},
+        matched_existing_channels=None,
         mode=ChannelReattachMode.PRESERVE,
         is_dry_run=True,
         would_create_logo_source_ids={55, 56},
@@ -127,6 +128,7 @@ async def test_fresh_target_preview_and_apply_agree_on_the_logo_split():
         client=_client(), report=dry_report, remap=_fresh_target_remap(),
         archive_channels=archive_channels,
         created_source_ids={101, 102},
+        matched_existing_channels=None,
         mode=ChannelReattachMode.PRESERVE,
         is_dry_run=True,
         would_create_logo_source_ids={55, 56},
@@ -141,6 +143,7 @@ async def test_fresh_target_preview_and_apply_agree_on_the_logo_split():
         client=_client(), report=apply_report, remap=applied_remap,
         archive_channels=archive_channels,
         created_source_ids={101, 102},
+        matched_existing_channels=None,
         mode=ChannelReattachMode.PRESERVE,
         is_dry_run=False,
     )
@@ -171,6 +174,7 @@ async def test_a_logo_the_preview_will_not_create_stays_out_of_the_split():
         remap=_fresh_target_remap(),
         archive_channels=_fresh_target_channels(),
         created_source_ids={101, 102},
+        matched_existing_channels=None,
         mode=ChannelReattachMode.PRESERVE,
         is_dry_run=True,
         # Logo 56 was rejected: only 55 comes back.
@@ -200,6 +204,7 @@ async def test_the_apply_never_reads_the_would_create_set():
         remap=_fresh_target_remap(),   # no LOGO entries at all
         archive_channels=_fresh_target_channels(),
         created_source_ids={101, 102},
+        matched_existing_channels=None,
         mode=ChannelReattachMode.PRESERVE,
         is_dry_run=False,
         would_create_logo_source_ids={55, 56},
@@ -243,6 +248,7 @@ async def test_populated_overwrite_split_is_unchanged(would_create):
         client=_client(), report=report, remap=_populated_target_remap(),
         archive_channels=_fresh_target_channels(),
         created_source_ids=set(),          # this restore created NEITHER channel
+        matched_existing_channels=None,
         mode=ChannelReattachMode.OVERWRITE,
         is_dry_run=True,
         would_create_logo_source_ids=would_create,
@@ -273,6 +279,7 @@ async def test_populated_preserve_split_is_unchanged(would_create):
         client=_client(), report=report, remap=_populated_target_remap(),
         archive_channels=_fresh_target_channels(),
         created_source_ids=set(),
+        matched_existing_channels=None,
         mode=ChannelReattachMode.PRESERVE,
         is_dry_run=True,
         would_create_logo_source_ids=would_create,

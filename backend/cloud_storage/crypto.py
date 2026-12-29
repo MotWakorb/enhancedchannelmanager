@@ -53,7 +53,7 @@ def _get_fernet() -> Fernet:
 def _verify_key_integrity(key_path) -> None:
     """Verify an *existing* key file's mode and ownership.
 
-    Behaviour on violation (per bead 0i2vt.2 PO decision):
+    Behaviour on violation (per bead 0i2vt.2 policy decision):
       - Wrong MODE              -> REPAIR to 0600 (chmod). Mode is the real control.
       - Wrong OWNER, fixable    -> ignored when running as root (root reads anything;
                                    ownership is a weak control in a root context).

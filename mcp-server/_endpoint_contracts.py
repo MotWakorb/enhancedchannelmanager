@@ -99,7 +99,12 @@ class Endpoint:
 # contract test can't cross-check it (the backend body schema has no
 # properties).
 _CHANNEL_PATCH_FIELDS = frozenset(
-    {"name", "channel_number", "channel_group_id", "tvg_id", "logo_id", "streams"}
+    {
+        "name", "channel_number", "channel_group_id", "tvg_id", "logo_id", "streams",
+        # ECM bookkeeping the backend strips before forwarding: the baseline a
+        # channel_number write must carry.
+        "expectedNumber",
+    }
 )
 
 # backend/routers/auto_creation.py :: CreateAutoCreationRuleRequest
@@ -124,6 +129,7 @@ _AC_RULE_CREATE_FIELDS = frozenset(
         "quality_tie_break_order",
         "quality_m3u_tie_break_enabled",
         "normalization_group_ids",
+        "required_provider_ids",
         "skip_struck_streams",
         "orphan_action",
         "match_scope_target_group",
@@ -249,7 +255,7 @@ ENDPOINTS: dict[str, Endpoint] = {
         name="channels_assign_numbers",
         method="POST",
         path="/api/channels/assign-numbers",
-        request_fields=frozenset({"channel_ids", "starting_number"}),
+        request_fields=frozenset({"channel_ids", "starting_number", "expected_numbers"}),
     ),
     "channels_clear_auto_created": Endpoint(
         name="channels_clear_auto_created",
@@ -426,6 +432,24 @@ ENDPOINTS: dict[str, Endpoint] = {
         name="ac_rollback",
         method="POST",
         path="/api/channel-pipeline/executions/{execution_id}/rollback",
+        # ``confirm`` is REQUIRED by the backend only when the execution has a
+        # pre-run snapshot (409 without it; bead hjtln.23).
+        query_params=frozenset({"confirm"}),
+    ),
+    # Bead hjtln.30 — read-only preview of what a rollback would do to channel
+    # fields (logo, tvg_id, EPG, stream profile; channel number since bead
+    # 96wbv): the later changes it would overwrite, the fields it cannot
+    # restore, and restored numbers another channel uses. Writes nothing. The
+    # preview_channel_pipeline_rollback tool routes here.
+    "ac_rollback_preview": Endpoint(
+        name="ac_rollback_preview",
+        method="GET",
+        path="/api/channel-pipeline/executions/{execution_id}/rollback-preview",
+        response_fields=frozenset({
+            "success", "execution_id", "field_restores_checked",
+            "overwritten_field_changes", "skipped_field_restores",
+            "stream_list_changes", "number_collisions", "number_collisions_checked",
+        }),
     ),
     # ADR-010 §D8 / uc51o.4 — full whole-run snapshot restore. ``confirm`` is a
     # QUERY param (FastAPI ``Query``), the API-level acknowledgement of the §D5
@@ -495,10 +519,20 @@ ENDPOINTS: dict[str, Endpoint] = {
         path="/api/channel-groups",
         request_fields=frozenset({"name"}),  # CreateChannelGroupRequest
     ),
+    "groups_update": Endpoint(
+        name="groups_update",
+        method="PATCH",
+        path="/api/channel-groups/{group_id}",
+        # Free-form ``data: dict`` on the backend; the MCP sidecar may send
+        # only the name (bead spdn1).
+        request_fields=frozenset({"name"}),
+    ),
     "groups_delete": Endpoint(
         name="groups_delete",
         method="DELETE",
         path="/api/channel-groups/{group_id}",
+        # bead hjtln.11: the route deletes the channels behind its own guard.
+        query_params=frozenset({"delete_channels"}),
     ),
     "groups_orphaned": Endpoint(
         name="groups_orphaned",
@@ -747,7 +781,7 @@ ENDPOINTS: dict[str, Endpoint] = {
         path="/api/sync-targets/{target_id}",
         request_fields=frozenset({
             "name", "base_url", "credentials", "enabled", "insecure", "fuzzy_stream_matching",
-            "sync_logos",
+            "sync_logos", "schedules_direct_password",
         }),
     ),
     "sync_delete_target": Endpoint(
@@ -770,10 +804,10 @@ ENDPOINTS: dict[str, Endpoint] = {
         name="m3u_create_account",
         method="POST",
         path="/api/m3u/accounts",
-        # Backend body is ``request: Request`` (raw) — forwarded to Dispatcharr.
+        # Backend body is ``M3UAccountBody`` (routers/m3u.py, enhancedchannelmanager-j0be1):
+        # typed, all fields optional, unknown fields forwarded to Dispatcharr.
         # enhancedchannelmanager-yd6qh: expanded to the full field set Dispatcharr's
-        # M3UAccount accepts (frontend/src/types/index.ts M3UAccountCreateRequest is
-        # the authoritative source since the backend body has no Pydantic model).
+        # M3UAccount accepts (frontend/src/types/index.ts M3UAccountCreateRequest).
         # ``server_type``/``url`` are kept for backward compatibility with existing
         # callers (server_type is a legacy alias the tool maps onto account_type);
         # ``account_type`` ("STD"/"XC") is the real Dispatcharr field.
@@ -789,8 +823,10 @@ ENDPOINTS: dict[str, Endpoint] = {
         name="m3u_update_account",
         method="PATCH",
         path="/api/m3u/accounts/{account_id}",
-        # Backend body is ``request: Request`` (raw) — forwarded to Dispatcharr.
-        request_fields=frozenset({"name", "url", "server_url", "is_active"}),
+        # Backend body is ``M3UAccountBody`` (see m3u_create_account). The
+        # PATCH route forwards ``url`` as it is (only create promotes it), so
+        # the tool sends ``server_url`` (bead lp8jp).
+        request_fields=frozenset({"name", "server_url", "password", "is_active"}),
     ),
     "m3u_delete_account": Endpoint(
         name="m3u_delete_account",
@@ -811,6 +847,20 @@ ENDPOINTS: dict[str, Endpoint] = {
     # notifications) — backend/routers/m3u_digest.py get/update_m3u_digest_settings.
     # request_fields mirrors M3UDigestSettingsUpdate (m3u_digest.py:27) verbatim;
     # account_ids (bd-wwovg) scopes which M3U accounts' changes are notified.
+    "m3u_change_exclusions_get": Endpoint(
+        name="m3u_change_exclusions_get", method="GET", path="/api/m3u/changes/exclusions",
+        response_fields=frozenset({"exclusions"}),
+    ),
+    "m3u_change_exclusions_update": Endpoint(
+        name="m3u_change_exclusions_update", method="PATCH", path="/api/m3u/changes/exclusions",
+        request_fields=frozenset({"add", "remove", "clear"}),
+        response_fields=frozenset({"exclusions"}),
+    ),
+    "m3u_change_groups": Endpoint(
+        name="m3u_change_groups", method="GET", path="/api/m3u/changes/groups",
+        query_params=frozenset({"m3u_account_id", "search", "page", "page_size"}),
+        response_fields=frozenset({"results", "total", "page", "page_size", "total_pages"}),
+    ),
     "m3u_digest_get_settings": Endpoint(
         name="m3u_digest_get_settings",
         method="GET",
@@ -824,7 +874,8 @@ ENDPOINTS: dict[str, Endpoint] = {
             "enabled", "frequency", "email_recipients",
             "include_group_changes", "include_stream_changes",
             "show_detailed_list", "min_changes_threshold", "send_to_discord",
-            "exclude_group_patterns", "exclude_stream_patterns", "account_ids",
+            "send_to_webhook", "exclude_group_patterns", "exclude_stream_patterns", "account_ids",
+            "include_group_patterns", "include_stream_patterns",
         }),
     ),
     # -- normalization domain ---------------------------------------------
@@ -971,6 +1022,11 @@ ENDPOINTS: dict[str, Endpoint] = {
         name="stream_profiles_list",
         method="GET",
         path="/api/stream-profiles",
+    ),
+    "stream_profiles_locked_report": Endpoint(
+        name="stream_profiles_locked_report",
+        method="GET",
+        path="/api/stream-profiles/locked-report",
     ),
     "channel_profiles_bulk_update": Endpoint(
         name="channel_profiles_bulk_update",
@@ -1332,7 +1388,7 @@ ENDPOINTS: dict[str, Endpoint] = {
                 # `'merged'` with nothing anywhere saying the upstream write
                 # never happened (bead enhancedchannelmanager-i5ic0). `status`
                 # is now `'merged'` or `'pending'` — a merge ECM could not
-                # apply stays queued, flagged, and retryable (PO decision
+                # apply stays queued, flagged, and retryable (policy decision
                 # 2026-08-16).
                 "dispatcharr_updated", "unapplied_reason",
                 "journal_rows_unwritten",

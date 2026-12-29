@@ -1,16 +1,18 @@
 from contextlib import contextmanager
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 import errno
 import fcntl
 import json
+import math
 import os
 import logging
 import secrets
 import stat
 import threading
 import time
+from typing import Literal
 
 # Single source of truth for the dedup confidence floor per ADR-008 §D2.
 # Imported from the ``confidence_constants`` leaf module (NOT from
@@ -26,7 +28,17 @@ from credential_sentinel import (
     ADMIN_ONLY_READ_REDACTED_FIELDS,
     credential_is_present,
 )
+# ``log_utils`` imports only the leaf ``credential_sentinel`` at module level.
+from log_utils import redact_exception, redact_exception_text
+from security.ssrf import register_settings_reader
 from pathlib import Path
+from smart_sort_evaluator import (
+    CODEC_RANK,
+    DEFAULT_FAILED_STREAM_SORT_ORDER,
+    PointRule,
+    append_health_categories,
+)
+from stream_user_agent import StreamUserAgent
 
 # Set up logging
 logger = logging.getLogger(__name__)
@@ -256,7 +268,7 @@ def _fsync_parent_directory(settings_file: Path | None = None) -> None:
             "[CONFIG] Could not fsync %s after saving settings (%s); the save "
             "committed but the rename may not survive a host crash",
             target_file.parent,
-            error,
+            redact_exception_text(error),
         )
     finally:
         if directory_fd is not None:
@@ -297,8 +309,10 @@ def sweep_orphaned_settings_temporaries() -> int:
                     "interrupted save; it held a full credential snapshot",
                     orphan.name,
                 )
-    except Exception:
-        logger.exception("[CONFIG] Orphaned settings temporary sweep failed")
+    except Exception as exc:
+        logger.error(
+            "[CONFIG] Orphaned settings temporary sweep failed: %s", redact_exception(exc)
+        )
     return removed
 
 
@@ -341,28 +355,37 @@ DEFAULT_BACKEND_LOG_FILE_MAX_BYTES = 10 * 1024 * 1024
 BACKEND_LOG_FILE_MIN_BACKUPS = 1
 BACKEND_LOG_FILE_MAX_BACKUPS = 9
 DEFAULT_BACKEND_LOG_FILE_BACKUP_COUNT = 4
+# Database Cleanup age windows held in the global settings (bead zbnw7). The
+# floor is one day: 0 or a negative would put the cutoff at or after now and
+# empty the table. The ceiling (about ten years) matches the other long
+# retention inputs. routers/settings.py rejects a value outside these bounds;
+# a value read from settings.json is clamped instead, so one bad hand edit
+# cannot make the whole settings file invalid.
+CLEANUP_RETENTION_MIN_DAYS = 1
+CLEANUP_RETENTION_MAX_DAYS = 3650
+DEFAULT_M3U_SNAPSHOT_DAYS = 30
+DEFAULT_M3U_CHANGE_LOG_DAYS = 90
+DEFAULT_UNIQUE_CLIENT_CONNECTION_DAYS = 90
 
-# CANONICAL: the :class:`DispatcharrSettings` fields whose VALUES are withheld
-# from a non-admin caller on READ (bead …-9ej7f). Outbound notification
+# CANONICAL: the :class:`DispatcharrSettings` fields holding the legacy shared
+# Discord webhook and Telegram bot (bead …-9ej7f). Outbound notification
 # credentials — a Discord webhook URL is a bearer capability to post into a
 # server, and a Telegram bot token plus chat id is a bearer capability to post
 # into a chat.
 #
-# WHY IT LIVES HERE and not in the router that enforces it (bead
-# …-9kwzp.9). This partition has two independent enforcement points, and while
-# it was defined in ``routers/settings.py`` only ONE of them knew about it:
+# GH #1026 moved Discord / Telegram into Alert Methods rows, so GET
+# /api/settings no longer returns these at all (9ej7f's read redaction of them
+# went with them). The fields stay on the model only as restore inputs for
+# ``notification_migration``, and this partition stays because old settings
+# files and old backups still carry the values: ``routers.backup`` must keep
+# redacting them out of every artifact (bead …-9kwzp.9: GET
+# /api/backup/create, /export and /saved/{filename} ADMIT the MCP service
+# principal), and the persistent-log credential harvester must keep
+# recognising them.
 #
-#   * ``routers.settings`` withholds these on GET /api/settings.
-#   * ``routers.backup`` must redact them out of every backup artifact,
-#     because GET /api/backup/create, /export and /saved/{filename} carry
-#     ``RequireAdminIfEnabled``, which ADMITS the MCP service principal — the
-#     exact principal ``_resolve_settings_admin`` classifies as non-admin. Two
-#     of the three fields were readable straight out of a standard backup by
-#     the caller the settings endpoint had just refused.
-#
-# The partition is defined in ``credential_sentinel``, the leaf shared by the
-# settings read gate, backup redaction, and persistent-log credential harvester.
-# ``config`` re-exports it because these names partition this module's model.
+# The partition is defined in ``credential_sentinel``, the leaf shared by
+# backup redaction and the persistent-log credential harvester. ``config``
+# re-exports it because these names partition this module's model.
 
 
 def normalize_public_base_url(raw_url: str) -> tuple[str, str | None]:
@@ -444,18 +467,110 @@ def normalize_public_base_url(raw_url: str) -> tuple[str, str | None]:
     return f"{scheme}://{host}", None
 
 
+def url_scheme_refusal(url: object) -> str | None:
+    """Why ``url`` fails the http/https scheme rule, or ``None`` when it passes.
+
+    The one predicate behind :func:`validate_url_scheme` (Save) and the EPG
+    source restores (bead nnvl1), so a restore refuses exactly what Save
+    refuses. A value that is not text is refused rather than coerced. The
+    reason never contains the URL.
+    """
+    if not isinstance(url, str):
+        return "it is not text"
+    try:
+        scheme = urlparse(url).scheme
+    except ValueError:
+        return "it is not a valid URL"
+    if scheme.lower() not in ALLOWED_URL_SCHEMES:
+        return "only http and https URLs are allowed"
+    return None
+
+
 def validate_url_scheme(url: str, field_name: str = "URL") -> None:
     """Validate that a URL uses an allowed scheme (http/https only).
 
     Raises HTTPException 400 if the scheme is not allowed.
     """
     from fastapi import HTTPException
-    parsed = urlparse(url)
-    if parsed.scheme.lower() not in ALLOWED_URL_SCHEMES:
+    if url_scheme_refusal(url) is not None:
         raise HTTPException(
             status_code=400,
             detail=f"Invalid {field_name}: only http and https URLs are allowed",
         )
+
+
+_STREAM_SORT_NUMERIC_CRITERIA = frozenset(
+    {"resolution", "bitrate", "framerate", "m3u_priority", "audio_channels"}
+)
+_STREAM_SORT_BOOLEAN_CRITERIA = frozenset(
+    {"custom_streams", "catchup", "failed", "black_screen", "low_fps", "low_bitrate", "unstable", "stalled"}
+)
+_STREAM_SORT_ORDERED_OPERATORS = frozenset({"eq", "ne", "gt", "gte", "lt", "lte"})
+StreamSortStrategy = Literal["priority", "points"]
+# How Smart Sort orders streams that tie on every chosen criterion (bead
+# ghevq, GH #1065). Values mirror smart_sort_evaluator.TIE_ORDERS.
+StreamSortTieOrder = Literal["current_order", "stream_id"]
+
+
+class StreamSortPointRule(BaseModel):
+    """One persisted points-mode rule at the strict settings boundary."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    criterion: str
+    operator: str
+    value: object
+    points: int
+
+    @model_validator(mode="before")
+    @classmethod
+    def validate_public_contract(cls, data):
+        if not isinstance(data, dict):
+            return data
+
+        criterion = data.get("criterion")
+        operator = data.get("operator")
+        value = data.get("value")
+        points = data.get("points")
+
+        valid_criteria = (
+            _STREAM_SORT_NUMERIC_CRITERIA
+            | _STREAM_SORT_BOOLEAN_CRITERIA
+            | {"video_codec"}
+        )
+        if criterion not in valid_criteria:
+            raise ValueError(
+                "criterion must be one of: " + ", ".join(sorted(valid_criteria))
+            )
+
+        allowed_operators = (
+            {"eq"}
+            if criterion in _STREAM_SORT_BOOLEAN_CRITERIA
+            else _STREAM_SORT_ORDERED_OPERATORS
+        )
+        if operator not in allowed_operators:
+            raise ValueError(
+                f"operator for {criterion!r} must be one of: "
+                + ", ".join(sorted(allowed_operators))
+            )
+
+        if criterion in _STREAM_SORT_NUMERIC_CRITERIA:
+            if type(value) not in {int, float} or (
+                isinstance(value, float) and not math.isfinite(value)
+            ):
+                raise ValueError(f"value for {criterion!r} must be a finite JSON number")
+        elif criterion == "video_codec":
+            if type(value) is not str or value.lower() not in CODEC_RANK:
+                raise ValueError(
+                    "value for 'video_codec' must be a recognized codec name or alias"
+                )
+        elif type(value) is not bool:
+            raise ValueError(f"value for {criterion!r} must be a JSON boolean")
+
+        if type(points) is not int:
+            raise ValueError("points must be a signed JSON integer")
+
+        return data
 
 
 class DispatcharrSettings(BaseModel):
@@ -556,7 +671,7 @@ class DispatcharrSettings(BaseModel):
     # (_restart_background_services) reconstructs the tracker, so toggling this
     # re-reads it on the next start.
     use_ws_channel_stats: bool = False
-    # ADR-013 §D5 / PO decision #3. When the WS is healthy: if True, the poll
+    # ADR-013 §D5 / policy decision #3. When the WS is healthy: if True, the poll
     # skips its get_channel_stats() fetch entirely (WS is the sole driver); if
     # False (the soak default), the poll STILL fetches but cross-validates
     # against the last WS snapshot instead of double-processing telemetry. Flip
@@ -596,12 +711,15 @@ class DispatcharrSettings(BaseModel):
     # Stream probe settings - uses ffprobe to gather stream metadata
     # Note: Scheduled probing is now controlled by the Task Engine (StreamProbeTask)
     stream_probe_timeout: int = 30  # Timeout in seconds for each probe
+    # Opt in to resdet's source-resolution estimate; ffprobe remains the metadata source.
+    use_resdet_for_resolution: bool = False
     stream_probe_schedule_time: str = "03:00"  # Time of day to run probes (HH:MM, 24h format, user's local time)
     bitrate_sample_duration: int = 10  # Duration in seconds to sample stream for bitrate measurement (10, 20, or 30)
     # Parallel probing - probe streams from different M3U accounts simultaneously
     parallel_probing_enabled: bool = True
     # Max simultaneous probes when parallel probing is enabled (1-16)
     max_concurrent_probes: int = 8
+    probe_capacity_wait_timeout: int = Field(default=300, ge=0, le=3600)
     # How to distribute probes across M3U profiles: fill_first, round_robin, least_loaded
     profile_distribution_strategy: str = "fill_first"
     # Skip streams that were successfully probed within the last N hours (0 = always probe)
@@ -624,6 +742,14 @@ class DispatcharrSettings(BaseModel):
     # Order determines priority: first element is primary sort key, subsequent elements are tie-breakers
     # Valid values: "resolution", "bitrate", "framerate", "video_codec", "m3u_priority", "audio_channels", "custom_streams", "catchup"
     stream_sort_priority: list[str] = ["resolution", "bitrate", "framerate", "video_codec", "m3u_priority", "audio_channels", "custom_streams", "catchup"]
+    stream_sort_strategy: StreamSortStrategy = "priority"
+    stream_sort_point_rules: list[StreamSortPointRule] = []
+    # How streams that tie on every chosen criterion are ordered, in every
+    # Smart Sort caller (bead ghevq, GH #1065): "current_order" keeps the
+    # channel's current order (default; a manual reorder survives a re-sort),
+    # "stream_id" orders them by ascending stream ID (the rule before build
+    # 0.18.2-0147). Settings files without the key resolve to the default.
+    stream_sort_tie_order: StreamSortTieOrder = "current_order"
     # Which sort criteria are enabled (users can disable criteria they don't want to use)
     # Only enabled criteria appear in sort dropdown and are used by Smart Sort
     stream_sort_enabled: dict[str, bool] = {"resolution": True, "bitrate": True, "framerate": True, "video_codec": False, "m3u_priority": False, "audio_channels": False, "custom_streams": False, "catchup": False}
@@ -641,6 +767,13 @@ class DispatcharrSettings(BaseModel):
     black_screen_detection_enabled: bool = False
     black_screen_sample_duration: int = 5  # Seconds to sample for black screen detection (3-30)
     low_fps_threshold: int = 20  # FPS below this value is considered "low FPS" (5, 10, 15, or 20)
+    low_bitrate_threshold: float = Field(default=1.0, gt=0, allow_inf_nan=False)
+    deprioritize_low_bitrate: bool = False
+    # In-place reconnects per played hour at or above which Playback Probe marks a stream unstable.
+    playback_reconnect_threshold: float = Field(default=4.0, gt=0, allow_inf_nan=False)
+    # Consecutive failed playback starts that mark a stream unstable regardless of exposure.
+    playback_start_failure_threshold: int = Field(default=2, ge=1)
+    deprioritize_unstable: bool = False
     deprioritize_failed_streams: bool = True
     # Per-category deprioritization overrides.  When False the category's
     # streams are sorted by their actual quality stats instead of being
@@ -648,9 +781,22 @@ class DispatcharrSettings(BaseModel):
     # is True (if the master toggle is False, nothing is deprioritized).
     deprioritize_black_screen: bool = True
     deprioritize_low_fps: bool = True
+    # GH-1056: streams whose probe bitrate sample stalled (a burst, then
+    # silence a player would have frozen on). Off by default. Since bead
+    # q8gcm the rule needs 3 s of silence, so slow delivery and a blocked
+    # event loop no longer trip it, but a dropout on ECM's own link still
+    # looks like provider silence, and "stalled" sits last in the default
+    # order, below failed streams.
+    deprioritize_stalled: bool = False
     # Order of deprioritized stream categories (first = sorted higher among deprioritized)
-    # Valid values: "failed", "black_screen", "low_fps"
-    failed_stream_sort_order: list[str] = ["failed", "black_screen", "low_fps"]
+    # Valid values: "failed", "black_screen", "low_fps", "low_bitrate", "unstable", "stalled"
+    failed_stream_sort_order: list[str] = list(DEFAULT_FAILED_STREAM_SORT_ORDER)
+
+    @field_validator("failed_stream_sort_order")
+    @classmethod
+    def append_health_categories(cls, value: list[str]) -> list[str]:
+        return append_health_categories(value)
+
     # Strike rule - flag streams with consecutive probe failures (0 = disabled)
     strike_threshold: int = 3
     # Normalization settings - user-configurable tags for stream name normalization
@@ -688,9 +834,11 @@ class DispatcharrSettings(BaseModel):
     smtp_from_name: str = "ECM Alerts"
     smtp_use_tls: bool = True
     smtp_use_ssl: bool = False
-    # Shared Discord webhook for notifications (M3U Digest, etc.)
+    # DEPRECATED (GH #1026): the pre-#1026 shared Discord webhook and Telegram
+    # bot. Discord / Telegram destinations are Alert Methods rows now. These
+    # stay only as restore inputs: notification_migration moves any value
+    # found here (at startup or after a restore) into a row and clears it.
     discord_webhook_url: str = ""
-    # Shared Telegram bot for notifications (M3U Digest, etc.)
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
     # Stream preview mode: how to handle audio codecs in browser preview
@@ -698,6 +846,7 @@ class DispatcharrSettings(BaseModel):
     # "transcode" - FFmpeg transcodes unsupported audio to AAC (CPU intensive)
     # "video_only" - Strip audio for quick preview (fast, no audio)
     stream_preview_mode: str = "passthrough"
+    stream_user_agent: StreamUserAgent = "dispatcharr"
     # Auto-creation pipeline exclusion settings
     auto_creation_excluded_terms: list[str] = []  # Terms that exclude streams by name (case-insensitive substring)
     auto_creation_excluded_groups: list[str] = []  # M3U group names to exclude (case-insensitive exact match)
@@ -758,20 +907,24 @@ class DispatcharrSettings(BaseModel):
     last_auto_creation_consumed_refresh_at: str = ""
     # M3U change-tracking retention (bd-wehek / bd-f9gd8 DBA spike). Both tables
     # grow with every Dispatcharr upstream change (every 5-min poll if upstream
-    # churns): m3u_snapshots stores ~1-10 kB groups_data JSON per row;
-    # m3u_change_logs stores ~500 B per detected change.  Neither had retention.
-    # Prune both by age, BEFORE the VACUUM step, mirroring the established
-    # age-window pattern.  90-day default matches the journal hot-retention window
-    # (bd-dmu8w) and gives operators a comfortable M3U change history without
-    # unbounded growth.
-    m3u_snapshot_days: int = 90  # Delete m3u_snapshots rows older than this many days (by snapshot_time).
-    m3u_change_log_days: int = 90  # Delete m3u_change_logs rows older than this many days (by change_time).
+    # churns). An m3u_snapshots row holds the account's whole groups_data JSON,
+    # so its size scales with the provider's group and stream count: the
+    # original estimate here was 1-10 kB, but GH #1254 measured ~650 KB per row
+    # on a large provider (743 rows in 14 days = 469 MiB, so ~3 GB at 90 days).
+    # m3u_change_logs stores ~500 B per detected change. Prune both by age,
+    # BEFORE the VACUUM step, mirroring the established age-window pattern.
+    # Snapshots default to 30 days because of their size (bead zbnw7); the
+    # change log keeps the 90-day journal hot-retention window (bd-dmu8w).
+    # All three windows are editable in the Database Cleanup task's Retention
+    # Settings and bounded by CLEANUP_RETENTION_MIN_DAYS..MAX_DAYS.
+    m3u_snapshot_days: int = DEFAULT_M3U_SNAPSHOT_DAYS  # Delete m3u_snapshots rows older than this many days (by snapshot_time).
+    m3u_change_log_days: int = DEFAULT_M3U_CHANGE_LOG_DAYS  # Delete m3u_change_logs rows older than this many days (by change_time).
     # unique_client_connections retention (bd-1wi3y / bd-f9gd8 DBA spike). High
     # write rate (one row per (channel, IP) connection start) + 6 indexes makes
     # this table grow quickly.  Currently no retention beyond manual stats reset.
     # Prune by age, BEFORE the VACUUM step, mirroring the established
-    # age-window pattern.  90-day default mirrors the M3U retention window above.
-    unique_client_connection_days: int = 90  # Delete unique_client_connections rows older than this many days (by connected_at).
+    # age-window pattern.  90-day default mirrors the M3U change-log window above.
+    unique_client_connection_days: int = DEFAULT_UNIQUE_CLIENT_CONNECTION_DAYS  # Delete unique_client_connections rows older than this many days (by connected_at).
     # DBAS outbound SSRF mode (bead 0i2vt.5, threat model §9.4 item 7 / ADR-012
     # D4). The SINGLE wizard knob governing the outbound-destination policy for
     # cloud upload (S3/WebDAV/OneDrive/Dropbox/GDrive). "lan_friendly" (DEFAULT)
@@ -933,6 +1086,29 @@ class DispatcharrSettings(BaseModel):
             return 0
         return v
 
+    @field_validator(
+        "m3u_snapshot_days",
+        "m3u_change_log_days",
+        "unique_client_connection_days",
+        mode="before",
+    )
+    @classmethod
+    def normalize_cleanup_retention_days(cls, value, info) -> int:
+        """Recover manual/persisted input without invalidating all settings.
+
+        Out of range is clamped to 1..3650 days; a value that is not a whole
+        number falls back to the field's default (bead zbnw7).
+        """
+        try:
+            if isinstance(value, bool) or (
+                isinstance(value, float) and not value.is_integer()
+            ):
+                raise ValueError
+            parsed = int(value)
+        except (TypeError, ValueError, OverflowError):
+            return cls.model_fields[info.field_name].default
+        return max(CLEANUP_RETENTION_MIN_DAYS, min(CLEANUP_RETENTION_MAX_DAYS, parsed))
+
     @field_validator("backend_log_file_max_bytes", mode="before")
     @classmethod
     def normalize_backend_log_file_max_bytes(cls, value) -> int:
@@ -985,13 +1161,32 @@ class DispatcharrSettings(BaseModel):
         """Check if shared SMTP settings are configured."""
         return bool(self.smtp_host and self.smtp_from_email)
 
-    def is_discord_configured(self) -> bool:
-        """Check if shared Discord webhook is configured."""
-        return bool(self.discord_webhook_url)
 
-    def is_telegram_configured(self) -> bool:
-        """Check if shared Telegram bot is configured."""
-        return bool(self.telegram_bot_token and self.telegram_chat_id)
+def stream_sort_point_rules_for_evaluator(
+    settings: DispatcharrSettings,
+) -> tuple[PointRule, ...]:
+    """Convert validated settings rules to evaluator units."""
+    converted_rules = []
+    for rule in settings.stream_sort_point_rules:
+        value = rule.value
+        if rule.criterion == "bitrate":
+            if type(value) is int:
+                value *= 1000
+            else:
+                numerator, denominator = value.as_integer_ratio()
+                scaled_numerator = numerator * 1000
+                quotient, remainder = divmod(scaled_numerator, denominator)
+                value = quotient if remainder == 0 else value * 1000
+
+        converted_rules.append(
+            PointRule(
+                criterion=rule.criterion,
+                operator=rule.operator,
+                value=value,
+                points=rule.points,
+            )
+        )
+    return tuple(converted_rules)
 
 
 # In-memory cache of settings
@@ -1600,10 +1795,10 @@ def _read_settings_model_locked() -> tuple[str, dict | None, DispatcharrSettings
     try:
         raw = json.loads(CONFIG_FILE.read_text())
     except json.JSONDecodeError as error:
-        logger.error("[CONFIG] Settings file is not valid JSON: %s", error)
+        logger.error("[CONFIG] Settings file is not valid JSON: %s", redact_exception_text(error))
         return "invalid", None, None
     except OSError as error:
-        logger.error("[CONFIG] Settings file could not be read: %s", error)
+        logger.error("[CONFIG] Settings file could not be read: %s", redact_exception_text(error))
         return "invalid", None, None
     if not isinstance(raw, dict):
         logger.error("[CONFIG] Settings file must contain a JSON object")
@@ -1812,6 +2007,16 @@ def load_settings() -> DispatcharrSettings:
         return _cached_settings
 
 
+def _is_live_settings_file(path: Path) -> bool:
+    """True when ``path`` names the live ``CONFIG_FILE``, however it is spelled."""
+    if path == CONFIG_FILE:
+        return True
+    try:
+        return Path(path).resolve() == Path(CONFIG_FILE).resolve()
+    except (OSError, RuntimeError):
+        return False
+
+
 def save_settings(
     settings: DispatcharrSettings,
     *,
@@ -1821,12 +2026,18 @@ def save_settings(
 
     The caller's ``mcp_api_key`` is ignored. Dedicated rotation and revocation
     functions are the only post-initialization authority writers.
+
+    The in-process cache is replaced only when ``settings_file`` is the live
+    ``CONFIG_FILE`` (or omitted). Saving to any other file leaves the cache,
+    and so every later ``get_settings()``, on the live settings (bead
+    enhancedchannelmanager-rd8id).
     """
     global _cached_settings, _cached_mcp_authority_signature
     global _cached_mcp_files_signature
     global _mcp_settings_mirror_dirty
 
     target_file = settings_file or CONFIG_FILE
+    is_live_file = _is_live_settings_file(target_file)
     target_file.parent.mkdir(parents=True, exist_ok=True)
     try:
         with _settings_write_lock, _durable_settings_write_lock(target_file):
@@ -1870,10 +2081,11 @@ def save_settings(
             stored = settings.model_copy(deep=True)
             stored.mcp_api_key = key
             stored = _write_settings_locked(stored, target_file)
-            _cached_settings = stored
-            _cached_mcp_authority_signature = signature
-            _cached_mcp_files_signature = _mcp_files_cache_signature()
-            _mcp_settings_mirror_dirty = False
+            if is_live_file:
+                _cached_settings = stored
+                _cached_mcp_authority_signature = signature
+                _cached_mcp_files_signature = _mcp_files_cache_signature()
+                _mcp_settings_mirror_dirty = False
             logger.info("[CONFIG] Settings saved successfully to %s", target_file)
     except Exception as error:
         # MCP storage failures can carry the MCP_SECRETS_DIR-derived path in
@@ -2155,7 +2367,10 @@ def detect_local_bridge_gateways() -> list[str]:
                 seen.add(ip)
                 gateways.append(ip)
     except Exception as exc:  # noqa: BLE001 — hint-only, must never raise
-        logger.debug("[CONFIG] Bridge-gateway auto-detect failed (hint only): %s", exc)
+        logger.debug(
+            "[CONFIG] Bridge-gateway auto-detect failed (hint only): %s",
+            redact_exception_text(exc),
+        )
         return []
     return gateways
 
@@ -2184,7 +2399,7 @@ def set_log_level(level: str) -> None:
     # Set level for all existing loggers, but keep noisy third-party
     # loggers (e.g. sqlalchemy.engine) at WARNING to avoid flooding
     # the console and ring buffer with SQL dumps.
-    _NOISY_LOGGERS = {"sqlalchemy", "httpcore"}
+    _NOISY_LOGGERS = {"sqlalchemy", "httpcore", "httpx"}
     for logger_name in logging.root.manager.loggerDict:
         if any(logger_name.startswith(prefix) for prefix in _NOISY_LOGGERS):
             continue
@@ -2192,3 +2407,17 @@ def set_log_level(level: str) -> None:
         logger_obj.setLevel(numeric_level)
 
     logger.info("[CONFIG] Log level set to %s", level_upper)
+
+
+def _current_settings():
+    """The settings the SSRF chokepoint reads the outbound mode from.
+
+    A named function, not ``get_settings`` itself, so the name is looked up
+    on every call and a patched ``config.get_settings`` is seen. Registered
+    from here because the chokepoint imports nothing from ECM (no import
+    cycle through it; bead 8mpbh).
+    """
+    return get_settings()
+
+
+register_settings_reader(_current_settings)

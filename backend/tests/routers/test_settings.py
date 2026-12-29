@@ -9,6 +9,7 @@ Mocks: get_settings(), save_settings(), get_client(), get_prober(), get_tracker(
        httpx, smtplib, aiohttp.
 """
 import asyncio
+import logging
 import stat
 from types import SimpleNamespace
 
@@ -22,8 +23,15 @@ from tests.conftest import patch_ssrf_dns as _patch_ssrf_dns
 
 
 def _mock_settings(**overrides):
-    """Create a mock settings object with sensible defaults."""
-    defaults = {
+    """Create a mock settings object with sensible defaults.
+
+    Every ``DispatcharrSettings`` field starts at its real default (bead mowyv):
+    the POST handler carries each field the form does not send over from the
+    stored settings, so a MagicMock auto-attribute there would fail Pydantic
+    validation. The explicit values below then override those defaults.
+    """
+    defaults = config.DispatcharrSettings().model_dump()
+    defaults.update({
         "url": "http://dispatcharr:8000",
         "auth_method": "password",
         "username": "admin",
@@ -67,10 +75,12 @@ def _mock_settings(**overrides):
         "vlc_open_behavior": "stream",
         "stream_probe_batch_size": 50,
         "stream_probe_timeout": 30,
+        "use_resdet_for_resolution": False,
         "stream_probe_schedule_time": "03:00",
         "bitrate_sample_duration": 5,
         "parallel_probing_enabled": False,
         "max_concurrent_probes": 5,
+        "probe_capacity_wait_timeout": 300,
         "profile_distribution_strategy": "round_robin",
         "skip_recently_probed_hours": 24,
         "refresh_m3us_before_probe": True,
@@ -79,6 +89,10 @@ def _mock_settings(**overrides):
         "probe_retry_delay": 5,
         "stream_fetch_page_limit": 100,
         "stream_sort_priority": ["resolution"],
+        "stream_sort_strategy": "priority",
+        "stream_sort_point_rules": [],
+        # Bead ghevq: real value; the POST handler preserves it when omitted.
+        "stream_sort_tie_order": "current_order",
         "stream_sort_enabled": {"resolution": True},
         "m3u_account_priorities": {},
         "deprioritize_failed_streams": False,
@@ -102,6 +116,7 @@ def _mock_settings(**overrides):
         "telegram_bot_token": "",
         "telegram_chat_id": "",
         "stream_preview_mode": "passthrough",
+        "stream_user_agent": "dispatcharr",
         "auto_creation_excluded_terms": [],
         "auto_creation_excluded_groups": [],
         "auto_creation_exclude_auto_sync_groups": False,
@@ -137,16 +152,48 @@ def _mock_settings(**overrides):
         # LAN-friendly so existing tests ignore it; the security endpoint +
         # preserve-on-save suites below exercise both modes.
         "ssrf_outbound_mode": "lan_friendly",
-    }
+    })
     defaults.update(overrides)
     mock = MagicMock()
     for key, value in defaults.items():
         setattr(mock, key, value)
     mock.is_configured.return_value = True
     mock.is_smtp_configured.return_value = False
-    mock.is_discord_configured.return_value = False
-    mock.is_telegram_configured.return_value = False
     return mock
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("selection", [None, "dispatcharr"])
+async def test_stream_user_agent_partial_post_preserves_or_explicitly_resets(selection, monkeypatch, tmp_path):
+    """GH995: exercise real settings persistence and reload, not a save mock."""
+    from fastapi import FastAPI
+    from routers import settings
+
+    monkeypatch.setattr(config, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(config, "CONFIG_FILE", tmp_path / "settings.json")
+    monkeypatch.setattr(config, "MCP_SECRETS_DIR", tmp_path / "mcp")
+    monkeypatch.setattr(config, "MCP_KEY_FILE", tmp_path / "mcp" / "api-key")
+    (tmp_path / "mcp").mkdir(mode=0o700)
+    config.clear_settings_cache()
+    try:
+        config.save_settings(config.DispatcharrSettings(stream_user_agent="tivimate"))
+        config.clear_settings_cache()
+        assert config.get_settings().stream_user_agent == "tivimate"
+        app = FastAPI()
+        app.include_router(settings.router)
+        app.dependency_overrides[settings._resolve_settings_admin] = lambda: True
+        payload = {"url": "", "theme": "light"}
+        if selection is not None:
+            payload["stream_user_agent"] = selection
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+            response = await client.post("/api/settings", json=payload)
+        assert response.status_code == 200, response.text
+        config.clear_settings_cache()
+        reloaded = config.get_settings()
+        assert reloaded.theme == "light"
+        assert reloaded.stream_user_agent == (selection or "tivimate")
+    finally:
+        config.clear_settings_cache()
 
 
 class TestGetSettings:
@@ -166,6 +213,21 @@ class TestGetSettings:
         assert data["url"] == "http://dispatcharr:8000"
         assert data["configured"] is True
         assert "password" not in data
+        from profile_recovery import recovery_destination
+
+        assert data["profile_recovery_destination"] == recovery_destination(mock)
+
+    @pytest.mark.asyncio
+    async def test_exposes_resdet_resolution_setting(self, async_client):
+        mock = _mock_settings(use_resdet_for_resolution=True)
+
+        with patch("routers.settings.get_settings", return_value=mock), patch(
+            "routers.settings._has_discord_alert_method", return_value=False
+        ):
+            response = await async_client.get("/api/settings")
+
+        assert response.status_code == 200
+        assert response.json()["use_resdet_for_resolution"] is True
 
     @pytest.mark.asyncio
     async def test_exposes_date_format(self, async_client):
@@ -260,6 +322,31 @@ class TestUpdateSettings:
 
         assert response.status_code == 200
         assert response.json()["status"] == "saved"
+
+    @pytest.mark.asyncio
+    async def test_persists_and_live_updates_resdet_resolution_setting(self, async_client):
+        current = _mock_settings(use_resdet_for_resolution=False)
+        prober = MagicMock(use_resdet_for_resolution=False)
+
+        with patch("routers.settings.get_settings", return_value=current), patch(
+            "routers.settings.save_settings"
+        ) as mock_save, patch("routers.settings.clear_settings_cache"), patch(
+            "routers.settings.reset_client"
+        ), patch("routers.settings.get_prober", return_value=prober), patch(
+            "routers.settings.get_cache", return_value=MagicMock()
+        ):
+            response = await async_client.post(
+                "/api/settings",
+                json={
+                    "url": current.url,
+                    "username": current.username,
+                    "use_resdet_for_resolution": True,
+                },
+            )
+
+        assert response.status_code == 200
+        assert mock_save.call_args.args[0].use_resdet_for_resolution is True
+        assert prober.use_resdet_for_resolution is True
 
     @pytest.mark.asyncio
     async def test_rotation_fields_preserve_omitted_values_and_do_not_require_restart(
@@ -954,7 +1041,7 @@ class TestUpdateSettingsRebuildsBackgroundServices:
         mock_old_prober.stop.assert_called_once()
         mock_set_tracker.assert_called_once()
         mock_set_prober.assert_called_once_with(new_prober_instance)
-        assert mock_task_instance.set_prober.call_count == 3
+        assert mock_task_instance.set_prober.call_count == 5
         mock_task_instance.set_prober.assert_called_with(new_prober_instance)
 
     @pytest.mark.asyncio
@@ -1001,7 +1088,7 @@ class TestUpdateSettingsRebuildsBackgroundServices:
         assert response.json()["status"] == "saved"
         mock_set_tracker.assert_called_once()
         mock_set_prober.assert_called_once_with(new_prober_instance)
-        assert mock_task_instance.set_prober.call_count == 3
+        assert mock_task_instance.set_prober.call_count == 5
 
     @pytest.mark.asyncio
     async def test_rebuild_failure_does_not_break_the_save(self, async_client, caplog):
@@ -1550,7 +1637,12 @@ class TestTestConnectionVersionAdvisory:
             "the version probe re-authenticated — POST /api/accounts/token/ was "
             "issued twice for one connection test"
         )
-        assert mock_http_client.request.await_count == 1, (
+        # The live status check (bead nz3y8) is the other request on this mock.
+        version_calls = [
+            c for c in mock_http_client.request.await_args_list
+            if c.args[1].endswith("/api/core/version/")
+        ]
+        assert len(version_calls) == 1, (
             "the probe retried the version request after the 401"
         )
 
@@ -1615,6 +1707,291 @@ class TestTestConnectionVersionAdvisory:
         assert response.json()["success"] is False
         assert mock_http_client.get.await_count == 1
         assert mock_http_client.request.await_count == 0
+
+
+class TestTestConnectionLiveStatus:
+    """POST /api/settings/test also checks Dispatcharr's live status page.
+
+    Bead ``enhancedchannelmanager-nz3y8``. Behind an authentication proxy that
+    passes /api/* but redirects /proxy/ts/status to a login page, the test used
+    to report "Connection successful" while live stats and stream probing could
+    not work at all. The check is a non-blocking notice like the version
+    advisory (``live_status_warning``), with the same wording the probe run and
+    the live stats notice use.
+
+    A fake Dispatcharr over ``httpx.MockTransport`` answers every request,
+    including the router's own and the probe client's, so the 302 reaches the
+    check through the real client and ``raise_for_status``.
+    """
+
+    LOGIN = "https://dispatcharr.example.invalid/auth/resource/abc?redirect=%2Fproxy%2Fts%2Fstatus"
+
+    @staticmethod
+    def _fake(status_response, calls):
+        real_client = httpx.AsyncClient
+        from dispatcharr_client import TESTED_DISPATCHARR_SERIES
+
+        def serve(request):
+            calls.append((request.method, request.url.path, dict(request.headers)))
+            path = request.url.path
+            if path == "/api/accounts/users/me/":
+                return httpx.Response(200, json={"id": 1})
+            if path == "/api/accounts/token/":
+                return httpx.Response(200, json={"access": "jwt-abc", "refresh": "jwt-ref"})
+            if path == "/api/core/version/":
+                return httpx.Response(200, json={"version": f"{TESTED_DISPATCHARR_SERIES[0]}.0"})
+            if path == "/proxy/ts/status":
+                return status_response()
+            raise AssertionError(path)
+
+        def factory(*args, **kwargs):
+            kwargs.pop("transport", None)
+            return real_client(*args, transport=httpx.MockTransport(serve), **kwargs)
+
+        return patch("httpx.AsyncClient", side_effect=factory)
+
+    @pytest.mark.asyncio
+    async def test_login_redirect_on_live_status_is_reported(self, async_client):
+        calls = []
+        with self._fake(lambda: httpx.Response(302, headers={"Location": self.LOGIN}), calls):
+            response = await async_client.post("/api/settings/test", json={
+                "url": "http://dispatcharr:8000",
+                "auth_method": "api_key",
+                "api_key": "abc123",
+            })
+
+        body = response.json()
+        assert body["success"] is True
+        assert "redirected ECM to a login page" in body["live_status_warning"]
+        assert "allow /proxy/ts/status" in body["live_status_warning"]
+        assert "auth/resource" not in body["live_status_warning"]
+        assert "warning" not in body
+        status_calls = [c for c in calls if c[1] == "/proxy/ts/status"]
+        assert len(status_calls) == 1
+        assert status_calls[0][2]["x-api-key"] == "abc123"
+
+    @pytest.mark.asyncio
+    async def test_refused_live_status_is_reported(self, async_client):
+        calls = []
+        with self._fake(lambda: httpx.Response(403, json={"detail": "no"}), calls):
+            response = await async_client.post("/api/settings/test", json={
+                "url": "http://dispatcharr:8000",
+                "auth_method": "api_key",
+                "api_key": "abc123",
+            })
+
+        assert "refused ECM's access" in response.json()["live_status_warning"]
+
+    @pytest.mark.asyncio
+    async def test_readable_live_status_adds_no_notice(self, async_client):
+        calls = []
+        with self._fake(lambda: httpx.Response(200, json={"channels": [], "count": 0}), calls):
+            response = await async_client.post("/api/settings/test", json={
+                "url": "http://dispatcharr:8000",
+                "auth_method": "api_key",
+                "api_key": "abc123",
+            })
+
+        assert response.json() == {"success": True, "message": "Connection successful"}
+
+    @pytest.mark.asyncio
+    async def test_password_mode_checks_with_the_issued_token_and_never_logs_in_again(
+        self, async_client
+    ):
+        calls = []
+        with self._fake(lambda: httpx.Response(401, json={"detail": "no"}), calls):
+            response = await async_client.post("/api/settings/test", json={
+                "url": "http://dispatcharr:8000",
+                "auth_method": "password",
+                "username": "admin",
+                "password": "secret",
+            })
+
+        assert "rejected ECM's login" in response.json()["live_status_warning"]
+        assert [c[1] for c in calls].count("/api/accounts/token/") == 1
+        status_calls = [c for c in calls if c[1] == "/proxy/ts/status"]
+        assert len(status_calls) == 1
+        assert status_calls[0][2]["authorization"] == "Bearer jwt-abc"
+
+
+class TestTestConnectionLoginLevel:
+    """POST /api/settings/test warns when the Dispatcharr user is not an admin.
+
+    Bead ``enhancedchannelmanager-lkckr``. Dispatcharr leaves stream URLs and
+    M3U/EPG addresses and credentials out of its answers to a user below admin
+    (``user_level`` < 10) and still answers ``200``, so the connection test is
+    the one place the operator can be told. The level comes from Dispatcharr's
+    own ``GET /api/accounts/users/me/``. The notice is ``user_level_warning``,
+    alongside ``success: true``: it never fails the test or blocks a save.
+
+    A fake Dispatcharr over ``httpx.MockTransport`` answers the router's own
+    requests and the probe clients'.
+    """
+
+    # The shape GET /api/accounts/users/me/ has on 0.35.1 (UserSerializer),
+    # api_key included: the body carries a credential and must never be logged.
+    ME_KEY = "me-body-api-key-do-not-log"
+
+    @classmethod
+    def _me(cls, level, username="kitchen-tv"):
+        return {
+            "id": 4242,
+            "username": username,
+            "api_key": cls.ME_KEY,
+            "email": "",
+            "user_level": level,
+            "channel_profiles": [],
+            "custom_properties": {},
+            "avatar_config": {},
+            "stream_limit": 0,
+            "is_staff": False,
+            "is_superuser": False,
+            "last_login": None,
+            "date_joined": "2026-12-25T00:00:00Z",
+            "first_name": "",
+            "last_name": "",
+        }
+
+    @staticmethod
+    def _fake(calls, *, me, version="0.35.1"):
+        real_client = httpx.AsyncClient
+
+        def serve(request):
+            calls.append((request.method, request.url.path, dict(request.headers)))
+            path = request.url.path
+            if path == "/api/accounts/users/me/":
+                return me() if callable(me) else httpx.Response(200, json=me)
+            if path == "/api/accounts/token/":
+                return httpx.Response(200, json={"access": "jwt-abc", "refresh": "jwt-ref"})
+            if path == "/api/core/version/":
+                if version is None:
+                    return httpx.Response(404, json={"detail": "Not found."})
+                return httpx.Response(200, json={"version": version})
+            if path == "/proxy/ts/status":
+                return httpx.Response(200, json={"channels": [], "count": 0})
+            raise AssertionError(path)
+
+        def factory(*args, **kwargs):
+            kwargs.pop("transport", None)
+            return real_client(*args, transport=httpx.MockTransport(serve), **kwargs)
+
+        return patch("httpx.AsyncClient", side_effect=factory)
+
+    API_KEY_BODY = {
+        "url": "http://dispatcharr:8000",
+        "auth_method": "api_key",
+        "api_key": "abc123",
+    }
+    PASSWORD_BODY = {
+        "url": "http://dispatcharr:8000",
+        "auth_method": "password",
+        "username": "kitchen-tv",
+        "password": "secret-pw",
+    }
+
+    @pytest.mark.asyncio
+    async def test_non_admin_api_key_user_gets_a_warning_and_still_succeeds(self, async_client):
+        calls = []
+        with self._fake(calls, me=self._me(1)):
+            response = await async_client.post("/api/settings/test", json=self.API_KEY_BODY)
+
+        body = response.json()
+        assert body["success"] is True
+        assert body["message"] == "Connection successful"
+        warning = body["user_level_warning"]
+        assert '"kitchen-tv" is not an admin' in warning
+        assert "stream URLs" in warning
+        assert "EPG source addresses and credentials" in warning
+        assert "4242" not in warning
+        # The level comes from the body of the request that verified the key:
+        # no second users/me request in API key mode.
+        assert [c[1] for c in calls].count("/api/accounts/users/me/") == 1
+
+    @pytest.mark.asyncio
+    async def test_admin_api_key_user_gets_no_warning(self, async_client):
+        calls = []
+        with self._fake(calls, me=self._me(10)):
+            response = await async_client.post("/api/settings/test", json=self.API_KEY_BODY)
+
+        assert response.json() == {"success": True, "message": "Connection successful"}
+
+    @pytest.mark.asyncio
+    async def test_the_warning_follows_the_reported_version(self, async_client):
+        """On 0.33 the M3U and EPG addresses are still sent to a non-admin."""
+        calls = []
+        with self._fake(calls, me=self._me(1), version="0.33.0"):
+            response = await async_client.post("/api/settings/test", json=self.API_KEY_BODY)
+
+        warning = response.json()["user_level_warning"]
+        assert "stream URLs" in warning
+        assert "M3U account passwords" in warning
+        assert "EPG" not in warning
+
+    @pytest.mark.asyncio
+    async def test_an_unknown_version_still_warns_and_says_it_depends(self, async_client):
+        calls = []
+        with self._fake(calls, me=self._me(1), version=None):
+            response = await async_client.post("/api/settings/test", json=self.API_KEY_BODY)
+
+        body = response.json()
+        assert body["success"] is True
+        assert "depends on the Dispatcharr version" in body["user_level_warning"]
+
+    @pytest.mark.asyncio
+    async def test_password_mode_reads_the_level_with_the_issued_token(self, async_client):
+        calls = []
+        with self._fake(calls, me=self._me(1)):
+            response = await async_client.post("/api/settings/test", json=self.PASSWORD_BODY)
+
+        body = response.json()
+        assert body["success"] is True
+        assert '"kitchen-tv" is not an admin' in body["user_level_warning"]
+        assert [c[1] for c in calls].count("/api/accounts/token/") == 1
+        me_calls = [c for c in calls if c[1] == "/api/accounts/users/me/"]
+        assert len(me_calls) == 1
+        assert me_calls[0][2]["authorization"] == "Bearer jwt-abc"
+
+    @pytest.mark.asyncio
+    async def test_password_mode_admin_gets_no_warning(self, async_client):
+        calls = []
+        with self._fake(calls, me=self._me(10)):
+            response = await async_client.post("/api/settings/test", json=self.PASSWORD_BODY)
+
+        assert response.json() == {"success": True, "message": "Connection successful"}
+
+    @pytest.mark.asyncio
+    async def test_a_refused_level_check_never_logs_in_again_and_stays_silent(
+        self, async_client
+    ):
+        calls = []
+        with self._fake(calls, me=lambda: httpx.Response(401, json={"detail": "no"})):
+            response = await async_client.post("/api/settings/test", json=self.PASSWORD_BODY)
+
+        assert response.json() == {"success": True, "message": "Connection successful"}
+        assert [c[1] for c in calls].count("/api/accounts/token/") == 1
+        assert [c[1] for c in calls].count("/api/accounts/users/me/") == 1
+
+    @pytest.mark.asyncio
+    async def test_an_unreadable_me_body_stays_silent(self, async_client):
+        calls = []
+        with self._fake(calls, me=lambda: httpx.Response(200, text="<html>login</html>")):
+            response = await async_client.post("/api/settings/test", json=self.API_KEY_BODY)
+
+        assert response.json() == {"success": True, "message": "Connection successful"}
+
+    @pytest.mark.asyncio
+    async def test_no_credential_reaches_the_log(self, async_client, caplog):
+        for body in (self.API_KEY_BODY, self.PASSWORD_BODY):
+            calls = []
+            caplog.clear()
+            with caplog.at_level(logging.DEBUG), self._fake(calls, me=self._me(1)):
+                response = await async_client.post("/api/settings/test", json=body)
+
+            assert "user_level_warning" in response.json()
+            logged = "\n".join(r.getMessage() for r in caplog.records)
+            assert "Dispatcharr login is not an admin" in logged
+            for secret in ("abc123", "secret-pw", "jwt-abc", self.ME_KEY, "kitchen-tv"):
+                assert secret not in logged
 
 
 class TestTestConnectionOutboundPolicy:
@@ -1767,7 +2144,7 @@ class TestTestSMTP:
         assert response.json()["success"] is False
 
     @pytest.mark.asyncio
-    async def test_falls_back_to_stored_password_when_omitted(self, async_client):
+    async def test_falls_back_to_stored_password_when_omitted(self, async_client, smtp_host_resolves):
         """gh-380: an empty smtp_password reuses the saved one so the test
         authenticates instead of failing with 530 Authentication Required.
 
@@ -1775,7 +2152,10 @@ class TestTestSMTP:
         on load), so a test request normally arrives with smtp_password="".
         The endpoint must mirror update_settings' preserve-on-omit contract.
         """
-        mock = _mock_settings(smtp_user="user@example.com", smtp_password="stored-secret")
+        # Bead ivxuv: the stored password is used for the stored host only.
+        mock = _mock_settings(
+            smtp_host="smtp.gmail.com", smtp_user="user@example.com", smtp_password="stored-secret",
+        )
         mock_server = MagicMock()
 
         with patch("routers.settings.get_settings", return_value=mock), \
@@ -1798,7 +2178,7 @@ class TestTestSMTP:
         mock_server.sendmail.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_uses_request_password_over_stored(self, async_client):
+    async def test_uses_request_password_over_stored(self, async_client, smtp_host_resolves):
         """A password typed into the test form takes precedence over the
         stored one (operator validating credentials before saving)."""
         mock = _mock_settings(smtp_user="user@example.com", smtp_password="stored-secret")
@@ -2145,7 +2525,10 @@ class TestMCPApiKeyRevoke:
         """Revokes the MCP API key."""
         with patch("routers.settings._rotate_private_projection_or_503"), \
              patch("routers.settings.revoke_public_mcp_api_key") as revoke_mock:
-            response = await async_client.delete("/api/settings/mcp-api-key")
+            response = await async_client.request(
+                "DELETE", "/api/settings/mcp-api-key",
+                json={"confirm": "REVOKE MCP KEY"},  # bead 04c0u.12.1
+            )
 
         assert response.status_code == 200
         data = response.json()
@@ -2157,7 +2540,10 @@ class TestMCPApiKeyRevoke:
         """Revoking when no key exists still succeeds."""
         with patch("routers.settings._rotate_private_projection_or_503"), \
              patch("routers.settings.revoke_public_mcp_api_key") as revoke_mock:
-            response = await async_client.delete("/api/settings/mcp-api-key")
+            response = await async_client.request(
+                "DELETE", "/api/settings/mcp-api-key",
+                json={"confirm": "REVOKE MCP KEY"},  # bead 04c0u.12.1
+            )
 
         assert response.status_code == 200
         revoke_mock.assert_called_once_with()
@@ -2170,7 +2556,10 @@ class TestMCPApiKeyRevoke:
             "routers.settings.revoke_public_mcp_api_key",
             side_effect=config.MCPApiKeyDurabilityIndeterminate(""),
         ):
-            response = await async_client.delete("/api/settings/mcp-api-key")
+            response = await async_client.request(
+                "DELETE", "/api/settings/mcp-api-key",
+                json={"confirm": "REVOKE MCP KEY"},  # bead 04c0u.12.1
+            )
 
         assert response.status_code == 503
         assert response.json()["detail"] == {
@@ -2194,7 +2583,10 @@ class TestMCPApiKeyRevoke:
             "routers.settings.revoke_public_mcp_api_key",
             side_effect=config.MCPApiKeyStorageError("authority is untrusted"),
         ):
-            response = await async_client.delete("/api/settings/mcp-api-key")
+            response = await async_client.request(
+                "DELETE", "/api/settings/mcp-api-key",
+                json={"confirm": "REVOKE MCP KEY"},  # bead 04c0u.12.1
+            )
 
         assert response.status_code == 503
         detail = response.json()["detail"]
@@ -2458,10 +2850,10 @@ class TestEmbySettingsPersistence:
         assert captured["emby_api_key"] == "fresh-emby-token"
 
     @pytest.mark.asyncio
-    async def test_post_defaults_when_fields_absent(self, async_client):
-        """When the Emby fields are omitted from the POST body, defaults apply
-        (emby_enabled=False, emby_base_url="") — except the API key, which is
-        preserved per the preserve-on-omit contract below."""
+    async def test_post_keeps_stored_values_when_fields_absent(self, async_client):
+        """When the Emby fields are omitted from the POST body, the stored values
+        are kept (bead xb9i7: a save applies only the fields it sends). This
+        used to pin the opposite, the request model's defaults."""
         current = _mock_settings(
             emby_enabled=True,
             emby_base_url="http://stale.example",
@@ -2486,9 +2878,8 @@ class TestEmbySettingsPersistence:
             })
 
         assert response.status_code == 200, response.json()
-        # The Pydantic model defaults are applied when the fields are absent.
-        assert captured["emby_enabled"] is False
-        assert captured["emby_base_url"] == ""
+        assert captured["emby_enabled"] is True
+        assert captured["emby_base_url"] == "http://stale.example"
 
     @pytest.mark.asyncio
     async def test_partial_post_preserves_stored_emby_api_key(self, async_client):
@@ -2496,7 +2887,11 @@ class TestEmbySettingsPersistence:
         stored key. Same preserve-on-omit contract as ``smtp_password`` and
         ``mcp_api_key`` (bd-vj8n9) — operators can save the toggle and base
         URL without re-entering the secret on every save."""
-        current = _mock_settings(emby_api_key="stored-emby-key-xyz")
+        current = _mock_settings(
+            emby_api_key="stored-emby-key-xyz",
+            # Bead ivxuv: the stored base URL, resent. A new one needs the key.
+            emby_base_url="http://emby.local:8096",
+        )
         captured: dict = {}
 
         def capture_save(new_settings):
@@ -2537,7 +2932,11 @@ class TestPlexJellyfinSecretPreserveOnOmit:
     @pytest.mark.asyncio
     async def test_partial_post_preserves_stored_plex_token(self, async_client):
         """A POST that omits ``plex_token`` must NOT clear the stored token."""
-        current = _mock_settings(plex_token="stored-plex-token-xyz")
+        current = _mock_settings(
+            plex_token="stored-plex-token-xyz",
+            # Bead ivxuv: the stored base URL, resent. A new one needs the token.
+            plex_base_url="http://plex.local:32400",
+        )
         captured: dict = {}
 
         def capture_save(new_settings):
@@ -2566,7 +2965,11 @@ class TestPlexJellyfinSecretPreserveOnOmit:
     @pytest.mark.asyncio
     async def test_partial_post_preserves_stored_jellyfin_api_key(self, async_client):
         """A POST that omits ``jellyfin_api_key`` must NOT clear the key."""
-        current = _mock_settings(jellyfin_api_key="stored-jellyfin-key-xyz")
+        current = _mock_settings(
+            jellyfin_api_key="stored-jellyfin-key-xyz",
+            # Bead ivxuv: the stored base URL, resent. A new one needs the key.
+            jellyfin_base_url="http://jellyfin.local:8096",
+        )
         captured: dict = {}
 
         def capture_save(new_settings):
@@ -2821,7 +3224,10 @@ class TestSecuritySettings:
         def capture_save(new_settings):
             captured["settings"] = new_settings
 
-        with patch("routers.settings.get_settings", return_value=current), \
+        # Tightening checks the saved Dispatcharr URL first (bead 8mpbh); a
+        # public answer lets the change through.
+        with _patch_ssrf_dns("93.184.216.34"), \
+             patch("routers.settings.get_settings", return_value=current), \
              patch("routers.settings.save_settings", side_effect=capture_save), \
              patch("routers.settings.clear_settings_cache"):
             response = await async_client.patch(
@@ -2921,21 +3327,80 @@ class TestSettingsAdminFieldGate:
     """
 
     @pytest.mark.asyncio
-    async def test_non_admin_can_change_only_prefs(self, non_admin_client):
-        """Non-admin changing ONLY theme/date_format/timezone -> 200."""
+    async def test_non_admin_changing_theme_and_date_format_rejected(self, non_admin_client):
+        """69z37: theme and date format are stored install-wide like every
+        other setting, so a non-admin changing them -> 403 naming both by their
+        UI labels, and nothing is saved."""
         current = _mock_settings(theme="dark", date_format="auto", user_timezone="UTC")
         s1, s2, s3, s4, s5 = _save_mocks()
         with patch("routers.settings.get_settings", return_value=current), \
              s1 as mock_save, s2, s3, s4, s5:
             payload = _full_payload(current)
-            payload.update({"theme": "light", "date_format": "iso", "user_timezone": "America/Chicago"})
+            payload.update({"theme": "light", "date_format": "iso"})
             response = await non_admin_client.post("/api/settings", json=payload)
 
+        assert response.status_code == 403
+        assert response.json()["detail"] == (
+            "Only an administrator can change these settings: Theme, Date format. "
+            "Nothing was saved. Ask an ECM administrator to make the change."
+        )
+        mock_save.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_non_admin_echoing_the_stored_settings_is_not_refused(self, non_admin_client):
+        """A non-admin request that changes nothing is not a write attempt."""
+        current = _mock_settings(theme="dark", date_format="auto", user_timezone="UTC")
+        s1, s2, s3, s4, s5 = _save_mocks()
+        with patch("routers.settings.get_settings", return_value=current), \
+             s1, s2, s3, s4, s5:
+            response = await non_admin_client.post("/api/settings", json=_full_payload(current))
+
         assert response.status_code == 200, response.json()
-        saved = mock_save.call_args[0][0]
-        assert saved.theme == "light"
-        assert saved.date_format == "iso"
-        assert saved.user_timezone == "America/Chicago"
+
+    @pytest.mark.asyncio
+    async def test_non_admin_changing_trusted_media_networks_rejected(self, non_admin_client):
+        """69z37: one of the thirteen install-wide fields the bead names."""
+        current = _mock_settings(trusted_media_networks=[])
+        s1, s2, s3, s4, s5 = _save_mocks()
+        with patch("routers.settings.get_settings", return_value=current), \
+             s1 as mock_save, s2, s3, s4, s5:
+            payload = _full_payload(current)
+            payload["trusted_media_networks"] = ["10.0.0.0/8"]
+            response = await non_admin_client.post("/api/settings", json=payload)
+
+        assert response.status_code == 403
+        assert "Trusted media/proxy networks" in response.json()["detail"]
+        mock_save.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_non_admin_changing_user_timezone_rejected(self, non_admin_client):
+        """oo2mx: user_timezone decides which calendar day rule active windows
+        use, so when admin-configured rules run. Changing it is an admin
+        action: a non-admin (or the MCP key) gets 403 and nothing is saved."""
+        current = _mock_settings(user_timezone="UTC")
+        s1, s2, s3, s4, s5 = _save_mocks()
+        with patch("routers.settings.get_settings", return_value=current), \
+             s1 as mock_save, s2, s3, s4, s5:
+            payload = _full_payload(current)
+            payload["user_timezone"] = "America/Chicago"
+            response = await non_admin_client.post("/api/settings", json=payload)
+
+        assert response.status_code == 403
+        assert "Only an administrator can change this setting: Timezone." in response.json()["detail"]
+        mock_save.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_admin_can_change_user_timezone(self, admin_client):
+        current = _mock_settings(user_timezone="UTC")
+        s1, s2, s3, s4, s5 = _save_mocks()
+        with patch("routers.settings.get_settings", return_value=current), \
+             s1 as mock_save, s2, s3, s4, s5:
+            payload = _full_payload(current)
+            payload["user_timezone"] = "America/Chicago"
+            response = await admin_client.post("/api/settings", json=payload)
+
+        assert response.status_code == 200, response.json()
+        assert mock_save.call_args[0][0].user_timezone == "America/Chicago"
 
     @pytest.mark.asyncio
     async def test_non_admin_changing_dispatcharr_url_rejected(self, non_admin_client):
@@ -2980,8 +3445,10 @@ class TestSettingsAdminFieldGate:
         mock_save.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_non_admin_changing_discord_webhook_rejected(self, non_admin_client):
-        """Non-admin changing the Discord webhook (POST-SSRF sink) -> 403."""
+    async def test_non_admin_cannot_change_discord_webhook_through_settings(self, non_admin_client):
+        """GH #1026: the Discord webhook (a POST-SSRF sink) is no longer a
+        settings field, so a non-admin POSTing one changes nothing. The stored
+        legacy value is carried through untouched."""
         current = _mock_settings(discord_webhook_url="https://discord.com/api/webhooks/1/abc")
         s1, s2, s3, s4, s5 = _save_mocks()
         with patch("routers.settings.get_settings", return_value=current), \
@@ -2990,8 +3457,9 @@ class TestSettingsAdminFieldGate:
             payload["discord_webhook_url"] = "https://discord.com/api/webhooks/2/xyz"
             response = await non_admin_client.post("/api/settings", json=payload)
 
-        assert response.status_code == 403
-        mock_save.assert_not_called()
+        assert response.status_code == 200, response.json()
+        saved = mock_save.call_args[0][0]
+        assert saved.discord_webhook_url == "https://discord.com/api/webhooks/1/abc"
 
     @pytest.mark.asyncio
     async def test_non_admin_changing_channel_cap_rejected(self, non_admin_client):
@@ -3191,6 +3659,37 @@ class TestSettingsMcpKeyGate:
         assert response.status_code == 403
         mock_save.assert_not_called()
 
+    @pytest.mark.asyncio
+    async def test_mcp_principal_changing_m3u_account_priorities_rejected(self, async_client):
+        """69z37: the MCP ``set_m3u_account_priority`` write is refused too.
+
+        M3U account priorities order streams for every user, so changing them
+        is an admin action, and the MCP key is non-admin on this endpoint.
+        """
+        current = _mock_settings(m3u_account_priorities={})
+        runtime_settings = config.DispatcharrSettings(
+            url="http://dispatcharr:8000", username="u", password="p",
+            mcp_api_key="mcp-secret-key",
+        )
+        s1, s2, s3, s4, s5 = _save_mocks()
+        with patch("routers.settings.get_settings", return_value=current), \
+             patch("auth.dependencies.get_settings", return_value=runtime_settings), \
+             patch("routers.settings.get_auth_settings") as auth_mock, \
+             s1 as mock_save, s2, s3, s4, s5:
+            auth_mock.return_value.require_auth = True
+            auth_mock.return_value.setup_complete = True
+            payload = _full_payload(current)
+            payload["m3u_account_priorities"] = {"7": 5}
+            response = await async_client.post(
+                "/api/settings",
+                json=payload,
+                headers={"Authorization": "Bearer mcp-secret-key"},
+            )
+
+        assert response.status_code == 403
+        assert "M3U account priorities" in response.json()["detail"]
+        mock_save.assert_not_called()
+
 
 class TestSettingsSsrfOnSave:
     """kgz3k (B): every CHANGED, non-empty outbound base URL is SSRF-validated
@@ -3218,7 +3717,13 @@ class TestSettingsSsrfOnSave:
             response = await async_client.post("/api/settings", json=payload)
 
         assert response.status_code == 400, response.json()
-        assert "169.254" in response.json()["detail"] or "denied" in response.json()["detail"].lower()
+        label = {
+            "emby_base_url": "Emby base URL", "plex_base_url": "Plex base URL",
+            "jellyfin_base_url": "Jellyfin base URL", "url": "Dispatcharr URL",
+        }[field]
+        assert response.json() == {"detail": (
+            f"Invalid {label}: Invalid host — destination is not permitted by the outbound policy"
+        )}
         mock_save.assert_not_called()
 
     @pytest.mark.asyncio
@@ -3253,8 +3758,10 @@ class TestSettingsSsrfOnSave:
             response = await async_client.post("/api/settings", json=payload)
 
         assert response.status_code == 400, response.json()
-        detail = response.json()["detail"]
-        assert "169.254" in detail or "denied" in detail.lower(), detail
+        label = "Emby base URL" if field == "emby_base_url" else "Dispatcharr URL"
+        assert response.json() == {"detail": (
+            f"Invalid {label}: Invalid host — destination is not permitted by the outbound policy"
+        )}
         mock_save.assert_not_called()
 
     @pytest.mark.asyncio
@@ -3449,52 +3956,144 @@ class TestSettingsSsrfOnSave:
             assert len(respx_mock.calls) == 0
 
 
-class TestSettingsDiscordWebhookOnSave:
-    """kgz3k (C): discord_webhook_url is validated against the Discord host
-    allowlist on save (POST-SSRF sink). Path is preserved (NOT _sanitize_base_url).
+class TestSettingsIgnoresRetiredNotificationFields:
+    """GH #1026: Discord / Telegram moved to Alert Methods, so POST
+    /api/settings no longer writes ``discord_webhook_url`` /
+    ``telegram_bot_token`` / ``telegram_chat_id`` (kgz3k's save-time Discord
+    allowlist now guards the alert-method create/update path instead, see
+    tests/integration/test_gh1026_per_destination_alert_routing.py). An old
+    client that still sends them changes nothing, whatever the host.
     """
 
     @pytest.mark.asyncio
-    async def test_valid_discord_webhook_saves(self, async_client):
-        current = _mock_settings()
-        s1, s2, s3, s4, s5 = _save_mocks()
-        url = "https://discord.com/api/webhooks/123456/abcdefg"
-        with patch("routers.settings.get_settings", return_value=current), \
-             s1 as mock_save, s2, s3, s4, s5:
-            payload = _full_payload(current)
-            payload["discord_webhook_url"] = url
-            response = await async_client.post("/api/settings", json=payload)
-
-        assert response.status_code == 200, response.json()
-        saved = mock_save.call_args[0][0]
-        # Path is PRESERVED (webhooks need it).
-        assert saved.discord_webhook_url == url
-
-    @pytest.mark.asyncio
-    async def test_non_discord_host_rejected(self, async_client):
-        """A non-Discord webhook host -> 400 (POST-SSRF block)."""
-        current = _mock_settings()
-        s1, s2, s3, s4, s5 = _save_mocks()
-        with patch("routers.settings.get_settings", return_value=current), \
-             s1 as mock_save, s2, s3, s4, s5:
-            payload = _full_payload(current)
-            payload["discord_webhook_url"] = "https://evil.example.com/api/webhooks/1/x"
-            response = await async_client.post("/api/settings", json=payload)
-
-        assert response.status_code == 400
-        mock_save.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_empty_discord_webhook_allowed(self, async_client):
-        """Clearing the webhook (empty) is allowed — disables Discord."""
+    @pytest.mark.parametrize("sent", [
+        "https://discord.com/api/webhooks/123456/abcdefg",
+        "https://evil.example.com/api/webhooks/1/x",
+        "",
+    ])
+    async def test_sent_webhook_is_ignored_and_stored_value_kept(self, async_client, sent):
         current = _mock_settings(discord_webhook_url="https://discord.com/api/webhooks/1/old")
         s1, s2, s3, s4, s5 = _save_mocks()
         with patch("routers.settings.get_settings", return_value=current), \
              s1 as mock_save, s2, s3, s4, s5:
             payload = _full_payload(current)
-            payload["discord_webhook_url"] = ""
+            payload["discord_webhook_url"] = sent
             response = await async_client.post("/api/settings", json=payload)
 
         assert response.status_code == 200, response.json()
         saved = mock_save.call_args[0][0]
-        assert saved.discord_webhook_url == ""
+        assert saved.discord_webhook_url == "https://discord.com/api/webhooks/1/old"
+
+    @pytest.mark.asyncio
+    async def test_sent_telegram_credentials_are_ignored(self, async_client):
+        current = _mock_settings(telegram_bot_token="", telegram_chat_id="")
+        s1, s2, s3, s4, s5 = _save_mocks()
+        with patch("routers.settings.get_settings", return_value=current), \
+             s1 as mock_save, s2, s3, s4, s5:
+            payload = _full_payload(current)
+            payload["telegram_bot_token"] = "123:" + "abc"
+            payload["telegram_chat_id"] = "-100"
+            response = await async_client.post("/api/settings", json=payload)
+
+        assert response.status_code == 200, response.json()
+        saved = mock_save.call_args[0][0]
+        assert saved.telegram_bot_token == ""
+        assert saved.telegram_chat_id == ""
+
+    def test_shared_discord_allowlist_admits_canary_and_ptb(self):
+        """The test-discord endpoint, the alert method and the M3U digest all
+        use notification_validation's allowlist, including canary/ptb."""
+        from notification_validation import is_valid_discord_webhook
+
+        for host in ("discord.com", "discordapp.com", "canary.discord.com", "ptb.discord.com"):
+            assert is_valid_discord_webhook(f"https://{host}/api/webhooks/1/x")
+        assert not is_valid_discord_webhook("https://evil.example.com/api/webhooks/1/x")
+
+    @pytest.mark.asyncio
+    async def test_test_discord_refuses_a_non_discord_host(self, async_client):
+        response = await async_client.post(
+            "/api/settings/test-discord",
+            json={"webhook_url": "https://evil.example.com/api/webhooks/1/x"},
+        )
+
+        assert response.status_code == 200
+        assert response.json() == {"success": False, "message": "Invalid Discord webhook URL format"}
+
+
+def _zoneinfo_loads(name: str) -> bool:
+    from zoneinfo import ZoneInfo
+    try:
+        ZoneInfo(name)
+    except Exception:
+        return False
+    return True
+
+
+class TestUserTimezoneValidationOnSave:
+    """oo2mx: user_timezone must be an IANA name Python's zoneinfo knows.
+
+    The backend reads rule active windows with ``ZoneInfo``, which is
+    case-sensitive; the browser's ``Intl`` accepts ``america/chicago``. A save
+    is the one place to stop the two from disagreeing, so a CHANGED, non-empty
+    value that ``ZoneInfo`` rejects is a 400 and nothing is saved. Empty means
+    UTC. An already-stored invalid value round-tripped unchanged is not
+    re-validated (it still reads as UTC at runtime), so it cannot block
+    unrelated saves.
+    """
+
+    async def _post(self, admin_client, current, user_timezone):
+        s1, s2, s3, s4, s5 = _save_mocks()
+        with patch("routers.settings.get_settings", return_value=current), \
+             s1 as mock_save, s2, s3, s4, s5:
+            payload = _full_payload(current)
+            payload["user_timezone"] = user_timezone
+            response = await admin_client.post("/api/settings", json=payload)
+        return response, mock_save
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("bad", [
+        "Not/AZone",
+        # Case matters to zoneinfo on a case-sensitive filesystem (Linux, the
+        # container); on a case-insensitive one (default macOS, Windows) the
+        # lower-case name loads, so the case is meaningless there.
+        pytest.param("america/chicago", marks=pytest.mark.skipif(
+            _zoneinfo_loads("america/chicago"),
+            reason="case-insensitive tz database on this host: ZoneInfo('america/chicago') loads",
+        )),
+        "../etc/passwd",
+        " ",
+        # hmdmc: names zoneinfo can load (where the host's tz database ships
+        # them) but browsers' Intl rejects, so the badge and the backend would
+        # disagree. Factory ships in the container's database; localtime and
+        # the posix/ and right/ trees ship on some hosts.
+        "Factory",
+        "localtime",
+        "posix/America/Chicago",
+        "right/UTC",
+    ])
+    async def test_unknown_timezone_is_rejected(self, admin_client, bad):
+        response, mock_save = await self._post(
+            admin_client, _mock_settings(user_timezone=""), bad)
+
+        assert response.status_code == 400
+        detail = response.json()["detail"]
+        assert "Unknown timezone" in detail
+        assert "America/Chicago" in detail  # the message shows the expected shape
+        mock_save.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("good", ["America/Chicago", "Asia/Tokyo", "UTC", ""])
+    async def test_valid_or_empty_timezone_is_saved(self, admin_client, good):
+        response, mock_save = await self._post(
+            admin_client, _mock_settings(user_timezone="Europe/London"), good)
+
+        assert response.status_code == 200, response.json()
+        assert mock_save.call_args[0][0].user_timezone == good
+
+    @pytest.mark.asyncio
+    async def test_stored_invalid_value_round_trips_unchanged(self, admin_client):
+        response, mock_save = await self._post(
+            admin_client, _mock_settings(user_timezone="Not/AZone"), "Not/AZone")
+
+        assert response.status_code == 200, response.json()
+        assert mock_save.call_args[0][0].user_timezone == "Not/AZone"

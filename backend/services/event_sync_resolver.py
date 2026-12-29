@@ -56,7 +56,7 @@ to drift. Scoring itself lives one layer down in the pure matcher.
 
 **Pure module.** No Dispatcharr client, no DB, no engine imports — the
 caller fetches; this module only resolves. Master channels are identified
-by NAME only (PO decision: stateless recompute); the caller re-resolves
+by NAME only (policy decision: stateless recompute); the caller re-resolves
 channel IDs against Dispatcharr on every run.
 """
 from __future__ import annotations
@@ -210,6 +210,8 @@ class SecondaryStream:
     provider: str | None = None
     provider_id: int | None = None
     name_seen_before_today: bool | None = None
+    is_custom: bool = False
+    is_catchup: bool = False
 
 
 @dataclass(frozen=True)
@@ -700,6 +702,7 @@ def resolve_event_sync(
     decisions: ReviewDecisions | None = None,
     exclusions: frozenset[tuple[int, str, str]] | None = None,
     attached_stream_ids: set[int] | frozenset[int] | None = None,
+    team_aliases=None,
 ) -> EventSyncResolution:
     """Resolve every secondary stream against the master channel names.
 
@@ -839,6 +842,7 @@ def resolve_event_sync(
             threshold=threshold,
             now=now,
             assume_current_date=assume_current_date,
+            **({"team_aliases": team_aliases} if team_aliases is not None else {}),
         )
         for stream, result in zip(streams, results):
             rs = _resolve_stream(

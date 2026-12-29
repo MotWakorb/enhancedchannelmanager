@@ -224,3 +224,175 @@ describe('CloudTargetEditor — credential edits are all-or-nothing (bead …-yb
     );
   });
 });
+
+/**
+ * Stored OPTIONAL siblings (bead …-ybr3u, verify-first follow-up).
+ *
+ * The required-fields check above never looked at optional keys, so an edit
+ * that retyped only the required ones saved a set without the stored optional
+ * values and the route, which replaces the whole set, cleared them: typing a
+ * new WebDAV URL dropped the stored username and password (the target went
+ * anonymous), and retyping the S3 keys dropped a stored region and endpoint.
+ * The only warning was the static hint. The edit now refuses with the names
+ * of the stored values it would clear, unless the operator confirms clearing
+ * them. Nothing becomes mandatory: an optional box that holds no stored value
+ * can stay blank, and a confirmed clear is still possible (anonymous WebDAV).
+ */
+const WEBDAV_TARGET: CloudTarget = {
+  ...S3_TARGET,
+  id: 4,
+  name: 'NAS',
+  provider_type: 'webdav',
+  credentials: { base_url: '***iles', username: '***user', password: '***word' },
+};
+
+const S3_WITH_OPTIONALS: CloudTarget = {
+  ...S3_TARGET,
+  credentials: { ...S3_TARGET.credentials, endpoint_url: '***.com' },
+};
+
+const GDRIVE_TARGET: CloudTarget = {
+  ...S3_TARGET,
+  id: 5,
+  name: 'Drive',
+  provider_type: 'gdrive',
+  credentials: { service_account_json: '***"}', folder_id: '***0001' },
+};
+
+describe('CloudTargetEditor — stored optional credentials are not silently cleared (bead …-ybr3u)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('refuses a WebDAV URL-only edit that would clear the stored login, naming it', async () => {
+    const cloudApi = await import('../../services/cloudTargetsApi');
+    renderEditor(WEBDAV_TARGET);
+
+    fireEvent.change(credInput(/^WebDAV URL/), { target: { value: 'https://nas.example.com/dav' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+
+    expect(cloudApi.updateCloudTarget).not.toHaveBeenCalled();
+    expect(notify.error).toHaveBeenCalledWith(expect.stringMatching(/Username/));
+    expect(notify.error).toHaveBeenCalledWith(expect.stringMatching(/Password/));
+    expect(notify.error).toHaveBeenCalledWith(expect.stringMatching(/clear/i));
+  });
+
+  it('refuses to test a WebDAV URL-only edit that would clear the stored login', async () => {
+    const cloudApi = await import('../../services/cloudTargetsApi');
+    renderEditor(WEBDAV_TARGET);
+
+    fireEvent.change(credInput(/^WebDAV URL/), { target: { value: 'https://nas.example.com/dav' } });
+    fireEvent.click(screen.getByRole('button', { name: /Test Connection/ }));
+
+    expect(cloudApi.testCloudConnectionInline).not.toHaveBeenCalled();
+    expect(cloudApi.testCloudTarget).not.toHaveBeenCalled();
+    expect(notify.error).toHaveBeenCalledWith(expect.stringMatching(/Username/));
+  });
+
+  it('clears the stored login only once the operator confirms it (anonymous WebDAV)', async () => {
+    const cloudApi = await import('../../services/cloudTargetsApi');
+    renderEditor(WEBDAV_TARGET);
+
+    fireEvent.change(credInput(/^WebDAV URL/), { target: { value: 'https://nas.example.com/dav' } });
+    const confirm = screen.getByTestId('cloud-target-confirm-clear');
+    expect(confirm.closest('label')!.textContent).toMatch(/Username, Password/);
+    fireEvent.click(confirm);
+
+    fireEvent.click(screen.getByRole('button', { name: /Test Connection/ }));
+    await vi.waitFor(() => expect(cloudApi.testCloudConnectionInline).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(cloudApi.testCloudConnectionInline).mock.calls[0][0].credentials).toEqual({
+      base_url: 'https://nas.example.com/dav',
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await vi.waitFor(() => expect(cloudApi.updateCloudTarget).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(cloudApi.updateCloudTarget).mock.calls[0][1].credentials).toEqual({
+      base_url: 'https://nas.example.com/dav',
+    });
+  });
+
+  it('keeps the login when the operator retypes it, with no confirmation asked', async () => {
+    const cloudApi = await import('../../services/cloudTargetsApi');
+    renderEditor(WEBDAV_TARGET);
+
+    fireEvent.change(credInput(/^WebDAV URL/), { target: { value: 'https://nas.example.com/dav' } });
+    fireEvent.change(credInput(/^Username/), { target: { value: 'dav-user' } });
+    fireEvent.change(credInput(/^Password/), { target: { value: 'dav-pass' } });
+    expect(screen.queryByTestId('cloud-target-confirm-clear')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+
+    await vi.waitFor(() => expect(cloudApi.updateCloudTarget).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(cloudApi.updateCloudTarget).mock.calls[0][1].credentials).toEqual({
+      base_url: 'https://nas.example.com/dav',
+      username: 'dav-user',
+      password: 'dav-pass',
+    });
+  });
+
+  it('refuses an S3 required-keys-only edit that would clear a stored region and endpoint', async () => {
+    const cloudApi = await import('../../services/cloudTargetsApi');
+    renderEditor(S3_WITH_OPTIONALS);
+
+    fireEvent.change(credInput(/^Bucket Name/), { target: { value: 'offsite-archives' } });
+    fireEvent.change(credInput(/^Access Key ID/), { target: { value: 'AKIA00005678' } });
+    fireEvent.change(credInput(/^Secret Access Key/), { target: { value: 'rotated-secret' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+
+    expect(cloudApi.updateCloudTarget).not.toHaveBeenCalled();
+    expect(notify.error).toHaveBeenCalledWith(expect.stringMatching(/Endpoint URL/));
+    expect(notify.error).toHaveBeenCalledWith(expect.stringMatching(/Region/));
+  });
+
+  it('does not demand an optional value the target never stored', async () => {
+    const cloudApi = await import('../../services/cloudTargetsApi');
+    renderEditor({
+      ...S3_TARGET,
+      credentials: { bucket_name: '***ives', access_key_id: '***5678', secret_access_key: '***wxyz' },
+    });
+
+    fireEvent.change(credInput(/^Bucket Name/), { target: { value: 'offsite-archives' } });
+    fireEvent.change(credInput(/^Access Key ID/), { target: { value: 'AKIA00005678' } });
+    fireEvent.change(credInput(/^Secret Access Key/), { target: { value: 'rotated-secret' } });
+    expect(screen.queryByTestId('cloud-target-confirm-clear')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+
+    await vi.waitFor(() => expect(cloudApi.updateCloudTarget).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(cloudApi.updateCloudTarget).mock.calls[0][1].credentials).toEqual({
+      bucket_name: 'offsite-archives',
+      access_key_id: 'AKIA00005678',
+      secret_access_key: 'rotated-secret',
+    });
+  });
+
+  it('treats the Google Drive folder ID as required, as the adapter does', async () => {
+    const cloudApi = await import('../../services/cloudTargetsApi');
+    renderEditor(GDRIVE_TARGET);
+
+    fireEvent.change(credInput(/^Service Account JSON/), {
+      target: { value: '{"type": "service_account"}' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+
+    expect(cloudApi.updateCloudTarget).not.toHaveBeenCalled();
+    expect(notify.error).toHaveBeenCalledWith(expect.stringMatching(/Folder ID/));
+    // Required means no "clear it anyway" escape hatch.
+    expect(screen.queryByTestId('cloud-target-confirm-clear')).toBeNull();
+  });
+
+  it('refuses to create a Google Drive target without a folder ID', async () => {
+    const cloudApi = await import('../../services/cloudTargetsApi');
+    renderEditor(null);
+
+    fireEvent.change(screen.getByPlaceholderText('My S3 Bucket'), { target: { value: 'Drive' } });
+    // Provider select is a CustomSelect; switch through its options.
+    fireEvent.click(screen.getByText('Amazon S3 / S3-Compatible'));
+    fireEvent.click(screen.getByText('Google Drive'));
+    fireEvent.change(credInput(/^Service Account JSON/), {
+      target: { value: '{"type": "service_account"}' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Create Target' }));
+
+    expect(cloudApi.createCloudTarget).not.toHaveBeenCalled();
+    expect(notify.error).toHaveBeenCalledWith(expect.stringMatching(/Folder ID/));
+  });
+});

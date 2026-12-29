@@ -934,8 +934,19 @@ async def test_precommit_transition_fault_has_operation_specific_route_error(
         else settings_router.revoke_mcp_api_key
     )
 
+    # Revocation needs its typed confirmation (bead 04c0u.12.1) to reach the
+    # storage transition this test faults.
+    kwargs = (
+        {}
+        if transition == "rotate"
+        else {
+            "request": settings_router.MCPApiKeyRevokeRequest(
+                confirm="REVOKE MCP KEY"
+            )
+        }
+    )
     with pytest.raises(settings_router.HTTPException) as raised:
-        await route(_admin=None)
+        await route(_admin=None, **kwargs)
 
     assert raised.value.status_code == 503
     assert raised.value.detail["code"] == "mcp_api_key_storage_unavailable"

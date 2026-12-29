@@ -110,6 +110,7 @@ from dbas.restore_contracts import (
     SkipReason,
 )
 from dispatcharr_client import DispatcharrClient
+from log_utils import redact_exception_text, stored_exception_text
 
 logger = logging.getLogger(__name__)
 
@@ -129,6 +130,9 @@ _NON_CREATE_KEYS = frozenset(
         "channel_count_total",
         "created_at",
         "updated_at",
+        # Dispatcharr 0.31+ refuses to edit or delete a locked profile, so a
+        # row ECM created locked could never be rolled back (bead …-iu79c).
+        "locked",
     }
 )
 
@@ -317,7 +321,7 @@ def _failure_reason_for(exc: Exception) -> FailureReason:
     A name/uniqueness conflict maps to ``CONFLICT``; everything else is an
     upstream API error. We inspect the exception's short text only.
     """
-    text = str(exc).lower()
+    text = str(exc).lower()  # local-exception-text: classification only; the text is never stored
     if "already exists" in text or "unique" in text or "conflict" in text:
         return FailureReason.CONFLICT
     return FailureReason.UPSTREAM_API_ERROR
@@ -325,7 +329,7 @@ def _failure_reason_for(exc: Exception) -> FailureReason:
 
 def _is_channel_group_name_create_race(config: CategoryConfig, exc: Exception) -> bool:
     """Recognize the observed Dispatcharr channel-group uniqueness response."""
-    text = str(exc).lower()
+    text = str(exc).lower()  # local-exception-text: classification only; the text is never stored
     return (
         config.entity_type == EntityType.CHANNEL_GROUP
         and "channel group creation failed: 400 -" in text
@@ -335,8 +339,14 @@ def _is_channel_group_name_create_race(config: CategoryConfig, exc: Exception) -
 
 
 def _sanitize_failure(exc: Exception, noun: str) -> str:
-    """Produce a sanitized, operator-facing failure message (no raw traces)."""
-    return (str(exc) or "").strip() or f"Upstream rejected the {noun} creation request."
+    """Operator-facing failure message for the stored restore report.
+
+    The upstream status and scrubbed body fields, or fixed text: never the raw
+    exception text (enhancedchannelmanager-f88y3.14).
+    """
+    return stored_exception_text(
+        exc, fallback=f"Upstream rejected the {noun} creation request."
+    )
 
 
 def _build_create_payload(
@@ -459,7 +469,10 @@ async def _import_category(
         existing = await getattr(client, config.getter)()
     except Exception as exc:
         logger.warning(
-            "[%s] Could not list existing %ss: %s", config.log_prefix, noun, exc
+            "[%s] Could not list existing %ss: %s",
+            config.log_prefix,
+            noun,
+            redact_exception_text(exc),
         )
         existing = []
     existing_by_name = _existing_by_name(existing)
@@ -531,6 +544,15 @@ async def _import_category(
             )
             continue
 
+        if archive_row.get("locked") is True:
+            # A built-in the destination does not ship under this name. Created
+            # unlocked (``locked`` is never sent) so a rollback can remove it.
+            report.notes.append(
+                "%s '%s' was a protected built-in on the source Dispatcharr and "
+                "this one has none by that name; it is restored as an ordinary "
+                "%s." % (noun.capitalize(), label, noun)
+            )
+
         if is_dry_run:
             cat.would_create += 1
             # Provisional remap so the Channels importer's FK to this would-be-
@@ -556,7 +578,7 @@ async def _import_category(
                         "[%s] Could not re-list %ss after create conflict: %s",
                         config.log_prefix,
                         noun,
-                        relist_exc,
+                        redact_exception_text(relist_exc),
                     )
                     refreshed = []
 

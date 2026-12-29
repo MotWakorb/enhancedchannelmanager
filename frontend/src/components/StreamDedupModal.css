@@ -23,7 +23,7 @@
 .stream-dedup-modal .stream-dedup-stream-name {
   padding: 0.625rem 0.75rem;
   background: var(--bg-tertiary, #1a1a2e);
-  border: 1px solid var(--border-color, #3a3a5a);
+  border: 1px solid var(--border-primary);
   border-radius: var(--radius-lg);
   color: var(--text-primary, #fff);
   font-size: var(--type-item-title-size);
@@ -39,7 +39,7 @@
   gap: 0.75rem;
   padding: 0.625rem 0.75rem;
   background: var(--bg-tertiary, #1a1a2e);
-  border: 1px solid var(--border-color, #3a3a5a);
+  border: 1px solid var(--border-primary);
   border-radius: var(--radius-lg);
 }
 

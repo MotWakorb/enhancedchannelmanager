@@ -27,6 +27,7 @@ Operational playbooks for on-call and incident response. Read during incidents, 
 | [Dep-Bump Backend ASGI Regression](./dep-bump-backend-asgi-regression.md) | Post-merge rollback when PR1 of the v0.16.0 dep-bump epic (fastapi / starlette / uvicorn triplet) regresses the request path | Not exercised |
 | [Dep-Bump Frontend Regression](./dep-bump-frontend-regression.md) | Post-merge rollback when PR5 (React 19 + Vite 8 + TS 6 + @dnd-kit) regresses the SPA, includes browser-cache verification | Not exercised |
 | [Infra-Side Cache Invalidation](./infra-cache-invalidation.md) | Operator-facing: flush reverse-proxy / CDN (nginx, Cloudflare, Varnish, generic) caches after a frontend release, companion to the browser-side dep-bump frontend runbook | Not exercised |
+| [Container Preflight Failure](./container-preflight-failure.md) | Operator-facing: container exits at startup (`✗ Required Python packages missing`, uvicorn launcher, config directory), stale environment copied by a Portainer/Unraid/Watchtower/QNAP update, the `ECM_PYTHON` / `ECM_UVICORN` override, and rescuing data from a container with no mounted `/config` | Not exercised |
 
 ## Adding a runbook
 

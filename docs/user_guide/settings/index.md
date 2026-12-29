@@ -1,7 +1,5 @@
 # Settings
 
-> **Status:** Navigation rewritten 2026-07. Settings is now drill-in navigation with six grouped destinations, replacing a flat list of 18 (now 17; Lookup Tables was retired the same week; see [Where did Lookup Tables go?](#where-did-lookup-tables-go) below). This section documents the shipped navigation and the destinations in scoped batches; see the [Articles](#articles) table for what has shipped.
-
 Settings is where an operator configures everything that isn't a day-to-day
 channel-management task: the Dispatcharr connection, how channels get
 created and cleaned up, where notifications go, recurring maintenance, and
@@ -60,7 +58,7 @@ because it has no sensitive data to redact):
 | Clean up channel names automatically when creating channels | [Channel Normalization](channel-normalization.md) | Channel Processing |
 | Manage the tag vocabularies normalization rules match against | [Tags](tags.md) | Channel Processing |
 | Configure Channel Pipeline exclusion filters and the runaway safety cap | [Channel Pipeline settings](../channel-pipeline/index.md) | Channel Processing |
-| Set up SMTP, Discord, or Telegram so scheduled-task alerts reach you | [Notifications & Alert Methods](../notifications/index.md) | Notifications & Reports |
+| Set up SMTP, Discord, Telegram, or ntfy so scheduled-task alerts reach you | [Notifications & Alert Methods](../notifications/index.md) | Notifications & Reports |
 | Get an email digest when M3U playlists change | [M3U Change Digest](m3u-digest.md) | Notifications & Reports |
 | Turn on, edit, or run any of ECM's 17 recurring tasks | [Scheduled Tasks](scheduled-tasks.md) | Upkeep |
 | Reset a stuck probe, find orphaned groups, clean up stale or struck-out streams | [Maintenance](maintenance.md) | Upkeep |
@@ -71,6 +69,43 @@ because it has no sensitive data to redact):
 | Create, edit, or deactivate a user account | [User Management](user-management.md) *(admin only)* | Administration |
 | Turn on HTTPS with a Let's Encrypt or manual certificate | [TLS Certificates](tls-certificates.md) *(admin only)* | Administration |
 | Connect Claude to ECM via MCP | [MCP Integration](mcp-integration.md) *(admin only)* | Administration |
+
+## Who can change settings
+
+ECM keeps one set of settings for the whole install. When you change the
+theme, a log level or a probe limit, every user sees the change. So when
+authentication is on, **only an administrator can change a setting**,
+theme and date format included.
+
+A signed-in user who is not an administrator can still open the General,
+Appearance, Channel Defaults, Channel Normalization, Channel Pipeline,
+Notification Settings and Integrations pages, and the Maintenance page's probe and Strike
+Rule settings. Those pages open read-only. A notice at the top of each says
+"Only an administrator can change these settings," every field is disabled,
+and so is **Save Settings**.
+
+Other ways to save settings follow the same rule:
+
+- In **M3U Manager**, saving account priorities or linked accounts is
+  refused to a non-admin with "administrator access is required."
+- The MCP tool `set_m3u_account_priority` is refused to the MCP API key
+  whenever authentication is on. An admin sets the priority in M3U Manager.
+- A direct API request to save settings that changes any field is refused with
+  HTTP 403. The message lists each refused setting by its label on these
+  pages, for example "Only an administrator can change these settings:
+  Theme, Date format. Nothing was saved." A request that changes nothing
+  is accepted.
+- Every restore path (Full Backup ZIP, YAML import, DBAS restore) already
+  needed an administrator.
+
+The same rule covers the rest of ECM: the Event Sync team aliases, the
+**Scheduled Tasks** page (editing, **Run Now** and **Cancel**), and the
+shared actions on other pages. See
+[What each role can do](user-management.md#what-each-role-can-do).
+
+Reading settings is unchanged: any signed-in user can view every setting
+except stored secrets. With authentication off, there are no accounts, so
+everyone can change everything as before.
 
 ## A note on "Security"
 
@@ -117,6 +152,6 @@ rather than duplicating it.
 
 ## Going deeper
 
-- [`docs/design/settings-information-architecture.md`](https://github.com/MotWakorb/enhancedchannelmanager/blob/dev/docs/design/settings-information-architecture.md) (on the `dev` branch; not yet on `main`): the UX proposal and PO decisions (D1–D5) behind the current grouping. Preserved as historical analysis, not updated for shipped state.
+- [`docs/design/settings-information-architecture.md`](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/docs/design/settings-information-architecture.md): the UX proposal and PO decisions (D1–D5) behind the current grouping. Preserved as historical analysis, not updated for shipped state.
 - [`docs/architecture.md`](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/docs/architecture.md): system overview, for how Settings values flow into the rest of ECM.
 - [`docs/api.md`](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/docs/api.md): HTTP API reference, if you want to read or write settings programmatically instead of through the UI.

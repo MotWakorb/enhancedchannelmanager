@@ -179,7 +179,7 @@ def _sibling_calls(client, aid):
 
 @pytest.mark.asyncio
 async def test_enforced_global_propagates_genuine_selection_change(async_client):
-    """PO decision (enforced global): a GENUINE selection change on account 11
+    """Policy decision (enforced global): a GENUINE selection change on account 11
     (prior none -> [12]) is CASCADE-WRITTEN into sibling account 22's row for
     1304, normalizing away 22's contradictory [99]."""
     client = _mock_client()

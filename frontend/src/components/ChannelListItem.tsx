@@ -41,10 +41,13 @@ export interface ChannelListItemProps {
   channelUrl?: string;
   showStreamUrls?: boolean;
   onProbeChannel?: () => void;
+  /** Disables Probe Channel for a non-admin: the probe routes are admin-only (bead n9vo6). */
+  probeDisabled?: boolean;
   isProbing?: boolean;
   hasFailedStreams?: boolean;
   hasBlackScreenStreams?: boolean;
   hasLowFpsStreams?: boolean;
+  hasLowBitrateStreams?: boolean;
   /**
    * bead enhancedchannelmanager-po78p / GH #696 — true when one or more of
    * the channel's assigned streams are flagged `is_stale` by Dispatcharr
@@ -92,6 +95,7 @@ interface ChannelMenuProps {
   channel: Channel;
   isEditMode: boolean;
   isProbing: boolean;
+  probeDisabled?: boolean;
   channelUrl?: string;
   onProbeChannel?: () => void;
   onPreviewChannel?: () => void;
@@ -104,6 +108,7 @@ const ChannelMenu = memo(function ChannelMenu({
   channel,
   isEditMode,
   isProbing,
+  probeDisabled = false,
   channelUrl,
   onProbeChannel,
   onPreviewChannel,
@@ -214,9 +219,11 @@ const ChannelMenu = memo(function ChannelMenu({
             <button
               className={`channel-menu-item ${isProbing ? 'loading' : ''}`}
               role="menuitem"
-              title={isProbing ? 'Probing channel streams' : 'Probe channel streams'}
+              title={probeDisabled
+                ? 'Only an administrator can probe streams.'
+                : isProbing ? 'Probing channel streams' : 'Probe channel streams'}
               onClick={() => runAction(onProbeChannel, true)}
-              disabled={isProbing}
+              disabled={isProbing || probeDisabled}
             >
               <span className={`material-icons ${isProbing ? 'spinning' : ''}`} aria-hidden="true">
                 {isProbing ? 'sync' : 'speed'}
@@ -335,10 +342,12 @@ export const ChannelListItem = memo(function ChannelListItem({
   channelUrl,
   showStreamUrls = true,
   onProbeChannel,
+  probeDisabled = false,
   isProbing = false,
   hasFailedStreams = false,
   hasBlackScreenStreams = false,
   hasLowFpsStreams = false,
+  hasLowBitrateStreams = false,
   hasStaleStreams = false,
   staleStreamCount = 0,
   onPreviewChannel,
@@ -401,7 +410,9 @@ export const ChannelListItem = memo(function ChannelListItem({
           ? { key: 'black-screen', icon: 'videocam_off', label: `${streamCountText}; black screen`, detail: 'One or more streams detected as black screen' }
           : hasLowFpsStreams
             ? { key: 'low-fps', icon: 'slow_motion_video', label: `${streamCountText}; low FPS`, detail: 'One or more streams have low FPS' }
-            : { key: 'healthy', icon: 'lan', label: `${streamCountText}; healthy`, detail: `${streamCountText}; healthy` };
+            : hasLowBitrateStreams
+              ? { key: 'low-bitrate', icon: 'speed', label: `${streamCountText}; low bitrate`, detail: 'One or more streams have low bitrate for their resolution' }
+              : { key: 'healthy', icon: 'lan', label: `${streamCountText}; healthy`, detail: `${streamCountText}; healthy` };
   const healthIconClass = health.key === 'no-streams'
     ? 'warning-icon'
     : health.key === 'healthy'
@@ -611,6 +622,7 @@ export const ChannelListItem = memo(function ChannelListItem({
         channel={channel}
         isEditMode={isEditMode}
         isProbing={isProbing}
+        probeDisabled={probeDisabled}
         channelUrl={channelUrl}
         onProbeChannel={onProbeChannel}
         onPreviewChannel={onPreviewChannel}

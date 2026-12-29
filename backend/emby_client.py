@@ -21,7 +21,12 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
-import httpx
+import httpx  # ssrf-ok: every request goes through security.stream_outbound.SSRFPinnedTransport
+
+from log_utils import redact_exception
+from media_connection_errors import media_server_origin, outbound_refusal_message, redact_media_diagnostic
+from security.ssrf import SSRFError
+from security.stream_outbound import SSRFPinnedTransport
 
 logger = logging.getLogger(__name__)
 
@@ -152,7 +157,12 @@ class EmbyClient:
         # configured for reverse-proxy setups (``http://proxy/emby``).
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
-        self._client = httpx.AsyncClient(timeout=_DEFAULT_TIMEOUT)
+        # Bead cl8z5: the base URL is checked on Save, but a name can resolve
+        # differently later (DNS rebinding), so every request resolves once
+        # under the live outbound mode and connects to the checked address.
+        self._client = httpx.AsyncClient(
+            timeout=_DEFAULT_TIMEOUT, transport=SSRFPinnedTransport(),
+        )
 
     # ------------------------------------------------------------------
     # Public API
@@ -176,23 +186,28 @@ class EmbyClient:
         url = f"{self.base_url}/Sessions"
         headers = {"X-Emby-Token": self.api_key}
 
-        logger.debug("[EMBY] GET %s", url)
+        logger.debug("[EMBY] GET %s/Sessions", media_server_origin(self.base_url))
         try:
             response = await self._client.request("GET", url, headers=headers)
+        except SSRFError as exc:
+            raise self._refusal("/Sessions", exc) from exc
         except httpx.HTTPError as exc:
             # ConnectError, ReadTimeout, RemoteProtocolError, etc. — any
             # transport-level failure. Wrap so callers see one exception
             # type regardless of whether the failure was DNS, TCP, or TLS.
-            logger.warning("[EMBY] /Sessions request failed: %s", exc)
+            logger.warning(
+                "[EMBY] /Sessions request failed: %s",
+                redact_media_diagnostic(str(exc), self.api_key),
+            )
             raise EmbyClientError(f"Emby request failed: {exc}") from exc
 
         if response.status_code == 401:
-            # Surface 401 distinctly in the message — the operator's most
-            # common failure mode is a wrong/revoked API key, and the
-            # Settings UI surface (bd-8wc6q) will route on this string.
+            # Preserve typed status information for the connection-test UI.
             logger.warning("[EMBY] /Sessions returned 401 unauthorized")
             raise EmbyClientError(
                 "Emby /Sessions returned 401 unauthorized — check API key"
+            ) from httpx.HTTPStatusError(
+                "Emby upstream status", request=httpx.Request("GET", url), response=response,
             )
 
         if response.status_code >= 400:
@@ -202,6 +217,8 @@ class EmbyClient:
             )
             raise EmbyClientError(
                 f"Emby /Sessions returned {response.status_code}"
+            ) from httpx.HTTPStatusError(
+                "Emby upstream status", request=httpx.Request("GET", url), response=response,
             )
 
         payload = response.json()
@@ -237,8 +254,13 @@ class EmbyClient:
         logger.debug("[EMBY] GET %s", url)
         try:
             response = await self._client.request("GET", url, headers=headers)
+        except SSRFError as exc:
+            raise self._refusal("/LiveTv/Channels", exc) from exc
         except httpx.HTTPError as exc:
-            logger.warning("[EMBY] /LiveTv/Channels request failed: %s", exc)
+            logger.warning(
+                "[EMBY] /LiveTv/Channels request failed: %s",
+                redact_media_diagnostic(str(exc), self.api_key),
+            )
             raise EmbyClientError(f"Emby request failed: {exc}") from exc
 
         if response.status_code == 401:
@@ -296,10 +318,13 @@ class EmbyClient:
         logger.debug("[EMBY] DELETE %s", url)
         try:
             response = await self._client.request("DELETE", url, headers=headers)
+        except SSRFError as exc:
+            raise self._refusal("image delete", exc) from exc
         except httpx.HTTPError as exc:
             logger.warning(
                 "[EMBY] image delete failed item=%s type=%s: %s",
-                item_id, image_type, exc,
+                item_id, image_type,
+                redact_media_diagnostic(redact_exception(exc), self.api_key),
             )
             raise EmbyClientError(f"Emby image delete failed: {exc}") from exc
 
@@ -335,9 +360,24 @@ class EmbyClient:
         try:
             await self.get_sessions()
         except EmbyClientError as exc:
-            logger.info("[EMBY] test_connection failed: %s", exc)
+            logger.info(
+                "[EMBY] test_connection failed: %s",
+                redact_media_diagnostic(str(exc), self.api_key),
+            )
             return False
         return True
+
+    def _refusal(self, what: str, exc: SSRFError) -> EmbyClientError:
+        """Log a connect-time outbound-policy refusal; return the error to raise.
+
+        The log keeps the chokepoint's reason (host and address) for the
+        operator; the raised message is fixed text (bead cl8z5).
+        """
+        logger.warning(
+            "[EMBY] %s refused before connecting: %s",
+            what, redact_media_diagnostic(str(exc), self.api_key),
+        )
+        return EmbyClientError(outbound_refusal_message("Emby", exc))
 
     # ------------------------------------------------------------------
     # Lifecycle

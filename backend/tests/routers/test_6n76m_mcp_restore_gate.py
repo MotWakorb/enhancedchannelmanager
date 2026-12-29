@@ -177,3 +177,7 @@ class TestHumanAdminRestoreStillWorks:
 
         assert response.status_code == 200, response.json()
         assert "settings.json" in response.json()["restored_files"]
+
+
+# Bead 1pqgo: a restore looks up an archived outbound host; never on the network.
+pytestmark = pytest.mark.usefixtures("no_real_dns")

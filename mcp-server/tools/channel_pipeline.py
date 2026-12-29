@@ -11,6 +11,7 @@ import asyncio
 import json
 import json
 import logging
+import re
 
 from mcp.server.fastmcp import FastMCP
 
@@ -18,6 +19,565 @@ from _endpoint_contracts import ENDPOINTS
 from ecm_client import get_ecm_client
 
 logger = logging.getLogger(__name__)
+
+
+def _is_revert_in_progress(error: Exception) -> bool:
+    """True for the 409 a rollback or restore gets while another of the same
+    execution is still running (bead hjtln.20). The other 409 on /rollback,
+    the snapshot confirm gate, has a different detail."""
+    text = str(error)
+    return "HTTP 409" in text and "already in progress" in text
+
+
+def _revert_in_progress_text(execution_id: int) -> str:
+    """What the caller is told when a revert of the execution is running."""
+    return (
+        f"A rollback of execution {execution_id} is already in progress, so "
+        f"this call changed nothing. Wait for it to finish, then check the "
+        f"execution's status with list_channel_pipeline_executions before "
+        f"retrying."
+    )
+
+
+def _is_run_still_running(error: Exception) -> bool:
+    """True for the 409 a rollback or restore gets while the run it would
+    revert has not finished (bead hjtln.22)."""
+    text = str(error)
+    return "HTTP 409" in text and "is still running" in text
+
+
+def _run_still_running_text(execution_id: int) -> str:
+    """What the caller is told when the run to revert is still running."""
+    return (
+        f"Execution {execution_id} is still running, so this call changed "
+        f"nothing. Wait for the run to finish (check its status with "
+        f"list_channel_pipeline_executions), then retry. A run cut off by a "
+        f"shutdown or restart is marked interrupted or abandoned, and a "
+        f"rollback is then allowed."
+    )
+
+
+def _is_rollback_confirm_gate(error: Exception) -> bool:
+    """True for the 409 /rollback gives a run with a pre-run snapshot when
+    ``confirm`` was not sent (bead hjtln.23). Check the hjtln.20 and
+    hjtln.22 409s first: this match is looser."""
+    text = str(error)
+    return (
+        "HTTP 409" in text and "pre-run snapshot" in text and "confirm=true" in text
+    )
+
+
+def _rollback_confirm_text(execution_id: int) -> str:
+    """What the caller is told when a snapshot run's rollback needs confirm."""
+    return (
+        f"CONFIRMATION REQUIRED — rollback NOT performed.\n\n"
+        f"Execution {execution_id} has a pre-run snapshot, so rolling it back "
+        f"performs a FULL restore: it will OVERWRITE the current stream "
+        f"assignments of every channel in the snapshot with the pre-run state. "
+        f"Any changes made after the run (manual edits, Dispatcharr drift) "
+        f"WILL BE LOST. Nothing was changed.\n\n"
+        f"To proceed, call again with confirm=true: "
+        f"rollback_channel_pipeline(execution_id={execution_id}, confirm=true)"
+    )
+
+
+def _is_revert_blocked_by_run(error: Exception) -> bool:
+    """True for the 409 a rollback or restore gets while any pipeline run is
+    in flight (bead hjtln.26, the pipeline-wide revert/run mutex)."""
+    text = str(error)
+    return "HTTP 409" in text and "a pipeline run is in progress" in text
+
+
+def _revert_blocked_by_run_text(execution_id: int) -> str:
+    return (
+        f"A pipeline run is in progress; try the rollback after it finishes. "
+        f"This call changed nothing for execution {execution_id}."
+    )
+
+
+def _is_revert_blocked_by_compensation(error: Exception) -> bool:
+    """True for the 409 a rollback or restore gets while a planned run's
+    replay compensation is still writing (bead hjtln.26)."""
+    text = str(error)
+    return "HTTP 409" in text and "compensation is still writing" in text
+
+
+def _revert_blocked_by_compensation_text(execution_id: int) -> str:
+    return (
+        f"A planned run's replay compensation is still writing to Dispatcharr; "
+        f"try the rollback after it finishes. This call changed nothing for "
+        f"execution {execution_id}."
+    )
+
+
+_OTHER_REVERT_RE = re.compile(r"another rollback \(execution (\d+)\) is in progress")
+
+
+def _other_revert_id(error: Exception):
+    """The execution id named by the 409 a revert gets while another
+    execution's revert is in flight (bead hjtln.26), or None for other
+    errors. Its wording never says "already in progress" (hjtln.20)."""
+    text = str(error)
+    if "HTTP 409" not in text:
+        return None
+    match = _OTHER_REVERT_RE.search(text)
+    return int(match.group(1)) if match else None
+
+
+def _other_revert_text(execution_id: int, other_execution_id) -> str:
+    other = f" (execution {other_execution_id})" if other_execution_id is not None else ""
+    return (
+        f"Another rollback{other} is in progress; try again after it finishes. "
+        f"This call changed nothing for execution {execution_id}."
+    )
+
+
+def _snapshot_restore_text(
+    execution_id: int, result: dict, retry_tool: str | None = None
+) -> str:
+    """The operator-facing text for a snapshot-restore result.
+
+    Shared by restore_channel_pipeline_snapshot and by rollback_channel_pipeline
+    when the backend reverts a snapshot run through the restore (bead
+    hjtln.37), so both name the same failed, skipped and dropped items.
+    ``retry_tool`` names the tool to call again after a failure; None keeps
+    the restore tool's own wording.
+    """
+    removed = result.get("removed_channels", 0)
+    restored = result.get("restored_channels", 0)
+    failed_channels = result.get("failed_channels", []) or []
+
+    msg = (
+        f"Snapshot restore for execution {execution_id}: "
+        f"{restored} channel(s) restored to their pre-run state, "
+        f"{removed} run-created channel(s) deleted."
+    )
+    # Bead hjtln.36: a snapshot channel Dispatcharr reports as not found
+    # has nothing left to restore. It is not a failure and does not hold
+    # the run open, but it is named so nobody expects it back.
+    skipped_channels = result.get("skipped_channels") or []
+    if skipped_channels:
+        detail = "; ".join(
+            f"#{sc.get('id', '?')} {sc.get('name', '')}".strip()
+            for sc in skipped_channels
+        )
+        msg += (
+            f"\n{len(skipped_channels)} channel(s) skipped because Dispatcharr "
+            f"reports them as not found (deleted since the run; nothing left "
+            f"to restore): {detail}"
+        )
+    # Bead hjtln.38: a stream, group or EPG entry deleted since the run
+    # was left out of its channel's write; the rest of the channel was
+    # restored. Not a failure, but named so nobody expects it back.
+    dropped_refs = [d for d in result.get("dropped_references") or [] if isinstance(d, dict)]
+    if dropped_refs:
+        labels = {"streams": "stream", "channel_group_id": "group", "epg_data_id": "EPG entry"}
+        outcomes = {
+            "removed": " removed", "kept_current": " kept as current",
+            "set_to_none": " set to none",
+        }
+        detail = "; ".join(
+            f"#{d.get('id', '?')} {d.get('name', '')}".strip()
+            + f": {labels.get(d.get('field'), 'reference')} {d.get('referenceId', '?')}"
+            + outcomes.get(d.get("result"), "")
+            for d in dropped_refs
+        )
+        msg += (
+            f"\n{len(dropped_refs)} reference(s) no longer in Dispatcharr "
+            f"(the rest of each channel was restored): {detail}"
+        )
+    # Beads ew4p6 and 9bnrd: a channel or group the run created whose delete
+    # Dispatcharr refused for good (a permanent 4xx, such as a group an M3U
+    # account links) is left in place. No retry can change that, so it does
+    # not hold the run open and gets no retry hint.
+    left_in_place = [
+        e for e in result.get("entities_not_reverted") or [] if isinstance(e, dict)
+    ]
+    if left_in_place:
+        detail = "; ".join(_describe_left_in_place(e) for e in left_in_place)
+        msg += (
+            f"\n{len(left_in_place)} run-created channel(s) or group(s) left in "
+            f"place because Dispatcharr refused to delete them (a retry cannot "
+            f"change that): {detail}"
+        )
+    if failed_channels:
+        retry_phrase = (
+            "re-running the restore" if retry_tool is None
+            else f"re-running {retry_tool}"
+        )
+        # Partial failure — surface exactly which channels failed and why.
+        detail = "; ".join(
+            f"#{fc.get('id', '?')} {fc.get('name', '')}".strip()
+            + (f" ({fc.get('error')})" if fc.get("error") else "")
+            for fc in failed_channels
+        )
+        msg += (
+            f"\nWARNING — {len(failed_channels)} channel(s) FAILED to restore "
+            f"({retry_phrase} is safe and idempotent): {detail}"
+        )
+    return msg
+
+
+def _revert_refusal_text(execution_id: int, error=None, result=None) -> str | None:
+    """What to tell the caller when the backend refused a revert before it
+    started, from the HTTP error or the result dict; None otherwise."""
+    if result is not None:
+        if not isinstance(result, dict):
+            return None
+        if result.get("rollback_in_progress"):
+            return _revert_in_progress_text(execution_id)
+        if result.get("other_revert_in_progress"):
+            return _other_revert_text(execution_id, result.get("revert_execution_id"))
+        if result.get("run_in_progress"):
+            return _run_still_running_text(execution_id)
+        if result.get("pipeline_run_in_progress"):
+            return _revert_blocked_by_run_text(execution_id)
+        if result.get("compensation_in_progress"):
+            return _revert_blocked_by_compensation_text(execution_id)
+        return None
+    if _is_revert_in_progress(error):
+        return _revert_in_progress_text(execution_id)
+    other_id = _other_revert_id(error)
+    if other_id is not None:
+        return _other_revert_text(execution_id, other_id)
+    if _is_run_still_running(error):
+        return _run_still_running_text(execution_id)
+    if _is_revert_blocked_by_run(error):
+        return _revert_blocked_by_run_text(execution_id)
+    if _is_revert_blocked_by_compensation(error):
+        return _revert_blocked_by_compensation_text(execution_id)
+    return None
+
+
+def _is_run_blocked_by_revert(error: Exception) -> bool:
+    """True for the 409 a run start or planned commit gets while a rollback
+    is in flight (bead hjtln.26)."""
+    text = str(error)
+    return "HTTP 409" in text and "a rollback is in progress" in text
+
+
+_RUN_BLOCKED_BY_REVERT_TEXT = (
+    "A rollback is in progress; try again after it finishes. The run was not "
+    "started and nothing was changed (a planned run's plan was not used, so "
+    "the same plan can be committed afterwards, until it expires)."
+)
+
+
+#: How long the rollback and restore tools wait for the backend. The backend
+#: does not cut these routes off (bead hjtln.24), so this is the only cap.
+_REVERT_TIMEOUT_SECONDS = 300.0
+#: How long run_channel_pipeline waits for a planned-run commit. The backend
+#: does not cut /run/commit off either (bead hjtln.25, review DI25-3), so it
+#: keeps replaying and commits after a shorter client wait gives up.
+_COMMIT_TIMEOUT_SECONDS = 300.0
+
+
+def _commit_timed_out_text() -> str:
+    """What the caller is told when this client stopped waiting for a commit."""
+    return (
+        f"The planned-run commit timed out after {_COMMIT_TIMEOUT_SECONDS:g}s; "
+        f"it may still be running or partly applied. Check the execution's "
+        f"status with list_channel_pipeline_executions before retrying (the "
+        f"plan is already used: prepare a new one if the run did not happen)."
+    )
+
+
+def _revert_timed_out_text(execution_id: int) -> str:
+    """What the caller is told when this client stopped waiting for a revert
+    (review DI22-3). The backend may still be working on it."""
+    return (
+        f"The revert request for execution {execution_id} timed out after "
+        f"{_REVERT_TIMEOUT_SECONDS:g}s; it may still be running or partly "
+        f"applied. Check the execution's status with "
+        f"list_channel_pipeline_executions (and wait for any rollback already "
+        f"in progress) before retrying."
+    )
+
+
+def _rollback_number_text(number) -> str:
+    """A channel number as a person writes it: 120.0 reads as 120."""
+    if number is None:
+        return "no number"
+    if isinstance(number, float) and number.is_integer():
+        return str(int(number))
+    return str(number)
+
+
+def _describe_skipped_number_restore(skip: dict) -> str:
+    """One line for a channel number a rollback left as found (bead wbqlf)."""
+    name = skip.get("channelName") or f"Channel {skip.get('channelId')}"
+    label = f"{name} (#{skip.get('channelId')})"
+    previous = _rollback_number_text(skip.get("previousNumber"))
+    if skip.get("reason") == "unreadable":
+        return f"{label}: could not be read, so it was not put back to {previous}"
+    if skip.get("reason") == "channel_deleted":
+        return (
+            f"{label}: the channel no longer exists in Dispatcharr, so it was "
+            f"not put back to {previous}"
+        )
+    if skip.get("reason") == "rejected":
+        return (
+            f"{label}: not put back to {previous}; Dispatcharr refused the "
+            f"write (HTTP {skip.get('statusCode')})"
+        )
+    if skip.get("reason") == "restore_failed":
+        baseline = _rollback_number_text(skip.get("baselineNumber"))
+        return (
+            f"{label}: the write to put it back to {previous} failed, so it is "
+            f"still where the run left it ({baseline})"
+        )
+    if skip.get("reason") == "not_restored_merge_rollback":
+        # A merged run's number record saved before build 0121 has no
+        # baseline, so its rollback leaves the number (bead hjtln.8); before
+        # hjtln.8 every merged-run number was reported this way.
+        return (
+            f"{label}: not put back to {previous}; rolling back a run that "
+            f"merged streams restores only the streams"
+        )
+    current = _rollback_number_text(skip.get("serverNumber"))
+    baseline = _rollback_number_text(skip.get("baselineNumber"))
+    return (
+        f"{label}: now {current}, the run set {baseline}; not put back to {previous} "
+        f"because somebody else changed it"
+    )
+
+
+def _describe_stream_not_restored(item: dict) -> str:
+    """One line for a removed stream a rollback did not put back (bead hjtln.9)."""
+    name = item.get("channelName") or f"Channel {item.get('channelId')}"
+    label = f"{name} (#{item.get('channelId')})"
+    stream = f"stream {item.get('streamId')}"
+    if item.get("reason") == "stream_deleted":
+        return f"{label}: {stream} no longer exists in Dispatcharr"
+    if item.get("reason") == "stream_lookup_failed":
+        return f"{label}: {stream} could not be checked in Dispatcharr, so it was not put back"
+    if item.get("reason") == "remove_failed":
+        return f"{label}: {stream} is still on the channel; the write to take it off failed"
+    refused = f"Dispatcharr refused the write (HTTP {item.get('statusCode')})"
+    if item.get("reason") == "channel_deleted":
+        return f"{label}: {stream} was not put back; the channel no longer exists in Dispatcharr"
+    if item.get("reason") == "rejected":
+        return f"{label}: {stream} was not put back; {refused}"
+    if item.get("reason") == "remove_rejected":
+        return f"{label}: {stream} is still on the channel; {refused}"
+    return f"{label}: {stream} could not be written back to the channel"
+
+
+#: How each channel field a rollback restores is named (beads hjtln.30 and
+#: 96wbv); the same names and value wording as the UI.
+_ROLLBACK_FIELD_LABELS = {
+    "channel_number": "channel number",
+    "logo_id": "logo",
+    "tvg_id": "TVG-ID",
+    "epg_data_id": "EPG",
+    "stream_profile_id": "stream profile",
+}
+
+#: Fields whose values are Dispatcharr ids, shown as "<label> #<id>".
+_ROLLBACK_ID_FIELDS = frozenset({"logo_id", "epg_data_id", "stream_profile_id"})
+
+
+def _rollback_field_label(field_name) -> str:
+    return _ROLLBACK_FIELD_LABELS.get(field_name, str(field_name))
+
+
+def _rollback_value_text(field_name, value) -> str:
+    """A field value as a person reads it: an id as "EPG #17", a string
+    quoted, an empty value as none."""
+    if field_name == "channel_number":
+        return _rollback_number_text(value)
+    if value is None or value == "":
+        return "none"
+    if field_name in _ROLLBACK_ID_FIELDS and isinstance(value, (int, str)) and not isinstance(value, bool):
+        return f"{_rollback_field_label(field_name)} #{value}"
+    if isinstance(value, str):
+        return repr(value)
+    return str(value)
+
+
+def _describe_overwritten_field(item: dict, preview: bool = False) -> str:
+    """One line for a field a rollback restores over a later change (bead
+    hjtln.30). ``preview`` words it as what the rollback would do."""
+    name = item.get("channelName") or f"Channel {item.get('channelId')}"
+    label = f"{name} (#{item.get('channelId')})"
+    field_name = item.get("field")
+    field_label = _rollback_field_label(field_name)
+    restored = _rollback_value_text(field_name, item.get("restoredValue"))
+    if item.get("reason") == "unread":
+        verb = "would be restored" if preview else "was restored"
+        return (
+            f"{label}: {field_label} {verb} to {restored} without checking its "
+            f"current value; the channel could not be read"
+        )
+    replaced = _rollback_value_text(field_name, item.get("replacedValue"))
+    if preview:
+        line = f"{label}: {field_label} is now {replaced}; it would be restored to {restored}"
+    else:
+        line = f"{label}: {field_label} was {replaced}; restored to {restored}"
+    if item.get("reason") == "no_baseline":
+        line += " (the run did not record what it set, so this may be the run's own value)"
+    elif "runValue" in item:
+        line += f" (the run had set {_rollback_value_text(field_name, item.get('runValue'))})"
+    return line
+
+
+def _describe_skipped_field(item: dict) -> str:
+    """One line for a field a rollback did not (or cannot) restore, and why
+    (bead hjtln.30; same reasons as the UI)."""
+    name = item.get("channelName") or f"Channel {item.get('channelId')}"
+    label = f"{name} (#{item.get('channelId')})"
+    field_name = item.get("field")
+    field_label = _rollback_field_label(field_name)
+    if "previousValue" in item:
+        before = _rollback_value_text(field_name, item.get("previousValue"))
+        head = f"{label}: {field_label} ({before} before the run)"
+    else:
+        head = f"{label}: {field_label}"
+    reason = item.get("reason")
+    if reason == "no_previous_value":
+        return f"{head}: its value before the run was not recorded"
+    if reason == "channel_deleted":
+        return f"{head}: the channel no longer exists in Dispatcharr"
+    if reason == "rejected":
+        return (
+            f"{head}: Dispatcharr would not accept this value "
+            f"(HTTP {item.get('statusCode')})"
+        )
+    return f"{head}: the change could not be saved; call rollback_channel_pipeline again to retry"
+
+
+def _describe_number_collision(item: dict, preview: bool = False) -> str:
+    """One line for a restored channel number another channel uses (bead
+    96wbv). ``preview`` words it as what the rollback would do."""
+    name = item.get("channelName") or f"Channel {item.get('channelId')}"
+    other = item.get("otherChannelName") or f"Channel {item.get('otherChannelId')}"
+    number = _rollback_number_text(item.get("number"))
+    if preview:
+        return (
+            f"{name} (#{item.get('channelId')}) would go back to {number}; "
+            f"{other} (#{item.get('otherChannelId')}) currently uses {number}"
+        )
+    return (
+        f"{name} (#{item.get('channelId')}) is back on {number}; "
+        f"{other} (#{item.get('otherChannelId')}) currently uses {number} too"
+    )
+
+
+def _describe_streams(streams) -> str:
+    """Streams as a person reads them: the name when known, else "stream #id"."""
+    return ", ".join(
+        item.get("name") or f"stream #{item.get('id')}" for item in streams or []
+    )
+
+
+def _describe_stream_list_change(item: dict, preview: bool = False) -> str:
+    """One line for a stream list a rollback writes back over a list that
+    had changed (review M1, round 1)."""
+    name = item.get("channelName") or f"Channel {item.get('channelId')}"
+    label = f"{name} (#{item.get('channelId')})"
+    would = "would " if preview else ""
+    if item.get("unread"):
+        verb = "would be" if preview else "was"
+        return f"{label}: could not be read; its stream list {verb} replaced unchecked"
+    if item.get("orderOnly"):
+        # The same words as the UI (confirmation round, UX4).
+        if preview:
+            return (
+                f"{label}: only the order changes; the rollback would restore "
+                f"the order from before the run"
+            )
+        return (
+            f"{label}: only the order changed; the rollback restored the order "
+            f"from before the run"
+        )
+    parts = []
+    if item.get("removedStreams"):
+        parts.append(f"{would}{'take' if preview else 'took'} off {_describe_streams(item['removedStreams'])}")
+    if item.get("restoredStreams"):
+        parts.append(f"{would}put back {_describe_streams(item['restoredStreams'])}")
+    if not parts:
+        # Nothing named (confirmation round, UX5): still a sentence.
+        verb = "would be" if preview else "was"
+        return f"{label}: its stream list {verb} replaced with the list recorded before the run"
+    return f"{label}: " + "; ".join(parts)
+
+
+def _stream_list_lines(result: dict, preview: bool = False) -> str:
+    """The stream-list part of a rollback or preview message (review M1)."""
+    changes = (result.get("stream_list_changes") or []) if isinstance(result, dict) else []
+    if not changes:
+        return ""
+    verb = "would be replaced" if preview else "were replaced"
+    msg = (
+        f"\n{len(changes)} channel stream list(s) {verb} with the list "
+        f"recorded before the run, over changes made since:"
+    )
+    for item in changes:
+        msg += "\n  - " + _describe_stream_list_change(item, preview=preview)
+    return msg
+
+
+def _number_collision_lines(result: dict, preview: bool = False) -> str:
+    """The collision part of a rollback or preview message (bead 96wbv):
+    empty when the result carries no collision keys (a snapshot restore, an
+    older server) or nothing collides."""
+    if not isinstance(result, dict):
+        return ""
+    if result.get("number_collisions_checked") is False:
+        return (
+            "\nCould not check whether a restored channel number is used by "
+            "another channel (the channel list could not be read)."
+        )
+    collisions = result.get("number_collisions") or []
+    if not collisions:
+        return ""
+    channels = len({item.get("channelId") for item in collisions})
+    verb = "would also be used" if preview else "are also used"
+    msg = (
+        f"\n{channels} restored channel number(s) {verb} by another channel. "
+        f"Dispatcharr allows two channels on one number, so "
+        f"{'they would be restored' if preview else 'they were restored'} anyway:"
+    )
+    for item in collisions:
+        msg += "\n  - " + _describe_number_collision(item, preview=preview)
+    return msg
+
+
+#: streams_not_restored reasons for a stream the run ADDED (bead hjtln.17).
+_ADDED_STREAM_REASONS = frozenset({"remove_failed", "remove_rejected"})
+
+
+def _describe_entity_not_reverted(item: dict) -> str:
+    """One line for a channel or group a rollback did not revert (bead hjtln.17)."""
+    kind = item.get("entityType") or "entity"
+    name = item.get("entityName") or item.get("entityId")
+    label = f"{kind} {name} (#{item.get('entityId')})"
+    if item.get("reason") == "delete_failed":
+        return f"{label}: could not be deleted"
+    if item.get("reason") == "channel_deleted":
+        return f"{label}: no longer exists in Dispatcharr"
+    if item.get("reason") == "rejected":
+        if item.get("refusal") == "m3u_account_linked":
+            # Bead 3smia: Dispatcharr 0.33+ keeps a group an M3U account links.
+            return (
+                f"{label}: Dispatcharr refused to delete it because it is linked "
+                f"to an M3U account (HTTP {item.get('statusCode')})"
+            )
+        return f"{label}: Dispatcharr refused the change (HTTP {item.get('statusCode')})"
+    return f"{label}: its earlier state could not be written back"
+
+
+def _describe_left_in_place(item: dict) -> str:
+    """One line for a run-created entity a snapshot restore left in place:
+    every such entry is a delete Dispatcharr refused for good (bead 9bnrd)."""
+    if item.get("refusal") == "m3u_account_linked":
+        return _describe_entity_not_reverted(item)
+    kind = item.get("entityType") or "entity"
+    name = item.get("entityName") or item.get("entityId")
+    return (
+        f"{kind} {name} (#{item.get('entityId')}): Dispatcharr refused to "
+        f"delete it (HTTP {item.get('statusCode')})"
+    )
 
 # ---------------------------------------------------------------------------
 # Polling constants for run_channel_pipeline (bd-1wq7z.8).
@@ -46,9 +606,13 @@ _POLL_MAX_ATTEMPTS: int = 120          # cap at 120 × 5 s = 10 minutes
 # _POLL_MAX_ATTEMPTS times, then falsely report "still running" — the same
 # false-polling defect we fixed for completed_with_errors/capped (y3m6o.1
 # review).
+#
+# ``interrupted`` (GH #1206) is the graceful-shutdown counterpart of
+# ``abandoned``: the run was cut off by a clean stop, and the breaker is NOT
+# tripped. Same false-polling hazard, so it is terminal here too.
 _TERMINAL_STATUSES = frozenset({
     "completed", "failed", "rolled_back", "capped", "completed_with_errors",
-    "abandoned",
+    "abandoned", "interrupted",
 })
 
 
@@ -155,27 +719,36 @@ def _coerce_int_list(v):
     return v
 
 
+def _coerce_action_fields(action: dict) -> dict:
+    """Return a copy of one action dict with its known typed fields coerced.
+
+    A legacy nested ``params`` wrapper (GH #1055) is coerced the same way but
+    left in place: the backend flattens it and owns the rule for a key given
+    both at the top level and inside ``params``.
+    """
+    action = dict(action)
+    for key, value in action.items():
+        if key in _ACTION_BOOL_KEYS:
+            action[key] = _coerce_bool(value)
+        elif key in _ACTION_NUMBER_KEYS:
+            action[key] = _coerce_number(value)
+        elif key in _ACTION_INT_KEYS:
+            action[key] = _coerce_int(value)
+        elif key in _ACTION_INT_LIST_KEYS:
+            action[key] = _coerce_int_list(value)
+    if isinstance(action.get("params"), dict):
+        action["params"] = _coerce_action_fields(action["params"])
+    return action
+
+
 def _coerce_actions(actions):
     """Return ``actions`` with stringified values in known typed params coerced."""
     if not isinstance(actions, list):
         return actions
-    out = []
-    for action in actions:
-        if not isinstance(action, dict):
-            out.append(action)
-            continue
-        action = dict(action)
-        for key, value in action.items():
-            if key in _ACTION_BOOL_KEYS:
-                action[key] = _coerce_bool(value)
-            elif key in _ACTION_NUMBER_KEYS:
-                action[key] = _coerce_number(value)
-            elif key in _ACTION_INT_KEYS:
-                action[key] = _coerce_int(value)
-            elif key in _ACTION_INT_LIST_KEYS:
-                action[key] = _coerce_int_list(value)
-        out.append(action)
-    return out
+    return [
+        _coerce_action_fields(action) if isinstance(action, dict) else action
+        for action in actions
+    ]
 
 
 def _coerce_conditions(conditions):
@@ -351,10 +924,15 @@ def register(mcp: FastMCP):
 
             # Kick off the run. Backend returns 202 + execution_id immediately.
             if plan_id and plan_hash:
-                kickoff = await client.call_endpoint(
-                    ENDPOINTS["ac_commit_run"],
-                    body={"plan_id": plan_id, "plan_hash": plan_hash, "phase": plan_phase},
-                )
+                try:
+                    kickoff = await client.call_endpoint(
+                        ENDPOINTS["ac_commit_run"],
+                        body={"plan_id": plan_id, "plan_hash": plan_hash, "phase": plan_phase},
+                        timeout=_COMMIT_TIMEOUT_SECONDS,
+                    )
+                except TimeoutError as e:
+                    logger.warning("[MCP] run_channel_pipeline commit timed out: %s", e)
+                    return _commit_timed_out_text()
             elif dry_run:
                 prepared = await client.call_endpoint(
                     ENDPOINTS["ac_prepare_run"], body={"dry_run": False}
@@ -446,12 +1024,20 @@ def register(mcp: FastMCP):
                     f"(execution_id={execution_id}) — the run was interrupted "
                     f"before it finished:"
                 )
+            elif status == "interrupted":
+                header = (
+                    f"Auto-creation {mode} was INTERRUPTED "
+                    f"(execution_id={execution_id}) — ECM was shut down "
+                    f"before the run finished:"
+                )
             else:
                 header = f"Auto-creation {mode} complete (execution_id={execution_id}):"
 
             lines = [header]
             summary = result.get("error_message")
-            if status in ("completed_with_errors", "capped", "abandoned") and summary:
+            if status in (
+                "completed_with_errors", "capped", "abandoned", "interrupted",
+            ) and summary:
                 lines.append(f"  Warning: {summary}")
             # An abandoned run trips the run-on-refresh circuit breaker, which
             # stays disabled across the restart until an operator clears it
@@ -461,6 +1047,13 @@ def register(mcp: FastMCP):
                 lines.append(
                     "  Note: this trips the run-on-refresh circuit breaker; it "
                     "stays disabled until an operator resets it."
+                )
+            # GH #1206: a clean stop is not a crash; say so, so the caller
+            # does not go looking for a tripped breaker.
+            elif status == "interrupted":
+                lines.append(
+                    "  Note: ECM shut down cleanly, so the run-on-refresh "
+                    "circuit breaker was not tripped."
                 )
             # A run that changed channel-profile membership non-reversibly cannot
             # be fully undone by rollback — disclose it on the terminal summary.
@@ -524,6 +1117,9 @@ def register(mcp: FastMCP):
 
             return "\n".join(lines)
         except Exception as e:
+            if _is_run_blocked_by_revert(e):
+                logger.warning("[MCP] run_channel_pipeline refused: a rollback is in progress")
+                return _RUN_BLOCKED_BY_REVERT_TEXT
             logger.error("[MCP] run_channel_pipeline failed: %s", e)
             return f"Error running auto-creation: {e}"
 
@@ -763,6 +1359,7 @@ def register(mcp: FastMCP):
         stream_sort_field: str | None = None,
         stream_sort_order: str = "asc",
         normalization_group_ids: list[int] | None = None,
+        required_provider_ids: list[int] | None = None,
         skip_struck_streams: bool = False,
         orphan_action: str = "delete",
         quality_tie_break_order: str | None = None,
@@ -818,11 +1415,22 @@ def register(mcp: FastMCP):
                   Also works on non-regex types, e.g. {"type": "provider_is", "value": 3,
                   "negate": true} means "NOT from M3U account 3".
                 Example: [{"type": "stream_group_contains", "value": "USA | Entertainment", "connector": "and"}]
-            actions: List of action dicts. Each has 'type' and type-specific fields.
+            actions: List of action dicts. Each is FLAT: 'type' plus that type's fields as
+                sibling keys, e.g. {"type": "create_channel", "name_template": "{stream_name}",
+                "group_id": 12, "if_exists": "merge", "channel_number": "1000-1299"}.
+                Do NOT wrap the fields in a "params" object. A nested
+                {"type": ..., "params": {...}} action is accepted and flattened, but a field
+                given both at the top level and inside "params" with different values is
+                rejected. ("params:" below lists each type's fields; it is not a key to send.)
                 Action types:
                   create_group — params: name_template, if_exists (skip/use_existing)
                   create_channel — params: name_template, if_exists (skip/merge/merge_only/update),
-                                   channel_number (e.g. "800-99999" for range)
+                                   channel_number (e.g. "800-99999" for range),
+                                   tvg_id_mode (optional; omitted or JSON null uses inherit. Use the
+                                   STRING 'none' to suppress inheritance. inherit copies the stream's
+                                   tvg_id onto a NEW channel; none creates it without one and skips this
+                                   action's tvg_id back-fill under if_exists=update. Existing tvg_ids and
+                                   EPG assignments are unchanged; other actions can still assign an ID)
                   merge_streams — params: target (auto/existing_channel/new_channel),
                                    find_channel_by (name_exact/name_regex/tvg_id) + find_channel_value,
                                    max_streams_per_channel, remove_non_matching (bool),
@@ -854,7 +1462,10 @@ def register(mcp: FastMCP):
                                    absent (no filter); they ride inside the action dict.
                   assign_logo — params: value (URL or empty for stream logo)
                   assign_tvg_id — params: value
-                  assign_epg — params: epg_id, set_tvg_id (bool)
+                  assign_epg — params: epg_id, set_tvg_id (bool). epg_id is an EPG SOURCE id
+                    (the id= that list_epg_sources prints), NOT an EPG data row id such as
+                    the epg_id in an EPG match candidate. ECM picks that source's best-
+                    matching entry for each channel.
                   assign_profile — params: profile_id
                   assign_channel_profile — params: channel_profile_ids (list)
                   set_channel_number — params: value
@@ -904,6 +1515,8 @@ def register(mcp: FastMCP):
             stream_sort_field: How to sort streams within channels ('smart_sort', 'resolution', 'video_codec', etc.)
             stream_sort_order: 'asc' or 'desc'
             normalization_group_ids: List of normalization group IDs to apply (use list_normalization_rules to see available groups)
+            required_provider_ids: At least two M3U account IDs that must all
+                contribute a matching available stream to the normalized-name cohort
             skip_struck_streams: Skip streams with consecutive probe failures
             orphan_action: What to do with orphaned channels ('delete', 'keep', 'disable')
             quality_tie_break_order: Tie-break order ('asc' or 'desc') when two streams
@@ -954,6 +1567,8 @@ def register(mcp: FastMCP):
                 payload["stream_sort_field"] = stream_sort_field
             if normalization_group_ids is not None:
                 payload["normalization_group_ids"] = normalization_group_ids
+            if required_provider_ids is not None:
+                payload["required_provider_ids"] = required_provider_ids
             # lq38l.13 #12: both fields are accepted by the backend
             # CreateAutoCreationRuleRequest and persisted by the create handler.
             if quality_tie_break_order is not None:
@@ -995,6 +1610,7 @@ def register(mcp: FastMCP):
         stream_sort_field: str | None = None,
         stream_sort_order: str = "asc",
         normalization_group_ids: list[int] | None = None,
+        required_provider_ids: list[int] | None = None,
         skip_struck_streams: bool = False,
         orphan_action: str = "delete",
         quality_tie_break_order: str | None = None,
@@ -1026,6 +1642,7 @@ def register(mcp: FastMCP):
             stream_sort_field=stream_sort_field,
             stream_sort_order=stream_sort_order,
             normalization_group_ids=normalization_group_ids,
+            required_provider_ids=required_provider_ids,
             skip_struck_streams=skip_struck_streams,
             orphan_action=orphan_action,
             quality_tie_break_order=quality_tie_break_order,
@@ -1054,6 +1671,7 @@ def register(mcp: FastMCP):
         stream_sort_field: str | None = None,
         stream_sort_order: str | None = None,
         normalization_group_ids: list[int] | None = None,
+        required_provider_ids: list[int] | None = None,
         skip_struck_streams: bool | None = None,
         orphan_action: str | None = None,
         quality_m3u_tie_break_enabled: bool | None = None,
@@ -1082,6 +1700,8 @@ def register(mcp: FastMCP):
             stream_sort_field: How to sort streams within channels ('smart_sort', 'resolution', 'video_codec', etc.)
             stream_sort_order: 'asc' or 'desc'
             normalization_group_ids: List of normalization group IDs to apply (use list_normalization_rules to see available groups)
+            required_provider_ids: At least two M3U account IDs that must all
+                contribute a matching available stream to the normalized-name cohort
             skip_struck_streams: Skip streams with consecutive probe failures
             orphan_action: What to do with orphaned channels ('delete', 'keep', 'disable')
             quality_m3u_tie_break_enabled: When True (backend default), M3U
@@ -1110,6 +1730,7 @@ def register(mcp: FastMCP):
                 ("sort_order", sort_order), ("probe_on_sort", probe_on_sort),
                 ("sort_regex", sort_regex), ("stream_sort_field", stream_sort_field),
                 ("stream_sort_order", stream_sort_order), ("normalization_group_ids", normalization_group_ids),
+                ("required_provider_ids", required_provider_ids),
                 ("skip_struck_streams", skip_struck_streams), ("orphan_action", orphan_action),
                 ("quality_m3u_tie_break_enabled", quality_m3u_tie_break_enabled),
                 ("allow_manual_channel_merge", allow_manual_channel_merge),
@@ -1149,6 +1770,7 @@ def register(mcp: FastMCP):
         stream_sort_field: str | None = None,
         stream_sort_order: str | None = None,
         normalization_group_ids: list[int] | None = None,
+        required_provider_ids: list[int] | None = None,
         skip_struck_streams: bool | None = None,
         orphan_action: str | None = None,
         quality_m3u_tie_break_enabled: bool | None = None,
@@ -1178,11 +1800,41 @@ def register(mcp: FastMCP):
             stream_sort_field=stream_sort_field,
             stream_sort_order=stream_sort_order,
             normalization_group_ids=normalization_group_ids,
+            required_provider_ids=required_provider_ids,
             skip_struck_streams=skip_struck_streams,
             orphan_action=orphan_action,
             quality_m3u_tie_break_enabled=quality_m3u_tie_break_enabled,
             allow_manual_channel_merge=allow_manual_channel_merge,
         )
+
+    #: Lines listed per incomplete rollback (bead hjtln.19, review F4).
+    _MAX_LEFTOVER_LINES = 20
+
+    def _rollback_leftover_lines(left) -> list[str]:
+        """One line per change an incomplete rollback left (bead hjtln.19)."""
+        if not isinstance(left, dict):
+            return []
+        lines = []
+        for item in left.get("streams_not_restored") or []:
+            where = item.get("channelName") or f"channel {item.get('channelId')}"
+            reason = item.get("reason")
+            verb = "still on" if reason in ("remove_failed", "remove_rejected") else "not put back on"
+            lines.append(f"stream {item.get('streamId')} {verb} {where} ({reason})")
+        for item in left.get("entities_not_reverted") or []:
+            name = item.get("entityName") or "?"
+            reason = item.get("reason")
+            if item.get("refusal") == "m3u_account_linked":
+                reason = f"{reason}: it is linked to an M3U account"
+            lines.append(
+                f"{item.get('entityType')} {name} (#{item.get('entityId')}) "
+                f"not reverted ({reason})"
+            )
+        for item in left.get("failed_channels") or []:
+            lines.append(
+                f"channel {item.get('name') or '?'} (#{item.get('id')}) not restored: "
+                f"{item.get('error')}"
+            )
+        return lines
 
     @mcp.tool()
     async def list_channel_pipeline_executions(limit: int = 10) -> str:
@@ -1196,6 +1848,12 @@ def register(mcp: FastMCP):
           - ``[no snapshot]`` — a dry-run, a legacy run, or a run whose snapshot
             capture failed. Only the narrower rollback_channel_pipeline applies
             (deletes created channels, un-merges run-added streams).
+
+        A run whose last rollback did not finish also carries
+        ``[ROLLBACK INCOMPLETE ...]``, followed by one indented line per change
+        that was not reverted (the first 20, then a count). Its status is
+        unchanged (completed, completed_with_errors, capped, failed or
+        abandoned); run the rollback again to finish it.
 
         Args:
             limit: Number of executions to return (default 10)
@@ -1219,9 +1877,34 @@ def register(mcp: FastMCP):
                 # has_snapshot (ADR-010 §D6) tells the operator/agent which runs
                 # are fully revertible via restore_channel_pipeline_snapshot.
                 snap = "[snapshot]" if ex.get("has_snapshot") else "[no snapshot]"
+                incomplete = ""
+                left_lines: list[str] = []
+                if ex.get("rollback_incomplete"):
+                    # rollback_channel_pipeline picks the same revert the
+                    # first attempt used (the surgical event_sync unmerge
+                    # when the journal covers the run, else the snapshot
+                    # restore); a [snapshot] run needs confirm=true.
+                    retry = (
+                        "rollback_channel_pipeline with confirm=true" if ex.get("has_snapshot")
+                        else "rollback_channel_pipeline"
+                    )
+                    left_lines = _rollback_leftover_lines(ex.get("rollback_not_reverted"))
+                    incomplete = (
+                        f" [ROLLBACK INCOMPLETE — {len(left_lines)} change(s) not "
+                        f"reverted; run {retry} again]"
+                    )
                 lines.append(
-                    f"  #{eid}: {status} — {channels} channels{dry} {snap} ({created})"
+                    f"  #{eid}: {status} — {channels} channels{dry} {snap}{incomplete} ({created})"
                 )
+                # Review F4: the record is complete; the listing shows the
+                # first _MAX_LEFTOVER_LINES of it.
+                shown = left_lines[:_MAX_LEFTOVER_LINES]
+                lines.extend(f"      - {line}" for line in shown)
+                if len(left_lines) > len(shown):
+                    lines.append(
+                        f"      - ... and {len(left_lines) - len(shown)} more "
+                        f"(see GET /api/channel-pipeline/executions/{eid})"
+                    )
 
             return "\n".join(lines)
         except Exception as e:
@@ -1238,7 +1921,9 @@ def register(mcp: FastMCP):
         return await list_channel_pipeline_executions(limit)
 
     @mcp.tool()
-    async def rollback_channel_pipeline(execution_id: int) -> str:
+    async def rollback_channel_pipeline(
+        execution_id: int, confirm: bool = False
+    ) -> str:
         """Rollback an auto-creation execution.
 
         Undoes everything the run did:
@@ -1252,6 +1937,21 @@ def register(mcp: FastMCP):
         Guarantee: a successful rollback returns the affected channels to their
         pre-run state — created channels gone, merged streams removed.
 
+        Caveat: incomplete rollback. When a Dispatcharr write, delete or
+        lookup fails, the rollback is INCOMPLETE: the run is NOT marked
+        rolled back, the output names every stream and channel not reverted,
+        and calling this tool again retries it. A retry is safe to repeat: it
+        works from each channel's live state, and an already-deleted channel
+        counts as deleted. One rollback or snapshot restore of an execution
+        runs at a time, and since hjtln.26 one revert of any execution: a
+        call made while another is still running changes nothing and says
+        so; wait for the other to finish before retrying.
+        A run that is still running cannot be rolled back yet: the call
+        changes nothing and says so; retry once the run has finished. No
+        rollback starts while ANY pipeline run is in flight, and no run
+        starts while a rollback is in flight: the refused call changes
+        nothing and says to try again after the other finishes.
+
         Caveat — no restore data: an execution that recorded NEITHER created NOR
         modified entities (a legacy run from before entity tracking, or a run
         that changed nothing) cannot be guaranteed reversible. Rather than mark
@@ -1259,20 +1959,75 @@ def register(mcp: FastMCP):
         and this tool surfaces the refusal. The execution's status is left
         unchanged.
 
+        Caveat — channel numbers: only the rollback of a run with NO pre-run
+        snapshot ever writes channel numbers; a run with a snapshot is
+        reverted by the snapshot restore (restore_channel_pipeline_snapshot),
+        which never changes channel numbers. A no-snapshot run restores its
+        numbers like the fields below (beads 96wbv and rmjpm).
+
+        Channel fields (beads hjtln.30, 96wbv and rmjpm): rolling back a
+        no-snapshot run, whether or not it merged streams, puts the channel
+        number, logo, tvg_id, EPG and stream profile values the run wrote back
+        to their pre-run values, EVEN IF somebody changed them after the run. Each field
+        restored over such a change is listed (the value replaced and the
+        value restored). A field is left alone and listed only when restoring
+        it is impossible: the channel no longer exists, its pre-run value was
+        not recorded, or Dispatcharr refused or failed the write (a failed
+        write leaves the rollback incomplete and retryable). A restored
+        number that another channel currently uses is restored anyway
+        (Dispatcharr allows duplicate numbers) and listed by name ("ESPN
+        (#77) currently uses 105 too"). For a run that merged nothing, a
+        channel stream list the run recorded is written back whole, and each
+        list that had changed since is listed with the streams taken off and
+        put back. Call
+        preview_channel_pipeline_rollback first to see which later changes
+        would be overwritten and which numbers would be shared; it changes
+        nothing.
+
+        SAFETY — snapshot runs need confirmation: a run with a pre-run snapshot
+        is rolled back by a FULL restore that OVERWRITES the current stream
+        assignments of every snapshot channel; changes made after the run are
+        LOST. For such a run confirm=False (default) changes NOTHING and the
+        tool says so and tells you to call again with confirm=true. A run with
+        no snapshot ignores confirm.
+
         Args:
             execution_id: The execution ID to rollback
+            confirm: Set true to acknowledge the overwrite when the run has a
+                pre-run snapshot. Defaults to false, which only returns the
+                warning for such a run.
         """
         try:
             client = get_ecm_client()
             result = await client.call_endpoint(
-                ENDPOINTS["ac_rollback"], path_args={"execution_id": execution_id}, timeout=300.0,
+                ENDPOINTS["ac_rollback"], path_args={"execution_id": execution_id},
+                query={"confirm": True} if confirm else None,
+                timeout=_REVERT_TIMEOUT_SECONDS,
             )
             # Defensive: if the engine refusal (or any failure) reaches us as a
             # dict (success False / error) instead of an HTTP error, surface it
             # rather than printing a phantom clean-rollback line. (The live
             # backend turns engine refusals into HTTP 400, which arrives via the
             # except branch below — this guards direct/changed call paths.)
-            if isinstance(result, dict) and (result.get("success") is False or result.get("error")):
+            # Bead hjtln.17: a rollback whose writes failed returns 200 with
+            # success False and retryable True. It changed some things and
+            # left the run open for a retry, so it is reported in full below,
+            # not as a refusal.
+            refusal = _revert_refusal_text(execution_id, result=result)
+            if refusal is not None:
+                return refusal
+            # Bead hjtln.37: a run with a pre-run snapshot is reverted by the
+            # snapshot restore, whose response carries restored_channels (the
+            # no-snapshot path never does; the backend router tells the two
+            # apart by the same key). Render it as the restore tool does.
+            if isinstance(result, dict) and "restored_channels" in result:
+                return _snapshot_restore_text(
+                    execution_id, result, retry_tool="rollback_channel_pipeline"
+                )
+            incomplete = isinstance(result, dict) and result.get("retryable") is True
+            if not incomplete and isinstance(result, dict) and (
+                result.get("success") is False or result.get("error")
+            ):
                 return (
                     f"Cannot roll back execution {execution_id}: "
                     f"{result.get('error', 'rollback refused')}"
@@ -1284,23 +2039,190 @@ def register(mcp: FastMCP):
             # 0 (bd-1wq7z.5).
             removed = result.get("entities_removed", 0) if isinstance(result, dict) else 0
             restored = result.get("entities_restored", 0) if isinstance(result, dict) else 0
-            msg = f"Execution {execution_id} rolled back. {removed} channel(s) deleted"
+            if incomplete:
+                msg = (
+                    f"Rollback of execution {execution_id} is INCOMPLETE. The run "
+                    f"was not marked rolled back; call rollback_channel_pipeline "
+                    f"again to retry.\n{removed} channel(s) deleted"
+                )
+            else:
+                msg = f"Execution {execution_id} rolled back. {removed} channel(s) deleted"
             if restored:
                 msg += (
                     f", {restored} channel(s) restored to their pre-run stream "
                     f"sets (streams un-merged)"
                 )
             msg += "."
+            # Bead wbqlf (review W1): a channel number left as found is named,
+            # so the caller does not assume the old number came back. Since
+            # beads 96wbv and rmjpm the server sends none; kept for an older
+            # server.
+            skipped = (
+                result.get("skipped_number_restores") or []
+                if isinstance(result, dict) else []
+            )
+            if skipped:
+                msg += (
+                    f"\n{len(skipped)} channel number(s) were left as found, "
+                    f"not restored:"
+                )
+                for skip in skipped:
+                    msg += "\n  - " + _describe_skipped_number_restore(skip)
+            # Bead hjtln.30: a field restored over a change made after the
+            # run, and a field that could not be restored, are named.
+            overwritten = (
+                result.get("overwritten_field_changes") or []
+                if isinstance(result, dict) else []
+            )
+            if overwritten:
+                msg += (
+                    f"\n{len(overwritten)} field(s) were restored over a change "
+                    f"made after the run:"
+                )
+                for item in overwritten:
+                    msg += "\n  - " + _describe_overwritten_field(item)
+            skipped_fields = (
+                result.get("skipped_field_restores") or []
+                if isinstance(result, dict) else []
+            )
+            if skipped_fields:
+                msg += f"\n{len(skipped_fields)} field(s) were not restored:"
+                for item in skipped_fields:
+                    msg += "\n  - " + _describe_skipped_field(item)
+            # Review M1 (round 1): stream lists written back whole.
+            msg += _stream_list_lines(result)
+            # Bead 96wbv: a restored number another channel also uses.
+            msg += _number_collision_lines(result)
+            # Bead hjtln.9: a stream the run removed that could not be put
+            # back (deleted from Dispatcharr since the run, or the write
+            # failed) is named, so the caller does not assume it returned.
+            not_reverted = (
+                result.get("streams_not_restored") or []
+                if isinstance(result, dict) else []
+            )
+            not_restored = [
+                i for i in not_reverted if i.get("reason") not in _ADDED_STREAM_REASONS
+            ]
+            if not_restored:
+                msg += (
+                    f"\n{len(not_restored)} stream(s) the run removed were not "
+                    f"put back:"
+                )
+                for item in not_restored:
+                    msg += "\n  - " + _describe_stream_not_restored(item)
+            # Bead hjtln.17: a stream the run added that is still on the
+            # channel because the write to take it off failed.
+            not_removed = [i for i in not_reverted if i.get("reason") in _ADDED_STREAM_REASONS]
+            if not_removed:
+                msg += (
+                    f"\n{len(not_removed)} stream(s) the run added were not "
+                    f"taken off:"
+                )
+                for item in not_removed:
+                    msg += "\n  - " + _describe_stream_not_restored(item)
+            entities = (
+                result.get("entities_not_reverted") or []
+                if isinstance(result, dict) else []
+            )
+            if entities:
+                msg += f"\n{len(entities)} channel(s) or group(s) were not reverted:"
+                for item in entities:
+                    msg += "\n  - " + _describe_entity_not_reverted(item)
             return msg
         except Exception as e:
             # The backend converts the engine's no-restore-data refusal into an
             # HTTP 400 whose detail is the refusal message; call_endpoint raises
             # it here. Surface it clearly so the user sees WHY nothing changed.
+            if isinstance(e, TimeoutError):
+                logger.warning("[MCP] rollback_channel_pipeline timed out: %s", e)
+                return _revert_timed_out_text(execution_id)
+            refusal = _revert_refusal_text(execution_id, error=e)
+            if refusal is not None:
+                return refusal
+            if _is_rollback_confirm_gate(e):
+                return _rollback_confirm_text(execution_id)
             logger.error("[MCP] rollback_channel_pipeline failed: %s", e)
             return f"Error rolling back execution {execution_id}: {e}"
 
     @mcp.tool()
-    async def rollback_auto_creation(execution_id: int) -> str:
+    async def preview_channel_pipeline_rollback(execution_id: int) -> str:
+        """Read-only preview of rollback_channel_pipeline: what it would
+        overwrite. Changes nothing.
+
+        Rolling back a no-snapshot run, whether or not it merged streams
+        (bead rmjpm), puts the channel number, logo, tvg_id, EPG and stream profile values the
+        run wrote back to their pre-run values, even when somebody changed
+        them after the run (beads hjtln.30 and 96wbv). Call this first to
+        see, per channel, every field whose current value the rollback would
+        replace (current value and the value it would restore), and every
+        field it cannot restore and why (the channel no longer exists, or its
+        pre-run value was not recorded).
+
+        For a run that merged nothing, the rollback writes back the stream
+        list it recorded for a channel whole, so it also names, per channel,
+        the streams it would take off and put back, or that only the stream
+        order would be restored (a run that merged streams removes only the
+        streams it added, so nothing is listed for it).
+
+        It also names each restored channel number that another channel
+        currently uses ("ESPN (#77) currently uses 105"). Dispatcharr allows
+        two channels on one number, so the rollback restores it anyway; the
+        warning is there so you can renumber one of them afterwards.
+
+        The state can change before the rollback runs, so the rollback's own
+        output lists overwritten and unrestorable fields and shared numbers
+        again.
+
+        Args:
+            execution_id: The execution ID whose rollback to preview.
+        """
+        try:
+            client = get_ecm_client()
+            result = await client.call_endpoint(
+                ENDPOINTS["ac_rollback_preview"],
+                path_args={"execution_id": execution_id},
+            )
+            if not isinstance(result, dict) or result.get("success") is False:
+                error = result.get("error") if isinstance(result, dict) else None
+                return f"Cannot preview the rollback of execution {execution_id}: {error or 'no preview returned'}"
+            msg = f"Rollback preview for execution {execution_id}. Nothing was changed."
+            if not result.get("field_restores_checked"):
+                return (
+                    msg + " This rollback does not restore logo, tvg_id, EPG or "
+                    "stream profile fields or check channel numbers here (the run "
+                    "has a pre-run snapshot, or cannot be rolled back), so "
+                    "there is nothing to warn about here; "
+                    "rollback_channel_pipeline describes the rest."
+                )
+            overwritten = result.get("overwritten_field_changes") or []
+            skipped = result.get("skipped_field_restores") or []
+            collision_lines = _number_collision_lines(result, preview=True)
+            stream_lines = _stream_list_lines(result, preview=True)
+            if not overwritten and not skipped and not collision_lines and not stream_lines:
+                return (
+                    msg + " No field changed since the run would be overwritten, "
+                    "and every field the run wrote can be restored."
+                )
+            if overwritten:
+                msg += (
+                    f"\n{len(overwritten)} field(s) would be restored over a change "
+                    f"made after the run:"
+                )
+                for item in overwritten:
+                    msg += "\n  - " + _describe_overwritten_field(item, preview=True)
+            if skipped:
+                msg += f"\n{len(skipped)} field(s) cannot be restored:"
+                for item in skipped:
+                    msg += "\n  - " + _describe_skipped_field(item)
+            return msg + stream_lines + collision_lines
+        except Exception as e:
+            logger.error("[MCP] preview_channel_pipeline_rollback failed: %s", e)
+            return f"Error previewing the rollback of execution {execution_id}: {e}"
+
+    @mcp.tool()
+    async def rollback_auto_creation(
+        execution_id: int, confirm: bool = False
+    ) -> str:
         """[DEPRECATED — use rollback_channel_pipeline instead] Rollback an auto-creation execution.
 
         This alias forwards every argument through unchanged — see
@@ -1310,8 +2232,10 @@ def register(mcp: FastMCP):
 
         Args:
             execution_id: The execution ID to rollback
+            confirm: Set true to acknowledge the overwrite when the run has a
+                pre-run snapshot (see rollback_channel_pipeline).
         """
-        return await rollback_channel_pipeline(execution_id)
+        return await rollback_channel_pipeline(execution_id, confirm=confirm)
 
     @mcp.tool()
     async def restore_channel_pipeline_snapshot(
@@ -1339,9 +2263,14 @@ def register(mcp: FastMCP):
           - confirm=False (default) → NOTHING is restored. The tool returns the
             warning (including how many channels would be overwritten, when the
             snapshot was taken) and tells you to re-invoke with confirm=true.
-          - confirm=true → the restore runs. Partial failures (a channel deleted
-            since the run, a stream id that no longer resolves) are SURFACED
-            per-channel — never a silent partial success.
+          - confirm=true → the restore runs. Partial failures (a failed
+            write) are SURFACED per-channel — never a silent partial success.
+            A channel Dispatcharr reports as not found (deleted since the run)
+            has nothing left to restore: it is listed as skipped, not failed,
+            and does not keep the run open. A stream, channel group or EPG
+            entry Dispatcharr no longer has is listed with what the channel
+            got instead (stream removed, group kept as current, EPG entry set
+            to none); the rest of the channel is restored.
 
         Args:
             execution_id: The execution whose pre-run snapshot to restore.
@@ -1406,9 +2335,17 @@ def register(mcp: FastMCP):
                 ENDPOINTS["ac_restore_snapshot"],
                 path_args={"execution_id": execution_id},
                 query={"confirm": True},
-                timeout=300.0,
+                timeout=_REVERT_TIMEOUT_SECONDS,
             )
         except Exception as e:
+            # Before the 404 check below: the timeout text carries the path,
+            # and an execution id such as 404 would read as "no snapshot".
+            if isinstance(e, TimeoutError):
+                logger.warning("[MCP] restore_channel_pipeline_snapshot timed out: %s", e)
+                return _revert_timed_out_text(execution_id)
+            refusal = _revert_refusal_text(execution_id, error=e)
+            if refusal is not None:
+                return refusal
             # 404 → no snapshot: point at the narrower rollback path (§D8 step 1).
             if "404" in str(e) or "no snapshot" in str(e).lower():
                 return (
@@ -1430,27 +2367,7 @@ def register(mcp: FastMCP):
                 f"be restored. Use rollback_channel_pipeline({execution_id}) instead."
             )
 
-        removed = result.get("removed_channels", 0)
-        restored = result.get("restored_channels", 0)
-        failed_channels = result.get("failed_channels", []) or []
-
-        msg = (
-            f"Snapshot restore for execution {execution_id}: "
-            f"{restored} channel(s) restored to their pre-run state, "
-            f"{removed} run-created channel(s) deleted."
-        )
-        if failed_channels:
-            # Partial failure — surface exactly which channels failed and why.
-            detail = "; ".join(
-                f"#{fc.get('id', '?')} {fc.get('name', '')}".strip()
-                + (f" ({fc.get('error')})" if fc.get("error") else "")
-                for fc in failed_channels
-            )
-            msg += (
-                f"\nWARNING — {len(failed_channels)} channel(s) FAILED to restore "
-                f"(re-running the restore is safe and idempotent): {detail}"
-            )
-        return msg
+        return _snapshot_restore_text(execution_id, result)
 
     @mcp.tool()
     async def restore_auto_creation_snapshot(
@@ -1557,11 +2474,14 @@ def register(mcp: FastMCP):
     async def get_channel_pipeline_circuit_breaker() -> str:
         """Get the run-on-refresh circuit-breaker state (bd-rv5w1 / bd-exo4j).
 
-        ``disabled=true`` means a previous auto-fire run was abandoned
-        (likely an OOM crash) and the startup crash-sentinel tripped the
-        breaker: run-on-refresh auto-fire is paused until an operator clears
-        it via reset_channel_pipeline_circuit_breaker. Manual runs
-        (run_channel_pipeline) are NEVER gated by this breaker.
+        ``disabled=true`` means a previous run was abandoned (ECM stopped
+        without a clean shutdown while it ran, likely an OOM crash) and the
+        startup crash-sentinel tripped the breaker: run-on-refresh auto-fire
+        is paused until an operator clears it via
+        reset_channel_pipeline_circuit_breaker. A graceful stop (docker stop,
+        an image update) records its run as interrupted and does not trip it
+        (GH #1206). Manual runs (run_channel_pipeline) are NEVER gated by this
+        breaker.
         """
         try:
             client = get_ecm_client()
@@ -1666,6 +2586,13 @@ def register(mcp: FastMCP):
                 master channel's event identity (title+time) from its first
                 attached stream's name instead of the channel name, so master
                 channels can be named freely.
+                pin_master_stream_first (bool, optional): when the saved
+                rule's stream order runs, and when a stream probe reorders
+                streams afterwards, keep each master channel's auto-sync
+                master stream at position 1 and sort only the streams ECM
+                attached. Manual sorts are not covered. Omitted = follow
+                parse_master_from_stream. Accepted here so a saved config
+                previews unchanged; the preview itself never reorders.
                 promote_unmatched (bool, default false, bead ti939.4.1):
                 promote unmatched secondary-only events to ECM-managed
                 channels in promote_target_group_id (required when enabled;

@@ -7,11 +7,13 @@ a stream_ids_filter for targeted re-probing.
 """
 import asyncio
 import logging
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Optional
 
 from database import get_session
+from log_utils import redact_exception, stored_exception_text
 from models import StreamStats
+from stream_prober import PROBE_ECM_ERROR_STATUS, probe_run_summary
 from task_scheduler import TaskScheduler, TaskResult, ScheduleConfig, ScheduleType
 from task_registry import register_task
 
@@ -23,13 +25,15 @@ class FailedStreamReprobeTask(TaskScheduler):
     """
     Task to re-probe only streams that previously failed or timed out.
 
-    Queries StreamStats for failed/timeout probe_status, then delegates
-    to probe_all_streams(stream_ids_filter=...) for targeted re-probing.
+    Queries StreamStats for failed/timeout probe_status, plus "error" (an
+    ECM-side error such as a failed Dispatcharr read, which a retry can clear;
+    bead enhancedchannelmanager-q7yir), then delegates to
+    probe_all_streams(stream_ids_filter=...) for targeted re-probing.
     """
 
     task_id = "failed_stream_reprobe"
     task_name = "Re-probe Failed Streams"
-    task_description = "Re-probe only streams that previously failed or timed out"
+    task_description = "Re-probe only streams that previously failed, timed out or hit an ECM-side error"
 
     def __init__(self, schedule_config: Optional[ScheduleConfig] = None):
         if schedule_config is None:
@@ -99,7 +103,7 @@ class FailedStreamReprobeTask(TaskScheduler):
         session = get_session()
         try:
             failed_stats = session.query(StreamStats).filter(
-                StreamStats.probe_status.in_(["failed", "timeout"])
+                StreamStats.probe_status.in_(["failed", "timeout", PROBE_ECM_ERROR_STATUS])
             ).all()
             failed_ids = [s.stream_id for s in failed_stats]
         finally:
@@ -107,19 +111,29 @@ class FailedStreamReprobeTask(TaskScheduler):
 
         # Scope to only streams from the last scheduled probe's channel groups
         # This prevents reprobing event streams or streams from unselected groups
+        scope_kind = getattr(self._prober, "_last_probe_scope_kind", None)
         scoped_stream_ids = getattr(self._prober, '_last_probe_channel_stream_ids', set())
-        if scoped_stream_ids:
+        if scope_kind == "scoped":
             before_count = len(failed_ids)
             failed_ids = [sid for sid in failed_ids if sid in scoped_stream_ids]
             excluded = before_count - len(failed_ids)
             if excluded:
                 logger.info("[%s] Scoped from %d to %d failed streams (%d excluded — not in last probe's groups)",
                            self.task_id, before_count, len(failed_ids), excluded)
-        else:
+        elif scope_kind is None:
             logger.warning("[%s] No scoped channel stream IDs from last probe — reprobing all %d failed streams",
                           self.task_id, len(failed_ids))
 
         if not failed_ids:
+            self._set_progress(
+                total=0,
+                current=0,
+                status="completed",
+                current_item="",
+                success_count=0,
+                failed_count=0,
+                skipped_count=0,
+            )
             return TaskResult(
                 success=True,
                 message="No failed streams to re-probe",
@@ -160,6 +174,7 @@ class FailedStreamReprobeTask(TaskScheduler):
                     # this task's (send_alerts AND alert_on_info), surfaced by the
                     # engine as self._send_alerts (GH #462).
                     start_send_alerts=self._send_alerts,
+                    completion_send_alerts=False,
                 )
             )
 
@@ -181,8 +196,9 @@ class FailedStreamReprobeTask(TaskScheduler):
 
                 await asyncio.sleep(1)
 
+            probe_result = None
             try:
-                await probe_task
+                probe_result = await probe_task
             except Exception as probe_err:
                 # The probe task surfaces individual stream failures via
                 # _probe_progress_failed_count below; we only need to drain the
@@ -197,12 +213,44 @@ class FailedStreamReprobeTask(TaskScheduler):
             failed_count = self._prober._probe_progress_failed_count
             skipped_count = self._prober._probe_progress_skipped_count
             total = self._prober._probe_progress_total
+            summary = probe_run_summary(total, success_count, failed_count, skipped_count)
+            run_status = self._prober._probe_progress_status
+            # A cancel from the probe page stops the prober without going
+            # through this task, so the run's own status decides too.
+            cancelled = self._cancel_requested or run_status == "cancelled"
+
+            if run_status == "failed" and not cancelled:
+                error = (probe_result.get("error") if isinstance(probe_result, dict) else None) \
+                    or "Unknown probe failure"
+                self._set_progress(status="failed", current_item="")
+                return TaskResult(
+                    success=False,
+                    message=f"Re-probe failed: {error} ({summary})",
+                    error=error,
+                    started_at=started_at,
+                    completed_at=datetime.utcnow(),
+                    total_items=total,
+                    success_count=success_count,
+                    failed_count=failed_count,
+                    skipped_count=skipped_count,
+                )
+
+            if run_status == "deferred" and not cancelled:
+                from stream_prober import PROBE_DEFERRED_REASON
+
+                self._set_progress(status="deferred", current_item="", skipped_count=skipped_count)
+                return TaskResult(
+                    success=False, message=PROBE_DEFERRED_REASON, error="PROBE_DEFERRED",
+                    started_at=started_at, completed_at=datetime.now(UTC).replace(tzinfo=None),
+                    total_items=total, success_count=success_count, failed_count=failed_count,
+                    skipped_count=skipped_count, details={"deferred_reason": PROBE_DEFERRED_REASON},
+                )
 
             self._set_progress(
                 success_count=success_count,
                 failed_count=failed_count,
                 skipped_count=skipped_count,
-                status="completed" if not self._cancel_requested else "cancelled",
+                status="completed" if not cancelled else "cancelled",
             )
 
             details = {
@@ -217,10 +265,10 @@ class FailedStreamReprobeTask(TaskScheduler):
                 ],
             }
 
-            if self._cancel_requested:
+            if cancelled:
                 return TaskResult(
                     success=False,
-                    message="Re-probe cancelled",
+                    message=f"Re-probe cancelled: {summary}",
                     error="CANCELLED",
                     started_at=started_at,
                     completed_at=datetime.utcnow(),
@@ -257,11 +305,13 @@ class FailedStreamReprobeTask(TaskScheduler):
             )
 
         except Exception as e:
-            logger.exception("[%s] Failed stream re-probe failed: %s", self.task_id, e)
+            logger.error(
+                "[%s] Failed stream re-probe failed: %s", self.task_id, redact_exception(e)
+            )
             return TaskResult(
                 success=False,
-                message=f"Failed stream re-probe failed: {str(e)}",
-                error=str(e),
+                message=f"Failed stream re-probe failed: {stored_exception_text(e)}",
+                error=stored_exception_text(e),
                 started_at=started_at,
                 completed_at=datetime.utcnow(),
             )

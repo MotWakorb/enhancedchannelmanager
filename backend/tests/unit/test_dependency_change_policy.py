@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = Path(
@@ -33,6 +34,8 @@ def policy():
         "backend/requirements.txt",
         "backend/requirements.in",
         "backend/requirements-dev.txt",
+        "backend/tests/requirements-test.in",
+        "backend/tests/requirements-test.txt",
         "frontend/package.json",
         "frontend/package-lock.json",
         "mcp-server/requirements.txt",
@@ -73,3 +76,24 @@ def test_workflow_gates_dev_dependency_prs_before_merge():
         "Container Security Scan (Trivy)",
     ):
         assert check_name in workflow
+
+
+def _backend_scan_audits():
+    """``(working-directory, run)`` of every pip-audit step in the backend scan."""
+    workflow = yaml.safe_load(BUILD_WORKFLOW.read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["security-scan-backend"]["steps"]
+    return [
+        (step.get("working-directory"), step["run"])
+        for step in steps
+        if "pip-audit -r" in step.get("run", "")
+    ]
+
+
+def test_backend_scan_audits_the_test_only_lock():
+    """The test-only lock (wsgidav and its dependencies) gets the same
+    vulnerability audit as the runtime lock, in the job the dependency
+    classifier above starts when either lock changes
+    (enhancedchannelmanager-2zyrk)."""
+    audits = _backend_scan_audits()
+    assert ("backend", "pip-audit -r requirements.txt --ignore-vuln PYSEC-2024-48") in audits
+    assert ("backend", "pip-audit -r tests/requirements-test.txt") in audits

@@ -103,7 +103,7 @@ describe('BackupScheduleBanner', () => {
   });
 
   it('warns that a hand-taken backup is not a substitute for a schedule', async () => {
-    // PO decision D4 routes operators to the manual button first, so the state
+    // Policy decision D4 routes operators to the manual button first, so the state
     // this banner has to catch is "one stale backup, no schedule".
     await renderUnscheduled();
     await waitFor(() => expect(banner()).toBeInTheDocument());

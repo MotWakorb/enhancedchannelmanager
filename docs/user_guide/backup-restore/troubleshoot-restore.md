@@ -25,6 +25,16 @@
 
 ---
 
+## "Backup not found" for a saved backup that is listed
+
+**Symptom:** Restoring a saved backup fails with 404 "Backup not found", but the file is in `/config/backups/`.
+
+**Cause:** ECM refuses a saved backup file that has more than one hard link, for example one created by rsnapshot or `cp -al`. The server log explains the refusal with `Refusing saved restore: backup file is hard-linked`.
+
+**Fix:** Replace the file with an independent copy (`cp` without `-l`/`-al`), then retry the restore.
+
+---
+
 ## "Could not decrypt artifact: wrong passphrase or corrupted artifact"
 
 **Symptom:** After entering a passphrase for an encrypted backup, the restore is refused with this message.
@@ -44,6 +54,8 @@
 
 Pre-flight runs before any mutation. If it fails, nothing was changed.
 
+A preview refused this way is reported as failed, not as a preview that found nothing to change. It lists the problems and does not offer **Apply these changes**. The same applies to a cross-instance sync preview, which reports `SYNC_PREFLIGHT_REFUSED`.
+
 Common pre-flight failures:
 
 | Problem kind | Meaning | Fix |
@@ -52,6 +64,28 @@ Common pre-flight failures:
 | `unresolved_fk_reference` | A channel references a channel group or stream profile that is not in the archive and does not already exist on the destination. | Restore the channel groups and stream profiles first, or include them in the same restore. |
 | `duplicate_unique_name` | The archive contains two M3U accounts, channel groups, or channel profiles with the same name. | The archive is malformed. Contact support if this was produced by ECM's own backup tool. |
 | `count_out_of_bounds` | A category has an implausibly large number of entities (above the sanity ceiling). | The archive may be malformed or from an untrusted source. |
+
+---
+
+## "Backup category '...' could not be read as YAML"
+
+**Symptom:** The preview or restore fails with "Backup category '&lt;name&gt;' could not be read as YAML; the restore was refused rather than treating the category as empty."
+
+**Cause:** One of the archive's `categories/<name>.yaml` files is present but is not valid YAML, or is not UTF-8. Older ECM builds read such a file as an empty category, so the preview showed zero rows for it and the restore skipped it without saying so. ECM now refuses the whole restore instead. Nothing was changed, and **Apply these changes** is not offered.
+
+**Fix:** Restore from another backup. An artifact ECM produced and that passed its integrity check should never hit this; if one does, keep the artifact and report it.
+
+---
+
+## "Backup category '...' is not in the shape a restore expects"
+
+**Symptom:** The preview or restore fails with "Backup category '&lt;name&gt;' is not in the shape a restore expects; the restore was refused rather than treating the category as empty."
+
+**Cause:** One of the archive's `categories/<name>.yaml` files is valid YAML, but its contents are not laid out the way ECM writes them: for example a single record where a list of records belongs, a list where a set of settings belongs, or an entry in a list that is not a record. Older ECM builds read such a file as an empty category and skipped it without saying so. ECM now refuses the whole restore instead. Nothing was changed, and **Apply these changes** is not offered.
+
+A category that is missing, empty, or that the backup itself recorded as degraded (a fetch that failed when the backup was taken) is not refused; it restores as empty, as before.
+
+**Fix:** Restore from another backup. ECM never writes this shape, so an artifact that hits it was edited or damaged after it was made. Keep it and report it.
 
 ---
 
@@ -345,6 +379,41 @@ After resolving the underlying cause, re-run the restore from scratch.
 5. Re-attempt the restore.
 
 If you are on a fresh install and the instance has no channels you care about, a simpler recovery is: delete all channels and M3U accounts via the Dispatcharr UI, then re-run the restore from scratch.
+
+---
+
+## A stream profile is locked and cannot be deleted
+
+**Symptom:** The **Stream Profiles** dialog in M3U Manager shows a warning that names one or more locked stream profiles that are not Dispatcharr built-ins. Or Dispatcharr answers "This profile is locked and cannot be deleted." when you try to remove a stream profile that came from a restore.
+
+**What happened:** Dispatcharr protects a stream profile marked locked: its UI and API refuse to edit or delete it. Its five built-in profiles (FFmpeg, Streamlink, VLC, Proxy and Redirect) are locked on purpose. ECM releases before 0.18.2-0284 copied the locked mark when they recreated a stream profile, in a DBAS restore, a cross-instance sync or a legacy YAML restore. A profile created that way can never be removed through Dispatcharr. Current releases never send the mark.
+
+ECM keeps no lasting record of which profiles a restore created. The warning therefore lists every locked profile that is not a built-in, plus any second locked profile carrying a built-in's name. Check each name before you remove it: a profile you locked deliberately by other means is listed too.
+
+A locked profile still works. Removing one is optional, and ECM cannot do it for you: Dispatcharr refuses the request, and ECM never changes Dispatcharr's database.
+
+**Fix (manual, on the Dispatcharr host):**
+
+1. Back up Dispatcharr first, with its own backup feature or a database dump.
+2. Note the id of each profile to remove. The warning shows it next to the name, as `(id 9)`.
+3. Open a Django shell in the Dispatcharr container. With the standard Docker image the container is `dispatcharr` (all-in-one compose) or `dispatcharr_web` (multi-container compose):
+
+   ```bash
+   docker exec -it dispatcharr bash -lc 'cd /app && python manage.py shell'
+   ```
+
+4. Clear the locked mark on that one profile. Replace `9` with the id from step 2, and never run this for a built-in profile:
+
+   ```python
+   from core.models import StreamProfile
+   StreamProfile.objects.filter(pk=9, locked=True).update(locked=False)
+   ```
+
+   It prints `1` when it unlocked the profile and `0` when no locked profile has that id. Type `exit()` to leave the shell.
+5. Delete the profile in Dispatcharr's own UI as usual. Channels and M3U accounts that used it fall back to the default stream profile.
+6. Reopen **Stream Profiles** in ECM. The warning drops the profile once it is gone.
+
+These steps were written from Dispatcharr's source (version 0.35.1), not run against your instance. If your container or install differs, ask in Dispatcharr's support channels before changing its database.
 
 ---
 

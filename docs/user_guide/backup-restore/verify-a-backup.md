@@ -14,7 +14,7 @@ Verification is also the right way to confirm that a backup you took last week (
 
 ## What verification checks
 
-When you upload a backup artifact for verification, ECM performs the following checks **before any mutation**:
+Whether you upload a backup artifact or preview one from the Saved Backups list, ECM runs the same restore task, which performs the following checks **before any mutation**:
 
 1. **Decompression-bomb guard**: the artifact is inspected at header level (not decompressed) and rejected if it contains too many entries, a suspicious compression ratio, or an excessive cumulative declared uncompressed size.
 2. **Manifest presence and integrity**: the `manifest.json` header must be present and parseable.
@@ -73,12 +73,19 @@ See [Restore a backup](restore-a-backup.md) for the full apply flow, including t
 
 ## Verifying a scheduled backup proactively
 
-To confirm that the backup produced last night is healthy without waiting for a failure:
+To confirm that the backup produced last night is healthy without waiting for a failure, preview it straight from the saved list; there's no need to download and re-upload it:
 
-1. Go to **Settings → Backup & Restore → Saved Backups**.
-2. Download the most recent `.zip`.
-3. Upload it in the **Restore DBAS Backup** card and run a dry-run preview (do not apply).
-4. Confirm the report looks reasonable.
+1. Go to **Settings → Backup & Restore → Saved Backups** and find the most recent `.zip` backup. Saved `.yaml` section exports have no restore action, so this check applies to `.zip` backups only.
+2. Click the **Restore as DBAS backup** action on its row (the restore icon; its tooltip reads "v0.18.0+ format, dry-run first"). The **Restore Saved DBAS Backup** dialog opens against the saved file.
+3. If the backup is encrypted, tick **This backup is encrypted** and enter its passphrase.
+4. Click **Run preview**. This is a dry run: nothing is written. The checks listed in [What verification checks](#what-verification-checks) run before the preview.
+5. Read the report as described in [Reading the dry-run report](#reading-the-dry-run-report), then close the dialog with **Done**. Do not apply.
+
+If you did go on to apply, **Apply these changes** opens an **Apply DBAS Restore** confirmation that asks you to type the backup's file name before anything is written: the same type-to-confirm step as the upload path.
+
+### Verifying a backup from somewhere else
+
+For a backup that is not in this instance's Saved Backups list, such as an artifact from another install you're migrating from, use the upload path in [Running a dry-run preview](#running-a-dry-run-preview): upload the file in the **Restore DBAS Backup** card and run the preview there.
 
 Do this before migrating to a new install. A few minutes of verification now prevents a failed restore at the moment you need it most.
 

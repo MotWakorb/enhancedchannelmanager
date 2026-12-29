@@ -3,7 +3,7 @@
  * editor before it stages or saves a changed channel number (bead
  * `enhancedchannelmanager-vdxbx`, acceptance criterion 2).
  *
- * Same PO decision, same shape: WARN, do not block. What must not happen is an
+ * Same policy decision, same shape: WARN, do not block. What must not happen is an
  * ACCIDENTAL duplicate — so Save stops, says which channel is already there,
  * and only goes through once the operator says to. The confirmation travels
  * back to the caller so the staged operation can carry it, or the final-state

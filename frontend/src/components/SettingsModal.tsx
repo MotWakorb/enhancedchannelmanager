@@ -5,7 +5,9 @@ import { useNotifications } from '../contexts/NotificationContext';
 import { invalidateServerData } from '../hooks/useServerDataInvalidation';
 import { ModalOverlay } from './ModalOverlay';
 import { useOwnedDialog } from '../hooks/useOwnedDialog';
+import { useResetWhenChanged } from '../hooks/useResetWhenChanged';
 import type { DispatcharrAuthMethod, Theme } from '../services/api';
+import { baseUrlChanged } from '../utils/outboundBaseUrl';
 import './ModalBase.css';
 import './SettingsModal.css';
 
@@ -43,29 +45,45 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
   const [restoring, setRestoring] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Track original URL/username to detect if auth settings changed
-  const [, setOriginalUrl] = useState('');
-  const [, setOriginalUsername] = useState('');
+  // The stored URL and auth method, to tell when a blank API key can test
+  // the stored key (bead 3if4m).
+  const [originalUrl, setOriginalUrl] = useState('');
+  const [originalAuthMethod, setOriginalAuthMethod] = useState<DispatcharrAuthMethod>('password');
 
   // Store full settings so we can pass through fields this modal doesn't edit
   const [fullSettings, setFullSettings] = useState<Record<string, unknown> | null>(null);
 
+  // Bead 3an9o: the connection fields stay disabled until this open's
+  // settings load settles. The load writes every field, and the fields
+  // depend on each other (the auth method picks the credentials, and a passed
+  // test covers the whole set), so typing before it answered was either
+  // overwritten or left a mixed form. A failed load enables the defaults.
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  // Which open's load may apply: a late answer from an earlier open is dropped.
+  const loadGeneration = useRef(0);
+
+  useResetWhenChanged([isOpen], () => {
+    setSettingsLoaded(false);
+    setShowRestore(false);
+  });
+
   useEffect(() => {
     if (isOpen) {
-      loadSettings();
-      setShowRestore(false);
+      loadGeneration.current += 1;
+      loadSettings(loadGeneration.current);
     }
   }, [isOpen]);
 
-  const loadSettings = async () => {
+  const loadSettings = async (generation: number) => {
     try {
       const settings = await api.getSettings();
+      if (generation !== loadGeneration.current) return;
       setFullSettings(settings as unknown as Record<string, unknown>);
       setUrl(settings.url);
       setAuthMethod(settings.auth_method || 'password');
       setUsername(settings.username);
       setOriginalUrl(settings.url);
-      setOriginalUsername(settings.username);
+      setOriginalAuthMethod(settings.auth_method || 'password');
       setPassword(''); // Never load password from server
       setApiKey(''); // Never load api_key from server
       // bd-jmi1c (GH #273): prefer the canonical field; fall back to the
@@ -88,6 +106,8 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
       setConnectionVerified(null);
     } catch (err) {
       logger.error('Failed to load settings:', err);
+    } finally {
+      if (generation === loadGeneration.current) setSettingsLoaded(true);
     }
   };
 
@@ -100,7 +120,12 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
       setConnectionVerified(false);
       return;
     }
-    if (authMethod === 'api_key' && !apiKey) {
+    // Bead 3if4m: a blank key tests the stored key, server-side, where the
+    // save would keep it: an API key install whose URL is unchanged. A new
+    // URL needs the key typed, which the backend also requires (xb9i7).
+    const canTestStoredKey =
+      apiKeyStored && originalAuthMethod === 'api_key' && !baseUrlChanged(url, originalUrl);
+    if (authMethod === 'api_key' && !apiKey && !canTestStoredKey) {
       setConnectionVerified(false);
       return;
     }
@@ -126,6 +151,16 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
       // verified state — saving stays enabled.
       if (result.success && result.warning) {
         notifications.warning(result.warning, 'Dispatcharr Version');
+      }
+      // A blocked live status page (bead nz3y8) is also non-blocking: the API
+      // answered, but live stats and stream probing need this page too.
+      if (result.success && result.live_status_warning) {
+        notifications.warning(result.live_status_warning, 'Dispatcharr Live Status');
+      }
+      // A non-admin Dispatcharr user (bead lkckr) connects, but Dispatcharr
+      // leaves stream URLs and M3U/EPG addresses out of its answers.
+      if (result.success && result.user_level_warning) {
+        notifications.warning(result.user_level_warning, 'Dispatcharr User Not Admin');
       }
     } catch (err) {
       logger.error('SettingsModal: connection test failed', err);
@@ -232,7 +267,7 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
           </button>
         </div>
 
-        <div className="modal-body modal-body-compact">
+        <div className="modal-body modal-body-compact" aria-busy={!settingsLoaded}>
           {!showRestore ? (
             <>
               <div className="modal-form-group">
@@ -242,6 +277,7 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
                   type="text"
                   placeholder="http://localhost:9191"
                   value={url}
+                  disabled={!settingsLoaded}
                   onChange={(e) => {
                     setUrl(e.target.value);
                     setConnectionVerified(null);
@@ -257,6 +293,7 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
                     role="tab"
                     aria-selected={authMethod === 'password'}
                     className={`auth-method-option ${authMethod === 'password' ? 'is-active' : ''}`}
+                    disabled={!settingsLoaded}
                     onClick={() => {
                       setAuthMethod('password');
                       setConnectionVerified(null);
@@ -269,6 +306,7 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
                     role="tab"
                     aria-selected={authMethod === 'api_key'}
                     className={`auth-method-option ${authMethod === 'api_key' ? 'is-active' : ''}`}
+                    disabled={!settingsLoaded}
                     onClick={() => {
                       setAuthMethod('api_key');
                       setConnectionVerified(null);
@@ -279,7 +317,7 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
                 </div>
                 <span className="setup-hint">
                   {authMethod === 'api_key'
-                    ? 'Recommended for Dispatcharr 0.23.0+. Generate a key in Dispatcharr under Account → API Keys.'
+                    ? 'Recommended for Dispatcharr 0.23.0+. In Dispatcharr, click your username at the bottom of the sidebar to open the User dialog, select the API & XC tab, and click Generate API Key.'
                     : 'Legacy mode. Dispatcharr 0.23.0+ limits logins to 3/min per IP — API key auth is unaffected.'}
                 </span>
               </div>
@@ -293,6 +331,7 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
                       type="text"
                       placeholder="admin"
                       value={username}
+                      disabled={!settingsLoaded}
                       onChange={(e) => {
                         setUsername(e.target.value);
                         setConnectionVerified(null);
@@ -307,6 +346,7 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
                       type="password"
                       placeholder="Enter password"
                       value={password}
+                      disabled={!settingsLoaded}
                       onChange={(e) => {
                         setPassword(e.target.value);
                         setConnectionVerified(null);
@@ -320,14 +360,21 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
                   <input
                     id="api-key"
                     type="password"
-                    placeholder={apiKeyStored ? 'Leave blank to keep stored key' : 'Paste API key'}
+                    placeholder={apiKeyStored ? 'Leave blank to keep the stored key' : 'Paste API key'}
                     value={apiKey}
+                    disabled={!settingsLoaded}
                     onChange={(e) => {
                       setApiKey(e.target.value);
                       setConnectionVerified(null);
                     }}
                     autoComplete="off"
+                    aria-describedby={apiKeyStored ? 'api-key-hint' : undefined}
                   />
+                  {apiKeyStored && (
+                    <span id="api-key-hint" className="setup-hint">
+                      Leave blank to keep the stored key. Changing the Dispatcharr URL requires entering the key again.
+                    </span>
+                  )}
                 </div>
               )}
             </>
@@ -353,7 +400,7 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
               <button
                 className={`modal-btn btn-test ${connectionVerified === true ? 'btn-test-success' : connectionVerified === false ? 'btn-test-failed' : ''}`}
                 onClick={handleTest}
-                disabled={testing || loading}
+                disabled={testing || loading || !settingsLoaded}
               >
                 {testing ? 'Testing...' : connectionVerified === true ? 'Connected' : connectionVerified === false ? 'Failed' : 'Test Connection'}
               </button>

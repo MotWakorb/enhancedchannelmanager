@@ -4,28 +4,34 @@ EPG router — Electronic Program Guide sources, data, grid, and LCN lookup endp
 Extracted from main.py (Phase 2 of v0.13.0 backend refactor).
 """
 import asyncio
-import gzip
 import io
 import logging
 import re
 import secrets
 import time
 import xml.etree.ElementTree as ET
-import zlib
 from typing import Any, Optional
-from urllib.parse import urljoin
 
-import httpx
+import httpx  # ssrf-ok: EPG source fetches go through security.stream_outbound.stream_request
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
 from alert_methods import send_alert
-from auth import RequireAdminIfEnabled
+from auth import RequireAdminIfEnabled, require_admin_for
 from auth import get_jwt_secret_key
 from cache import get_cache
 from config import validate_url_scheme
-from dispatcharr_client import get_client, upstream_http_exception
+from dispatcharr_client import get_client, upstream_error_detail, upstream_http_exception
+from operator_names import name_phrase
+from log_utils import (
+    redact_exception,
+    redact_exception_text,
+    redact_stored_credentials,
+    redact_log_diagnostic,
+    journal_url_origin,
+    stored_exception_text,
+)
 from epg_matching import (
     _epg_source_id,
     batch_find_epg_matches,
@@ -33,6 +39,7 @@ from epg_matching import (
     find_shared_epg_links,
 )
 import journal
+import journal_residue
 from concurrency import run_cpu_bound
 from services.epg_migration import (
     PREVIEW_ISSUER,
@@ -42,17 +49,151 @@ from services.epg_migration import (
     preview_migration,
     verify_preview_token,
 )
-from tasks.dbas_sync_client import _PinnedSSRFTransport
-from security.ssrf import (
-    SSRFError,
-    check_redirect_depth,
-    get_ssrf_mode,
-    validate_redirect,
+from security.ssrf import SSRFError, outbound_source_refusal_message
+from security.stream_outbound import stream_request
+from services.bounded_body import (
+    BodyDecodeError,
+    BodyTooLargeError,
+    FetchDeadlineError,
+    deadline_text,
+    fetch_deadline,
+    fetch_deadline_seconds,
+    read_bounded,
 )
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/epg", tags=["EPG"])
+
+# bead vrjwg: EPG sources, their Schedules Direct lineups and channel EPG links
+# live in Dispatcharr and are shared by every user, so these writes are
+# admin-only. A source URL is fetched by Dispatcharr, and the lineup routes
+# spend the stored Schedules Direct credentials. The MCP principal is admitted
+# by these gates; ``auth.mcp_capabilities`` keeps the source and lineup writes
+# human-only.
+_ADMIN_EPG_SOURCE_WRITE = require_admin_for("change EPG sources")
+_ADMIN_EPG_LINEUP_WRITE = require_admin_for("manage Schedules Direct lineups")
+_ADMIN_EPG_REFRESH = require_admin_for("refresh or import EPG data")
+_ADMIN_EPG_LINK = require_admin_for("link channels to EPG data")
+
+# ECM's own reads of an XMLTV source URL: the LCN lookups and the guide
+# migration header (bead nhwb1). Each request and each redirect hop goes
+# through security.stream_outbound.stream_request, which checks the address
+# against the live outbound mode and connects to the checked address. The
+# connect timeout also bounds that lookup (bead 2of26).
+EPG_FETCH_TIMEOUT = httpx.Timeout(120.0, connect=10.0)
+
+
+# The XMLTV channel header (everything before the first <programme>) is all
+# the LCN lookups and the guide migration read (bead eyjxn). These caps hold
+# what a source can cost: raw bytes off the wire, and bytes any gzip layer may
+# inflate to (Content-Encoding, then a .gz file). A real header is a few MB.
+_XMLTV_HEADER_MAX_DOWNLOAD = 25 * 1024 * 1024
+_XMLTV_HEADER_MAX_DECOMPRESSED = 30 * 1024 * 1024
+_MiB = 1024 * 1024
+# The read timeout above is per read; this is the whole fetch (bead hdhms):
+# 160 s, the download cap at the floor rate plus the start allowance.
+EPG_FETCH_DEADLINE_SECONDS = fetch_deadline_seconds(_XMLTV_HEADER_MAX_DOWNLOAD)
+
+
+async def _read_xmltv_header(url: str, source_text: str) -> bytes:
+    """Read an XMLTV source's channel header through the outbound chokepoint.
+
+    The body is streamed raw and inflated within the caps
+    (``services.bounded_body.read_bounded``), and reading stops at the first
+    ``<programme>``, so the programme data is never downloaded. A redirect
+    from a public address into the LAN band is refused.
+
+    Args:
+        url: the source URL.
+        source_text: the source as an operator reads it, such as
+            ``EPG source 'Guide'``.
+
+    Returns:
+        The inflated bytes read, up to a little past the first ``<programme>``.
+
+    Raises:
+        SSRFError: the address of the request or of a redirect hop is refused,
+            the name did not resolve, or the redirect chain cannot be followed.
+        httpx.HTTPError: the request failed or the source answered an error.
+        HTTPException: 413 when a cap is passed, 422 when the body does not
+            inflate, 504 when the fetch runs past
+            :data:`EPG_FETCH_DEADLINE_SECONDS` (bead hdhms); the detail names
+            the source.
+    """
+    try:
+        # The deadline covers the connect, the headers and the body; leaving
+        # stream_request on it closes the connection.
+        async with fetch_deadline(EPG_FETCH_DEADLINE_SECONDS), stream_request(
+            url,
+            headers={"Accept-Encoding": "gzip"},
+            timeout=EPG_FETCH_TIMEOUT,
+            refuse_public_to_lan_redirect=True,
+        ) as response:
+            response.raise_for_status()
+            try:
+                return await read_bounded(
+                    response,
+                    max_download=_XMLTV_HEADER_MAX_DOWNLOAD,
+                    max_output=_XMLTV_HEADER_MAX_DECOMPRESSED,
+                    stop_at=b"<programme",
+                )
+            except BodyTooLargeError as exc:
+                what = "inflates to" if exc.inflated else "is"
+                raise HTTPException(
+                    status_code=413,
+                    detail=(
+                        f"The channel header of {source_text} {what} more than "
+                        f"{exc.limit // _MiB} MB, so ECM stopped reading it."
+                    ),
+                ) from None
+            except BodyDecodeError:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"{source_text} sent a compressed file ECM could not read.",
+                ) from None
+    except FetchDeadlineError as exc:
+        logger.warning("[EPG] XMLTV fetch passed its %s s deadline", exc.seconds)
+        raise HTTPException(
+            status_code=504,
+            detail=(
+                f"{source_text} took longer than {deadline_text(exc.seconds)} to send "
+                "its channel header, so ECM stopped reading it."
+            ),
+        ) from None
+
+
+def _closed_xmltv_header(header: bytes) -> bytes:
+    """The header cut at the first ``<programme>`` and closed, for iterparse."""
+    marker = header.find(b"<programme")
+    if marker >= 0:
+        header = header[:marker]
+    return header + b"</tv>"
+
+
+def _record_epg_refusal(source: dict, exc: SSRFError, log_url: str) -> str:
+    """Log a refused EPG source fetch and return the operator text naming it."""
+    logger.warning(
+        "[EPG-LCN] EPG source id=%s (%s) refused before connecting: %s",
+        source.get("id"), log_url, redact_exception_text(exc),
+    )
+    return outbound_source_refusal_message(name_phrase(source, "EPG source"), exc)
+
+# The PATCH body keys an EPG source journal row may carry
+# (enhancedchannelmanager-f88y3.20). An allowlist: a Schedules Direct source's
+# body carries ``username`` and ``api_key`` / ``password``. ``url`` is journaled
+# as its origin only. Trade-off: the operator-visible
+# scalar settings, no credential field.
+_EPG_SOURCE_PATCH_JOURNAL_KEYS = (
+    "name", "is_active", "enabled", "priority", "refresh_interval", "source_type", "url",
+)
+
+
+def _epg_source_journal_fields(data) -> dict:
+    fields = journal.allowed_fields(data, _EPG_SOURCE_PATCH_JOURNAL_KEYS)
+    if "url" in fields:
+        fields["url"] = journal_url_origin(fields["url"])
+    return fields
 
 # Polling configuration for EPG refresh background tasks
 REFRESH_POLL_INTERVAL_SECONDS = 5
@@ -128,7 +269,7 @@ async def get_epg_source(source_id: int):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.post("/sources")
+@router.post("/sources", dependencies=[_ADMIN_EPG_SOURCE_WRITE])
 async def create_epg_source(request: Request):
     """Create an EPG source (including dummy sources).
 
@@ -149,17 +290,25 @@ async def create_epg_source(request: Request):
         elapsed_ms = (time.time() - start) * 1000
 
         # Log to journal
-        journal.log_entry(
+        journaled = journal.log_entry(
             category="epg",
             action_type="create",
             entity_id=result.get("id"),
             entity_name=result.get("name", data.get("name", "Unknown")),
             description=f"Created EPG source '{result.get('name', data.get('name'))}'",
-            after_value={"name": result.get("name"), "url": data.get("url")},
+            # Only where the URL points (scheme://host[:port]): an Xtream
+            # Codes guide URL carries the pair, and other providers put it in
+            # the path (enhancedchannelmanager-f88y3.20, SEC-10 S10-1).
+            after_value={
+                "name": result.get("name"),
+                "url": journal_url_origin(data.get("url")),
+            },
         )
 
         logger.info("[EPG] Created EPG source id=%s name='%s' in %.1fms", result.get("id"), result.get("name"), elapsed_ms)
-        return result
+        return journal_residue.respond(
+            result, [journaled], context=f"create epg source {result.get('id')}", log_tag="EPG",
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -167,13 +316,13 @@ async def create_epg_source(request: Request):
         # request body) instead of masking it as a generic 500 (bd-1wq7z.22).
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG] Create EPG source rejected by Dispatcharr: %s", e)
+            logger.warning("[EPG] Create EPG source rejected by Dispatcharr: %s", redact_exception_text(e))
             raise mapped
-        logger.exception("[EPG] Failed to create EPG source: %s", e)
+        logger.error("[EPG] Failed to create EPG source: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.patch("/sources/{source_id}")
+@router.patch("/sources/{source_id}", dependencies=[_ADMIN_EPG_SOURCE_WRITE])
 async def update_epg_source(source_id: int, request: Request):
     """Update an EPG source."""
     logger.debug("[EPG] PATCH /api/epg/sources/%s", source_id)
@@ -189,14 +338,14 @@ async def update_epg_source(source_id: int, request: Request):
         elapsed_ms = (time.time() - start) * 1000
 
         # Log to journal
-        journal.log_entry(
+        journaled = journal.log_entry(
             category="epg",
             action_type="update",
             entity_id=source_id,
             entity_name=result.get("name", before_source.get("name", "Unknown")),
             description=f"Updated EPG source '{result.get('name', before_source.get('name'))}'",
             before_value={"name": before_source.get("name"), "enabled": before_source.get("enabled")},
-            after_value=data,
+            after_value=_epg_source_journal_fields(data),
         )
 
         # Bust cached /match responses (bd-41pcv): the cache key is derived
@@ -207,7 +356,9 @@ async def update_epg_source(source_id: int, request: Request):
         cache.invalidate_prefix("epg_match:")
 
         logger.info("[EPG] Updated EPG source id=%s name='%s' in %.1fms", source_id, result.get("name"), elapsed_ms)
-        return result
+        return journal_residue.respond(
+            result, [journaled], context=f"update epg source {source_id}", log_tag="EPG",
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -215,13 +366,13 @@ async def update_epg_source(source_id: int, request: Request):
         # to a clean 4xx instead of an opaque 500 (bd-lq38l.4).
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG] Update EPG source %s rejected by Dispatcharr: %s", source_id, e)
+            logger.warning("[EPG] Update EPG source %s rejected by Dispatcharr: %s", source_id, redact_exception_text(e))
             raise mapped
-        logger.exception("[EPG] Failed to update EPG source %s: %s", source_id, e)
+        logger.error("[EPG] Failed to update EPG source %s: %s", source_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.delete("/sources/{source_id}")
+@router.delete("/sources/{source_id}", dependencies=[_ADMIN_EPG_SOURCE_WRITE])
 async def delete_epg_source(source_id: int):
     """Delete an EPG source."""
     logger.debug("[EPG] DELETE /api/epg/sources/%s", source_id)
@@ -236,7 +387,7 @@ async def delete_epg_source(source_id: int):
         elapsed_ms = (time.time() - start) * 1000
 
         # Log to journal
-        journal.log_entry(
+        journaled = journal.log_entry(
             category="epg",
             action_type="delete",
             entity_id=source_id,
@@ -251,7 +402,9 @@ async def delete_epg_source(source_id: int):
         cache.invalidate_prefix("epg_match:")
 
         logger.info("[EPG] Deleted EPG source id=%s name='%s' in %.1fms", source_id, source_name, elapsed_ms)
-        return {"status": "deleted"}
+        return journal_residue.respond(
+            {"status": "deleted"}, [journaled], context=f"delete epg source {source_id}", log_tag="EPG",
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -259,9 +412,9 @@ async def delete_epg_source(source_id: int):
         # (bd-lq38l.4).
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG] Delete EPG source %s rejected by Dispatcharr: %s", source_id, e)
+            logger.warning("[EPG] Delete EPG source %s rejected by Dispatcharr: %s", source_id, redact_exception_text(e))
             raise mapped
-        logger.exception("[EPG] Failed to delete EPG source %s: %s", source_id, e)
+        logger.error("[EPG] Failed to delete EPG source %s: %s", source_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -294,20 +447,20 @@ async def get_sd_lineups(source_id: int):
     except Exception as e:
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG] SD lineups list for %s rejected by Dispatcharr: %s", source_id, e)
+            logger.warning("[EPG] SD lineups list for %s rejected by Dispatcharr: %s", source_id, redact_exception_text(e))
             raise mapped
-        logger.exception("[EPG] Failed to list SD lineups for %s: %s", source_id, e)
+        logger.error("[EPG] Failed to list SD lineups for %s: %s", source_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.post("/sources/{source_id}/sd-lineups")
+@router.post("/sources/{source_id}/sd-lineups", dependencies=[_ADMIN_EPG_LINEUP_WRITE])
 async def add_sd_lineup(source_id: int, request: SDLineupRequest):
     """Add an SD lineup to the account."""
     logger.debug("[EPG] POST /api/epg/sources/%s/sd-lineups lineup=%s", source_id, request.lineup)
     client = get_client()
     try:
         result = await client.add_sd_lineup(source_id, request.lineup)
-        journal.log_entry(
+        journaled = journal.log_entry(
             category="epg",
             action_type="update",
             entity_id=source_id,
@@ -316,24 +469,26 @@ async def add_sd_lineup(source_id: int, request: SDLineupRequest):
             after_value={"lineup": request.lineup},
         )
         logger.info("[EPG] Added SD lineup '%s' to source %s", request.lineup, source_id)
-        return result
+        return journal_residue.respond(
+            result, [journaled], context=f"add sd lineup to source {source_id}", log_tag="EPG",
+        )
     except Exception as e:
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG] SD lineup add for %s rejected by Dispatcharr: %s", source_id, e)
+            logger.warning("[EPG] SD lineup add for %s rejected by Dispatcharr: %s", source_id, redact_exception_text(e))
             raise mapped
-        logger.exception("[EPG] Failed to add SD lineup for %s: %s", source_id, e)
+        logger.error("[EPG] Failed to add SD lineup for %s: %s", source_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.delete("/sources/{source_id}/sd-lineups")
+@router.delete("/sources/{source_id}/sd-lineups", dependencies=[_ADMIN_EPG_LINEUP_WRITE])
 async def delete_sd_lineup(source_id: int, request: SDLineupRequest):
     """Remove an SD lineup from the account."""
     logger.debug("[EPG] DELETE /api/epg/sources/%s/sd-lineups lineup=%s", source_id, request.lineup)
     client = get_client()
     try:
         result = await client.delete_sd_lineup(source_id, request.lineup)
-        journal.log_entry(
+        journaled = journal.log_entry(
             category="epg",
             action_type="update",
             entity_id=source_id,
@@ -342,17 +497,19 @@ async def delete_sd_lineup(source_id: int, request: SDLineupRequest):
             before_value={"lineup": request.lineup},
         )
         logger.info("[EPG] Removed SD lineup '%s' from source %s", request.lineup, source_id)
-        return result
+        return journal_residue.respond(
+            result, [journaled], context=f"remove sd lineup from source {source_id}", log_tag="EPG",
+        )
     except Exception as e:
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG] SD lineup remove for %s rejected by Dispatcharr: %s", source_id, e)
+            logger.warning("[EPG] SD lineup remove for %s rejected by Dispatcharr: %s", source_id, redact_exception_text(e))
             raise mapped
-        logger.exception("[EPG] Failed to remove SD lineup for %s: %s", source_id, e)
+        logger.error("[EPG] Failed to remove SD lineup for %s: %s", source_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.post("/sources/{source_id}/sd-lineups/search")
+@router.post("/sources/{source_id}/sd-lineups/search", dependencies=[_ADMIN_EPG_LINEUP_WRITE])
 async def search_sd_lineups(source_id: int, request: SDLineupSearchRequest):
     """Search SD headends/lineups by country + postal code."""
     logger.debug(
@@ -364,9 +521,9 @@ async def search_sd_lineups(source_id: int, request: SDLineupSearchRequest):
     except Exception as e:
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG] SD lineup search for %s rejected by Dispatcharr: %s", source_id, e)
+            logger.warning("[EPG] SD lineup search for %s rejected by Dispatcharr: %s", source_id, redact_exception_text(e))
             raise mapped
-        logger.exception("[EPG] Failed to search SD lineups for %s: %s", source_id, e)
+        logger.error("[EPG] Failed to search SD lineups for %s: %s", source_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -382,9 +539,9 @@ async def get_program_poster(program_id: int):
     except Exception as e:
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG] Program poster %s rejected by Dispatcharr: %s", program_id, e)
+            logger.warning("[EPG] Program poster %s rejected by Dispatcharr: %s", program_id, redact_exception_text(e))
             raise mapped
-        logger.exception("[EPG] Failed to fetch program poster %s: %s", program_id, e)
+        logger.error("[EPG] Failed to fetch program poster %s: %s", program_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -427,7 +584,10 @@ async def _poll_epg_refresh_completion(source_id: int, source_name: str, initial
                 current_source = await client.get_epg_source(source_id)
             except Exception as e:
                 # Source may have been deleted during refresh
-                logger.warning("[EPG-REFRESH] Could not fetch source %s during polling: %s", source_id, e)
+                logger.warning(
+                    "[EPG-REFRESH] Could not fetch source %s during polling: %s",
+                    source_id, redact_exception_text(e),
+                )
                 return
 
             current_updated = current_source.get("updated_at") or current_source.get("last_updated")
@@ -436,12 +596,19 @@ async def _poll_epg_refresh_completion(source_id: int, source_name: str, initial
                 wait_duration = (datetime.utcnow() - wait_start).total_seconds()
                 logger.info("[EPG-REFRESH] '%s' refresh complete in %.1fs", source_name, wait_duration)
 
-                journal.log_entry(
-                    category="epg",
-                    action_type="refresh",
-                    entity_id=source_id,
-                    entity_name=source_name,
-                    description=f"Refreshed EPG source '{source_name}' in {wait_duration:.1f}s",
+                # The refresh landed and nobody is waiting on a response: a
+                # lost row amends this path's own alert (bead ftidn, rule 2).
+                refresh_journaled = journal_residue.note(
+                    journal.log_entry(
+                        category="epg",
+                        action_type="refresh",
+                        entity_id=source_id,
+                        entity_name=source_name,
+                        description=f"Refreshed EPG source '{source_name}' in {wait_duration:.1f}s",
+                    ),
+                    kind=journal_residue.MUTATION,
+                    context=f"epg refresh source {source_id}",
+                    log_tag="EPG-REFRESH",
                 )
 
                 # Bust cached /match responses (bd-41pcv): this is the point
@@ -451,10 +618,14 @@ async def _poll_epg_refresh_completion(source_id: int, source_name: str, initial
                 # pre-refresh cached response.
                 get_cache().invalidate_prefix("epg_match:")
 
+                alert_type, alert_message = journal_residue.amend_alert(
+                    refresh_journaled, "success",
+                    f"Successfully refreshed EPG source '{source_name}' in {wait_duration:.1f}s",
+                )
                 await send_alert(
                     title=f"EPG Refresh: {source_name}",
-                    message=f"Successfully refreshed EPG source '{source_name}' in {wait_duration:.1f}s",
-                    notification_type="success",
+                    message=alert_message,
+                    notification_type=alert_type,
                     source="EPG Refresh",
                     metadata={"source_id": source_id, "source_name": source_name, "duration": wait_duration},
                     alert_category="epg_refresh",
@@ -466,12 +637,17 @@ async def _poll_epg_refresh_completion(source_id: int, source_name: str, initial
                 wait_duration = (datetime.utcnow() - wait_start).total_seconds()
                 logger.info("[EPG-REFRESH] '%s' - assuming complete after %.0fs (no timestamp field)", source_name, wait_duration)
 
-                journal.log_entry(
-                    category="epg",
-                    action_type="refresh",
-                    entity_id=source_id,
-                    entity_name=source_name,
-                    description=f"Refreshed EPG source '{source_name}'",
+                refresh_journaled = journal_residue.note(
+                    journal.log_entry(
+                        category="epg",
+                        action_type="refresh",
+                        entity_id=source_id,
+                        entity_name=source_name,
+                        description=f"Refreshed EPG source '{source_name}'",
+                    ),
+                    kind=journal_residue.MUTATION,
+                    context=f"epg refresh source {source_id}",
+                    log_tag="EPG-REFRESH",
                 )
 
                 # Bust cached /match responses (bd-41pcv) — same reasoning as
@@ -479,10 +655,14 @@ async def _poll_epg_refresh_completion(source_id: int, source_name: str, initial
                 # the source has no updated_at field to compare.
                 get_cache().invalidate_prefix("epg_match:")
 
+                alert_type, alert_message = journal_residue.amend_alert(
+                    refresh_journaled, "success",
+                    f"EPG source '{source_name}' refresh completed",
+                )
                 await send_alert(
                     title=f"EPG Refresh: {source_name}",
-                    message=f"EPG source '{source_name}' refresh completed",
-                    notification_type="success",
+                    message=alert_message,
+                    notification_type=alert_type,
                     source="EPG Refresh",
                     metadata={"source_id": source_id, "source_name": source_name},
                     alert_category="epg_refresh",
@@ -491,10 +671,29 @@ async def _poll_epg_refresh_completion(source_id: int, source_name: str, initial
                 return
 
     except Exception as e:
-        logger.exception("[EPG-REFRESH] Error polling for '%s' completion: %s", source_name, e)
+        logger.error(
+            "[EPG-REFRESH] Error polling for '%s' completion: %s",
+            source_name, redact_exception(e),
+        )
 
 
-@router.post("/sources/{source_id}/refresh")
+def _refresh_trigger_failed_message(source_name: str | None, stored: str) -> str:
+    """The alert text for an EPG refresh that could not be triggered.
+
+    Operator-facing text names the source, never its ID number
+    (enhancedchannelmanager-78qyx, the r8noe rule). When the name could not
+    be read (the lookup is what failed, or Dispatcharr returned no name) it
+    says so in words instead of falling back to the ID.
+    """
+    if source_name:
+        return f"Failed to trigger EPG refresh for '{source_name}': {stored}"
+    return (
+        "Failed to trigger an EPG refresh; ECM could not read the source's name "
+        f"from Dispatcharr: {stored}"
+    )
+
+
+@router.post("/sources/{source_id}/refresh", dependencies=[_ADMIN_EPG_REFRESH])
 async def refresh_epg_source(source_id: int):
     """Trigger refresh for a single EPG source.
 
@@ -503,10 +702,15 @@ async def refresh_epg_source(source_id: int):
     """
     logger.debug("[EPG-REFRESH] POST /api/epg/sources/%s/refresh", source_id)
     client = get_client()
+    # The name the failure alert uses; stays None if the lookup itself fails.
+    known_name = None
     try:
         # Get source info and capture initial state for polling
         start = time.time()
         source = await client.get_epg_source(source_id)
+        raw_name = source.get("name")
+        if isinstance(raw_name, str) and raw_name.strip():
+            known_name = raw_name.strip()
         source_name = source.get("name", "Unknown")
         initial_updated = source.get("updated_at") or source.get("last_updated")
 
@@ -523,14 +727,16 @@ async def refresh_epg_source(source_id: int):
         logger.info("[EPG-REFRESH] Triggered refresh for '%s', polling for completion in background", source_name)
         return result
     except Exception as e:
-        # Send error notification for trigger failure
+        # Send error notification for trigger failure. The alert is stored and
+        # sent on, so it carries the safe mapping, not ``str(e)`` (f88y3.14).
+        stored = stored_exception_text(e)
         try:
             await send_alert(
                 title="EPG Refresh Failed",
-                message=f"Failed to trigger EPG refresh for source (ID: {source_id}): {str(e)}",
+                message=_refresh_trigger_failed_message(known_name, stored),
                 notification_type="error",
                 source="EPG Refresh",
-                metadata={"source_id": source_id, "error": str(e)},
+                metadata={"source_id": source_id, "error": stored},
                 alert_category="epg_refresh",
                 entity_id=source_id,
             )
@@ -540,13 +746,15 @@ async def refresh_epg_source(source_id: int):
         # (bd-lq38l.4).
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG-REFRESH] Refresh EPG source %s rejected by Dispatcharr: %s", source_id, e)
+            logger.warning("[EPG-REFRESH] Refresh EPG source %s rejected by Dispatcharr: %s", source_id, redact_exception_text(e))
             raise mapped
-        logger.exception("[EPG-REFRESH] Failed to refresh EPG source %s: %s", source_id, e)
+        logger.error(
+            "[EPG-REFRESH] Failed to refresh EPG source %s: %s", source_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.post("/import")
+@router.post("/import", dependencies=[_ADMIN_EPG_REFRESH])
 async def trigger_epg_import():
     """Trigger EPG data import."""
     logger.debug("[EPG] POST /api/epg/import")
@@ -555,7 +763,7 @@ async def trigger_epg_import():
     try:
         result = await client.trigger_epg_import()
     except Exception as e:
-        logger.error("[EPG] EPG import failed: %s", e)
+        logger.error("[EPG] EPG import failed: %s", redact_exception_text(e))
         raise HTTPException(status_code=500, detail="Internal server error")
     elapsed_ms = (time.time() - start) * 1000
     logger.info("[EPG] Triggered EPG import in %.1fms", elapsed_ms)
@@ -639,9 +847,11 @@ async def get_epg_grid(start: Optional[str] = None, end: Optional[str] = None):
                 status_code=504,
                 detail="Dispatcharr EPG service timed out. This usually happens with very large channel counts (~2000+). The time range has been reduced to help, but you may need to optimize your EPG sources or reduce the number of channels."
             )
-        raise HTTPException(status_code=e.response.status_code, detail=str(e))
+        # str(e) quotes the request URL, so the detail is the safe mapping
+        # (enhancedchannelmanager-0tdde).
+        raise HTTPException(status_code=e.response.status_code, detail=upstream_error_detail(e))
     except Exception as e:
-        logger.exception("[EPG] Error fetching EPG grid: %s", e)
+        logger.error("[EPG] Error fetching EPG grid: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -677,10 +887,9 @@ async def get_epg_lcn_by_tvg_id(tvg_id: str):
         if not xmltv_sources:
             raise HTTPException(status_code=404, detail="No XMLTV EPG sources found")
 
-        # Fetch and parse each XML source looking for the tvg_id
-        # For large files, use streaming decompression to only read channel metadata
-        MAX_SMALL_FILE = 50 * 1024 * 1024  # 50MB - download fully
-        MAX_STREAM_BYTES = 20 * 1024 * 1024  # 20MB - max to stream from large files
+        # Fetch and parse each XML source looking for the tvg_id. Only the
+        # channel header (everything before the first <programme>) is read,
+        # within the XMLTV header caps (bead eyjxn).
 
         async def parse_xml_for_lcn(content: bytes, source_name: str) -> dict | None:
             """Parse XML content looking for LCN matching tvg_id."""
@@ -718,107 +927,61 @@ async def get_epg_lcn_by_tvg_id(tvg_id: str):
                     break
             return None
 
-        async with httpx.AsyncClient(timeout=120.0) as http_client:
-            for source in xmltv_sources:
-                url = source.get("url")
-                if not url:
-                    continue
+        skipped: list[str] = []
+        for source in xmltv_sources:
+            url = source.get("url")
+            if not url:
+                continue
+            # The stored source URL can carry userinfo or credential query
+            # values; log only this form (enhancedchannelmanager-f88y3.21).
+            log_url = redact_stored_credentials(url)
 
-                try:
-                    logger.debug("[EPG-LCN] Checking EPG XML from %s for LCN lookup...", url)
+            try:
+                logger.debug("[EPG-LCN] Checking EPG XML from %s for LCN lookup...", log_url)
+                header = await _read_xmltv_header(url, name_phrase(source, "EPG source"))
+                logger.debug("[EPG-LCN] Read %s bytes of channel header from %s", len(header), log_url)
+                result = await parse_xml_for_lcn(_closed_xmltv_header(header), source.get("name"))
+                if result:
+                    return result
 
-                    # Check file size first
-                    head_response = await http_client.head(url)
-                    content_length = head_response.headers.get('content-length')
-                    file_size = int(content_length) if content_length else 0
+            except SSRFError as e:
+                skipped.append(_record_epg_refusal(source, e, log_url))
+                continue
+            except HTTPException as e:
+                # A cap or a body that does not inflate; the detail names the source.
+                logger.warning("[EPG-LCN] Skipped EPG XML from %s: %s", log_url, e.detail)
+                skipped.append(e.detail)
+                continue
+            except httpx.HTTPError as e:
+                logger.warning(
+                    "[EPG-LCN] Failed to fetch EPG XML from %s: %s",
+                    log_url, redact_exception_text(e),
+                )
+                continue
+            except ET.ParseError as e:
+                logger.warning(
+                    "[EPG-LCN] Failed to parse EPG XML from %s: %s",
+                    log_url, redact_exception_text(e),
+                )
+                continue
+            except Exception as e:
+                logger.warning(
+                    "[EPG-LCN] Error processing EPG XML from %s: %s",
+                    log_url, redact_exception_text(e),
+                )
+                continue
 
-                    if file_size == 0 or file_size <= MAX_SMALL_FILE:
-                        # Small file - download fully
-                        response = await http_client.get(url)
-                        response.raise_for_status()
-                        content = response.content
-                        logger.debug("[EPG-LCN] Downloaded %s bytes from %s", len(content), url)
-
-                        # Decompress if gzipped
-                        if url.endswith('.gz') or response.headers.get('content-encoding') == 'gzip':
-                            try:
-                                content = gzip.decompress(content)
-                                logger.debug("[EPG-LCN] Decompressed to %s bytes", len(content))
-                            except gzip.BadGzipFile:
-                                pass  # Not actually gzipped despite extension/header; use raw content
-
-                        result = await parse_xml_for_lcn(content, source.get("name"))
-                        if result:
-                            return result
-                    else:
-                        # Large file - stream download first portion and decompress incrementally
-                        logger.debug("[EPG-LCN] Large file (%s bytes) - streaming first %sMB...", file_size, MAX_STREAM_BYTES//1024//1024)
-
-                        if url.endswith('.gz'):
-                            # For gzipped files, download partial and try to decompress
-                            # Channel data is typically in first 1-2% of large EPG files
-                            download_size = min(file_size, MAX_STREAM_BYTES)
-                            headers = {"Range": f"bytes=0-{download_size}"}
-
-                            # Try range request
-                            response = await http_client.get(url, headers=headers)
-                            partial_content = response.content
-                            logger.debug("[EPG-LCN] Downloaded %s bytes (partial)", len(partial_content))
-
-                            # Decompress with decompobj to handle truncated data
-                            decompressor = zlib.decompressobj(zlib.MAX_WBITS | 16)
-                            try:
-                                decompressed = decompressor.decompress(partial_content)
-                                logger.debug("[EPG-LCN] Partially decompressed to %s bytes", len(decompressed))
-
-                                # Try to parse what we have - look for channel data
-                                # Add closing tag to make it parseable
-                                xml_partial = decompressed
-                                if b'<programme' in xml_partial:
-                                    # Truncate at first programme to avoid XML parse errors
-                                    idx = xml_partial.find(b'<programme')
-                                    xml_partial = xml_partial[:idx] + b'</tv>'
-
-                                result = await parse_xml_for_lcn(xml_partial, source.get("name"))
-                                if result:
-                                    return result
-                            except Exception as e:
-                                logger.warning("[EPG-LCN] Failed to decompress partial %s: %s", url, e)
-                        else:
-                            # Non-gzipped large file - just download first portion
-                            headers = {"Range": f"bytes=0-{MAX_STREAM_BYTES}"}
-                            response = await http_client.get(url, headers=headers)
-                            content = response.content
-                            logger.debug("[EPG-LCN] Downloaded %s bytes (partial)", len(content))
-
-                            if b'<programme' in content:
-                                idx = content.find(b'<programme')
-                                content = content[:idx] + b'</tv>'
-
-                            result = await parse_xml_for_lcn(content, source.get("name"))
-                            if result:
-                                return result
-
-                except httpx.HTTPError as e:
-                    logger.warning("[EPG-LCN] Failed to fetch EPG XML from %s: %s", url, e)
-                    continue
-                except ET.ParseError as e:
-                    logger.warning("[EPG-LCN] Failed to parse EPG XML from %s: %s", url, e)
-                    continue
-                except Exception as e:
-                    logger.warning("[EPG-LCN] Error processing EPG XML from %s: %s", url, e)
-                    continue
-
-        # Not found in any source
-        raise HTTPException(
-            status_code=404,
-            detail=f"No LCN found for TVG-ID '{tvg_id}' in any EPG source"
-        )
+        # Not found in any source. A source that was refused or too large was
+        # not read, so the answer says which (by name) and why.
+        detail = f"No LCN found for TVG-ID '{tvg_id}' in any EPG source"
+        if skipped:
+            detail = f"{detail}. " + " ".join(skipped)
+        raise HTTPException(status_code=404, detail=detail)
 
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[EPG-LCN] Error fetching LCN for %s: %s", tvg_id, e)
+        logger.error("[EPG-LCN] Error fetching LCN for %s: %s", tvg_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -864,8 +1027,7 @@ async def get_epg_lcn_batch(request: BatchLCNRequest):
             return {"results": {}}
 
         results: dict[str, dict] = {}
-        MAX_SMALL_FILE = 50 * 1024 * 1024  # 50MB
-        MAX_STREAM_BYTES = 20 * 1024 * 1024  # 20MB
+        skipped: list[str] = []
 
         def parse_xml_for_lcns(content: bytes, source_name: str, tvg_ids: set[str]) -> dict[str, dict]:
             """Parse XML content and extract LCN for all matching tvg_ids."""
@@ -905,113 +1067,78 @@ async def get_epg_lcn_batch(request: BatchLCNRequest):
 
         logger.debug("[EPG-LCN] Batch LCN lookup for %s items across %s EPG source(s)", len(request.items), len(source_to_tvg_ids))
 
-        async with httpx.AsyncClient(timeout=120.0) as http_client:
-            # Process each EPG source group
-            for epg_source_id, tvg_ids_for_source in source_to_tvg_ids.items():
-                # Determine which sources to search
-                if epg_source_id is None:
-                    # No EPG source specified - search all sources (fallback)
-                    sources_to_search = all_xmltv_sources
-                    logger.debug("[EPG-LCN] Searching all EPG sources for %s TVG-ID(s) with no EPG source", len(tvg_ids_for_source))
-                else:
-                    # Search only the specified EPG source
-                    sources_to_search = [s for s in all_xmltv_sources if s.get("id") == epg_source_id]
-                    if not sources_to_search:
-                        logger.warning("[EPG-LCN] EPG source %s not found or not XMLTV", epg_source_id)
-                        continue
-                    logger.debug("[EPG-LCN] Searching EPG source %s for %s TVG-ID(s)", epg_source_id, len(tvg_ids_for_source))
+        # Process each EPG source group
+        for epg_source_id, tvg_ids_for_source in source_to_tvg_ids.items():
+            # Determine which sources to search
+            if epg_source_id is None:
+                # No EPG source specified - search all sources (fallback)
+                sources_to_search = all_xmltv_sources
+                logger.debug("[EPG-LCN] Searching all EPG sources for %s TVG-ID(s) with no EPG source", len(tvg_ids_for_source))
+            else:
+                # Search only the specified EPG source
+                sources_to_search = [s for s in all_xmltv_sources if s.get("id") == epg_source_id]
+                if not sources_to_search:
+                    logger.warning("[EPG-LCN] EPG source %s not found or not XMLTV", epg_source_id)
+                    continue
+                logger.debug("[EPG-LCN] Searching EPG source %s for %s TVG-ID(s)", epg_source_id, len(tvg_ids_for_source))
 
-                # Track what we still need to find for this source group
-                remaining = tvg_ids_for_source.copy()
+            # Track what we still need to find for this source group
+            remaining = tvg_ids_for_source.copy()
 
-                for source in sources_to_search:
-                    url = source.get("url")
-                    if not url:
-                        continue
+            for source in sources_to_search:
+                url = source.get("url")
+                if not url:
+                    continue
+                # Log only the credential-free form (f88y3.21).
+                log_url = redact_stored_credentials(url)
 
-                    # Stop early if all found for this source group
-                    if not remaining:
-                        break
+                # Stop early if all found for this source group
+                if not remaining:
+                    break
 
-                    try:
-                        # Check file size
-                        head_response = await http_client.head(url)
-                        content_length = head_response.headers.get('content-length')
-                        file_size = int(content_length) if content_length else 0
+                try:
+                    header = await _read_xmltv_header(url, name_phrase(source, "EPG source"))
+                    logger.info("[EPG-LCN] Batch: Read %s bytes of channel header from %s", len(header), log_url)
+                    found = parse_xml_for_lcns(_closed_xmltv_header(header), source.get("name"), remaining)
+                    results.update(found)
+                    remaining -= set(found.keys())
+                    if found:
+                        logger.info("[EPG-LCN] Batch: Found %s LCNs in %s", len(found), source.get('name'))
 
-                        if file_size == 0 or file_size <= MAX_SMALL_FILE:
-                            # Small file - download fully
-                            response = await http_client.get(url)
-                            response.raise_for_status()
-                            content = response.content
-                            logger.info("[EPG-LCN] Batch: Downloaded %s bytes from %s", len(content), url)
-
-                            if url.endswith('.gz') or response.headers.get('content-encoding') == 'gzip':
-                                try:
-                                    content = gzip.decompress(content)
-                                except gzip.BadGzipFile:
-                                    pass  # Not actually gzipped despite extension/header; use raw content
-
-                            found = parse_xml_for_lcns(content, source.get("name"), remaining)
-                            results.update(found)
-                            remaining -= set(found.keys())
-                            if found:
-                                logger.info("[EPG-LCN] Batch: Found %s LCNs in %s", len(found), source.get('name'))
-                        else:
-                            # Large file - stream first portion
-                            logger.info("[EPG-LCN] Batch: Large file (%s bytes) - streaming...", file_size)
-
-                            if url.endswith('.gz'):
-                                download_size = min(file_size, MAX_STREAM_BYTES)
-                                headers = {"Range": f"bytes=0-{download_size}"}
-                                response = await http_client.get(url, headers=headers)
-                                partial_content = response.content
-
-                                decompressor = zlib.decompressobj(zlib.MAX_WBITS | 16)
-                                try:
-                                    decompressed = decompressor.decompress(partial_content)
-                                    xml_partial = decompressed
-                                    if b'<programme' in xml_partial:
-                                        idx = xml_partial.find(b'<programme')
-                                        xml_partial = xml_partial[:idx] + b'</tv>'
-
-                                    found = parse_xml_for_lcns(xml_partial, source.get("name"), remaining)
-                                    results.update(found)
-                                    remaining -= set(found.keys())
-                                    if found:
-                                        logger.info("[EPG-LCN] Batch: Found %s LCNs in %s (partial)", len(found), source.get('name'))
-                                except Exception as e:
-                                    logger.warning("[EPG-LCN] Batch: Failed to decompress partial %s: %s", url, e)
-                            else:
-                                headers = {"Range": f"bytes=0-{MAX_STREAM_BYTES}"}
-                                response = await http_client.get(url, headers=headers)
-                                content = response.content
-
-                                if b'<programme' in content:
-                                    idx = content.find(b'<programme')
-                                    content = content[:idx] + b'</tv>'
-
-                                found = parse_xml_for_lcns(content, source.get("name"), remaining)
-                                results.update(found)
-                                remaining -= set(found.keys())
-                                if found:
-                                    logger.info("[EPG-LCN] Batch: Found %s LCNs in %s (partial)", len(found), source.get('name'))
-
-                    except httpx.HTTPError as e:
-                        logger.warning("[EPG-LCN] Batch: Failed to fetch %s: %s", url, e)
-                        continue
-                    except ET.ParseError as e:
-                        logger.warning("[EPG-LCN] Batch: Failed to parse %s: %s", url, e)
-                        continue
-                    except Exception as e:
-                        logger.warning("[EPG-LCN] Batch: Error processing %s: %s", url, e)
-                        continue
+                except SSRFError as e:
+                    refusal = _record_epg_refusal(source, e, log_url)
+                    if refusal not in skipped:
+                        skipped.append(refusal)
+                    continue
+                except HTTPException as e:
+                    logger.warning("[EPG-LCN] Batch: Skipped %s: %s", log_url, e.detail)
+                    if e.detail not in skipped:
+                        skipped.append(e.detail)
+                    continue
+                except httpx.HTTPError as e:
+                    logger.warning(
+                        "[EPG-LCN] Batch: Failed to fetch %s: %s", log_url, redact_exception_text(e)
+                    )
+                    continue
+                except ET.ParseError as e:
+                    logger.warning(
+                        "[EPG-LCN] Batch: Failed to parse %s: %s", log_url, redact_exception_text(e)
+                    )
+                    continue
+                except Exception as e:
+                    logger.warning(
+                        "[EPG-LCN] Batch: Error processing %s: %s", log_url, redact_exception_text(e)
+                    )
+                    continue
 
         logger.info("[EPG-LCN] Batch LCN lookup complete: %s/%s found", len(results), len(request.items))
+        if skipped:
+            # The sources not read (refused or too large), by name (bead nhwb1).
+            return {"results": results, "warnings": skipped}
         return {"results": results}
 
     except Exception as e:
-        logger.exception("[EPG-LCN] Batch LCN error: %s", e)
+        logger.error("[EPG-LCN] Batch LCN error: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1053,11 +1180,13 @@ async def _fetch_all_channels(client) -> list[dict]:
     fetched a single ``page_size=10000`` page, silently truncating fleets
     larger than 10000 channels -- ``total_channels`` then misreported the true
     fleet size (code-review nit #4, bead vznut.1 -> vznut.6). This walks every
-    page using the same paged-scan shape as the stale-ids endpoint
-    (routers/streams.py) and stream_stats.get_stale_streams
-    (routers/stream_stats.py), with a hard page-count stop (precedent:
+    page sequentially, with a hard page-count stop (precedent:
     routers/backup.py's _CHANNELS_MAX_PAGES) so a misbehaving upstream can't
-    loop forever.
+    loop forever. It stays sequential on purpose: it pages channels, not
+    streams, and runs only inside an explicit EPG match or duplicate audit,
+    never on a page load. The provider-stream walks that did run on page
+    loads moved to provider_stream_scan's bounded concurrent scan (bead
+    3s8xh.1).
     """
     channels: list[dict] = []
     fetched = 0
@@ -1081,8 +1210,6 @@ async def _fetch_all_channels(client) -> list[dict]:
 
 _GUIDE_MIGRATION_MAX_CHANNELS = 1000
 _GUIDE_MIGRATION_MAX_EPG_ROWS = 50000
-_XMLTV_HEADER_MAX_DOWNLOAD = 25 * 1024 * 1024
-_XMLTV_HEADER_MAX_DECOMPRESSED = 30 * 1024 * 1024
 _GUIDE_MIGRATION_APPLY_LOCK = asyncio.Lock()
 _GUIDE_MIGRATION_JOB_TTL_SECONDS = 1800
 _GUIDE_MIGRATION_JOBS: dict[str, "_GuideMigrationJob"] = {}
@@ -1130,25 +1257,6 @@ def _prune_guide_migration_jobs() -> None:
         _GUIDE_MIGRATION_JOBS.pop(batch_id, None)
 
 
-def _append_gzip_bounded(
-    decompressor: Any,
-    chunk: bytes,
-    output: bytearray,
-) -> None:
-    pending = chunk
-    while pending:
-        remaining = _XMLTV_HEADER_MAX_DECOMPRESSED - len(output)
-        if remaining <= 0:
-            raise HTTPException(status_code=413, detail="XMLTV channel header is too large.")
-        piece = decompressor.decompress(pending, remaining + 1)
-        if len(piece) > remaining:
-            raise HTTPException(status_code=413, detail="XMLTV channel header is too large.")
-        output.extend(piece)
-        pending = decompressor.unconsumed_tail
-        if not pending:
-            break
-
-
 def _reject_unsafe_xml(content: bytes) -> None:
     lowered = content.lower()
     if b"<!doctype" in lowered or b"<!entity" in lowered:
@@ -1159,9 +1267,13 @@ def _reject_unsafe_xml(content: bytes) -> None:
 
 
 def _parse_bounded_xmltv_header(
-    content: bytes, source_id: int
+    content: bytes, source_text: str
 ):
-    """Validate, complete, and index a bounded XMLTV header off-loop."""
+    """Validate, complete, and index a bounded XMLTV header off-loop.
+
+    ``source_text`` names the source for the 422 detail, such as
+    ``XMLTV source 'TV Guide'``; never its ID number (ly1ns).
+    """
     _reject_unsafe_xml(content)
     marker = content.find(b"<programme")
     header = bytearray(content[:marker] if marker >= 0 else content)
@@ -1174,12 +1286,12 @@ def _parse_bounded_xmltv_header(
     except ET.ParseError as exc:
         raise HTTPException(
             status_code=422,
-            detail=f"XMLTV source {source_id} channel header is invalid.",
+            detail=f"{source_text} channel header is invalid.",
         ) from exc
     if not index.channel_to_lcn:
         raise HTTPException(
             status_code=422,
-            detail=f"XMLTV source {source_id} contains no LCN/Gracenote mappings.",
+            detail=f"{source_text} contains no LCN/Gracenote mappings.",
         )
     return index
 
@@ -1263,88 +1375,28 @@ def _migration_issuer(secret: str) -> str:
 
 async def _load_xmltv_migration_index(source: dict):
     """Download only the XMLTV channel header and return its LCN index."""
+    # Operator-facing details name the source, never its ID number (ly1ns).
+    source_text = name_phrase(source, "XMLTV source")
     url = source.get("url")
     if not url:
         raise HTTPException(
             status_code=400,
-            detail=f"XMLTV source {source.get('id')} has no downloadable URL.",
+            detail=f"{source_text} has no downloadable URL.",
         )
-    compressed = url.lower().endswith(".gz")
-    downloaded = 0
-    output = bytearray()
-    programme_found = False
-    decompressor = zlib.decompressobj(zlib.MAX_WBITS | 16) if compressed else None
     try:
-        transport = _PinnedSSRFTransport(verify=True)
-        async with httpx.AsyncClient(
-            timeout=120.0, follow_redirects=False, transport=transport
-        ) as http_client:
-            current_url = url
-            depth = 0
-            while True:
-                async with http_client.stream("GET", current_url) as response:
-                    if response.is_redirect:
-                        location = response.headers.get("location")
-                        if not location:
-                            raise HTTPException(
-                                status_code=502,
-                                detail="XMLTV source returned an invalid redirect.",
-                            )
-                        depth += 1
-                        check_redirect_depth(depth)
-                        next_url = urljoin(current_url, location)
-                        validate_redirect(current_url, next_url, get_ssrf_mode())
-                        current_url = next_url
-                        continue
-                    response.raise_for_status()
-                    if response.headers.get("content-encoding", "").lower() == "gzip":
-                        compressed = True
-                        decompressor = decompressor or zlib.decompressobj(
-                            zlib.MAX_WBITS | 16
-                        )
-                    async for chunk in response.aiter_raw():
-                        downloaded += len(chunk)
-                        if downloaded > _XMLTV_HEADER_MAX_DOWNLOAD:
-                            raise HTTPException(
-                                status_code=413,
-                                detail="XMLTV channel header download is too large.",
-                            )
-                        previous_length = len(output)
-                        if compressed and decompressor is not None:
-                            _append_gzip_bounded(decompressor, chunk, output)
-                        else:
-                            if len(output) + len(chunk) > _XMLTV_HEADER_MAX_DECOMPRESSED:
-                                raise HTTPException(
-                                    status_code=413,
-                                    detail="XMLTV channel header is too large.",
-                                )
-                            output.extend(chunk)
-                        if output.find(
-                            b"<programme", max(0, previous_length - len(b"<programme"))
-                        ) >= 0:
-                            programme_found = True
-                            break
-                    if (
-                        compressed
-                        and decompressor is not None
-                        and not programme_found
-                    ):
-                        remaining = _XMLTV_HEADER_MAX_DECOMPRESSED - len(output)
-                        tail = decompressor.flush(remaining + 1)
-                        if len(tail) > remaining:
-                            raise HTTPException(
-                                status_code=413,
-                                detail="XMLTV channel header is too large.",
-                            )
-                        output.extend(tail)
-                break
+        output = await _read_xmltv_header(url, source_text)
     except HTTPException:
         raise
     except SSRFError as exc:
+        logger.warning(
+            "[EPG-MIGRATION] XMLTV source id=%s refused before connecting: %s",
+            source.get("id"),
+            redact_exception_text(exc),
+        )
         raise HTTPException(
             status_code=400,
-            detail="XMLTV source URL is blocked by the outbound security policy.",
-        ) from exc
+            detail=outbound_source_refusal_message(source_text, exc),
+        ) from None
     except httpx.HTTPError as exc:
         logger.warning(
             "[EPG-MIGRATION] XMLTV source id=%s could not be read: %s",
@@ -1353,11 +1405,11 @@ async def _load_xmltv_migration_index(source: dict):
         )
         raise HTTPException(
             status_code=502,
-            detail=f"Could not read XMLTV source {source.get('id')}.",
-        ) from exc
+            detail=f"Could not read {source_text}.",
+        ) from None
 
     return await run_cpu_bound(
-        _parse_bounded_xmltv_header, bytes(output), int(source.get("id"))
+        _parse_bounded_xmltv_header, output, source_text
     )
 
 
@@ -1464,7 +1516,7 @@ async def preview_guide_migration(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("[EPG-MIGRATION] Preview failed: %s", exc)
+        logger.error("[EPG-MIGRATION] Preview failed: %s", redact_exception(exc))
         raise HTTPException(status_code=500, detail="Guide migration preview failed")
 
 
@@ -1531,7 +1583,7 @@ async def apply_guide_migration(
         except Exception as exc:
             job.status = "failed"
             job.error = "Guide migration failed."
-            logger.exception("[EPG-MIGRATION] Job %s failed", batch_id)
+            logger.error("[EPG-MIGRATION] Job %s failed: %s", batch_id, redact_exception(exc))
         finally:
             job.completed_at = time.time()
             if _ACTIVE_GUIDE_MIGRATION_JOB_ID == batch_id:
@@ -1744,11 +1796,12 @@ async def _run_guide_migration(
                         after_value={"epg_data_id": item.target_epg_data_id},
                         batch_id=batch_id,
                     )
-                except Exception:
-                    logger.exception(
+                except Exception as journal_exc:
+                    logger.error(
                         "[EPG-MIGRATION] Journal write raised after channel=%s "
-                        "was already updated",
+                        "was already updated: %s",
                         item.channel_id,
+                        redact_exception(journal_exc),
                     )
                     entry = None
                 if entry is None:
@@ -1764,10 +1817,11 @@ async def _run_guide_migration(
                         {"channel_id": item.channel_id, "status": "updated"}
                     )
                     updated += 1
-            except Exception:
-                logger.exception(
-                    "[EPG-MIGRATION] Channel update failed channel=%s",
+            except Exception as update_exc:
+                logger.error(
+                    "[EPG-MIGRATION] Channel update failed channel=%s: %s",
                     item.channel_id,
+                    redact_exception(update_exc),
                 )
                 results.append({"channel_id": item.channel_id, "status": "failed"})
                 failed += 1
@@ -1804,7 +1858,7 @@ async def _run_guide_migration(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("[EPG-MIGRATION] Apply failed: %s", exc)
+        logger.error("[EPG-MIGRATION] Apply failed: %s", redact_exception(exc))
         raise HTTPException(status_code=500, detail="Guide migration failed")
     finally:
         _GUIDE_MIGRATION_APPLY_LOCK.release()
@@ -1841,7 +1895,9 @@ async def match_channels_to_epg(request: EPGMatchRequest):
     try:
         epg_sources = await client.get_epg_sources()
     except Exception as e:
-        logger.warning("[EPG-MATCH] Failed to fetch EPG sources for priority: %s", e)
+        logger.warning(
+            "[EPG-MATCH] Failed to fetch EPG sources for priority: %s", redact_exception_text(e)
+        )
         epg_sources = []
     source_order = build_source_priority_order(epg_sources)
 
@@ -1953,15 +2009,19 @@ async def match_channels_to_epg(request: EPGMatchRequest):
                     "epg_source": ms.epg_source,
                     "confidence": ms.confidence,
                     "match_type": ms.match_type,
+                    "match_source": ms.match_source,
                 }
                 for ms in r.matches[:10]  # Limit to top 10
             ]
             best_score = r.matches[0].confidence if r.matches else 0
 
-            # Determine status
+            # Determine status. A best candidate seeded only by a stream call
+            # sign (bead h2noa) is a lead the operator must confirm, so it is
+            # never "exact", even as the only candidate.
+            requires_review = r.requires_review
             if len(r.matches) == 0:
                 status = "none"
-            elif len(r.matches) == 1:
+            elif len(r.matches) == 1 and not requires_review:
                 status = "exact"
             else:
                 status = "multiple"
@@ -1972,6 +2032,7 @@ async def match_channels_to_epg(request: EPGMatchRequest):
                 "detected_country": r.detected_country,
                 "status": status,
                 "best_score": best_score,
+                "requires_review": requires_review,
                 "matches": matches_list,
             }
             if status == "exact":
@@ -2015,7 +2076,7 @@ async def match_channels_to_epg(request: EPGMatchRequest):
         return response
 
     except Exception as e:
-        logger.exception("[EPG-MATCH] Failed: %s", e)
+        logger.error("[EPG-MATCH] Failed: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="EPG matching failed")
 
 
@@ -2047,7 +2108,8 @@ async def audit_epg_duplicates():
             epg_data = await client.get_epg_data()
         except Exception as e:
             logger.warning(
-                "[EPG-AUDIT] Could not fetch EPG data for enrichment: %s", e
+                "[EPG-AUDIT] Could not fetch EPG data for enrichment: %s",
+                redact_exception_text(e),
             )
             epg_data = []
 
@@ -2063,11 +2125,11 @@ async def audit_epg_duplicates():
         return result
 
     except Exception as e:
-        logger.exception("[EPG-AUDIT] Failed: %s", e)
+        logger.error("[EPG-AUDIT] Failed: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="EPG duplicate audit failed")
 
 
-@router.post("/channels/{channel_id}/link")
+@router.post("/channels/{channel_id}/link", dependencies=[_ADMIN_EPG_LINK])
 async def link_channel_to_epg(channel_id: int, request: EPGLinkRequest):
     """Link a channel to a chosen EPG candidate (sets its ``epg_data_id``).
 
@@ -2113,7 +2175,7 @@ async def link_channel_to_epg(channel_id: int, request: EPGLinkRequest):
         # uses: PATCH the channel's epg_data_id.
         result = await client.update_channel(channel_id, {"epg_data_id": epg_data_id})
 
-        journal.log_entry(
+        journaled = journal.log_entry(
             category="channel",
             action_type="update",
             entity_id=channel_id,
@@ -2125,14 +2187,16 @@ async def link_channel_to_epg(channel_id: int, request: EPGLinkRequest):
         logger.info(
             "[EPG-LINK] Linked channel=%s -> epg_data_id=%s", channel_id, epg_data_id,
         )
-        return result
+        return journal_residue.respond(
+            result, [journaled], context=f"link channel {channel_id} to epg", log_tag="EPG-LINK",
+        )
 
     except HTTPException:
         raise
     except Exception as e:
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG-LINK] Link rejected by Dispatcharr: %s", e)
+            logger.warning("[EPG-LINK] Link rejected by Dispatcharr: %s", redact_exception_text(e))
             raise mapped
-        logger.exception("[EPG-LINK] Failed to link channel %s: %s", channel_id, e)
+        logger.error("[EPG-LINK] Failed to link channel %s: %s", channel_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="EPG link failed")

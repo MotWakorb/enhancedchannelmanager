@@ -10,6 +10,16 @@ preview (Phase 1A) or run (Phase 1B) executes:
 * every SECONDARY group has ``auto_channel_sync`` **OFF** — a secondary
   with auto-sync on means Dispatcharr is creating duplicate channels from
   a group that event_sync treats as a pure stream source.
+* every configured group is M3U-BACKED: present in some account's group
+  settings directly, or (whole-group scope only) reachable as the Channel
+  Group Override TARGET of an auto-synced group (``_build_override_maps``).
+  For a whole-group MASTER this is an ownership constraint, not a lookup:
+  Dispatcharr owns master-channel lifecycle from an auto-synced M3U group,
+  so a hand-curated Dispatcharr channel group is not a supported master
+  and the ``group_settings_found`` message says so. For a PROVIDER-SCOPED
+  master the check consults only the selected ``(provider, group)`` row, so
+  its message is scoped to that association and does not claim the group
+  is absent from every account.
 
 **READ-ONLY by contract.** This module inspects group settings via the
 Dispatcharr client's ``get_all_m3u_group_settings()`` and must NEVER write
@@ -30,6 +40,8 @@ Real event groups are provider-distinct-named.
 from __future__ import annotations
 
 import logging
+
+from operator_names import name_phrase
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +104,74 @@ def resolve_effective_master_group_id(
     """
     _target_to_source, source_to_target = _build_override_maps(all_settings)
     return source_to_target.get(master_group_id, master_group_id)
+
+
+def effective_group_resolver(all_settings: dict):
+    """Return ``gid -> effective group id`` with the override maps built once.
+
+    Same answer as :func:`resolve_effective_master_group_id`, for callers that
+    resolve many group ids against one ``all_settings``. Calling that function
+    per gid rebuilds the override maps every time, which is quadratic in the
+    group count: about 4s of event-loop time at 2,358 groups (bead 3s8xh).
+    """
+    _target_to_source, source_to_target = _build_override_maps(all_settings)
+    return lambda gid: source_to_target.get(gid, gid)
+
+
+def resolve_master_stream_group_ids(
+    all_settings: dict, master_group_id: int
+) -> set[int]:
+    """M3U group ids the master channels' auto-sync streams can carry.
+
+    The inverse view of :func:`resolve_effective_master_group_id`: an
+    override never rewrites a STREAM's group, so when the configured master
+    is an override TARGET the auto-sync streams still sit in the override
+    SOURCE group(s). Returns the raw ``master_group_id`` plus every source
+    group whose override points at it. Used to identify a master channel's
+    own auto-sync stream (bead g73sm).
+    """
+    _target_to_source, source_to_target = _build_override_maps(all_settings)
+    group_ids = {master_group_id}
+    group_ids.update(
+        source for source, target in source_to_target.items()
+        if target == master_group_id
+    )
+    return group_ids
+
+
+def native_source_group_ids(
+    all_settings: dict, by_provider: dict, master_group_id: int, owner_account: int,
+) -> list[int]:
+    """Stream groups whose owner-account streams are native auto-sync attachments.
+
+    Dispatcharr auto-sync attaches a stream from the auto-synced M3U group to
+    the channel it creates. A Channel Group Override moves the CHANNELS, never
+    a stream's own group, and the rule may name either side of the override
+    (the auto-synced source, or the target its channels land in). So the
+    native set is the configured master group, its effective channel group,
+    and every override source pointing into either.
+
+    Overrides are per (account, group) in Dispatcharr, but ``all_settings``
+    keeps one row per group, so the channel owner's own rows from
+    ``by_provider`` (``get_m3u_group_settings_by_provider``) are merged in.
+    Over-protecting a group only preserves a stream. Raises ``ValueError``
+    when an identity is unavailable, so callers fail closed.
+    """
+    if (type(master_group_id) is not int or master_group_id <= 0
+            or type(owner_account) is not int or owner_account <= 0
+            or not isinstance(all_settings, dict) or not isinstance(by_provider, dict)):
+        raise ValueError("master group identity unavailable")
+    _target_to_source, collapsed = _build_override_maps(all_settings)
+    if any(not isinstance(key, tuple) or len(key) != 2 for key in by_provider):
+        raise ValueError("per-provider group settings unavailable")
+    _owner_targets, owner = _build_override_maps(
+        {gid: setting for (account, gid), setting in by_provider.items() if account == owner_account}
+    )
+    family = {master_group_id, collapsed.get(master_group_id, master_group_id),
+              owner.get(master_group_id, master_group_id)}
+    sources = {gid for mapping in (collapsed, owner)
+               for gid, target in mapping.items() if target in family}
+    return sorted(family | sources)
 
 
 def _failure(
@@ -257,6 +337,8 @@ def build_staleness_rail_warning(
 async def check_event_sync_group_settings(
     client, config: dict, all_settings: dict | None = None,
     other_master_rules: dict[int, str] | None = None,
+    group_names: dict[int, str | None] | None = None,
+    account_names: dict[int, str | None] | None = None,
 ) -> dict:
     """Pre-flight an event_sync config against live Dispatcharr group settings.
 
@@ -280,6 +362,12 @@ async def check_event_sync_group_settings(
             ``check`` id is unchanged; the failure gains a
             ``conflicting_rule`` field. ``None`` (the default) keeps every
             message byte-identical to prior behavior.
+        group_names: Optional channel group id -> name map. Messages name
+            groups and M3U accounts, never their ID numbers
+            (enhancedchannelmanager-ly1ns); a group missing from the map is
+            described as one whose name ECM could not read.
+        account_names: Optional M3U account id -> name map. Account names
+            the group settings rows carry are used as well.
 
     Returns:
         ``{"ok": bool, "failures": [ ... ], "warnings": []}`` where each
@@ -336,10 +424,81 @@ async def check_event_sync_group_settings(
             setting = target_to_source.get(gid)
         return setting
 
+    # Operator-facing names (ly1ns). Account names come from the caller and
+    # from the group settings rows themselves (``m3u_account_name``).
+    known_accounts: dict = {}
+    for row in list(all_settings.values()) + list(by_provider.values()):
+        if isinstance(row, dict) and row.get("m3u_account_id") is not None:
+            known_accounts.setdefault(row["m3u_account_id"], row.get("m3u_account_name"))
+    known_accounts.update(account_names or {})
+
+    def _group_text(gid) -> str:
+        names = group_names or {}
+        return name_phrase({"name": names[gid]} if gid in names else None, "group")
+
+    def _account_text(pid) -> str:
+        return name_phrase(
+            {"name": known_accounts[pid]} if pid in known_accounts else None,
+            "M3U account",
+        )
+
     def _scope_label(scope: dict) -> str:
         pid = scope.get("m3u_account_id")
-        base = f"group {scope.get('group_id')}"
-        return f"{base} (provider {pid})" if pid is not None else base
+        base = _group_text(scope.get("group_id"))
+        return f"{base} (from {_account_text(pid)})" if pid is not None else base
+
+    def _whole_group_backed(scope: dict) -> bool:
+        """True if ANY account's settings carry this group (directly or as
+        an auto-synced group's Channel Group Override target), ignoring the
+        scope's provider. Used only to word the diagnosis, never to decide it.
+        """
+        gid = scope.get("group_id")
+        return gid in all_settings or gid in target_to_source
+
+    def _missing_master_message(scope: dict, *, carried_by_some_account: bool) -> str:
+        """Diagnosis for a master whose junction setting was not found.
+
+        PR #1008 review: the provider-scoped lookup only consulted the
+        selected ``(provider, group)`` row, so a miss there says nothing
+        about other accounts. Word the failure for the scope that was
+        actually checked; state the ownership constraint (hand-curated
+        masters are unsupported) only when NO account carries the group.
+        """
+        pid = scope.get("m3u_account_id")
+        label = _scope_label(scope)
+        ownership = (
+            "The master group must be M3U-backed: it must come from an M3U "
+            "account with auto_channel_sync ON (directly, or as the Channel "
+            "Group Override target of such a group), because Dispatcharr "
+            "owns the master channels' lifecycle (it creates, updates and "
+            "deletes them from that group). A hand-curated channel group is "
+            "not supported as a master."
+        )
+        if pid is None:
+            return (
+                f"Master {label} is not an M3U-backed group: no M3U "
+                f"account's group settings carry it, and it is not the "
+                f"Channel Group Override target of an auto-synced group. "
+                f"{ownership} If this group used to be M3U-backed, it may "
+                f"have been removed or renamed on the provider, or that "
+                f"provider may no longer carry it."
+            )
+        if carried_by_some_account:
+            return (
+                f"Master {label}: {_account_text(pid)} has no group settings "
+                f"for {_group_text(scope.get('group_id'))}, but another M3U "
+                f"account does carry it. Check the master's selected "
+                f"provider — the rule may point at the wrong account, or "
+                f"{_account_text(pid)} may have dropped or renamed the group. "
+                f"The group itself is M3U-backed."
+            )
+        return (
+            f"Master {label}: {_account_text(pid)} has no group settings for "
+            f"{_group_text(scope.get('group_id'))}, and no other M3U account "
+            f"carries it either. {ownership} If this group used to be "
+            f"M3U-backed, it may have been removed or renamed on the "
+            f"provider."
+        )
 
     failures: list[dict] = []
 
@@ -352,10 +511,9 @@ async def check_event_sync_group_settings(
             check=CHECK_GROUP_SETTINGS_FOUND,
             expected="group present in an M3U account's group settings",
             got="no settings for this (group, provider) on any account",
-            message=(
-                f"Master {_scope_label(master_scope)} was not found in the "
-                f"M3U account's group settings — the group may have been "
-                f"removed or renamed, or that provider does not carry it."
+            message=_missing_master_message(
+                master_scope,
+                carried_by_some_account=_whole_group_backed(master_scope),
             ),
         ))
     elif not master_settings.get("auto_channel_sync"):
@@ -431,8 +589,8 @@ async def check_event_sync_group_settings(
         logger.warning(
             "[EVENT-SYNC] Pre-flight failed %s check(s) for master=%s "
             "secondaries=%s: %s",
-            len(failures), _scope_label(master_scope),
-            [_scope_label(s) for s in secondary_scopes],
+            len(failures), master_scope,
+            secondary_scopes,
             [(f["group_id"], f["check"]) for f in failures],
         )
     return {"ok": not failures, "failures": failures, "warnings": []}

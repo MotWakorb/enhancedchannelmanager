@@ -206,7 +206,7 @@ class TestAcceptChannelMerge:
         assert data["source_stream_id"] == "stream-xyz"
         assert data["confidence"] == 0.92
         # The tool no longer INVENTS status='merged' when the backend omits it
-        # (bead enhancedchannelmanager-i5ic0, PO decision 2026-08-16). Since a
+        # (bead enhancedchannelmanager-i5ic0, policy decision of 2026-08-16). Since a
         # merge ECM could not apply stays 'pending' in the queue, a fabricated
         # default would relabel exactly that outcome as terminal. The backend's
         # AcceptOutcome always carries the field; absent means absent.

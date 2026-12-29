@@ -59,7 +59,10 @@ function PopulationRow({
   mode: RestoreSummaryMode;
 }) {
   const preview = mode === 'dry-run';
-  if (!population.existing_channels && !population.preserved_channels) return null;
+  const changedSinceRead = population.changed_since_read_channels ?? 0;
+  if (!population.existing_channels && !population.preserved_channels && !changedSinceRead) {
+    return null;
+  }
 
   return (
     <li className="ecrn-row">
@@ -82,6 +85,21 @@ function PopulationRow({
           <ChannelNames
             names={population.preserved_channels_named}
             total={population.preserved_channels}
+          />
+        </span>
+      )}
+      {/*
+        Bead zyp63. Only an apply re-reads a channel before writing it, so only
+        an apply can find one that changed after the restore read it.
+      */}
+      {changedSinceRead > 0 && (
+        <span className="ecrn-row-detail" data-testid="ecrn-changed-since-read">
+          Left <strong>{changedSinceRead}</strong>{' '}
+          {changedSinceRead === 1 ? 'channel' : 'channels'} as found: changed on this
+          install during the restore
+          <ChannelNames
+            names={population.changed_since_read_channels_named ?? []}
+            total={changedSinceRead}
           />
         </span>
       )}
@@ -177,7 +195,13 @@ export function ExistingChannelReattachNotice({
   // the rollback ledger compensates CREATES only — so it counts as touched.
   const touched =
     (epg?.existing_channels ?? 0) + (logo?.existing_channels ?? 0) + driftMoved;
-  const preserved = (epg?.preserved_channels ?? 0) + (logo?.preserved_channels ?? 0);
+  // Channels left as found because they changed after the read (bead zyp63)
+  // were left alone too, just for a different reason than the mode.
+  const preserved =
+    (epg?.preserved_channels ?? 0) +
+    (logo?.preserved_channels ?? 0) +
+    (epg?.changed_since_read_channels ?? 0) +
+    (logo?.changed_since_read_channels ?? 0);
   if (!touched && !preserved && !driftTotal && !driftNote) return null;
 
   // A restore whose ONLY finding is "one of these checks did not run" must not

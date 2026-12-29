@@ -66,6 +66,7 @@ from dbas.restore_contracts import (
     RollbackLedger,
 )
 from dispatcharr_client import DispatcharrClient
+from log_utils import stored_exception_text
 
 logger = logging.getLogger(__name__)
 
@@ -434,12 +435,15 @@ def _orphan_label(orphan: Mapping) -> str:
 def _sanitize_failure(exc: Exception) -> str:
     """A sanitized, operator-facing failure message — no raw traces, no secrets.
 
-    ``create_stream`` raises ``"Stream creation failed: <status> - <body>"``; the
-    body is Dispatcharr's own error JSON (no ECM credentials), so ``str(exc)`` is
-    safe to surface. Truncated to keep the report compact.
+    ``create_stream`` raises ``"Stream creation failed: <status> - <body>"``.
+    The body is Dispatcharr's error JSON, which can echo the stream URL it was
+    sent, Xtream Codes credentials and all, so the raw text is never stored:
+    the report gets the upstream status and scrubbed body fields, or fixed
+    text (enhancedchannelmanager-f88y3.14). Truncated to keep it compact.
     """
-    text = str(exc)
-    return text[:300]
+    return stored_exception_text(
+        exc, fallback="Upstream rejected the stream creation request."
+    )[:300]
 
 
 def _as_int_or_none(value) -> int | None:

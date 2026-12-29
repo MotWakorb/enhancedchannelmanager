@@ -262,7 +262,7 @@
    is off limits regardless: 359 uses, 22 of them solid fills under white text, it
    feeds `--button-primary-bg`, and fourteen declarations spell
    `var(--accent-primary)33` — an 8-digit-hex trick that only parses while the
-   value stays a six-digit hex. PO decision on bead
+   value stays a six-digit hex. Policy decision on bead
    `enhancedchannelmanager-dlavh`; measured by `e2e/contrast-aa.spec.ts`, which
    carried this site as its first ALLOWLIST entry until this change.
 

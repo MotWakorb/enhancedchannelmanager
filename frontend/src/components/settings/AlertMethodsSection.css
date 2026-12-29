@@ -29,12 +29,49 @@
   margin-top: 0.5rem;
 }
 
+.ntfy-create-form {
+  margin: 1rem 0;
+  padding: 1rem;
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-sm, 4px);
+  background: var(--bg-secondary, #252540);
+}
+
+.ntfy-create-form h4 {
+  font-size: var(--type-section-size);
+  font-weight: var(--type-section-weight);
+  line-height: var(--type-section-line-height);
+  margin: 0 0 0.75rem;
+}
+
+.ntfy-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.ntfy-form-grid label {
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-line-height);
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+@media (max-width: 700px) {
+  .ntfy-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .alert-method-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0.6rem 0.85rem;
-  border: 1px solid var(--border-color, #3a3a5a);
+  border: 1px solid var(--border-primary);
   border-radius: var(--radius-sm, 4px);
   background: var(--bg-secondary, #252540);
 }
@@ -62,7 +99,7 @@
   line-height: var(--type-badge-line-height);
   color: var(--text-secondary, #888);
   background: var(--bg-primary, #1a1a2e);
-  border: 1px solid var(--border-color, #3a3a5a);
+  border: 1px solid var(--border-primary);
   border-radius: var(--radius-sm, 4px);
   padding: 0.1rem 0.45rem;
 }
@@ -83,4 +120,27 @@
 .alert-method-delete:hover:not(:disabled) {
   color: var(--danger-text);
   border-color: var(--error, #ff6b6b);
+}
+
+/* GH #1026: the Add button sits at the end of the section header. */
+.alert-methods-add {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.alert-method-details {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+/* Meta role — the one-line severity / category summary under a row's name. */
+.alert-method-summary {
+  font-size: var(--type-meta-size);
+  font-weight: var(--type-meta-weight);
+  line-height: var(--type-meta-line-height);
+  color: var(--text-secondary, #888);
 }

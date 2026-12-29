@@ -12,6 +12,8 @@ import type { M3UChangeLog, M3UChangeSummary, M3UAccount } from '../../types';
 
 // Mock the API module
 vi.mock('../../services/api');
+const viewer = vi.hoisted(() => ({ canEdit: true }));
+vi.mock('../../hooks/useAuth', () => ({ useAdminNavVisible: () => viewer.canEdit }));
 
 const renderWithProviders = (ui: React.JSX.Element) =>
   render(<NotificationProvider>{ui}</NotificationProvider>);
@@ -82,11 +84,20 @@ describe('M3UChangesTab', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    viewer.canEdit = true;
 
     // Setup default mocks
     vi.mocked(api.getM3UAccounts).mockResolvedValue(mockAccounts);
     vi.mocked(api.getM3UChanges).mockResolvedValue(mockChangesResponse);
     vi.mocked(api.getM3UChangesSummary).mockResolvedValue(mockSummary);
+    vi.mocked(api.getM3UChangeExclusions).mockResolvedValue({ exclusions: [] });
+    vi.mocked(api.getM3UChangeGroups).mockResolvedValue({
+      results: [{ m3u_account_id: 1, group_name: 'Sports' }, { m3u_account_id: 2, group_name: 'Sports' }],
+      total: 2, total_pages: 1,
+    });
+    vi.mocked(api.updateM3UChangeExclusions).mockResolvedValue({
+      exclusions: [{ m3u_account_id: 1, group_name: 'Sports' }],
+    });
   });
 
   afterEach(() => {
@@ -94,6 +105,91 @@ describe('M3UChangesTab', () => {
   });
 
   describe('initial rendering', () => {
+    it('does not offer exclusion mutations to non-admin viewers', async () => {
+      viewer.canEdit = false;
+      vi.mocked(api.getM3UChangeExclusions).mockResolvedValue({
+        exclusions: [{ m3u_account_id: 1, group_name: 'Sports' }],
+      });
+      renderWithProviders(<M3UChangesTab />);
+      expect(await screen.findByRole('button', { name: 'Excluded groups (1)' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Clear exclusions' })).toBeDisabled();
+      expect(screen.queryByRole('button', { name: /^Actions for/ })).not.toBeInTheDocument();
+      expect(api.updateM3UChangeExclusions).not.toHaveBeenCalled();
+    });
+
+    it('excludes a row by exact account/name and refreshes server-filtered results', async () => {
+      renderWithProviders(<M3UChangesTab />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Actions for Sports (Test M3U 1)' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Exclude this group' }));
+      await waitFor(() => expect(api.updateM3UChangeExclusions).toHaveBeenCalledWith({
+        add: [{ m3u_account_id: 1, group_name: 'Sports' }],
+      }));
+      expect(await screen.findByRole('button', { name: 'Excluded groups (1)' })).toBeInTheDocument();
+      await waitFor(() => expect(api.getM3UChanges).toHaveBeenCalledTimes(2));
+    });
+
+    it('loads shared exclusions and removes only the unchecked provider identity', async () => {
+      vi.mocked(api.getM3UChangeExclusions).mockResolvedValue({
+        exclusions: [{ m3u_account_id: 2, group_name: 'Sports' }],
+      });
+      renderWithProviders(<M3UChangesTab />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Excluded groups (1)' }));
+      const providerTwo = screen.getByRole('checkbox', { name: 'Sports — Test M3U 2' });
+      expect(providerTwo).toBeChecked();
+      expect(screen.getByRole('checkbox', { name: 'Sports — Test M3U 1' })).not.toBeChecked();
+      fireEvent.click(providerTwo);
+      await waitFor(() => expect(api.updateM3UChangeExclusions).toHaveBeenCalledWith({
+        add: [], remove: [{ m3u_account_id: 2, group_name: 'Sports' }],
+      }));
+    });
+
+    it('searches across paginated group options and bulk-excludes matching groups', async () => {
+      vi.mocked(api.getM3UChangeGroups)
+        .mockResolvedValueOnce({ results: [{ m3u_account_id: 1, group_name: 'Sports' }], total: 3, total_pages: 2 })
+        .mockResolvedValueOnce({ results: [
+          { m3u_account_id: 2, group_name: 'Sports' }, { m3u_account_id: 1, group_name: 'News' },
+        ], total: 3, total_pages: 2 });
+      renderWithProviders(<M3UChangesTab />);
+      const trigger = await screen.findByRole('button', { name: 'Excluded groups (0)' });
+      await waitFor(() => expect(trigger).toBeEnabled());
+      fireEvent.click(trigger);
+      fireEvent.change(screen.getByRole('textbox', { name: 'Search Excluded groups (0)' }), { target: { value: 'Sports' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Select All Visible' }));
+      await waitFor(() => expect(api.updateM3UChangeExclusions).toHaveBeenCalledWith({
+        add: [{ m3u_account_id: 1, group_name: 'Sports' }, { m3u_account_id: 2, group_name: 'Sports' }], remove: [],
+      }));
+      expect(api.getM3UChangeGroups).toHaveBeenCalledWith({ page: 2, pageSize: 200 });
+    });
+
+    it('surfaces exclusion-load failures and retries without inventing an empty saved list', async () => {
+      vi.mocked(api.getM3UChangeExclusions).mockRejectedValueOnce(new Error('Exclusions unavailable'));
+      renderWithProviders(<M3UChangesTab />);
+      expect(await screen.findByText('Exclusions unavailable')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Retry exclusions' }));
+      await waitFor(() => expect(api.getM3UChangeExclusions).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Excluded groups (0)' })).toBeEnabled());
+    });
+
+    it('keeps saved state on mutation failure and allows retry', async () => {
+      vi.mocked(api.updateM3UChangeExclusions).mockRejectedValue(new Error('Save failed'));
+      renderWithProviders(<M3UChangesTab />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Actions for Sports (Test M3U 1)' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Exclude this group' }));
+      expect(await screen.findByText('Save failed')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Excluded groups (0)' })).toBeInTheDocument();
+    });
+
+    it('clears saved exclusions from the filtered empty state without deleting history', async () => {
+      vi.mocked(api.getM3UChangeExclusions).mockResolvedValue({
+        exclusions: [{ m3u_account_id: 1, group_name: 'Sports' }],
+      });
+      vi.mocked(api.getM3UChanges).mockResolvedValue({ ...mockChangesResponse, results: [], total: 0, total_pages: 0 });
+      renderWithProviders(<M3UChangesTab />);
+      expect(await screen.findByText('No changes match the current filters. Recorded history is retained.')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Clear exclusions' }));
+      await waitFor(() => expect(api.updateM3UChangeExclusions).toHaveBeenCalledWith({ clear: true }));
+    });
+
     it('renders the M3U Changes header', async () => {
       renderWithProviders(<M3UChangesTab />);
 
@@ -200,6 +296,49 @@ describe('M3UChangesTab', () => {
       expect(screen.getAllByText('Test M3U 1').length).toBeGreaterThan(0);
       expect(screen.getAllByText('Test M3U 2').length).toBeGreaterThan(0);
     });
+
+    it('describes an account with no name, or one it cannot find, in words, never by ID', async () => {
+      vi.mocked(api.getM3UAccounts).mockResolvedValue([
+        { id: 1, name: 'Test M3U 1', server_url: 'http://test1.m3u', is_active: true } as unknown as M3UAccount,
+        { id: 2, name: '  ', server_url: 'http://test2.m3u', is_active: true } as unknown as M3UAccount,
+      ]);
+      vi.mocked(api.getM3UChanges).mockResolvedValue({
+        ...mockChangesResponse,
+        results: [
+          { ...mockChanges[0], id: 11, m3u_account_id: 2, group_name: 'Nameless Group' },
+          { ...mockChanges[2], id: 12, m3u_account_id: 77, group_name: 'Missing Group' },
+        ],
+        total: 2,
+      });
+      renderWithProviders(<M3UChangesTab />);
+
+      await waitFor(() => {
+        expect(screen.queryByText('Loading changes...')).not.toBeInTheDocument();
+      });
+
+      expect(screen.getAllByText('an M3U account with no name').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('an M3U account whose name ECM could not read').length).toBeGreaterThan(0);
+      expect(screen.queryByText(/Account #/)).not.toBeInTheDocument();
+    });
+
+    // Policy decision of 2026-08-19 (bead 6qvts): the internal "custom" account is
+    // filtered from every list/select surface.
+    it('omits the internal "custom" account from the Filter by Account options', async () => {
+      vi.mocked(api.getM3UAccounts).mockResolvedValue([
+        ...mockAccounts,
+        { id: 3, name: 'custom', server_url: '', is_active: true } as unknown as M3UAccount,
+      ]);
+      renderWithProviders(<M3UChangesTab />);
+
+      await waitFor(() => {
+        expect(screen.queryByText('Loading changes...')).not.toBeInTheDocument();
+      });
+      fireEvent.click(screen.getByRole('button', { name: /All Accounts/ }));
+
+      const listbox = await screen.findByRole('listbox');
+      const optionNames = Array.from(listbox.querySelectorAll('[role="option"]')).map(o => o.textContent?.trim());
+      expect(optionNames).toEqual(['All Accounts', 'Test M3U 1', 'Test M3U 2']);
+    });
   });
 
   describe('empty state', () => {
@@ -231,6 +370,38 @@ describe('M3UChangesTab', () => {
       await waitFor(() => {
         expect(screen.getByText('Network error')).toBeInTheDocument();
       });
+    });
+
+    // enhancedchannelmanager-vs444: the exclusions share the Changes list's
+    // authorization, so a denial must read as one permission message.
+    it('shows only the permission message when the exclusions are denied too', async () => {
+      const denied = () => Promise.reject(new HttpError('Forbidden', 403));
+      vi.mocked(api.getM3UChanges).mockImplementation(denied);
+      vi.mocked(api.getM3UChangesSummary).mockImplementation(denied);
+      vi.mocked(api.getM3UChangeExclusions).mockImplementation(denied);
+      vi.mocked(api.getM3UChangeGroups).mockImplementation(denied);
+
+      renderWithProviders(<M3UChangesTab />);
+
+      expect(await screen.findByText(/don't have permission to view M3U changes/i)).toBeInTheDocument();
+      await waitFor(() => expect(api.getM3UChangeExclusions).toHaveBeenCalled());
+      expect(screen.queryByText('Forbidden')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Retry exclusions' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+      expect(screen.queryByText(/Loading excluded groups/)).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Excluded groups/ })).not.toBeInTheDocument();
+    });
+
+    it('hides the loading text and retry when only the exclusions are denied', async () => {
+      vi.mocked(api.getM3UChangeExclusions).mockRejectedValue(new HttpError('Forbidden', 403));
+
+      renderWithProviders(<M3UChangesTab />);
+
+      await screen.findByText('Sports');
+      await waitFor(() => expect(api.getM3UChangeExclusions).toHaveBeenCalled());
+      expect(screen.queryByText('Forbidden')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Retry exclusions' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Excluded groups/ })).not.toBeInTheDocument();
     });
 
     it('clears protected rows and suppresses the retry action on 403', async () => {
@@ -411,6 +582,36 @@ describe('M3UChangesTab', () => {
     });
   });
 
+  // enhancedchannelmanager-rltz8: the row must not be an interactive element
+  // that contains the Actions button (axe nested-interactive).
+  describe('row controls', () => {
+    it('keeps the actions menu button outside any interactive ancestor', async () => {
+      renderWithProviders(<M3UChangesTab />);
+      const actions = await screen.findByRole('button', { name: 'Actions for Sports (Test M3U 1)' });
+      expect(actions.closest('[role="button"]')).toBeNull();
+      expect(actions.parentElement?.closest('button, [tabindex]')).toBeNull();
+    });
+
+    it('expands and collapses a row from its keyboard-focusable toggle button', async () => {
+      renderWithProviders(<M3UChangesTab />);
+      const toggle = await screen.findByRole('button', { name: 'Show details for Sports (Test M3U 1)' });
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      toggle.focus();
+      fireEvent.click(toggle); // a keyboard Enter/Space on a native button is a click
+      expect(await screen.findByText('Change ID:')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Hide details for Sports (Test M3U 1)' })).toHaveAttribute('aria-expanded', 'true');
+      fireEvent.click(screen.getByRole('button', { name: 'Hide details for Sports (Test M3U 1)' }));
+      expect(screen.queryByText('Change ID:')).not.toBeInTheDocument();
+    });
+
+    it('opening the actions menu does not toggle the row', async () => {
+      renderWithProviders(<M3UChangesTab />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Actions for Sports (Test M3U 1)' }));
+      expect(screen.getByRole('menuitem', { name: 'Exclude this group' })).toBeInTheDocument();
+      expect(screen.queryByText('Change ID:')).not.toBeInTheDocument();
+    });
+  });
+
   describe('refresh functionality', () => {
     it('refreshes data when refresh button is clicked', async () => {
       renderWithProviders(<M3UChangesTab />);
@@ -435,6 +636,18 @@ describe('M3UChangesTab', () => {
   });
 
   describe('pagination', () => {
+    it('returns to page one after excluding a row on a later page', async () => {
+      vi.mocked(api.getM3UChanges).mockResolvedValue({ ...mockChangesResponse, total: 100, total_pages: 2 });
+      renderWithProviders(<M3UChangesTab />);
+      await screen.findByText('Page 1 of 2');
+      fireEvent.click(screen.getByTitle('Next page'));
+      await screen.findByText('Page 2 of 2');
+      fireEvent.click(screen.getByRole('button', { name: 'Actions for Sports (Test M3U 1)' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Exclude this group' }));
+      await screen.findByText('Page 1 of 2');
+      await waitFor(() => expect(api.getM3UChanges).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1 })));
+    });
+
     it('displays pagination controls', async () => {
       renderWithProviders(<M3UChangesTab />);
 

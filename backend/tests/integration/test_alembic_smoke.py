@@ -1838,6 +1838,85 @@ class TestSmartBootstrapFastPath:
                     "ALTER TABLE users "
                     "ADD COLUMN auth_epoch INTEGER NOT NULL DEFAULT 0"
                 ))
+                # 0051 (enhancedchannelmanager-rtst2.4): auditable per-rule
+                # outcomes for selected Channel Pipeline executions.
+                conn.execute(text(
+                    "ALTER TABLE auto_creation_executions "
+                    "ADD COLUMN selected_rule_outcomes TEXT"
+                ))
+                # 0053 (enhancedchannelmanager-rtst2.3): optional provider
+                # coverage gate on Channel Pipeline rules.
+                conn.execute(text(
+                    "ALTER TABLE auto_creation_rules "
+                    "ADD COLUMN required_provider_ids TEXT"
+                ))
+                # 0056: create_all() cannot add the classification column to
+                # the baseline stream_stats table either.
+                conn.execute(text(
+                    "ALTER TABLE stream_stats "
+                    "ADD COLUMN is_low_bitrate BOOLEAN NOT NULL DEFAULT 0"
+                ))
+                # 0058 (enhancedchannelmanager-0m06f.6.4): probe download
+                # throughput, separate from the media-time bitrate columns.
+                conn.execute(text(
+                    "ALTER TABLE stream_stats "
+                    "ADD COLUMN download_throughput_bps BIGINT"
+                ))
+                conn.execute(text(
+                    "ALTER TABLE stream_stats "
+                    "ADD COLUMN bitrate_media_seconds FLOAT"
+                ))
+                # 0059 (enhancedchannelmanager-0m06f.7.1): per-task
+                # generic webhook toggle on the baseline scheduled_tasks.
+                conn.execute(text(
+                    "ALTER TABLE scheduled_tasks "
+                    "ADD COLUMN send_to_webhook BOOLEAN NOT NULL DEFAULT 1"
+                ))
+                # 0060 (enhancedchannelmanager-0m06f.7.2): M3U digest
+                # delivery to generic webhooks.
+                conn.execute(text(
+                    "ALTER TABLE m3u_digest_settings "
+                    "ADD COLUMN send_to_webhook BOOLEAN NOT NULL DEFAULT 0"
+                ))
+                # 0061 (enhancedchannelmanager-0m06f.6.5): Playback Probe
+                # window columns on stream_stats.
+                for column_ddl in (
+                    "playback_samples TEXT",
+                    "playback_seconds INTEGER NOT NULL DEFAULT 0",
+                    "playback_discontinuities INTEGER NOT NULL DEFAULT 0",
+                    "playback_reconnects INTEGER NOT NULL DEFAULT 0",
+                    "playback_start_failures INTEGER NOT NULL DEFAULT 0",
+                    "last_playback_probed DATETIME",
+                    # 0062: nullable playback-stability flag.
+                    "is_unstable BOOLEAN",
+                    # 0064 (enhancedchannelmanager-c1r3h, GH #1056): bitrate
+                    # sample stall verdict.
+                    "is_stalled BOOLEAN NOT NULL DEFAULT 0",
+                ):
+                    conn.execute(text(
+                        f"ALTER TABLE stream_stats ADD COLUMN {column_ddl}"
+                    ))
+                # 0063 (enhancedchannelmanager-w17a3, GH #1069): M3U digest
+                # include patterns, two nullable JSON-text columns.
+                conn.execute(text(
+                    "ALTER TABLE m3u_digest_settings "
+                    "ADD COLUMN include_group_patterns TEXT"
+                ))
+                conn.execute(text(
+                    "ALTER TABLE m3u_digest_settings "
+                    "ADD COLUMN include_stream_patterns TEXT"
+                ))
+                # 0065 (enhancedchannelmanager-hjtln.19): the
+                # incomplete-rollback record on the baseline
+                # auto_creation_executions table.
+                conn.execute(text(
+                    "ALTER TABLE auto_creation_executions "
+                    "ADD COLUMN rollback_incomplete BOOLEAN NOT NULL DEFAULT 0"
+                ))
+                conn.execute(text(
+                    "ALTER TABLE auto_creation_executions "
+                    "ADD COLUMN rollback_not_reverted TEXT"
+                ))
 
             # Sanity: alembic_version is still at 0005 (create_all does not
             # touch the version row), but every model table is now present.
@@ -1846,6 +1925,7 @@ class TestSmartBootstrapFastPath:
                     text("SELECT version_num FROM alembic_version")
                 ).fetchone()[0]
             assert rev == "0005"
+            assert database._schema_matches_head(engine) is True
 
             head = database.get_alembic_head_revision()
             assert head != "0005", "test premise: head must be > 0005"
@@ -1863,11 +1943,13 @@ class TestSmartBootstrapFastPath:
             # 4a. Only the destructive revisions ran, each targeted by id.
             # A blanket ``upgrade head`` would reopen bd-ax3uj / bd-5w6jz.
             targets = [call.args[1] for call in mock_upgrade.call_args_list]
-            # 0047 joins the set: it DROPS the two sync-target provisioning
-            # marker columns (PO ruling 2026-08-22, ADR-013 amendment (b)), so
-            # the detector is right to flag it and it must replay by id.
+            # 0047 drops the two sync-target provisioning marker columns. 0052
+            # 0066 and 0067 explicitly opt into replay because the schema predicate
+            # cannot observe their index-only changes; 0068 does so that its
+            # backfill runs when create_all() already built its table.
             assert targets == [
                 "0010", "0011", "0012", "0029", "0041", "0044", "0047",
+                "0052", "0066", "0067", "0068",
             ], targets
             assert "head" not in targets, (
                 "a blanket `upgrade head` re-runs every pending migration — "
@@ -4105,7 +4187,7 @@ class TestMigration0019:
 class TestMigration0041:
     """Migration 0041 — DESTRUCTIVE drop of ``lookup_tables``.
 
-    PO decision D2 on epic 70u0r retired the Lookup Tables feature outright
+    Policy decision D2 on epic 70u0r retired the Lookup Tables feature outright
     (UI, CRUD router, ``LookupTable`` model, the ``|lookup:<table>`` template
     pipe, and this table). The destination shipped as a reachable Settings page
     in v0.16.0 through v0.18.0, so an upgrading instance may hold rows — which
@@ -4175,7 +4257,8 @@ class TestMigration0041:
         finally:
             engine.dispose()
 
-    def test_populated_upgrade_dumps_rows_before_dropping(self, tmp_path):
+    @pytest.mark.docs_content
+    def test_populated_upgrade_dumps_rows_before_dropping(self, tmp_path, caplog):
         """The rows the migration deletes are written out first.
 
         This is the safety net for an operator who upgrades without reading the
@@ -4213,6 +4296,10 @@ class TestMigration0041:
         # A row whose entries never parsed must still survive into the dump.
         assert by_name["corrupt"]["entries"] is None
         assert by_name["corrupt"]["entries_raw"] == "{not valid json"
+        guide = "docs/user_guide/epg/lookup-tables-retired.md"
+        assert guide in caplog.text
+        assert "docs/user_guide/upgrade-notes.md" not in caplog.text
+        assert (Path(__file__).resolve().parents[3] / guide).is_file()
 
     def test_empty_upgrade_writes_no_dump(self, tmp_path):
         """Nothing lost → no stray file in the operator's config directory."""
@@ -4519,10 +4606,11 @@ class TestFastPathDestructiveRevisions:
     def test_fast_path_still_skips_non_destructive_pending_revisions(self, tmp_path):
         """The fix NARROWS the fast path — it does not remove it.
 
-        From 0040, destructive revisions 0041, 0044 and 0047 are pending. All
-        must execute by id, never through a blanket ``upgrade head`` that
-        re-runs the whole pending range (which would reopen bd-ax3uj /
-        bd-5w6jz). 0047 drops the two sync-target provisioning marker columns.
+        From 0040, destructive revisions 0041, 0044 and 0047 are pending, plus
+        the explicit replay markers of index-only 0052, 0066 and 0067 and of
+        backfilling 0068. All must execute by id, never
+        through a blanket ``upgrade head`` that re-runs the whole pending range
+        (which would reopen bd-ax3uj / bd-5w6jz).
         """
         from unittest.mock import patch
 
@@ -4537,8 +4625,8 @@ class TestFastPathDestructiveRevisions:
                 database._bootstrap_alembic(engine)
 
             targets = [call.args[1] for call in mock_upgrade.call_args_list]
-            assert targets == ["0041", "0044", "0047"], (
-                "expected targeted upgrades to 0041, 0044 and 0047, "
+            assert targets == ["0041", "0044", "0047", "0052", "0066", "0067", "0068"], (
+                "expected targeted upgrades to 0041, 0044, 0047, 0052, 0066, 0067 and 0068, "
                 f"got {targets}"
             )
         finally:
@@ -4644,7 +4732,7 @@ class TestStampedPastDropSelfHeal:
         command.stamp(cfg, "0041")
         return db_file, db_url
 
-    def test_heals_lookup_tables_and_writes_the_dump(self, tmp_path):
+    def test_heals_lookup_tables_and_writes_the_dump(self, tmp_path, caplog):
         db_file, db_url = self._stamped_past_db(tmp_path)
         engine = create_engine(db_url, future=True)
         try:
@@ -4682,6 +4770,8 @@ class TestStampedPastDropSelfHeal:
             "fires — that safety net is the whole point for populated instances."
         )
         assert len(json.loads(dump.read_text())["rows"]) == 2
+        assert "docs/user_guide/epg/lookup-tables-retired.md" in caplog.text
+        assert "docs/user_guide/upgrade-notes.md" not in caplog.text
 
     def test_heal_is_a_noop_on_a_correctly_migrated_install(self, tmp_path):
         """Steady state must not stamp, upgrade, or log an error."""

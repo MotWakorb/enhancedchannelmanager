@@ -1,0 +1,19 @@
+2026-12-18T17:14:16.4461321Z #65 31.37   File "/usr/local/lib/python3.12/urllib/request.py", line 639, in http_error_default
+2026-12-18T17:14:16.4461719Z #65 31.37     raise HTTPError(req.full_url, code, msg, hdrs, fp)
+2026-12-18T17:14:16.4462032Z #65 31.37 urllib.error.HTTPError: HTTP Error 418: I'm a teapot
+2026-12-18T17:14:16.4462295Z #65 31.37 
+2026-12-18T17:14:16.4462542Z #65 31.37 The above exception was the direct cause of the following exception:
+2026-12-18T17:14:16.4462841Z #65 31.37 
+2026-12-18T17:14:16.4463020Z #65 31.37 Traceback (most recent call last):
+2026-12-18T17:14:16.4463466Z #65 31.37   File "/build-scripts/prepare_alpine_external_sources.py", line 1291, in <module>
+2026-12-18T17:14:16.4463800Z #65 31.37     main()
+2026-12-18T17:14:16.4464082Z #65 31.37   File "/build-scripts/prepare_alpine_external_sources.py", line 1276, in main
+2026-12-18T17:14:16.4464398Z #65 31.37     record = prepare(
+2026-12-18T17:14:16.4464589Z #65 31.37              ^^^^^^^^
+2026-12-18T17:14:16.4464883Z #65 31.37   File "/build-scripts/prepare_alpine_external_sources.py", line 1201, in prepare
+2026-12-18T17:14:16.4465214Z #65 31.37     fetch_source(
+2026-12-18T17:14:16.4465521Z #65 31.37   File "/build-scripts/prepare_alpine_external_sources.py", line 915, in fetch_source
+2026-12-18T17:14:16.4465912Z #65 31.37     raise fail(route + " source retrieval failed" + after, failed)
+2026-12-18T17:14:16.4467448Z #65 31.37 SourceFetchError: upstream-fallback source retrieval failed after primary HTTP 404 and edge HTTP 404 (origin apk-tools, source apk-tools-v3.0.13.tar.gz, tried https://distfiles.alpinelinux.org/distfiles/v3.24/apk-tools-v3.0.13.tar.gz (status 404); https://distfiles.alpinelinux.org/distfiles/edge/apk-tools-v3.0.13.tar.gz (status 404); https://gitlab.alpinelinux.org/alpine/apk-tools/-/archive/v3.0.13/apk-tools-v3.0.13.tar.gz (status 418))
+2026-12-18T17:14:16.9358634Z #65 ERROR: process "/bin/sh -c mkdir /proof     && python -c 'import json; from pathlib import Path; Path(\"/proof/runtime-inventory.json\").write_text(json.dumps({\"packages\":json.loads(Path(\"/usr/share/ecm/provenance/installed-apks.json\").read_text()),\"installed_database\":Path(\"/usr/share/ecm/provenance/installed-apk-database.txt\").read_text()},sort_keys=True,indent=2)+\"\\n\")'     && apk add --no-cache git     && python /build-scripts/prepare_alpine_external_sources.py         --runtime-inventory /proof/runtime-inventory.json --architecture \"$(uname -m)\"         --output-dir /proof/external-sources --work-dir /proof/source-work         --receipt-file /proof/external-source-receipt.json" did not complete successfully: exit code: 1
+2026-12-18T17:14:17.1489050Z ##[error]buildx failed with: ERROR: failed to build: failed to solve: process "/bin/sh -c mkdir /proof     && python -c 'import json; from pathlib import Path; Path(\"/pro

@@ -87,6 +87,8 @@ try:
         RequireAuthIfEnabled,
         require_admin_if_enabled,
         RequireAdminIfEnabled,
+        admin_only_refusal,
+        require_admin_for,
         RequireHumanAdminIfEnabled,
         RequireHumanAdminForOutboundTest,
         RequireHumanAdminForServiceCredential,
@@ -97,8 +99,11 @@ try:
         RequireHumanAdminForOperatorDecision,
         resolve_is_admin_if_enabled,
         ResolveIsAdminIfEnabled,
+        resolve_is_human_admin_if_enabled,
+        ResolveIsHumanAdminIfEnabled,
         resolve_is_mcp_service_principal_if_enabled,
         ResolveIsMcpServicePrincipalIfEnabled,
+        request_presents_mcp_service_credential,
     )
     __all__.extend([
         "AuthenticationError",
@@ -113,6 +118,8 @@ try:
         "RequireAuthIfEnabled",
         "require_admin_if_enabled",
         "RequireAdminIfEnabled",
+        "admin_only_refusal",
+        "require_admin_for",
         "RequireHumanAdminIfEnabled",
         "RequireHumanAdminForOutboundTest",
         "RequireHumanAdminForServiceCredential",
@@ -123,8 +130,11 @@ try:
         "RequireHumanAdminForOperatorDecision",
         "resolve_is_admin_if_enabled",
         "ResolveIsAdminIfEnabled",
+        "resolve_is_human_admin_if_enabled",
+        "ResolveIsHumanAdminIfEnabled",
         "resolve_is_mcp_service_principal_if_enabled",
         "ResolveIsMcpServicePrincipalIfEnabled",
+        "request_presents_mcp_service_credential",
     ])
 except ImportError as e:
     logger.debug("[AUTH] Suppressed dependencies import error: %s", e)

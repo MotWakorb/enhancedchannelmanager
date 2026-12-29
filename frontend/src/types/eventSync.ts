@@ -37,6 +37,8 @@ export interface EventSyncGroupScope {
 }
 
 export interface EventSyncConfig {
+  /** Off by default; only proven rule-owned cross-account stale attachments. */
+  detach_stale_streams?: boolean;
   /**
    * bead 3p2af / 38dzi: canonical provider-scoped shape. The editor (P4)
    * reads and writes these nested scopes; the backend validator derives the
@@ -132,6 +134,15 @@ export interface EventSyncConfig {
    * default false.
    */
   parse_master_from_stream?: boolean;
+  /**
+   * bead g73sm (GH #1156): when the rule's stream sort runs, keep each master
+   * channel's Dispatcharr auto-sync stream at position 1 and sort only the
+   * attached secondaries below it. ABSENT means "follow
+   * parse_master_from_stream" (on when it is on); an explicit boolean always
+   * wins. The backend never default-fills it, and the editor only emits it
+   * once the operator sets it.
+   */
+  pin_master_stream_first?: boolean;
   /**
    * bead ti939.4.1: opt-in promotion of unmatched secondary-only events to
    * ECM-managed channels — the ONE sanctioned exception to "ECM never
@@ -393,7 +404,14 @@ export interface EventSyncParseFailureGroup {
   stream_names: string[];
 }
 
+export interface EventSyncCleanupSummary {
+  error: string | null;
+  decisions: { channel_id: number; channel_name: string; stream_id: number;
+    decision: 'preserve' | 'would_detach' | 'detached' | 'uncertain'; reason: string }[];
+}
+
 export interface EventSyncPreviewResponse {
+  cleanup?: EventSyncCleanupSummary;
   preflight: EventSyncPreflight;
   summary: EventSyncPreviewSummary;
   streams: EventSyncStreamRow[];
@@ -409,7 +427,7 @@ export interface EventSyncPreviewResponse {
 /** Request body: exactly one of rule_id / event_sync_config. */
 export type EventSyncPreviewRequest =
   | { rule_id: number }
-  | { event_sync_config: EventSyncConfig };
+  | { event_sync_config: EventSyncConfig; cleanup_rule_id?: number };
 
 // =============================================================================
 // Review queue (bead ti939.3.2) — /api/event-sync-reviews
@@ -482,6 +500,14 @@ export interface AcceptEventSyncReviewOutcome {
 /** Flat outcome for `POST /api/event-sync-reviews/{id}/reject`. */
 export interface RejectEventSyncReviewOutcome {
   status: 'rejected';
+}
+
+/** Exact-ID outcome for `POST /api/event-sync-reviews/bulk-discard`. */
+export interface BulkDiscardEventSyncReviewsOutcome {
+  requested_ids: number[];
+  discarded_ids: number[];
+  missing_ids: number[];
+  not_pending_ids: number[];
 }
 
 // =============================================================================

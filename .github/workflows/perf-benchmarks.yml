@@ -46,14 +46,14 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout repository (PR HEAD)
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           # Need both branches' history so we can check out the base
           # branch later for the baseline run.
           fetch-depth: 0
 
       - name: Setup Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
           cache: 'pip'
@@ -71,17 +71,17 @@ jobs:
           # base — the base branch may not yet have these files (skqln.10
           # is the bead that introduces them).
           mkdir -p /tmp/pr-perf
-          cp -r backend/tests/performance /tmp/pr-perf/performance
-          cp -r backend/tests/fixtures /tmp/pr-perf/fixtures || true
+          cp -R backend/tests/performance /tmp/pr-perf/performance
+          cp -R backend/tests/fixtures /tmp/pr-perf/fixtures || true
           git checkout origin/${{ github.base_ref }} -- backend/ || true
           # Restore the perf tests on top of base — we always run the
           # benchmark from skqln.10's test file; what we're measuring is
           # whether the candidate's code path is slower than base's.
           rm -rf backend/tests/performance
-          cp -r /tmp/pr-perf/performance backend/tests/performance
+          cp -R /tmp/pr-perf/performance backend/tests/performance
           # Same for the volume fixture (it's shared infra, and base may
           # not have the exact file we depend on).
-          cp -r /tmp/pr-perf/fixtures/session_telemetry_volume.py \
+          cp -R /tmp/pr-perf/fixtures/session_telemetry_volume.py \
             backend/tests/fixtures/session_telemetry_volume.py || true
 
       - name: Install baseline dependencies (PR only)
@@ -154,7 +154,7 @@ jobs:
 
       - name: Upload benchmark artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: perf-benchmarks
           path: backend/.benchmarks/

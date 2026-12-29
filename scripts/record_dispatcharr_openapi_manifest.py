@@ -59,7 +59,9 @@ block and quoted in the sweep's failure message.
 
     python scripts/record_dispatcharr_openapi_manifest.py \
         --schema /tmp/disp_schema.json \
-        --dispatcharr-version 0.28.2
+        --dispatcharr-version 0.35.1 \
+        --image 'ghcr.io/dispatcharr/dispatcharr@sha256:<digest>' \
+        --version-response '{"version":"0.35.1","timestamp":null}'
 
     cat /tmp/disp_schema.json | python scripts/record_dispatcharr_openapi_manifest.py \
         --schema - --dispatcharr-version 0.28.2 --output /tmp/manifest.json
@@ -168,11 +170,29 @@ def build_manifest_paths(schema: dict) -> dict:
     return manifest_paths
 
 
-def build_manifest(schema: dict, *, dispatcharr_version: str, captured_at: str) -> dict:
-    """Return the full manifest fixture — provenance block plus stripped paths."""
+def build_manifest(
+    schema: dict,
+    *,
+    dispatcharr_version: str,
+    captured_at: str,
+    image: str | None = None,
+    version_response: dict | None = None,
+) -> dict:
+    """Return the full manifest fixture — provenance block plus stripped paths.
+
+    ``image`` (an image reference pinned by digest) and ``version_response``
+    (the literal ``GET /api/core/version/`` reply) are recorded when given, so
+    a later reader can reproduce the capture exactly.
+    """
     manifest_paths = build_manifest_paths(schema)
+    provenance: dict = {}
+    if image is not None:
+        provenance["image"] = image
+    if version_response is not None:
+        provenance["version_response"] = version_response
     return {
         "capture": {
+            **provenance,
             "source": (
                 "Live GET /api/schema/?format=json from Dispatcharr "
                 f"{dispatcharr_version}, stripped by "
@@ -238,7 +258,43 @@ def main(argv: list[str] | None = None) -> int:
         default=str(DEFAULT_OUTPUT),
         help=f"Where to write the manifest. Defaults to {DEFAULT_OUTPUT}.",
     )
+    parser.add_argument(
+        "--image",
+        default=None,
+        help=(
+            "Image reference of the recorded instance, pinned by digest "
+            "(name@sha256:...). Recorded in the capture block."
+        ),
+    )
+    parser.add_argument(
+        "--version-response",
+        default=None,
+        help="The literal JSON body of GET /api/core/version/ on the recorded instance.",
+    )
     args = parser.parse_args(argv)
+
+    if args.image is not None and "@sha256:" not in args.image:
+        print(
+            f"ERROR: --image {args.image!r} is not pinned by digest. A floating tag "
+            "cannot be reproduced; pass name@sha256:<digest>.",
+            file=sys.stderr,
+        )
+        return 1
+    version_response = None
+    if args.version_response is not None:
+        try:
+            version_response = json.loads(args.version_response)
+        except json.JSONDecodeError as exc:
+            print(f"ERROR: --version-response is not JSON ({exc}).", file=sys.stderr)
+            return 1
+        reported = version_response.get("version") if isinstance(version_response, dict) else None
+        if reported != args.dispatcharr_version:
+            print(
+                f"ERROR: --version-response reports {reported!r} but "
+                f"--dispatcharr-version is {args.dispatcharr_version!r}.",
+                file=sys.stderr,
+            )
+            return 1
 
     raw = sys.stdin.read() if args.schema == "-" else Path(args.schema).read_text()
     try:
@@ -256,6 +312,8 @@ def main(argv: list[str] | None = None) -> int:
             schema,
             dispatcharr_version=args.dispatcharr_version,
             captured_at=args.captured_at,
+            image=args.image,
+            version_response=version_response,
         )
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

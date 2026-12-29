@@ -42,14 +42,16 @@ const OPTIONS: {
     title: 'Allow your home network (recommended)',
     detail:
       'ECM can send backups to a device on your own network, like a NAS, as well as to ' +
-      'cloud storage. Choose this if you back up to a local server.',
+      'cloud storage. Choose this if you back up to a local server. IPv6 unique-local ' +
+      'addresses (fd00::), like those a Docker network with IPv6 gives its containers, ' +
+      'count as your home network.',
   },
   {
     value: 'public_only',
     title: 'Public internet only',
     detail:
       'ECM can only send backups to public cloud storage, never to addresses on your local ' +
-      'network. Choose this if you only back up to a cloud provider and want to keep local ' +
+      'network, IPv6 unique-local ones included. Choose this if you only back up to a cloud provider and want to keep local ' +
       'addresses off-limits.',
   },
 ];
@@ -59,6 +61,9 @@ export function OutboundPolicyCard() {
   const [savedMode, setSavedMode] = useState<OutboundPolicyMode | null>(null);
   const [selected, setSelected] = useState<OutboundPolicyMode | null>(null);
   const [saving, setSaving] = useState(false);
+  // A refused save stays visible in the card (bead 8mpbh): the server refuses
+  // a stricter choice that would cut ECM off from a configured server.
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     api
@@ -81,15 +86,15 @@ export function OutboundPolicyCard() {
   const handleSave = async () => {
     if (saving || selected === null || !dirty) return;
     setSaving(true);
+    setError(null);
     try {
       await api.saveSecurityMode(selected);
       setSavedMode(selected);
       notifications.success('Backup destination setting saved', 'Backup & Restore');
     } catch (err) {
-      notifications.error(
-        err instanceof Error ? err.message : 'Failed to save setting',
-        'Backup & Restore',
-      );
+      const message = err instanceof Error ? err.message : 'Failed to save setting';
+      setError(message);
+      notifications.error(message, 'Backup & Restore');
     } finally {
       setSaving(false);
     }
@@ -104,6 +109,22 @@ export function OutboundPolicyCard() {
       <p className="backup-card-description">
         Control which destinations ECM is allowed to upload backups to. This is a safety
         setting — ECM always blocks risky internal addresses no matter what you choose here.
+      </p>
+      <p className="backup-card-description">
+        It also decides which addresses ECM may connect to for Dispatcharr, Emby, Plex and
+        Jellyfin. ECM will not switch to Public internet only while one of them is saved with
+        an address on your local network.
+      </p>
+      <p className="backup-card-description">
+        It applies as well when ECM reads an M3U playlist or an EPG file itself (stream
+        metadata, the LCN lookup and guide migration). Those addresses are not checked before
+        the switch: with Public internet only, a provider or guide on your local network can
+        no longer be read by ECM. Dispatcharr's own refreshes are not affected.
+      </p>
+      <p className="backup-card-description">
+        Whichever you choose, a stream preview or probe refuses a stream on your local network
+        when its M3U account's server is on the internet, so a provider cannot point ECM at
+        your network; a local cache of an internet provider is refused too.
       </p>
 
       <div className="outbound-policy-options" role="radiogroup" aria-label="Backup destinations">
@@ -121,7 +142,10 @@ export function OutboundPolicyCard() {
                 data-testid={`outbound-mode-${opt.value}`}
                 checked={checked}
                 disabled={saving || selected === null}
-                onChange={() => setSelected(opt.value)}
+                onChange={() => {
+                  setSelected(opt.value);
+                  setError(null);
+                }}
               />
               <span className="outbound-policy-text">
                 <span className="outbound-policy-title">{opt.title}</span>
@@ -131,6 +155,12 @@ export function OutboundPolicyCard() {
           );
         })}
       </div>
+
+      {error && (
+        <p className="field-error" role="alert" data-testid="outbound-policy-error">
+          {error}
+        </p>
+      )}
 
       <button
         type="button"

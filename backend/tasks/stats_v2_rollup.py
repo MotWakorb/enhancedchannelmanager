@@ -53,6 +53,7 @@ from typing import Optional
 from sqlalchemy import text
 
 from database import get_session
+from log_utils import redact_exception, stored_exception_text
 from observability import get_metric
 from task_registry import register_task
 from task_scheduler import ScheduleConfig, ScheduleType, TaskResult, TaskScheduler
@@ -475,12 +476,12 @@ class StatsV2RollupTask(TaskScheduler):
                     rollup_name, time.monotonic() - phase_start
                 )
             except Exception as exc:
-                logger.exception(
+                logger.error(
                     "[%s] rollup %s failed: %s",
-                    self.task_id, rollup_name, exc,
+                    self.task_id, rollup_name, redact_exception(exc),
                 )
                 rollup_outcomes[rollup_name]["status"] = "failure"
-                rollup_outcomes[rollup_name]["error"] = str(exc)
+                rollup_outcomes[rollup_name]["error"] = stored_exception_text(exc)
                 # Record the failure marker on a fresh session so the
                 # broken transaction doesn't get rolled back implicitly.
                 session.rollback()
@@ -495,7 +496,7 @@ class StatsV2RollupTask(TaskScheduler):
                         last_completed_day=last_done,
                         last_run_at_ms=now_ms,
                         last_run_status="failure",
-                        last_run_error=str(exc),
+                        last_run_error=stored_exception_text(exc),
                     )
                     session.commit()
                 except Exception:

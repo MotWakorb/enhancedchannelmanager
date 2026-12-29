@@ -17,6 +17,10 @@ from task_scheduler import TaskScheduler, ScheduleConfig, ScheduleType
 
 logger = logging.getLogger(__name__)
 
+# Only explicitly removed product tasks are retired. Unknown IDs retain their
+# state and warning, and a registered implementation takes precedence.
+_RETIRED_TASK_IDS = frozenset({"export_publish"})
+
 
 def auto_creation_parent_enabled() -> Optional[bool]:
     """Whether the ``auto_creation`` PARENT ``scheduled_tasks.enabled`` gate is on.
@@ -167,6 +171,14 @@ class TaskRegistry:
         try:
             session = get_session()
             try:
+                retired = _RETIRED_TASK_IDS.difference(self._tasks)
+                retired_changed = set()
+                for model in (ScheduledTask, TaskSchedule):
+                    for row in session.query(model).filter(model.task_id.in_(retired)).all():
+                        if row.enabled or row.next_run_at is not None:
+                            row.enabled = False
+                            row.next_run_at = None
+                            retired_changed.add(row.task_id)
                 db_tasks = session.query(ScheduledTask).all()
 
                 for db_task in db_tasks:
@@ -218,7 +230,7 @@ class TaskRegistry:
                         # Ensure non-manual tasks have a TaskSchedule entry
                         if instance.schedule_config.schedule_type != ScheduleType.MANUAL:
                             self._create_default_task_schedule(session, instance)
-                    else:
+                    elif db_task.task_id not in retired:
                         logger.warning("[TASK-REGISTRY] Task %s in DB but not registered", db_task.task_id)
 
                 # Create instances for registered tasks not in DB. The row
@@ -234,8 +246,13 @@ class TaskRegistry:
                         logger.debug("[TASK-REGISTRY] Created default config for task: %s", task_id)
 
                 session.commit()
+                for task_id in sorted(retired_changed):
+                    logger.info("[TASK-REGISTRY] Disabled retired task %s and its schedules; saved configuration and history retained", task_id)
                 self._initialized = True
                 logger.info("[TASK-REGISTRY] Synced %s tasks from database", len(self._instances))
+            except Exception:
+                session.rollback()
+                raise
             finally:
                 session.close()
         except Exception as e:
@@ -601,6 +618,7 @@ class TaskRegistry:
         send_to_email: Optional[bool] = None,
         send_to_discord: Optional[bool] = None,
         send_to_telegram: Optional[bool] = None,
+        send_to_webhook: Optional[bool] = None,
         show_notifications: Optional[bool] = None,
     ) -> Optional[dict]:
         """
@@ -623,6 +641,7 @@ class TaskRegistry:
             send_to_email: Send alerts via email
             send_to_discord: Send alerts via Discord
             send_to_telegram: Send alerts via Telegram
+            send_to_webhook: Send alerts to every generic webhook alert method
             show_notifications: Show in NotificationCenter (bell icon)
 
         Returns:
@@ -632,6 +651,22 @@ class TaskRegistry:
         if not instance:
             return None
 
+        normalized_schedule_type = (
+            ScheduleType(schedule_type) if schedule_type is not None else None
+        )
+
+        # Validate/apply task-specific configuration before changing any other
+        # task state. A rejected combined PATCH must not leave the task enabled.
+        if task_config is not None:
+            # An operator config write may be narrower than the engine's own
+            # per-run overlay, which also goes through update_config (bead
+            # iuf0f: dbas_restore refuses a staged artifact_path or an armed
+            # confirm_apply here). ValueError maps to 422 in the PATCH route.
+            validate_task_config = getattr(instance, "validate_task_config", None)
+            if validate_task_config:
+                validate_task_config(task_config)
+            instance.update_config(task_config)
+
         # Update enabled state
         if enabled is not None:
             if enabled:
@@ -640,8 +675,8 @@ class TaskRegistry:
                 instance.disable()
 
         # Update schedule config
-        if schedule_type is not None:
-            instance.schedule_config.schedule_type = ScheduleType(schedule_type)
+        if normalized_schedule_type is not None:
+            instance.schedule_config.schedule_type = normalized_schedule_type
         if interval_seconds is not None:
             instance.schedule_config.interval_seconds = interval_seconds
         if cron_expression is not None:
@@ -650,10 +685,6 @@ class TaskRegistry:
             instance.schedule_config.schedule_time = schedule_time
         if timezone is not None:
             instance.schedule_config.timezone = timezone
-
-        # Update task-specific configuration
-        if task_config is not None:
-            instance.update_config(task_config)
 
         # vkktd.3: enabling a task flips ONLY the parent scheduled_tasks.enabled
         # gate. Firing also needs >=1 enabled CHILD task_schedules row (the
@@ -673,7 +704,8 @@ class TaskRegistry:
 
         # Update alert configuration in database (stored on ScheduledTask, not instance)
         alert_fields = [send_alerts, alert_on_success, alert_on_warning, alert_on_error,
-                        alert_on_info, send_to_email, send_to_discord, send_to_telegram, show_notifications]
+                        alert_on_info, send_to_email, send_to_discord, send_to_telegram,
+                        send_to_webhook, show_notifications]
         if any(x is not None for x in alert_fields):
             try:
                 session = get_session()
@@ -698,6 +730,8 @@ class TaskRegistry:
                             db_task.send_to_discord = send_to_discord
                         if send_to_telegram is not None:
                             db_task.send_to_telegram = send_to_telegram
+                        if send_to_webhook is not None:
+                            db_task.send_to_webhook = send_to_webhook
                         if show_notifications is not None:
                             db_task.show_notifications = show_notifications
                         session.commit()

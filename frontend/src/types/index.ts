@@ -222,13 +222,18 @@ export interface StreamStats {
   stream_type: string | null;      // e.g., "HLS", "MPEG-TS"
   bitrate: number | null;          // bits per second (overall stream)
   video_bitrate: number | null;    // bits per second (video stream only)
-  probe_status: 'success' | 'failed' | 'pending' | 'timeout';
+  // 'error': ECM-side probe error (ECM URL policy, Dispatcharr read, resdet);
+  // never a strike and not a stream failure (q7yir).
+  probe_status: 'success' | 'failed' | 'pending' | 'timeout' | 'error';
   error_message: string | null;
   last_probed: string | null;      // ISO timestamp
   created_at: string;
   consecutive_failures: number;    // Strike rule: consecutive probe failures
   is_black_screen: boolean;        // Black screen detected during probe
   is_low_fps: boolean;             // Low FPS detected during probe (< 20 FPS)
+  is_low_bitrate?: boolean;
+  is_unstable?: boolean | null;
+  is_stalled?: boolean;            // GH-1056: the probe's bitrate sample stalled
 }
 
 export interface StreamStatsSummary {
@@ -237,6 +242,7 @@ export interface StreamStatsSummary {
   failed: number;
   timeout: number;
   pending: number;
+  error?: number;                  // ECM-side probe errors (q7yir); older servers omit it
 }
 
 export interface BulkProbeResult {
@@ -301,7 +307,11 @@ export interface ChannelGroupM3UAccount {
 export interface M3UAccount {
   id: number;
   name: string;
+  // Shown without its credential parts, which read ***REDACTED*** (bead
+  // 5ke10). Sent back unchanged on save, it keeps the stored URL.
   server_url: string | null;
+  // Whether server_url as shown differs from the stored URL.
+  server_url_redacted?: boolean;
   file_path: string | null;
   server_group: number | null;
   max_streams: number;
@@ -315,8 +325,11 @@ export interface M3UAccount {
   refresh_interval: number;
   custom_properties: Record<string, unknown> | null;
   account_type: M3UAccountType;
+  // Null for a caller that is not a human admin (bead nqob0).
   username: string | null;
-  password: string | null;
+  // Whether a password is stored. The read never returns the password itself
+  // (bead nqob0); a write that leaves it out keeps the stored one.
+  password_configured: boolean;
   stale_stream_days: number;
   priority: number;
   status: M3UAccountStatus;
@@ -891,6 +904,7 @@ export interface TestRuleRequest {
   condition_type: NormalizationConditionType;
   condition_value: string;
   case_sensitive: boolean;
+  stop_processing?: boolean;
   // Tag group condition
   tag_group_id?: number;
   tag_match_position?: TagMatchPosition;
@@ -1077,9 +1091,17 @@ export interface M3UDigestSettings {
   include_stream_changes: boolean;
   show_detailed_list: boolean;
   min_changes_threshold: number;
-  send_to_discord: boolean;  // Send digest to Discord (uses shared webhook from General Settings)
+  send_to_discord: boolean;  // Send digest to every Discord alert method that accepts Info / M3U refreshes
+  send_to_webhook: boolean;  // Send digest (ecm.alert.v1, category m3u_digest) to every generic webhook that accepts Info / M3U refreshes
   exclude_group_patterns: string[];  // Regex patterns to exclude groups from digest
   exclude_stream_patterns: string[];  // Regex patterns to exclude streams from digest
+  // GH #1069: regex patterns that scope the digest to chosen groups/streams.
+  // Both empty = every group and stream is in scope. When either is set, a
+  // change is reported only if its group matches a group include pattern or
+  // some of its stream names match a stream include pattern; the exclude
+  // patterns still apply on top and win.
+  include_group_patterns: string[];
+  include_stream_patterns: string[];
   // M3U account IDs to include in digest NOTIFICATIONS (GH #496). DB change
   // logging is never filtered by this -- only what gets emailed/Discorded.
   // Empty array = all accounts (default, unchanged behavior).
@@ -1099,8 +1121,11 @@ export interface M3UDigestSettingsUpdate {
   show_detailed_list?: boolean;
   min_changes_threshold?: number;
   send_to_discord?: boolean;
+  send_to_webhook?: boolean;
   exclude_group_patterns?: string[];
   exclude_stream_patterns?: string[];
+  include_group_patterns?: string[];
+  include_stream_patterns?: string[];
   account_ids?: number[];
 }
 
@@ -1489,6 +1514,13 @@ export interface ProviderStreamUsageRow {
 
 export interface ProviderStreamUsageMeta {
   total_rows: number;
+  // Bead enhancedchannelmanager-pwrjw: true when an upstream lookup failed
+  // (a provider's total, or a batch of assigned streams), so the counts are
+  // incomplete. Optional: older backends omit it.
+  partial?: boolean;
+  // Assigned streams whose provider could not be looked up; they are left
+  // out of every row.
+  unresolved_streams?: number;
 }
 
 export interface ProviderStreamUsageResponse {
@@ -1605,6 +1637,9 @@ export interface AuthSettingsUpdate {
   // Dispatcharr
   dispatcharr_enabled?: boolean;
   dispatcharr_auto_create_users?: boolean;
+  // Typed confirmation, required by the server only when this update turns
+  // require_auth from true to false (bead enhancedchannelmanager-04c0u.12.1).
+  confirm?: string;
 }
 
 // =============================================================================

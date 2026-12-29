@@ -36,7 +36,7 @@ from auth.dependencies import (
     RequireHumanAdminForTLSMaterial,
     RequireHumanAdminIfEnabled,
 )
-from auth.mcp_capabilities import MCP_HUMAN_ONLY_ROUTES, is_mcp_route_allowed
+from auth.mcp_capabilities import MCP_REFUSED_TOOL_ROUTES, is_mcp_route_allowed
 from auth.mcp_service import MCPServiceCredentials
 from dbas.importers.users import _CONSERVATIVE_PRIVILEGE_DEFAULTS
 
@@ -103,14 +103,14 @@ def test_the_fence_scanner_reads_an_indented_block() -> None:
 # The MCP static key is a limited service credential, not an administrator.
 # --------------------------------------------------------------------------
 
-# Every route the policy reserves, attributed to the bullet in the operator
-# guide that promises it. This is a two-way contract, and the second direction
-# is the one that was missing: the previous version enumerated 37 of the 56
-# reserved routes and only closed the "a route was added" direction, so
-# *removing* ("DELETE", "/api/alert-methods/{method_id}") from the policy left
-# this suite, the .4 suite and test_admin_gate_inventory.py all green while the
-# guide kept promising a stolen MCP key could not delete the operator's alert
-# method — the channel that would have told them about the compromise.
+# Every route the guide promises is reserved, attributed to the bullet that
+# promises it. The sidecar is default-deny, so the policy refuses far more than
+# the guide names; the contract is two-way where it matters to an operator:
+# every route named here is really refused (allow-listing
+# ("DELETE", "/api/alert-methods/{method_id}") must fail this suite, or the
+# guide would keep promising a stolen MCP key cannot delete the operator's alert
+# method — the channel that would have told them about the compromise), and
+# every route an MCP tool calls but the backend refuses is explained here.
 _DOCUMENTED_HUMAN_ONLY: dict[str, tuple[tuple[str, str], ...]] = {
     "taking, listing, downloading, deleting or restoring backups": (
         ("GET", "/api/backup/create"),
@@ -137,7 +137,8 @@ _DOCUMENTED_HUMAN_ONLY: dict[str, tuple[tuple[str, str], ...]] = {
         ("POST", "/api/tls/https/restart"),
         ("PATCH", "/api/settings/security"),
     ),
-    "user, identity and authorization administration, including password change": (
+    "user, identity and authorization administration, including reading or "
+    "editing your own profile (/api/auth/me) and password change": (
         ("GET", "/api/auth/admin/settings"),
         ("PUT", "/api/auth/admin/settings"),
         ("GET", "/api/auth/admin/users"),
@@ -147,8 +148,14 @@ _DOCUMENTED_HUMAN_ONLY: dict[str, tuple[tuple[str, str], ...]] = {
         ("GET", "/api/auth/identities"),
         ("POST", "/api/auth/identities/link"),
         ("DELETE", "/api/auth/identities/{identity_id}"),
+        ("GET", "/api/auth/me"),
         ("PUT", "/api/auth/me"),
         ("POST", "/api/auth/change-password"),
+        ("GET", "/api/admin/users"),
+        ("POST", "/api/admin/users"),
+        ("GET", "/api/admin/users/{user_id}"),
+        ("PATCH", "/api/admin/users/{user_id}"),
+        ("DELETE", "/api/admin/users/{user_id}"),
     ),
     "generating or revoking the MCP API key itself": (
         ("POST", "/api/settings/mcp-api-key"),
@@ -199,33 +206,44 @@ _DOCUMENTED_ROUTES = [
 )
 def test_capability_the_mcp_guide_calls_human_only_really_is(bullet, method, route) -> None:
     """Each capability the guide names is refused to the MCP principal."""
-    assert (method, route) in MCP_HUMAN_ONLY_ROUTES, (
+    assert is_mcp_route_allowed(method, route) is False, (
         f"{MCP_GUIDE} promises this is human-only under the bullet {bullet!r}, "
-        "but the policy no longer reserves it"
+        "but the policy allows the MCP principal to reach it"
     )
-    assert is_mcp_route_allowed(method, route) is False
 
 
-def test_the_guide_and_the_policy_reserve_exactly_the_same_routes() -> None:
-    """Both directions, because only one of them was closed before.
+def test_every_documented_route_is_a_registered_route() -> None:
+    """Default-deny refuses a route that does not exist, too.
 
-    An *added* human-only family with no bullet leaves the guide quietly
-    incomplete. A *removed* one leaves the guide actively wrong — it keeps
-    promising a stolen key cannot do something it now can — and a prefix-based
-    check cannot see that at all.
+    Without this, a renamed route would leave the guide naming a path that no
+    longer exists while the check above still passed.
+    """
+    from main import app
+    from route_resolution import iter_api_routes
+
+    registered = {
+        (method, route.path) for route in iter_api_routes(app.routes) for method in route.methods
+    }
+    documented = {(method, route) for _, method, route in _DOCUMENTED_ROUTES}
+    assert sorted(documented - registered) == []
+
+
+def test_every_route_an_mcp_tool_is_refused_on_has_a_bullet() -> None:
+    """An operator whose agent meets a 403 finds the reason in the guide.
+
+    ``MCP_REFUSED_TOOL_ROUTES`` lists the routes an MCP tool calls that the
+    backend refuses to the sidecar. A family added there with no bullet leaves
+    the guide quietly incomplete.
     """
     documented = frozenset((method, route) for _, method, route in _DOCUMENTED_ROUTES)
-    undocumented = sorted(f"{m} {r}" for m, r in MCP_HUMAN_ONLY_ROUTES - documented)
-    unreserved = sorted(f"{m} {r}" for m, r in documented - MCP_HUMAN_ONLY_ROUTES)
+    undocumented = sorted(f"{m} {r}" for m, r in MCP_REFUSED_TOOL_ROUTES - documented)
     assert undocumented == [], (
-        f"reserved to humans but no bullet in {MCP_GUIDE} covers them: {undocumented}"
-    )
-    assert unreserved == [], (
-        f"{MCP_GUIDE} promises these are human-only but the policy allows the "
-        f"MCP principal to reach them: {unreserved}"
+        f"MCP tools are refused on these but no bullet in {MCP_GUIDE} covers them: "
+        f"{undocumented}"
     )
 
 
+@pytest.mark.docs_content
 def test_every_documented_bullet_is_a_sentence_the_guide_actually_carries() -> None:
     """The mapping's keys are guide text, not private labels.
 
@@ -283,6 +301,7 @@ def test_the_mcp_key_still_reaches_ordinary_channel_automation() -> None:
     assert is_mcp_route_allowed("DELETE", "/api/channels/{channel_id}") is True
 
 
+@pytest.mark.docs_content
 def test_docs_state_the_three_credential_model() -> None:
     """The guide's table has one row per credential the system actually has.
 
@@ -308,6 +327,7 @@ def test_docs_state_the_three_credential_model() -> None:
     assert "the backend refuses it outright" in guide
 
 
+@pytest.mark.docs_content
 def test_destructive_mcp_tool_confirmation_ttl_matches_the_documented_five_minutes() -> None:
     """The guide promises a 5-minute window; the sidecar defines the number."""
     policy = (ROOT / "mcp-server" / "tools" / "_safety_policy.py").read_text(encoding="utf-8")
@@ -324,13 +344,14 @@ def _enforces_when_auth_disabled(dependency) -> bool:
     return closure["enforce_when_auth_disabled"]
 
 
+@pytest.mark.docs_content
 def test_the_guide_qualifies_the_capability_list_by_auth_mode() -> None:
     """Most of the reserved list is only reserved while auth is required.
 
-    ``require_auth: false`` is a supported mode. The capability matrix runs
-    inside the middleware's ``require_auth and setup_complete`` branch, and the
-    gates behind the backup and outbound-destination bullets return ``None``
-    when authentication is off — so an unqualified "a stolen key cannot
+    ``require_auth: false`` is a supported mode. The sidecar is refused on the
+    reserved routes in every mode, but the gates behind the backup and
+    outbound-destination bullets return ``None`` when authentication is off,
+    so an anonymous caller reaches them — an unqualified "nobody can
     exfiltrate a backup" is false in that mode, and contradicts
     ``docs/auth_middleware.md``, which enumerates those same routes as open.
     """
@@ -354,6 +375,7 @@ def test_the_guide_qualifies_the_capability_list_by_auth_mode() -> None:
     assert "Four things hold in every mode" in guide
 
 
+@pytest.mark.docs_content
 def test_outbound_connection_tests_survive_auth_being_disabled() -> None:
     """The credential-oracle limit is the one that DOES hold with auth off.
 
@@ -402,28 +424,22 @@ def test_outbound_connection_tests_survive_auth_being_disabled() -> None:
     # exists there.
 
 
+@pytest.mark.docs_content
 def test_administrator_administration_is_claimed_only_for_who_it_holds_against() -> None:
     """The admin-administration guarantee, stated to exactly its real extent.
 
     ``/api/auth/admin/*`` chains ``get_current_user`` with no auth-disabled
     short-circuit, so a caller presenting NO token is refused in every mode, and
-    the operator-facing ``mcp_api_key`` is refused before any route runs. Those
-    two are what the guide may promise.
+    the operator-facing ``mcp_api_key`` is refused before any route runs.
 
-    What it may NOT promise is "human-admin-only, full stop". ``require_admin``
-    checks ``user.is_admin`` and nothing else, and ``get_current_user`` answers
-    the sidecar's private backend key with ``_build_mcp_service_principal()``,
-    which sets ``is_admin=True``. The only thing keeping that principal out is
-    the capability matrix, and ``backend/main.py`` applies it strictly inside
-    ``if auth_settings.require_auth and auth_settings.setup_complete:``. So with
-    authentication off, the service principal is an unrestricted administrator
-    on these routes. The earlier unqualified sentence read as a guarantee
-    against every credential ECM issues.
-
-    This test therefore pins the SHAPE of the claim, not a reproduction: if
-    ``require_admin`` ever grows a real principal check, the guide can be
-    widened again — and this test is where that gets noticed.
+    ``require_admin`` checks ``user.is_admin`` alone, and the sidecar's private
+    backend key resolves to an ``is_admin=True`` principal. The guide may
+    promise that the sidecar is kept out in every mode because the middleware
+    refuses it off the allow-list in every mode and ``get_current_user`` refuses
+    it again before building the principal. This test pins the second link; the
+    behaviour is proven in ``tests/routers/test_mcp_sidecar_default_deny.py``.
     """
+    from auth import dependencies as deps
     from auth.routes import require_admin
 
     source = inspect.getsource(require_admin)
@@ -435,13 +451,22 @@ def test_administrator_administration_is_claimed_only_for_who_it_holds_against()
     dependency = inspect.signature(require_admin).parameters["user"].default
     assert dependency.dependency.__name__ == "get_current_user"
 
-    # The narrowing is required as long as this stays true: no principal check.
-    assert "is_mcp_service_principal" not in source
-    assert "is_admin" in source
+    # The every-mode sidecar refusal is in get_current_user, ahead of the
+    # principal being built, and covers the account-administration routes.
+    current_user_source = inspect.getsource(deps.get_current_user)
+    refusal = current_user_source.index("_refuse_mcp_service_principal_off_allow_list(request)")
+    build = current_user_source.index("_build_mcp_service_principal()")
+    assert refusal < build
+    for route in (
+        ("PUT", "/api/auth/admin/settings"),
+        ("PUT", "/api/auth/admin/users/{user_id}"),
+        ("POST", "/api/admin/users"),
+    ):
+        assert not is_mcp_route_allowed(*route), route
 
     guide = _prose(MCP_GUIDE)
-    assert "Anonymous administrator administration stays blocked" in guide
-    assert "not a guarantee against every credential ECM issues" in guide
+    assert "Administrator administration stays human-admin-only" in guide
+    assert "nor the sidecar can administer accounts" in guide
     # And the reason the mcp_api_key half holds unconditionally: the refusal is
     # ahead of the require_auth branch, not inside it.
     main_source = _read("backend/main.py")
@@ -455,6 +480,7 @@ def test_administrator_administration_is_claimed_only_for_who_it_holds_against()
 # --------------------------------------------------------------------------
 
 
+@pytest.mark.docs_content
 def test_tls_versus_mcp_transport_is_explicit_everywhere_it_matters() -> None:
     """Two listeners, two ports, one of which ECM's TLS setting never touches.
 
@@ -485,6 +511,7 @@ def test_tls_versus_mcp_transport_is_explicit_everywhere_it_matters() -> None:
 # --------------------------------------------------------------------------
 
 
+@pytest.mark.docs_content
 def test_runbook_runs_no_ecm_api_call_against_the_retired_8080_port() -> None:
     """ECM has never served on 8080; the runbook used to say it five times."""
     commands = _commands(RUNBOOK)
@@ -492,6 +519,7 @@ def test_runbook_runs_no_ecm_api_call_against_the_retired_8080_port() -> None:
     assert "dispatcharr:8080" not in commands
 
 
+@pytest.mark.docs_content
 def test_runbook_does_not_tell_the_operator_to_exec_curl_in_the_ecm_container() -> None:
     """The ECM image ships no curl; `docker exec ecm-ecm-1 curl` cannot work."""
     commands = _commands(RUNBOOK)
@@ -503,28 +531,31 @@ def test_runbook_does_not_tell_the_operator_to_exec_curl_in_the_ecm_container() 
     "method,path",
     [
         ("GET", "/api/health/ready"),
-        ("POST", "/api/backup/save"),
         ("POST", "/api/tasks/{task_id}/run"),
     ],
 )
 def test_every_ecm_endpoint_the_runbook_tells_you_to_call_exists(method, path) -> None:
     """Pin the runbook's URLs to the app's real route table, not to prose."""
     from main import app
+    from route_resolution import iter_routes
 
     registered = {
         (verb, route.path)
-        for route in app.routes
+        for route in iter_routes(app.routes)
         for verb in getattr(route, "methods", set()) or set()
     }
     assert (method, path) in registered
 
 
+@pytest.mark.docs_content
 def test_runbook_uses_the_default_ecm_port_for_those_endpoints() -> None:
     commands = _commands(RUNBOOK)
-    assert "http://localhost:6100/api/backup/save" in commands
+    assert "http://localhost:6100/api/tasks/dbas_backup/run" in commands
+    assert "/api/backup/save" not in commands
     assert "http://localhost:6100/api/tasks/m3u_refresh/run" in commands
 
 
+@pytest.mark.docs_content
 def test_runbook_names_the_dispatcharr_channel_group_route_dispatcharr_actually_has() -> None:
     """A mistyped Dispatcharr API path returns the SPA with 200, not 404.
 
@@ -545,6 +576,7 @@ def test_runbook_names_the_dispatcharr_channel_group_route_dispatcharr_actually_
 # --------------------------------------------------------------------------
 
 
+@pytest.mark.docs_content
 def test_restored_accounts_really_are_forced_non_privileged() -> None:
     """The runbook promises every flag off; the importer's defaults decide."""
     assert _CONSERVATIVE_PRIVILEGE_DEFAULTS == {
@@ -559,6 +591,7 @@ def test_restored_accounts_really_are_forced_non_privileged() -> None:
     assert "skipped, never overwritten" in runbook
 
 
+@pytest.mark.docs_content
 def test_legacy_zip_tls_coverage_is_stated_as_the_code_has_it() -> None:
     """A legacy artifact can carry ``tls/`` and a legacy restore writes it back.
 

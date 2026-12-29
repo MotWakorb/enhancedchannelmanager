@@ -61,6 +61,111 @@ class TestStreamProfiles:
         assert response.json()["name"] == "New Profile"
         mock_client.create_stream_profile.assert_called_once()
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("locked", [True, False, "true"])
+    async def test_create_stream_profile_never_forwards_locked(self, async_client, locked):
+        """A client-supplied ``locked`` is dropped (bead shx57).
+
+        Dispatcharr refuses to edit or delete a locked stream profile, so
+        forwarding the flag let any caller create a profile nobody can remove.
+        ECM never creates locked profiles. Every other field is forwarded.
+        """
+        mock_client = AsyncMock()
+        mock_client.create_stream_profile.return_value = {"id": 3, "name": "New Profile"}
+        body = {
+            "name": "New Profile", "command": "ffmpeg", "parameters": "-i {streamUrl}",
+            "is_active": True, "locked": locked,
+        }
+
+        with patch("routers.profiles.get_client", return_value=mock_client):
+            response = await async_client.post("/api/stream-profiles", json=body)
+
+        assert response.status_code == 200
+        (sent,) = mock_client.create_stream_profile.call_args.args
+        assert "locked" not in sent
+        assert sent == {k: v for k, v in body.items() if k != "locked"}
+
+
+class TestLockedStreamProfileReport:
+    """GET /api/stream-profiles/locked-report (bead owwh7).
+
+    Read-only: names the locked stream profiles that are not Dispatcharr
+    built-ins, which earlier ECM restores could create and Dispatcharr never
+    lets anyone delete.
+    """
+
+    PROFILES = [
+        {"id": 1, "name": "FFmpeg", "locked": True},
+        {"id": 2, "name": "Streamlink", "locked": True},
+        {"id": 3, "name": "Proxy", "locked": True},
+        {"id": 4, "name": "Redirect", "locked": True},
+        {"id": 5, "name": "VLC", "locked": True},
+        {"id": 6, "name": "My Transcode", "locked": False},
+        {"id": 9, "name": "Restored HEVC", "locked": True},
+    ]
+
+    @pytest.mark.asyncio
+    async def test_names_the_suspect_profile(self, async_client):
+        mock_client = AsyncMock()
+        mock_client.get_stream_profiles.return_value = self.PROFILES
+
+        with patch("routers.profiles.get_client", return_value=mock_client):
+            response = await async_client.get("/api/stream-profiles/locked-report")
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["profiles"] == [{"id": 9, "name": "Restored HEVC", "reason": "not_built_in"}]
+        assert data["basis"] == "locked_not_built_in"
+        assert "'Restored HEVC' (id 9)" in data["message"]
+
+    @pytest.mark.asyncio
+    async def test_never_writes_to_dispatcharr(self, async_client):
+        mock_client = AsyncMock()
+        mock_client.get_stream_profiles.return_value = self.PROFILES
+
+        with patch("routers.profiles.get_client", return_value=mock_client):
+            await async_client.get("/api/stream-profiles/locked-report")
+
+        called = {name for name, _args, _kwargs in mock_client.mock_calls}
+        assert called == {"get_stream_profiles"}
+
+    @pytest.mark.asyncio
+    async def test_clean_install_reports_nothing(self, async_client):
+        mock_client = AsyncMock()
+        mock_client.get_stream_profiles.return_value = self.PROFILES[:6]
+
+        with patch("routers.profiles.get_client", return_value=mock_client):
+            response = await async_client.get("/api/stream-profiles/locked-report")
+
+        assert response.status_code == 200
+        assert response.json()["profiles"] == []
+        assert response.json()["message"] is None
+
+    @pytest.mark.asyncio
+    async def test_upstream_credential_rejection_is_502(self, async_client):
+        request = httpx.Request("GET", "http://disp/api/core/streamprofiles/")
+        upstream = httpx.Response(401, request=request, text='{"detail": "no"}')
+        mock_client = AsyncMock()
+        mock_client.get_stream_profiles.side_effect = httpx.HTTPStatusError(
+            "401 Client Error", request=request, response=upstream
+        )
+
+        with patch("routers.profiles.get_client", return_value=mock_client):
+            response = await async_client.get("/api/stream-profiles/locked-report")
+
+        assert response.status_code == 502
+
+    @pytest.mark.asyncio
+    async def test_connection_failure_is_opaque_500(self, async_client):
+        mock_client = AsyncMock()
+        mock_client.get_stream_profiles.side_effect = Exception("Connection refused to 10.0.0.5")
+
+        with patch("routers.profiles.get_client", return_value=mock_client):
+            response = await async_client.get("/api/stream-profiles/locked-report")
+
+        assert response.status_code == 500
+        assert "10.0.0.5" not in response.text
+
 
 class TestGetChannelProfiles:
     """Tests for GET /api/channel-profiles."""
@@ -448,3 +553,41 @@ class TestUpdateProfileChannel:
 
         assert response.status_code == 404
         assert "Not found" in response.json()["detail"]
+
+
+class TestUpstreamAuthAndRateLimit:
+    """Dispatcharr 401/403/429 on a non-M3U router (enhancedchannelmanager-s2ti6)."""
+
+    @staticmethod
+    def _status_error(status, body, headers=None):
+        request = httpx.Request("GET", "http://disp/api/channels/profiles/")
+        upstream = httpx.Response(status, request=request, text=body, headers=headers or {})
+        return httpx.HTTPStatusError(f"{status} Client Error", request=request, response=upstream)
+
+    @pytest.mark.asyncio
+    async def test_rate_limit_is_503_with_retry_after(self, async_client):
+        mock_client = AsyncMock()
+        mock_client.get_channel_profiles.side_effect = self._status_error(
+            429, '{"detail": "Request was throttled."}', {"Retry-After": "9"}
+        )
+
+        with patch("routers.profiles.get_client", return_value=mock_client):
+            response = await async_client.get("/api/channel-profiles")
+
+        assert response.status_code == 503
+        assert response.json()["detail"] == "Dispatcharr is rate-limiting requests; try again shortly."
+        assert response.headers.get("retry-after") == "9"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status", [401, 403])
+    async def test_credential_rejection_is_502(self, async_client, status):
+        mock_client = AsyncMock()
+        mock_client.create_channel_profile.side_effect = self._status_error(
+            status, '{"detail": "Authentication credentials were not provided."}'
+        )
+
+        with patch("routers.profiles.get_client", return_value=mock_client):
+            response = await async_client.post("/api/channel-profiles", json={"name": "Kids"})
+
+        assert response.status_code == 502
+        assert "Dispatcharr connection settings" in response.json()["detail"]

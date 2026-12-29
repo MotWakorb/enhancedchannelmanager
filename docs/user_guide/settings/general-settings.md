@@ -2,7 +2,7 @@
 
 General Settings is the first destination under **Connections** in the
 Settings navigation. It holds the Dispatcharr connection, stats-polling
-cadence and timezone, and backend/frontend logging levels.
+cadence and timezone, and the **Backend Log Level** and **Frontend Log Level**.
 
 > First connecting ECM to Dispatcharr for the very first time? See
 > [Getting Started](../getting-started/index.md) instead. This article
@@ -39,7 +39,12 @@ always displays as `••••••••` regardless of length.
 
 **Result:** The new interval takes effect on save; no restart is required.
 
-### Set the timezone used for daily stats and scheduled probes
+### Set the timezone used for daily stats, scheduled probes and rule dates
+
+Only an administrator can change the timezone, because it decides when
+rules run; for other users the dropdown is shown but disabled. (Every other
+setting on this page is admin-only too: see
+[Who can change settings](index.md#who-can-change-settings).)
 
 1. Go to **Settings → General**.
 2. Under **Stats Polling**, open the **Timezone** dropdown and choose your
@@ -49,7 +54,19 @@ always displays as `••••••••` regardless of length.
 **Result:** "Today" in bandwidth statistics now rolls over at midnight in
 the selected timezone, and any scheduled probe times you configure under
 [Maintenance](maintenance.md) run at the configured clock time in this
-timezone rather than UTC.
+timezone rather than UTC. Channel Pipeline and Event Sync rule **Active date
+windows** are inclusive calendar days in this timezone too: a rule whose end date is
+today keeps running until local midnight, and a rule that starts tomorrow
+starts at local midnight. Changing the timezone changes when existing windows
+open and close; the stored dates themselves do not change.
+
+Through the API, the timezone must be a canonical IANA name such as
+`America/Chicago` (case-sensitive). Names that only some systems know, such
+as `localtime`, `Factory`, or anything under `posix/` or `right/`, are
+refused, so the browser and the server always agree on the day. A refused
+name that was stored earlier is treated as UTC. If a
+restored backup carries a timezone ECM refuses, the restore sets the
+timezone to UTC and says so in its report; choose the timezone again here.
 
 ### Turn up logging to debug an issue
 

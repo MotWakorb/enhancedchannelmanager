@@ -1,0 +1,30 @@
+{
+  "name": "uvicorn",
+  "version": "0.56.0",
+  "bead": "enhancedchannelmanager-gflo5.1",
+  "scope": "Public PyPI whole-wheel, RECORD/member and bundled notice verification. Pure-Python dependency currency update only; no native execution, source correspondence, advisory or whole-image acceptance claim.",
+  "pypi_metadata": {
+    "url": "https://pypi.org/pypi/uvicorn/0.56.0/json",
+    "file": "uvicorn-0.56.0.pypi.json",
+    "sha256": "bfc9c1beb3449976a35022b6f2bf2c3b5720bcc00625c5129e66ecb24655cfb0"
+  },
+  "wheel": {
+    "filename": "uvicorn-0.56.0-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/89/03/e02c59c64b5e225d7a277e10586ac3e60ddb3c9ee839ce201313520d914a/uvicorn-0.56.0-py3-none-any.whl",
+    "sha256": "978b4f27e7959078085df9213cc290aa1e3eb03de47dbee9dc3522dbd861827d",
+    "bytes": 88595,
+    "root_is_purelib": true,
+    "tag": "py3-none-any",
+    "native_files": [],
+    "metadata_sha256": "ae3c80a0eb7578b5687ccc8557230bb30c8977ec4c23499e2af952a06cb106dd"
+  },
+  "license": {
+    "expression": "BSD-3-Clause",
+    "wheel_path": "uvicorn-0.56.0.dist-info/licenses/LICENSE.md",
+    "sha256": "efe1acf3e62fb99c288b0ec73e5a773b7268ef4320fe757ea994214e4b63c371",
+    "delivered_path": "artifact-index/musllinux/payloads/efe1acf3e62fb99c288b0ec73e5a773b7268ef4320fe757ea994214e4b63c371",
+    "retained_notice_path": "notices/wheels/uvicorn-0.56.0.dist-info/licenses/LICENSE.md",
+    "equal_to_retained_0_52_4_notice_text": true
+  },
+  "historical_snapshot": "Supersedes only the uvicorn 0.52.4 pure-Python row. All other musllinux distribution records and all native/GNU correspondence evidence are unchanged. The historical x86 component snapshot and GNU wheel selection still name 0.52.4 as provenance, not as the current lock."
+}

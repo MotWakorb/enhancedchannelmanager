@@ -185,7 +185,7 @@ async def test_preflight_failure_refuses_with_zero_mutation(tmp_path):
     assert called["n"] == 0  # zero mutation
     assert out.outcome is None  # nothing applied → no realized outcome
     assert ledger.entries == []
-    assert any("pre-flight refused" in note for note in out.notes)
+    assert out.preflight_refusal_reasons  # bead 9bspb: a field, not a note
 
 
 # ---------------------------------------------------------------------------
@@ -332,7 +332,7 @@ async def test_failure_with_non_404_rollback_error_outcome_incomplete(tmp_path):
     )
     assert out.outcome == RestoreOutcome.FAILED_ROLLBACK_INCOMPLETE
     assert out.outcome != RestoreOutcome.SUCCESS
-    assert any("INCOMPLETE" in note for note in out.notes)
+    assert any("could not be removed. Remove" in note for note in out.notes)
 
 
 # ---------------------------------------------------------------------------
@@ -845,7 +845,7 @@ async def test_rollback_notes_settings_not_rolled_back(tmp_path):
     )
     assert out.outcome == RestoreOutcome.PARTIAL_FAILED_ROLLED_BACK
     assert any(
-        "NOT rolled back" in note and "3 applied setting(s)" in note
+        "3 Dispatcharr settings this restore changed were not undone" in note
         for note in out.notes
     )
 
@@ -873,7 +873,7 @@ async def test_rollback_without_applied_settings_has_no_settings_note(tmp_path):
 
 @pytest.mark.asyncio
 async def test_rollback_notes_settings_dependency_unresolved_retry_wont_help(tmp_path):
-    # zt3kf (PO decision 2026-08-03, rollback policy): a settings-key
+    # zt3kf (policy decision of 2026-08-03, rollback policy): a settings-key
     # DEPENDENCY_UNRESOLVED failure aborts the WHOLE restore and triggers full
     # rollback exactly like any other failed category — no per-key
     # skip-with-warning. But because this specific reason means "the archive
@@ -1327,7 +1327,10 @@ async def test_epg_apply_step_timeout_is_nonfatal_and_noted(tmp_path):
             ledger_dir=tmp_path,
         )
     assert out.outcome == RestoreOutcome.SUCCESS  # non-fatal
-    assert any("did not finish" in n and "702" in n for n in out.notes)
+    # Bead kuul9: the note is operator-facing, so it names the source, not its id.
+    note, = [n for n in out.notes if "did not finish" in n]
+    assert note.startswith("EPG source 'epg-2': EPG data download did not finish")
+    assert "702" not in note
 
 
 @pytest.mark.asyncio
@@ -1424,7 +1427,7 @@ async def test_deferred_note_reflects_what_the_apply_fn_actually_applied(tmp_pat
         ledger_dir=tmp_path,
     )
     assert out.outcome == RestoreOutcome.SUCCESS
-    assert not any("deferred auto-sync applied" in n for n in out.notes)
+    assert not any("auto channel sync settings were applied" in n for n in out.notes)
 
     # And an apply fn that DID apply reports the applied count.
     async def _applying_apply(*, deferred, client):
@@ -1449,5 +1452,5 @@ async def test_deferred_note_reflects_what_the_apply_fn_actually_applied(tmp_pat
         ledger_dir=tmp_path,
     )
     assert any(
-        "deferred auto-sync applied for 1 account(s)" in n for n in out2.notes
+        "auto channel sync settings were applied to 1 M3U account." in n for n in out2.notes
     )

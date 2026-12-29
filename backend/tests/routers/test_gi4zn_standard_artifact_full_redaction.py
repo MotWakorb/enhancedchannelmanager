@@ -1,6 +1,6 @@
 """The STANDARD DBAS artifact carries no identity or credential of any kind.
 
-Bead ``enhancedchannelmanager-gi4zn``. PO decision 2026-08-05: the standard
+Bead ``enhancedchannelmanager-gi4zn``. Policy decision of 2026-08-05: the standard
 (non-encrypted, default) backup is FULLY redacted.
 
 THE PROPERTY THESE TESTS PIN
@@ -216,6 +216,8 @@ NON_OBJECT_ALERT_SECRET = "<bare-scalar-marker-QQQ907>"
 # fail-closed whole-blob sentinel must not destroy on restore. Same placeholder
 # convention: `"password": "<...>"` is not a scan candidate, a bare word is.
 DESTINATION_SMTP_SECRET = "<destination-smtp-relay-secret-QQQ909>"
+NTFY_TOPIC = "private-ntfy-topic-QQQ920"
+NTFY_TOKEN = "<destination-ntfy-token-QQQ921>"
 
 # Everything a STANDARD artifact must not carry, in one tuple so a newly seeded
 # value cannot be silently omitted from the whole-archive scan.
@@ -231,6 +233,8 @@ ALL_THIRD_PARTY_VALUES = (
     XC_PASSWORD,
     _URL_LEFT_HALF,
     _URL_RIGHT_HALF,
+    NTFY_TOPIC,
+    NTFY_TOKEN,
 )
 
 # The settings fields this bead newly redacts, in one place so the producer
@@ -355,7 +359,9 @@ def _seed_journal_db(path):
     """
     conn = sqlite3.connect(str(path))
     try:
-        conn.execute("CREATE TABLE alert_methods (id INTEGER PRIMARY KEY, config TEXT)")
+        conn.execute(
+            "CREATE TABLE alert_methods (id INTEGER PRIMARY KEY, method_type TEXT, config TEXT)"
+        )
         conn.execute(
             "INSERT INTO alert_methods (id, config) VALUES (?, ?)",
             (
@@ -390,6 +396,14 @@ def _seed_journal_db(path):
         conn.execute(
             "INSERT INTO alert_methods (id, config) VALUES (?, ?)",
             (4, json.dumps(NON_OBJECT_ALERT_SECRET)),
+        )
+        conn.execute(
+            "INSERT INTO alert_methods (id, method_type, config) VALUES (?, ?, ?)",
+            (5, "ntfy", json.dumps({
+                "server_url": "https://ntfy.example.test/base/",
+                "topic": NTFY_TOPIC,
+                "access_token": NTFY_TOKEN,
+            })),
         )
         conn.commit()
     finally:
@@ -712,6 +726,11 @@ def test_alert_method_identity_scrubbed_from_journal_db(standard_artifact, tmp_p
     telegram = json.loads(rows[2])
     assert telegram["chat_id"] == backup_mod.REDACTED
     assert telegram["bot_token"] == backup_mod.REDACTED
+    ntfy = json.loads(rows[5])
+    assert ntfy["server_url"] == "https://ntfy.example.test/base/"
+    assert ntfy["topic"] == backup_mod.REDACTED
+    assert ntfy["access_token"] == backup_mod.REDACTED
+    assert "_ecm_ntfy_destination_hmac_v1" not in ntfy
 
 
 # ---------------------------------------------------------------------------
@@ -891,7 +910,7 @@ def test_the_purge_is_logged_with_a_row_count_that_was_actually_measured(
     _seed_journal_db(journal)
     with caplog.at_level("WARNING", logger=backup_mod.logger.name):
         scrubbed = backup_mod._scrub_journal_db_to_temp(journal)
-    scrubbed.unlink()
+    backup_mod._unlink_sqlite_files(scrubbed)
 
     purge_lines = [
         r.getMessage() for r in caplog.records
@@ -917,7 +936,7 @@ def test_an_accountless_instance_logs_no_purge_warning(tmp_path, caplog):
     _create_auth_schema(journal)
     with caplog.at_level("WARNING", logger=backup_mod.logger.name):
         scrubbed = backup_mod._scrub_journal_db_to_temp(journal)
-    scrubbed.unlink()
+    backup_mod._unlink_sqlite_files(scrubbed)
 
     assert [
         r.getMessage() for r in caplog.records
@@ -1048,7 +1067,7 @@ def test_permitted_table_cells_are_scrubbed_of_url_credentials(tmp_path):
         finally:
             conn.close()
     finally:
-        scrubbed.unlink()
+        backup_mod._unlink_sqlite_files(scrubbed)
 
 
 # ---------------------------------------------------------------------------
@@ -1206,6 +1225,8 @@ def test_encrypted_migration_artifact_still_carries_identities(tmp_path):
         PLEX_TOKEN,
         _URL_LEFT_HALF,
         _URL_RIGHT_HALF,
+        NTFY_TOPIC,
+        NTFY_TOKEN,
     ):
         assert value.encode() in members, "encrypted migration artifact lost %s" % value
     with zipfile.ZipFile(dec) as zf:
@@ -1354,7 +1375,7 @@ def test_a_dropped_table_heals_empty_on_the_restore_that_recreates_it(tmp_path):
         restored = tmp_path / "restored.db"
         restored.write_bytes(scrubbed.read_bytes())
     finally:
-        scrubbed.unlink()
+        backup_mod._unlink_sqlite_files(scrubbed)
 
     engine = create_engine("sqlite:///%s" % restored)
     Base.metadata.create_all(engine)  # what init_db() does on every restore
@@ -1438,7 +1459,7 @@ def test_a_restore_keeps_the_owner_even_though_no_users_table_ships(tmp_path):
                 probe.close()
             live.write_bytes(artifact_db.read_bytes())  # the wholesale swap
         finally:
-            artifact_db.unlink()
+            backup_mod._unlink_sqlite_files(artifact_db)
 
         backup_mod._reassert_auth_rows_after_restore(prior)
 
@@ -1480,7 +1501,12 @@ def test_the_restore_names_the_configured_surfaces_this_instance_lost(tmp_path):
     assert len(notices) == 1, notices
     assert "cloud storage target" in notices[0]
     assert "M3U digest settings" in notices[0]
-    assert "encrypted backup" in notices[0]
+    # No restore path applies the journal.db an encrypted backup carries, so the
+    # notice must not send the operator there.
+    assert "encrypted backup" not in notices[0]
+    assert notices[0].endswith(
+        "To keep these, copy the whole /config directory instead."
+    )
     # Cleared on read: a second call must not repeat a stale notice.
     with patch.object(backup_mod, "JOURNAL_DB_FILE", live):
         assert backup_mod._post_restore_account_notices() == []
@@ -1530,6 +1556,9 @@ def test_no_credential_shaped_settings_field_is_left_unredacted():
         "auth_method",
         "user_timezone",
         "user_username_cache_ttl",
+        # Fixed preset key enforced by config's StreamUserAgent Literal,
+        # not a raw User-Agent header or credential.
+        "stream_user_agent",
         # Addresses, not credentials — the operator needs them to reconnect, and
         # any credential embedded in one is removed by the URL scrub.
         "url",
@@ -1977,7 +2006,15 @@ def test_an_account_less_restore_tells_the_operator_to_run_first_run_setup(
     notices = backup_mod._post_restore_account_notices()
     assert notices == [backup_mod.FIRST_RUN_SETUP_NOTICE]
     assert "first-run setup" in notices[0]
-    assert "encrypted backup" in notices[0]
+    assert notices[0] == (
+        "This instance has no ECM user account. A current backup does not "
+        "carry ECM accounts: a Full Backup keeps only a fixed list of "
+        "configuration tables, and a Configuration (DBAS) restore never "
+        "applies journal.db, even from an encrypted backup with credentials "
+        "included. Create your admin account through first-run setup. To "
+        "move accounts to another instance, copy the whole /config "
+        "directory instead."
+    )
 
 
 def test_whole_blob_sentinel_alert_config_is_repaired_from_the_destination(
@@ -2013,6 +2050,31 @@ def test_whole_blob_sentinel_alert_config_is_repaired_from_the_destination(
     finally:
         conn.close()
     assert json.loads(raw) == {"host": "smtp.example.test", "password": DESTINATION_SMTP_SECRET}
+
+
+def test_ntfy_access_token_is_preserved_across_redacted_restore(tmp_path, monkeypatch):
+    token = "<destination-ntfy-token>"
+    config = {"server_url": "https://ntfy.example.test", "topic": "ecm", "access_token": token}
+    live = _auth_db(tmp_path / "journal.db", alert_configs=[(1, json.dumps(config))])
+    monkeypatch.setattr(backup_mod, "JOURNAL_DB_FILE", live)
+    prior = backup_mod._capture_existing_alert_method_configs()
+
+    conn = sqlite3.connect(str(live))
+    try:
+        redacted = {**config, "access_token": backup_mod.REDACTED}
+        conn.execute("UPDATE alert_methods SET config=? WHERE id=1", (json.dumps(redacted),))
+        conn.commit()
+    finally:
+        conn.close()
+
+    backup_mod._merge_alert_method_creds_after_restore(prior)
+
+    conn = sqlite3.connect(str(live))
+    try:
+        restored = json.loads(conn.execute("SELECT config FROM alert_methods WHERE id=1").fetchone()[0])
+    finally:
+        conn.close()
+    assert restored == config
 
 
 @pytest.mark.asyncio
@@ -2299,15 +2361,15 @@ def test_the_url_scan_does_not_degrade_on_a_long_scheme_legal_run():
 
     The budget is deliberately loose (2 s against a ~25 s break and a ~0.05 ms
     pass) so it cannot flake on a loaded runner, while still being unable to
-    pass while the quadratic pattern is in place.
+    pass while the quadratic pattern is in place. Bead eskiw: it is measured
+    in CPU time on this thread, so time spent descheduled does not count.
     """
-    import time as _time
+    from tests._cpu_cost import cpu_seconds
 
     payload = "a" * 200_000 + " https://clean.example.test/x"
 
-    started = _time.perf_counter()
     result = backup_mod._scrub_credential_urls(payload)
-    elapsed = _time.perf_counter() - started
+    elapsed = cpu_seconds(lambda: backup_mod._scrub_credential_urls(payload), repeats=1)
 
     # The value carries no credential, so it must come back untouched...
     assert result is None
@@ -2359,39 +2421,32 @@ _URL_SCAN_COST_FAMILIES = {
 
 @pytest.mark.parametrize("family", sorted(_URL_SCAN_COST_FAMILIES))
 def test_the_url_scan_cost_grows_linearly_with_the_input_length(family):
-    """Quadrupling the input must not multiply the cost by ~16.
+    """An eightfold input must not multiply the cost by ~64.
 
     The companion to the budget test above, stated as the complexity property
     rather than as a wall-clock number: the quadratic pattern grew by a clean x4
-    per doubling (measured 1k/2k/4k/8k/16k/32k/64k/128k), so a x4 input growth
-    cost x16. The threshold is x8 — above the linear x4 plus interpreter noise,
-    below the quadratic x16.
+    per doubling (measured 1k/2k/4k/8k/16k/32k/64k/128k), so a x8 input growth
+    costs x64. The threshold is x16 (tests/_cpu_cost), above the linear x8
+    plus interpreter noise, below the quadratic x64. The table above was
+    measured with the earlier x4 input step, where the limit was x8.
+
+    Bead eskiw: CPU time on this thread, best of three with the two sizes
+    measured alternately (tests/_cpu_cost.assert_linear_growth), not wall
+    clock. The linear scan finishes these in tens of MICROseconds, where a
+    growth ratio is noise rather than signal, so a negligible absolute cost (under
+    0.05 s) also passes. Every quadratic variant measured on these families
+    took >1 s at 200k, so the floor cannot rescue a broken scan.
     """
-    import time as _time
+    from tests._cpu_cost import assert_linear_growth
 
     build = _URL_SCAN_COST_FAMILIES[family]
 
-    def cost(length: int) -> float:
+    def call(length: int):
         payload = build(length)
-        samples = []
-        for _ in range(3):
-            started = _time.perf_counter()
-            backup_mod._scrub_credential_urls(payload)
-            samples.append(_time.perf_counter() - started)
-        # Best of three: the floor is the signal, scheduler noise is not.
-        return min(samples)
+        return lambda: backup_mod._scrub_credential_urls(payload)
 
-    small = cost(50_000)
-    large = cost(200_000)
+    assert_linear_growth(call, 200_000, label=family)
 
-    # The linear scan finishes these in tens of MICROseconds, where a x8 ratio
-    # is scheduler noise rather than signal, so a negligible absolute cost also
-    # passes. Every quadratic variant measured on these families took >1 s at
-    # 200k — three orders of magnitude above the floor — so the floor cannot
-    # rescue a broken scan.
-    assert large < max(small * 8, 0.05), (
-        "quadrupling the %r input multiplied the scan cost by %.1fx "
-        "(%.4f s -> %.4f s); a linear scan multiplies it by ~4x and a "
-        "quadratic one by ~16x"
-        % (family, large / small if small else 0, small, large)
-    )
+
+# Bead 1pqgo: a restore looks up an archived outbound host; never on the network.
+pytestmark = pytest.mark.usefixtures("no_real_dns")

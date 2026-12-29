@@ -10,7 +10,13 @@ from sqlalchemy import func, desc
 from sqlalchemy.orm import Session
 
 from database import get_session
-from models import JournalEntry
+from models import (
+    ChannelPipelineExecution,
+    JournalEntry,
+    journal_purgeable,
+    scrub_journal_description,
+    scrub_journal_row_value,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -152,20 +158,47 @@ def _build_journal_entry(
     mutation_source: Optional[str] = None,
     automated_client: Optional[bool] = None,
 ) -> JournalEntry:
+    # The description is scrubbed BEFORE it is stored, with the same split
+    # policy the API response and the legacy rewrite use: the ``search``
+    # filter matches stored text, so a raw credential here could be read back
+    # one character at a time (enhancedchannelmanager-f88y3.17, SEC-9 S9-8).
+    # The snapshots take the same policy the response applies: credential keys
+    # masked and every string credential-scrubbed, whatever the caller passed
+    # (enhancedchannelmanager-f88y3.20: a router journaled a whole request body
+    # with the M3U password in it).
     return JournalEntry(
         timestamp=datetime.utcnow(),
         category=category,
         action_type=action_type,
         entity_id=entity_id,
         entity_name=entity_name,
-        description=description,
-        before_value=json.dumps(before_value) if before_value else None,
-        after_value=json.dumps(after_value) if after_value else None,
+        description=scrub_journal_description(description, category, action_type),
+        before_value=(
+            json.dumps(scrub_journal_row_value(before_value, category))
+            if before_value else None
+        ),
+        after_value=(
+            json.dumps(scrub_journal_row_value(after_value, category))
+            if after_value else None
+        ),
         user_initiated=user_initiated,
         batch_id=_resolve_batch_id(batch_id),
         mutation_source=_resolve_mutation_source(mutation_source),
         automated_client=_resolve_automated_client(automated_client),
     )
+
+
+def allowed_fields(data: Any, keys: tuple[str, ...]) -> dict:
+    """The entries of a request body that a journal snapshot may carry.
+
+    For a router that would otherwise journal the whole body: only ``keys``
+    that are present are copied, so a credential field in the body (or one a
+    later API version adds) never reaches the journal
+    (enhancedchannelmanager-f88y3.20). A body that is not a dict gives ``{}``.
+    """
+    if not isinstance(data, dict):
+        return {}
+    return {key: data[key] for key in keys if key in data}
 
 
 def log_entries(entries: list[dict[str, Any]]) -> bool:
@@ -195,8 +228,12 @@ def log_entries(entries: list[dict[str, Any]]) -> bool:
         session.commit()
         logger.debug("[JOURNAL] Batch logged: count=%s", len(journal_entries))
         return True
-    except Exception as e:
-        logger.exception("[JOURNAL] Failed to log journal entries batch: %s", e)
+    except Exception as e:  # noqa: BLE001 - report failure to the caller by returning False
+        # Type only: a database error's text repeats the bound row values.
+        logger.error(
+            "[JOURNAL] Failed to log journal entries batch: count=%s error=%s",
+            len(entries), type(e).__name__,
+        )
         session.rollback()
         return False
     finally:
@@ -238,9 +275,10 @@ def log_entry(
     session: Session | None = None
     try:
         session = get_session()
+        # Identifiers only: names, descriptions and values are row content.
         logger.debug(
-            "[JOURNAL] Creating entry: category=%s action=%s entity=%r (id=%s) user_initiated=%s%s",
-            category, action_type, entity_name, entity_id, user_initiated,
+            "[JOURNAL] Creating entry: category=%s action=%s entity_id=%s user_initiated=%s%s",
+            category, action_type, entity_id, user_initiated,
             (" batch_id=%s" % batch_id) if batch_id else ""
         )
         entry = _build_journal_entry(
@@ -257,10 +295,17 @@ def log_entry(
         )
         session.add(entry)
         session.commit()
-        logger.debug("[JOURNAL] Entry logged: %s/%s - %s (id=%s)", category, action_type, entity_name, entry.id)
+        logger.debug(
+            "[JOURNAL] Entry logged: %s/%s entity_id=%s (id=%s)",
+            category, action_type, entity_id, entry.id,
+        )
         return entry
-    except Exception as e:
-        logger.exception("[JOURNAL] Failed to log journal entry: %s", e)
+    except Exception as e:  # noqa: BLE001 - report failure to the caller by returning None
+        # Type only: a database error's text repeats the bound row values.
+        logger.error(
+            "[JOURNAL] Failed to log journal entry: category=%s action=%s entity_id=%s error=%s",
+            category, action_type, entity_id, type(e).__name__,
+        )
         if session is not None:
             session.rollback()
         return None
@@ -287,23 +332,23 @@ def get_entries(
     Returns:
         Dict with count, page, page_size, total_pages, and results
     """
-    filters_applied = []
-    if category:
-        filters_applied.append(f"category={category}")
-    if action_type:
-        filters_applied.append(f"action={action_type}")
-    if date_from:
-        filters_applied.append(f"from={date_from.isoformat()}")
-    if date_to:
-        filters_applied.append(f"to={date_to.isoformat()}")
-    if search:
-        filters_applied.append(f"search={search!r}")
-    if user_initiated is not None:
-        filters_applied.append(f"user_initiated={user_initiated}")
-    if batch_id:
-        filters_applied.append(f"batch_id={batch_id}")
-    if mutation_source:
-        filters_applied.append(f"mutation_source={mutation_source}")
+    # Filter NAMES only, never their values: ``search`` is caller input that
+    # can be the very credential someone is probing the journal for (CodeQL
+    # py/clear-text-logging-sensitive-data, PR #1130; f88y3.17).
+    filters_applied = [
+        name
+        for name, value in (
+            ("category", category),
+            ("action", action_type),
+            ("from", date_from),
+            ("to", date_to),
+            ("search", search),
+            ("user_initiated", user_initiated is not None or None),
+            ("batch_id", batch_id),
+            ("mutation_source", mutation_source),
+        )
+        if value
+    ]
 
     logger.debug(
         "[JOURNAL] Querying entries: page=%s page_size=%s filters=[%s]",
@@ -323,10 +368,16 @@ def get_entries(
         if date_to:
             query = query.filter(JournalEntry.timestamp <= date_to)
         if search:
-            search_pattern = f"%{search}%"
+            # The term is a literal substring: ``%`` and ``_`` are escaped so
+            # it cannot wildcard-probe stored text character by character
+            # (enhancedchannelmanager-f88y3.17, SEC-9 S9-1).
+            escaped = (
+                search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            )
+            search_pattern = f"%{escaped}%"
             query = query.filter(
-                (JournalEntry.entity_name.ilike(search_pattern)) |
-                (JournalEntry.description.ilike(search_pattern))
+                (JournalEntry.entity_name.ilike(search_pattern, escape="\\")) |
+                (JournalEntry.description.ilike(search_pattern, escape="\\"))
             )
         if user_initiated is not None:
             query = query.filter(JournalEntry.user_initiated == user_initiated)
@@ -599,24 +650,56 @@ def purge_noise_entries(
         session.close()
 
 
+def rollback_held_execution_ids(session: Session) -> list[int]:
+    """Channel Pipeline runs whose journal rows a rollback still needs (bead
+    hjtln.35): those flagged ``rollback_incomplete``, and those whose rollback
+    or snapshot restore is in flight in this process and not flagged yet
+    (the in-flight guard of bead hjtln.19, review F3).
+
+    The journal purges pass these to :func:`models.journal_purgeable`. A
+    caller reads them with no ``await`` before its delete, so no rollback can
+    claim a run in between on the one event loop.
+    """
+    from channel_pipeline_engine import _REVERTS_IN_PROGRESS
+
+    flagged = session.query(ChannelPipelineExecution.id).filter(
+        ChannelPipelineExecution.rollback_incomplete.is_(True)
+    ).all()
+    return sorted({row.id for row in flagged} | set(_REVERTS_IN_PROGRESS))
+
+
 def purge_old_entries(days: int = 90) -> int:
     """
     Delete journal entries older than the specified number of days.
+
+    The rows a Channel Pipeline rollback retry reads are kept while that
+    run's rollback is incomplete or in flight (bead hjtln.35), as the
+    Database Cleanup task keeps them. The count returned is the rows
+    actually deleted.
 
     Args:
         days: Delete entries older than this many days
 
     Returns:
         Number of entries deleted
+
+    Raises:
+        ValueError: ``days`` is below 1, which would delete every row
+            (enhancedchannelmanager-f88y3.19).
     """
+    if not isinstance(days, int) or isinstance(days, bool) or days < 1:
+        raise ValueError("days must be a whole number of at least 1")
     logger.debug("[JOURNAL] Purging journal entries older than %s days", days)
     session: Session = get_session()
     try:
         cutoff_date = datetime.utcnow() - timedelta(days=days)
         deleted_count = (
             session.query(JournalEntry)
-            .filter(JournalEntry.timestamp < cutoff_date)
-            .delete()
+            .filter(
+                JournalEntry.timestamp < cutoff_date,
+                journal_purgeable(rollback_held_execution_ids(session)),
+            )
+            .delete(synchronize_session=False)
         )
         session.commit()
         logger.info("[JOURNAL] Purged %s journal entries older than %s days", deleted_count, days)

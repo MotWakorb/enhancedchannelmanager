@@ -22,14 +22,22 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import type { Channel, ChannelGroup, ChannelProfile, Stream, StreamStats, M3UAccount, M3UGroupSetting, Logo, ChangeInfo, ChangeRecord, SavePoint, EPGData, EPGSource, StreamProfile, ChannelListFilterSettings, SortMode, StagedSideEffects, StageUpdateChannelOptions, DuplicateNumberAcknowledgement } from '../types';
+import type { Channel, ChannelGroup, ChannelProfile, Stream, StreamStats, M3UAccount, M3UGroupSetting, Logo, SavePointSummary, EPGData, EPGSource, StreamProfile, ChannelListFilterSettings, SortMode, StagedSideEffects, StageUpdateChannelOptions, StageDeleteChannelOptions, DuplicateNumberAcknowledgement } from '../types';
 import { EMPTY_STAGED_SIDE_EFFECTS } from '../types/editMode';
 import { ImmediateActionNote } from './ImmediateActionNote';
 import { logger } from '../utils/logger';
+import { uploadLogoConfirmingReplace } from '../utils/logoUpload';
 import { getStreamDragData, hasStreamDragData, clearStreamDragData } from '../utils/dragStore';
 import { computeAutoRename, nameCarriesChannelNumber } from '../utils/channelRename';
 import { planChannelNumberShift, channelNumberSlot } from '../utils/channelNumberShift';
-import { channelsHoldingNumber, channelNumberRangeError } from '../utils/channelNumberPlan';
+import {
+  CHANNEL_NUMBER_RANGE_RULE_MESSAGE,
+  channelsHoldingAnyNumber,
+  channelsHoldingNumber,
+  channelNumberRangeError,
+  freeChannelNumbersFrom,
+} from '../utils/channelNumberPlan';
+import { groupRenumberUpdates } from '../utils/groupReorderRenumber';
 import {
   parseChannelNumberInput,
   parseWholeChannelNumberInput,
@@ -183,11 +191,8 @@ interface ChannelsPaneProps {
   providers: M3UAccount[];
   selectedChannelId: number | null;
   onChannelSelect: (channel: Channel | null) => void;
-  onChannelUpdate: (channel: Channel, changeInfo?: ChangeInfo) => void;
   onChannelDrop: (channelId: number, streamId: number) => void;
   onBulkStreamDrop: (channelId: number, streamIds: number[]) => void;
-  onChannelReorder: (channelIds: number[], startingNumber: number) => void;
-  onCreateChannel: (name: string, channelNumber?: number, groupId?: number, logoId?: number, tvgId?: string, logoUrl?: string, profileIds?: number[]) => Promise<Channel>;
   onDeleteChannel: (channelId: number) => Promise<void>;
   searchTerm: string;
   onSearchChange: (term: string) => void;
@@ -208,7 +213,7 @@ interface ChannelsPaneProps {
   onStageRemoveStream?: (channelId: number, streamId: number, description: string) => void;
   onStageReorderStreams?: (channelId: number, streamIds: number[], description: string) => void;
   onStageBulkAssignNumbers?: (channelIds: number[], startingNumber: number, description: string) => void;
-  onStageDeleteChannel?: (channelId: number, description: string) => void;
+  onStageDeleteChannel?: (channelId: number, description: string, options?: StageDeleteChannelOptions) => void;
   onStageDeleteChannelGroup?: (groupId: number, description: string) => void;
   onStageRenameChannelGroup?: (groupId: number, newName: string, description: string) => void;
   /** Stage a new channel group; returns its negative temp id (bd-vtapf). */
@@ -238,10 +243,8 @@ interface ChannelsPaneProps {
   canRedo?: boolean;
   undoCount?: number;
   redoCount?: number;
-  lastChange?: ChangeRecord | null;
-  savePoints?: SavePoint[];
+  savePoints?: SavePointSummary[];
   hasUnsavedChanges?: boolean;
-  isOperationPending?: boolean;
   onUndo?: () => void;
   onRedo?: () => void;
   onCreateSavePoint?: (name?: string) => void;
@@ -263,6 +266,21 @@ interface ChannelsPaneProps {
   // Channel Profiles props
   channelProfiles?: ChannelProfile[];
   onChannelProfilesChange?: () => Promise<void>;
+  /**
+   * False for a signed-in non-admin (bead 5k016). Channel groups and channel
+   * profiles are shared by every user, so their writes are admin-only: group
+   * create, rename, delete and restore, and profile changes, are disabled or
+   * left out, and Channel Profiles opens read-only.
+   */
+  canChangeGroupsAndProfiles?: boolean;
+  /**
+   * False for a signed-in non-admin (bead n9vo6). The probe routes and the
+   * stream-stats clear routes are admin-only on the server, so the bulk,
+   * group and per-channel probe controls and the reset-probe-status button
+   * are disabled, with a notice, rather than failing on click. Defaults to
+   * `true`, matching an auth-disabled install.
+   */
+  isAdmin?: boolean;
   // Channel defaults from settings (naming options, default profile, etc.)
   channelDefaults?: ChannelDefaults;
   // Channel list filter props
@@ -304,9 +322,6 @@ interface ChannelsPaneProps {
   epgAutoMatchThreshold?: number;
   // Gracenote conflict handling
   gracenoteConflictMode?: GracenoteConflictMode;
-  // External trigger to open edit modal for a specific channel
-  externalChannelToEdit?: Channel | null;
-  onExternalChannelEditHandled?: () => void;
 }
 
 interface GroupState {
@@ -812,6 +827,8 @@ interface DroppableGroupHeaderProps {
   // doesn't compose cleanly with DraggableAttributes, so we widen to the spread shape.
   dragHandleProps?: DraggableAttributes | (DraggableAttributes & NonNullable<DraggableSyntheticListeners>);
   onProbeGroup?: () => void;
+  /** Disables the group probe entries for a non-admin (bead n9vo6). */
+  probeDisabled?: boolean;
   isProbing?: boolean;
   onSortStreamsByQuality?: () => void;
   onSortStreamsByMode?: (mode: SortMode) => void;
@@ -840,6 +857,7 @@ const DroppableGroupHeader = memo(function DroppableGroupHeader({
   onStreamDropOnGroup,
   dragHandleProps,
   onProbeGroup,
+  probeDisabled = false,
   isProbing = false,
   onSortStreamsByQuality,
   onSortStreamsByMode,
@@ -1105,8 +1123,10 @@ const DroppableGroupHeader = memo(function DroppableGroupHeader({
             e.stopPropagation();
             onProbeGroup();
           }}
-          disabled={isProbing}
-          title={isProbing ? 'Probing streams...' : 'Probe all streams in this group'}
+          disabled={isProbing || probeDisabled}
+          title={probeDisabled
+            ? 'Only an administrator can probe streams.'
+            : isProbing ? 'Probing streams...' : 'Probe all streams in this group'}
           aria-label={isProbing ? 'Probing streams...' : 'Probe all streams in this group'}
         >
           <span className={`material-icons ${isProbing ? 'spinning' : ''}`} aria-hidden="true">
@@ -1148,7 +1168,8 @@ const DroppableGroupHeader = memo(function DroppableGroupHeader({
                 <button
                   className={`group-menu-item ${isProbing ? 'loading' : ''}`}
                   onClick={() => { setGroupMenuOpen(false); onProbeGroup(); }}
-                  disabled={isProbing}
+                  disabled={isProbing || probeDisabled}
+                  title={probeDisabled ? 'Only an administrator can probe streams.' : undefined}
                 >
                   <span className={`material-icons ${isProbing ? 'spinning' : ''}`}>
                     {isProbing ? 'sync' : 'speed'}
@@ -1159,7 +1180,7 @@ const DroppableGroupHeader = memo(function DroppableGroupHeader({
               {/* Third probe entry point, and the only one that is Edit-Mode
                   ONLY: this whole menu is. Found by re-enumerating Edit Mode's
                   actions in fix round 2 rather than by the review, which named
-                  the per-channel and bulk probes. Same PO decision, same
+                  the per-channel and bulk probes. Same policy decision, same
                   affordance (bead enhancedchannelmanager-kz089). */}
               {canProbe && (
                 <ImmediateActionNote
@@ -1325,11 +1346,8 @@ export function ChannelsPane({
   providers,
   selectedChannelId,
   onChannelSelect,
-  onChannelUpdate,
   onChannelDrop,
   onBulkStreamDrop,
-  onChannelReorder,
-  onCreateChannel,
   onDeleteChannel,
   searchTerm,
   onSearchChange,
@@ -1360,10 +1378,8 @@ export function ChannelsPane({
   canRedo = false,
   undoCount = 0,
   redoCount = 0,
-  lastChange = null,
   savePoints = [],
   hasUnsavedChanges = false,
-  isOperationPending = false,
   onUndo,
   onRedo,
   onCreateSavePoint,
@@ -1385,6 +1401,8 @@ export function ChannelsPane({
   // Channel Profiles props
   channelProfiles = [],
   onChannelProfilesChange,
+  canChangeGroupsAndProfiles = true,
+  isAdmin = true,
   // Channel defaults from settings
   channelDefaults,
   // Channel list filter props
@@ -1416,14 +1434,9 @@ export function ChannelsPane({
   epgAutoMatchThreshold = 80,
   // Gracenote conflict handling
   gracenoteConflictMode = 'ask',
-  // External trigger to open edit modal
-  externalChannelToEdit,
-  onExternalChannelEditHandled,
 }: ChannelsPaneProps) {
   // Suppress unused variable warnings - these are passed through but handled in parent
   void _onStageBulkAssignNumbers;
-  // These props are no longer used directly since channel creation is routed to bulk create modal
-  void onCreateChannel;
   void onStageAddStream;
   const [expandedGroups, setExpandedGroups] = useState<GroupState>({});
   // Per-group render limit for incremental rendering (bd-bed9r). Absent key
@@ -1518,6 +1531,20 @@ export function ChannelsPane({
   // Edit channel modal state
   const editChannelModal = useModal();
   const [channelToEdit, setChannelToEdit] = useState<Channel | null>(null);
+
+  // Every edit these hold is staged, so none of them may outlive Edit Mode.
+  // Done with nothing staged ends the mode without leaving this tab, and the
+  // header's Done button is reachable by keyboard while a dialog is open.
+  // Left open, a later Save or "Use It Anyway" would have nowhere to stage.
+  const closeEditChannelModal = editChannelModal.close;
+  useEffect(() => {
+    if (isEditMode) return;
+    closeEditChannelModal();
+    setChannelToEdit(null);
+    setPendingNumberChange(null);
+    setEditingChannelId(null);
+    setEditingNameChannelId(null);
+  }, [isEditMode, closeEditChannelModal]);
 
   // Copy to clipboard feedback state
   const { copySuccess, copyError, handleCopy } = useCopyFeedback();
@@ -1725,15 +1752,6 @@ export function ChannelsPane({
     }
   }, [groupDropdownOpen]);
 
-  // Handle external trigger to open edit modal from Guide tab
-  useEffect(() => {
-    if (externalChannelToEdit) {
-      setChannelToEdit(externalChannelToEdit);
-      editChannelModal.open();
-      onExternalChannelEditHandled?.();
-    }
-  }, [externalChannelToEdit, onExternalChannelEditHandled, editChannelModal]);
-
   // Create a Map for O(1) logo lookups instead of O(n) array.find()
   const logoMap = useMemo(() => {
     const map = new Map<number, Logo>();
@@ -1882,20 +1900,28 @@ export function ChannelsPane({
   // enhancedchannelmanager-po78p / GH #696). Best-effort decoration — a
   // failure here just means stale streams render undecorated, same posture
   // as the stream-stats preload above.
+  // A cold-cache 503 is retried inside getStaleStreamIds (bead 3s8xh.2), so
+  // the badges appear once the server's first scan finishes; aborted on
+  // unmount so no retry or state update outlives the pane.
   useEffect(() => {
+    const controller = new AbortController();
     const loadStaleStreamIds = async () => {
       try {
-        const response = await api.getStaleStreamIds();
+        const response = await api.getStaleStreamIds(false, controller.signal);
+        if (controller.signal.aborted) return;
         setStaleStreamIds(new Set(response.stale_stream_ids));
       } catch (err) {
+        if (controller.signal.aborted) return;
         logger.debug('Failed to load stale stream ids:', err);
       }
     };
     loadStaleStreamIds();
+    return () => controller.abort();
   }, []);
 
   // Handle probe channel request - probes all streams in a channel
   const handleProbeChannel = useCallback(async (channel: Channel) => {
+    if (!isAdmin) return;
     // channel.streams is an array of stream IDs (numbers)
     const streamIds = channel.streams;
     logger.debug(`[ChannelsPane] handleProbeChannel called for channel ${channel.id} (${channel.name}) with ${streamIds.length} streams`);
@@ -1930,10 +1956,11 @@ export function ChannelsPane({
         return next;
       });
     }
-  }, []);
+  }, [isAdmin]);
 
   // Handle bulk probe - probes all streams for all selected channels
   const handleBulkProbe = useCallback(async () => {
+    if (!isAdmin) return;
     const streamIds: number[] = [];
     for (const channelId of selectedChannelIds) {
       const channel = channels.find(c => c.id === channelId);
@@ -1975,7 +2002,7 @@ export function ChannelsPane({
         return next;
       });
     }
-  }, [selectedChannelIds, channels, notifications]);
+  }, [isAdmin, selectedChannelIds, channels, notifications]);
 
   /**
    * Assign a logo to a channel, staging the assignment in Edit Mode.
@@ -2122,6 +2149,7 @@ export function ChannelsPane({
   // Handle probe group request - probes all streams in all channels of a group
   // Uses the same backend probe logic as "Probe All Streams Now" but filtered to a single group
   const handleProbeGroup = useCallback(async (groupId: number | 'ungrouped', groupName: string) => {
+    if (!isAdmin) return;
     logger.debug(`[ChannelsPane] handleProbeGroup called for group ${groupId} (${groupName})`);
 
     if (groupId === 'ungrouped') {
@@ -2136,6 +2164,15 @@ export function ChannelsPane({
       // Pass skipM3uRefresh=true since this is an on-demand probe from UI
       logger.debug(`[ChannelsPane] Calling probeAllStreams for group '${groupName}' (skipping M3U refresh)`);
       const result = await api.probeAllStreams([groupName], true);
+      if (result.status !== 'started') {
+        notifications.warning(result.message || 'The probe could not be started; try again.', result.status === 'already_running' ? 'Probe In Progress' : 'Probe Not Started');
+        setProbingGroups((prev) => {
+          const next = new Set(prev);
+          next.delete(groupId);
+          return next;
+        });
+        return;
+      }
       logger.debug(`[ChannelsPane] probeAllStreams started for group '${groupName}':`, result);
 
       // Poll for probe completion to keep the spinner active
@@ -2145,14 +2182,17 @@ export function ChannelsPane({
           logger.debug(`[ChannelsPane] Probe progress for '${groupName}':`, progress);
 
           if (!progress.in_progress) {
-            // Probe completed - clear the spinner
+            // Terminal includes deferred runs that deliberately started no media.
             clearInterval(pollInterval);
             setProbingGroups((prev) => {
               const next = new Set(prev);
               next.delete(groupId);
               return next;
             });
-            logger.info(`[ChannelsPane] Probe completed for group '${groupName}'`);
+            if (progress.status === 'deferred') {
+              notifications.warning(progress.deferred_reason || 'Probe deferred: provider capacity was unavailable or could not be verified; see skipped stream reasons', 'Stream Probe Deferred');
+            }
+            logger.info(`[ChannelsPane] Probe stopped for group '${groupName}': ${progress.status}`);
           }
         } catch (err) {
           // If we can't get progress, stop polling and clear spinner
@@ -2175,7 +2215,7 @@ export function ChannelsPane({
         return next;
       });
     }
-  }, []);
+  }, [isAdmin, notifications]);
 
   // Handle channel row click - in edit mode handles multi-select, outside edit mode expands
   const handleChannelClick = (channel: Channel, e: React.MouseEvent, groupChannelIds: number[]) => {
@@ -2446,6 +2486,7 @@ export function ChannelsPane({
 
   // Handle clearing probe stats for a stream
   const handleClearStreamStats = async (streamId: number) => {
+    if (!isAdmin) return;
     logger.debug('handleClearStreamStats called with streamId:', streamId);
     // Stage in Edit Mode (bead enhancedchannelmanager-kz089). Clearing probe
     // stats destroys probe history that only a re-probe can rebuild, and it
@@ -2456,7 +2497,7 @@ export function ChannelsPane({
       const stream = channelStreams.find((s) => s.id === streamId);
       onStageClearStreamStats(
         [streamId],
-        `Clear probe stats for "${stream?.name || `stream ${streamId}`}"`,
+        `Clear probe stats for "${stream?.name || 'a stream whose name ECM could not read'}"`,
       );
       // Nothing local to update: `streamStatsMap` already subtracts the staged
       // clears, so the row reads as cleared now AND comes back on Discard or
@@ -2619,32 +2660,30 @@ export function ChannelsPane({
 
     setDeletingGroup(true);
     try {
-      // If "also delete channels" is checked, delete the channels first
+      // "Also delete the N channels". Delete Group is offered only in Edit
+      // Mode (the group menu is), so this only ever STAGES. It used to fall
+      // back to deleting each channel immediately and then the group, an
+      // unreachable branch with the ordering bead
+      // enhancedchannelmanager-hjtln.11 removed from MCP: the channels went
+      // even when the group was only hidden. It is gone (bead hjtln.14).
       if (deleteGroupChannels && groupToDelete.channel_count > 0) {
-        // Find all channels in this group
-        const channelsInGroup = channels.filter((ch) => ch.channel_group_id === groupToDelete.id);
-
-        if (isEditMode && onStageDeleteChannel && onStartBatch && onEndBatch) {
-          // In edit mode, stage all channel deletes as a batch
-          onStartBatch(`Delete group "${groupToDelete.name}" and ${channelsInGroup.length} channels`);
-          for (const channel of channelsInGroup) {
-            onStageDeleteChannel(channel.id, `Delete channel "${channel.name}"`);
-          }
-          // Stage the group delete
-          if (onStageDeleteChannelGroup) {
-            onStageDeleteChannelGroup(groupToDelete.id, `Delete group "${groupToDelete.name}"`);
-          }
-          onEndBatch();
-        } else {
-          // Not in edit mode, delete channels immediately via API
-          for (const channel of channelsInGroup) {
-            await onDeleteChannel(channel.id);
-          }
-          // Then delete the group
-          if (onDeleteChannelGroup) {
-            await onDeleteChannelGroup(groupToDelete.id);
-          }
+        if (!(isEditMode && onStageDeleteChannel && onStageDeleteChannelGroup && onStartBatch && onEndBatch)) {
+          logger.error('Delete group with its channels is only available in Edit Mode');
+          return;
         }
+        const channelsInGroup = channels.filter((ch) => ch.channel_group_id === groupToDelete.id);
+        // One undo step. Each channel delete names the group it rides on, so
+        // Apply All can refuse it when an M3U account has been associated
+        // with the group since the page loaded and the group would only be
+        // hidden.
+        onStartBatch(`Delete group "${groupToDelete.name}" and ${channelsInGroup.length} channels`);
+        for (const channel of channelsInGroup) {
+          onStageDeleteChannel(channel.id, `Delete channel "${channel.name}"`, {
+            withGroupId: groupToDelete.id,
+          });
+        }
+        onStageDeleteChannelGroup(groupToDelete.id, `Delete group "${groupToDelete.name}"`);
+        onEndBatch();
       } else {
         // Just delete the group (channels will be moved to ungrouped)
         if (isEditMode && onStageDeleteChannelGroup) {
@@ -3468,7 +3507,7 @@ export function ChannelsPane({
   };
 
   /**
-   * Put a decided channel-number change through, staged or written.
+   * Stage a decided channel-number change.
    *
    * Split out of `handleSaveChannelNumber` so the confirmation dialog lands on
    * exactly the same path an unconfirmed change takes: the ONLY difference a
@@ -3478,34 +3517,25 @@ export function ChannelsPane({
    * That is not cosmetic — it keeps a plain edit's call shape identical to what
    * it has always been, so nothing downstream has to learn a new signature to
    * keep behaving the way it did.
+   *
+   * The editor and the confirmation only exist in Edit Mode, and both are
+   * closed when it ends, so there is no immediate write here.
    */
-  const applyChannelNumberChange = async (
+  const applyChannelNumberChange = (
     channelId: number,
     updateData: { channel_number: number | null; name?: string },
     description: string,
     acknowledgedDuplicate?: DuplicateNumberAcknowledgement,
   ) => {
-    const nameChanged = updateData.name !== undefined;
-    if (isEditMode && onStageUpdateChannel) {
-      // In edit mode, stage the operation locally
-      if (acknowledgedDuplicate === undefined) {
-        onStageUpdateChannel(channelId, updateData, description);
-      } else {
-        onStageUpdateChannel(channelId, updateData, description, { acknowledgedDuplicate });
-      }
+    if (!isEditMode || !onStageUpdateChannel) return;
+    if (acknowledgedDuplicate === undefined) {
+      onStageUpdateChannel(channelId, updateData, description);
     } else {
-      // Normal mode - call API directly
-      try {
-        const updatedChannel = await api.updateChannel(channelId, updateData);
-        const changeType = nameChanged ? 'channel_name_update' : 'channel_number_update';
-        onChannelUpdate(updatedChannel, { type: changeType, description });
-      } catch (err) {
-        logger.error('Failed to update channel number:', err);
-      }
+      onStageUpdateChannel(channelId, updateData, description, { acknowledgedDuplicate });
     }
   };
 
-  const handleSaveChannelNumber = async (channelId: number) => {
+  const handleSaveChannelNumber = (channelId: number) => {
     // The canonical contract gates the inline editor: an out-of-contract entry
     // is refused with the same sentence the API would return, and the editor
     // stays open on the offending value so the operator can correct it rather
@@ -3571,16 +3601,16 @@ export function ChannelsPane({
       return;
     }
 
-    await applyChannelNumberChange(channelId, updateData, description);
+    applyChannelNumberChange(channelId, updateData, description);
     setEditingChannelId(null);
   };
 
   /** Proceed with the change the operator was warned about. */
-  const handleConfirmPendingNumberChange = async () => {
+  const handleConfirmPendingNumberChange = () => {
     const pending = pendingNumberChange;
     if (!pending) return;
     setPendingNumberChange(null);
-    await applyChannelNumberChange(
+    applyChannelNumberChange(
       pending.channelId,
       pending.updateData,
       pending.description,
@@ -3654,7 +3684,7 @@ export function ChannelsPane({
     setEditingChannelName(channel.name);
   };
 
-  const handleSaveChannelName = async (channelId: number) => {
+  const handleSaveChannelName = (channelId: number) => {
     const newName = editingChannelName.trim();
     const channel = channels.find((c) => c.id === channelId);
 
@@ -3666,17 +3696,9 @@ export function ChannelsPane({
 
     const description = `Renamed channel "${channel?.name}" to "${newName}"`;
 
+    // The name editor only opens in Edit Mode and is closed when it ends.
     if (isEditMode && onStageUpdateChannel) {
-      // In edit mode, stage the operation locally
       onStageUpdateChannel(channelId, { name: newName }, description);
-    } else {
-      // Normal mode - call API directly
-      try {
-        const updatedChannel = await api.updateChannel(channelId, { name: newName });
-        onChannelUpdate(updatedChannel, { type: 'channel_name_update', description });
-      } catch (err) {
-        logger.error('Failed to update channel name:', err);
-      }
     }
     setEditingNameChannelId(null);
   };
@@ -4577,12 +4599,6 @@ export function ChannelsPane({
         if (channelUpdates.length > 1 && onEndBatch) {
           onEndBatch();
         }
-      } else {
-        // Call API to persist the reorder (without auto-rename - server would need to handle it)
-        onChannelReorder(
-          reorderedGroup.map((c) => c.id),
-          startingNumber
-        );
       }
     } else {
       // Channels are NOT contiguous - insert and shift channel numbers
@@ -4757,19 +4773,6 @@ export function ChannelsPane({
         if (channelUpdates.length > 1 && onEndBatch) {
           onEndBatch();
         }
-      } else {
-        // Normal mode - update via API (this path shouldn't happen since we block non-edit mode earlier)
-        for (const update of channelUpdates) {
-          const ch = localChannels.find((c) => c.id === update.id);
-          if (ch) {
-            const updateData: Partial<Channel> = { channel_number: update.newNumber };
-            if (update.newName) updateData.name = update.newName;
-            const description = update.newName
-              ? `Changed "${update.oldName}" to "${update.newName}"`
-              : `Changed channel number from ${update.oldNumber} to ${update.newNumber}`;
-            onChannelUpdate({ ...ch, ...updateData }, { type: 'channel_number_update', description });
-          }
-        }
       }
     }
   };
@@ -4860,24 +4863,16 @@ export function ChannelsPane({
         startingNumber = groupReorderData.suggestedStartingNumber ?? 1;
       }
 
-      // Sort channels by current channel number to maintain relative order
-      const sortedChannels = [...channels].sort((a, b) =>
-        (a.channel_number ?? 0) - (b.channel_number ?? 0)
-      );
-
       // Use batch operation for renumbering
       onStartBatch?.(`Renumber "${groupReorderData.groupName}" starting at ${startingNumber}`);
 
-      sortedChannels.forEach((channel, index) => {
-        const newNumber = startingNumber + index;
-        if (channel.channel_number !== newNumber) {
-          onStageUpdateChannel?.(
-            channel.id,
-            { channel_number: newNumber },
-            `Renumber "${channel.name}" to ${newNumber}`
-          );
-        }
-      });
+      // Same automatic rename as every other renumber path
+      // (bead enhancedchannelmanager-v3wr1).
+      for (const { channelId, updates, description } of groupRenumberUpdates(
+        channels, startingNumber, autoRenameChannelNumber,
+      )) {
+        onStageUpdateChannel?.(channelId, updates, description);
+      }
 
       onEndBatch?.();
     }
@@ -5394,15 +5389,16 @@ export function ChannelsPane({
     }
 
     const endNum = startNum + massRenumberChannels.length - 1;
-    const renumberingIds = new Set(massRenumberChannels.map(ch => ch.id));
+    const renumberingIds = massRenumberChannels.map(ch => ch.id);
 
-    // Find all channels NOT being renumbered that have numbers in the target range
-    const conflicts = localChannels.filter(ch =>
-      !renumberingIds.has(ch.id) &&
-      ch.channel_number !== null &&
-      ch.channel_number >= startNum &&
-      ch.channel_number <= endNum
-    ).sort((a, b) => (a.channel_number ?? 0) - (b.channel_number ?? 0));
+    // Every channel NOT being renumbered that holds one of the numbers the run
+    // lands on, compared on canonical slots: a raw `>= start && <= end` missed
+    // an off-grid 31.04 or 30.96 sharing 31's slot (review N1, bead v3wr1).
+    // `runNumbers` is bounded: the start passed the whole-number rule and the
+    // run is the selection's length.
+    const runNumbers = massRenumberChannels.map((_, index) => startNum + index);
+    const conflicts = channelsHoldingAnyNumber(localChannels, runNumbers, renumberingIds)
+      .sort((a, b) => (a.channel_number ?? 0) - (b.channel_number ?? 0));
 
     // Calculate how much to shift: move conflicting channels past the end of renumbered range
     const shiftRequired = conflicts.length > 0 ? endNum - (conflicts[0].channel_number ?? 0) + 1 : 0;
@@ -5565,17 +5561,32 @@ export function ChannelsPane({
     if (startNum === null) return;
 
     const { conflicts } = getMassRenumberConflicts;
+    const endNum = startNum + massRenumberChannels.length - 1;
 
-    // The run is the selection plus, when conflicts are shifted, the shifted
-    // channels stacked on its far end — so the last number this operation can
-    // reach is `startNum + selection + shifted - 1`.
-    if (
-      refuseUnnumberableRange(
-        startNum,
-        massRenumberChannels.length + (shiftConflicts ? conflicts.length : 0),
-        'Renumber',
-      )
-    ) {
+    // Where each displaced channel goes, decided before anything is staged.
+    // Only numbers no other channel holds (bead enhancedchannelmanager-v3wr1):
+    // `endNum + 1` and upward used to be taken blind, so a routine renumber
+    // could put a displaced channel on top of one nobody selected, and the
+    // operator met that duplicate at Apply as a refused commit. A number the
+    // selection or another displaced channel is vacating is free.
+    const shiftTargets = shiftConflicts && conflicts.length > 0
+      ? freeChannelNumbersFrom(
+          localChannels,
+          endNum + 1,
+          conflicts.length,
+          [...massRenumberChannels, ...conflicts].map(ch => ch.id),
+        )
+      : [];
+    if (shiftTargets === null) {
+      notifications.error(CHANNEL_NUMBER_RANGE_RULE_MESSAGE, 'Cannot Renumber');
+      return;
+    }
+
+    // The run is the selection plus, when conflicts are shifted, the numbers
+    // they land on past its far end — so the last number this operation can
+    // reach is the highest shift target, or the range's own end.
+    const lastNum = shiftTargets.length > 0 ? shiftTargets[shiftTargets.length - 1] : endNum;
+    if (refuseUnnumberableRange(startNum, lastNum - startNum + 1, 'Renumber')) {
       return;
     }
 
@@ -5586,14 +5597,12 @@ export function ChannelsPane({
 
     // If shifting conflicts, do that first (shift UP)
     if (shiftConflicts && conflicts.length > 0) {
-      const endNum = startNum + massRenumberChannels.length - 1;
-      // Shift conflicting channels to start after the renumbered range
-      // Process from highest to lowest number to avoid intermediate collisions
-      const sortedConflicts = [...conflicts].sort((a, b) => (b.channel_number ?? 0) - (a.channel_number ?? 0));
+      // `conflicts` is ascending and so is `shiftTargets`, so pairing them by
+      // position keeps the displaced channels in their existing order. Staged
+      // from highest to lowest number to avoid intermediate collisions.
+      const pairs = conflicts.map((channel, index) => ({ channel, newNumber: shiftTargets[index] }));
 
-      sortedConflicts.forEach((channel, index) => {
-        // New number = endNum + 1 + (position from the end of conflicts)
-        const newNumber = endNum + 1 + (sortedConflicts.length - 1 - index);
+      [...pairs].reverse().forEach(({ channel, newNumber }) => {
         const updates: Partial<Channel> = { channel_number: newNumber };
 
         // Apply auto-rename if enabled in the dialog
@@ -5736,11 +5745,12 @@ export function ChannelsPane({
           selectedCount={selectedCountInGroup}
           onToggle={() => toggleGroup(numericGroupId)}
           onSortAndRenumber={() => handleOpenSortRenumber(groupId, groupName, groupChannels)}
-          onDeleteGroup={group ? () => handleDeleteGroupClick(group) : undefined}
-          onRenameGroup={group ? () => handleRenameGroupClick(group) : undefined}
+          onDeleteGroup={group && canChangeGroupsAndProfiles ? () => handleDeleteGroupClick(group) : undefined}
+          onRenameGroup={group && canChangeGroupsAndProfiles ? () => handleRenameGroupClick(group) : undefined}
           onSelectAll={handleSelectAllInGroup}
           onStreamDropOnGroup={handleStreamDropOnGroup}
           onProbeGroup={() => handleProbeGroup(groupId, groupName)}
+          probeDisabled={!isAdmin}
           isProbing={probingGroups.has(groupId)}
           onSortStreamsByQuality={() => handleSortGroupStreamsByQuality(groupId)}
           onSortStreamsByMode={(mode) => handleSortGroupStreamsByMode(groupId, mode)}
@@ -5902,6 +5912,7 @@ export function ChannelsPane({
                       epgSourceName={appliedEpg ? epgSourceById.get(appliedEpg.epg_source)?.name || null : null}
                       capabilities={channelCapabilityTiers(channel.streams, streamStatsMap)}
                       onProbeChannel={() => handleProbeChannel(channel)}
+                      probeDisabled={!isAdmin}
                       isProbing={probingChannels.has(channel.id)}
                       hasFailedStreams={channel.streams.some(streamId => {
                         const stats = streamStatsMap.get(streamId);
@@ -5916,6 +5927,10 @@ export function ChannelsPane({
                         return stats && stats.probe_status === 'success' && stats.is_low_fps;
                       })}
                       hasStaleStreams={channel.streams.some(streamId => staleStreamIds.has(streamId))}
+                      hasLowBitrateStreams={channel.streams.some(streamId => {
+                        const stats = streamStatsMap.get(streamId);
+                        return stats?.probe_status === 'success' && stats.is_low_bitrate;
+                      })}
                       staleStreamCount={channel.streams.filter(streamId => staleStreamIds.has(streamId)).length}
                       onPreviewChannel={() => handlePreviewChannel(channel)}
                       proposedNormalizedName={(() => {
@@ -5977,6 +5992,7 @@ export function ChannelsPane({
                                           onRemove={handleRemoveStream}
                                           onCopyUrl={stream.url ? () => handleCopyStreamUrl(stream.url!, stream.name) : undefined}
                                           onClearStats={handleClearStreamStats}
+                                          clearStatsDisabled={!isAdmin}
                                           onPreview={stream.url ? (s) => handlePreviewStream(s, channel.name) : undefined}
                                           showStreamUrls={showStreamUrls}
                                           streamStats={streamStatsMap.get(stream.id) ?? null}
@@ -6000,6 +6016,7 @@ export function ChannelsPane({
                                       onRemove={handleRemoveStream}
                                       onCopyUrl={stream.url ? () => handleCopyStreamUrl(stream.url!, stream.name) : undefined}
                                       onClearStats={handleClearStreamStats}
+                                      clearStatsDisabled={!isAdmin}
                                       onPreview={stream.url ? (s) => handlePreviewStream(s, channel.name) : undefined}
                                       showStreamUrls={showStreamUrls}
                                       streamStats={streamStatsMap.get(stream.id) ?? null}
@@ -6176,16 +6193,14 @@ export function ChannelsPane({
               canRedo={canRedo}
               undoCount={undoCount}
               redoCount={redoCount}
-              lastChange={lastChange}
               savePoints={savePoints}
               hasUnsavedChanges={hasUnsavedChanges}
-              isOperationPending={isOperationPending || isCommitting}
+              isOperationPending={isCommitting}
               onUndo={onUndo}
               onRedo={onRedo}
               onCreateSavePoint={onCreateSavePoint}
               onRevertToSavePoint={onRevertToSavePoint}
               onDeleteSavePoint={onDeleteSavePoint}
-              isEditMode={isEditMode}
             />
           )}
           {isEditMode && (
@@ -6201,7 +6216,10 @@ export function ChannelsPane({
               <button
                 className="create-group-btn"
                 onClick={() => createGroupModal.open()}
-                title="Create new channel group"
+                disabled={!canChangeGroupsAndProfiles}
+                title={canChangeGroupsAndProfiles
+                  ? 'Create new channel group'
+                  : 'Only an administrator can create channel groups'}
                 aria-label="Create new channel group"
               >
                 <span className="material-icons create-channel-icon" aria-hidden="true">create_new_folder</span>
@@ -6228,6 +6246,12 @@ export function ChannelsPane({
         </div>
       </div>
 
+      {!isAdmin && (
+        <p className="admin-only-notice" role="note" data-testid="channels-probe-admin-only-notice">
+          Only an administrator can probe streams or reset probe status. Controls you can&apos;t use are disabled.
+        </p>
+      )}
+
       {/* Floating selection action bar — fixed to the viewport bottom under
           both panes while channels are selected (bead 09x38.17). */}
       {isEditMode && selectedChannelIds.size > 0 && (
@@ -6235,6 +6259,7 @@ export function ChannelsPane({
           selectedCount={selectedChannelIds.size}
           onDelete={handleBulkDeleteClick}
           onProbe={handleBulkProbe}
+          probeDisabled={!isAdmin}
           probing={probingChannels.size > 0}
           onFindDuplicates={() => findDuplicatesModal.open()}
           onRenumber={handleMassRenumberClick}
@@ -6250,7 +6275,7 @@ export function ChannelsPane({
           onClear={() => onClearChannelSelection?.()}
           groups={sortedMoveTargetGroups}
           onMoveToGroup={handleMoveToGroup}
-          onNewGroup={handleCreateGroupAndMove}
+          onNewGroup={canChangeGroupsAndProfiles ? handleCreateGroupAndMove : undefined}
           onNormalize={() => normalizeModal.open()}
           onSetLogoFromM3U={handleBulkSetLogoFromM3U}
           onSetLogoFromEPG={handleBulkSetLogoFromEPG}
@@ -6263,7 +6288,7 @@ export function ChannelsPane({
             setTimeout(() => bulkLCNModal.open(), 50);
           }}
           fetchingGracenote={bulkLCNLoading}
-          profiles={channelProfiles}
+          profiles={canChangeGroupsAndProfiles ? channelProfiles : []}
           onSetProfileVisibility={(profileId, enable) =>
             handleBulkAssignProfile(profileId, Array.from(selectedChannelIds), enable)
           }
@@ -6332,7 +6357,7 @@ export function ChannelsPane({
                         justifyContent: 'space-between',
                         alignItems: 'center',
                         padding: '12px',
-                        borderBottom: '1px solid var(--border-color)',
+                        borderBottom: '1px solid var(--border-primary)',
                       }}
                     >
                       <div>
@@ -6344,6 +6369,10 @@ export function ChannelsPane({
                       <button
                         className="modal-btn modal-btn-primary"
                         onClick={() => handleRestoreGroup(group.id)}
+                        disabled={!canChangeGroupsAndProfiles}
+                        title={canChangeGroupsAndProfiles
+                          ? undefined
+                          : 'Only an administrator can restore channel groups'}
                         style={{ marginLeft: '12px' }}
                       >
                         Restore
@@ -6818,17 +6847,9 @@ export function ChannelsPane({
                   acknowledgedDuplicate: saveOptions.acknowledgedDuplicate,
                 });
               }
-            } else {
-              try {
-                const updated = await api.updateChannel(channelToEdit.id, changes);
-                onChannelUpdate(updated, {
-                  type: 'channel_metadata_update',
-                  description,
-                });
-              } catch (err) {
-                logger.error('Failed to update channel:', err);
-              }
             }
+            // The modal only opens in Edit Mode and is closed when it ends,
+            // so there is no immediate write here.
             editChannelModal.close();
             setChannelToEdit(null);
           }}
@@ -6853,7 +6874,7 @@ export function ChannelsPane({
           }}
           onLogoUpload={async (file: File) => {
             try {
-              const newLogo = await api.uploadLogo(file);
+              const newLogo = await uploadLogoConfirmingReplace(file);
               if (onLogosChange) {
                 onLogosChange();
               }
@@ -7650,6 +7671,7 @@ export function ChannelsPane({
         onStageSetProfileMembership={onStageSetProfileMembership}
         onStartBatch={onStartBatch}
         onEndBatch={onEndBatch}
+        readOnly={!canChangeGroupsAndProfiles}
       />
 
       <div className="pane-filters">

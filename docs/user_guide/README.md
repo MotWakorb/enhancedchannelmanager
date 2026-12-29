@@ -134,10 +134,11 @@ formalizes the pattern already used by
   under the numbered step (or `###` goal) it shows the result of, the same
   way `docs/event_sync.md` interleaves its `images/event_sync/*.png`
   references between steps.
-- **Grandfathering: `docs/images/normalization/` is exempt.** Those two
-  images predate this convention and are not being recaptured to match it.
-  New normalization-section screenshots follow this spec; the existing two
-  are left as-is.
+- **Grandfathering: the filenames in `docs/images/normalization/` are
+  exempt.** Those two images predate the numbered-name convention and keep
+  their names so existing links stay valid. Their contents were recaptured
+  against the current UI (`npm run docs:capture:normalization`); new
+  normalization-section screenshots follow this spec.
 
 ### Capture mechanics
 
@@ -148,6 +149,14 @@ shows what an operator's screen actually looks like. Capture during the
 same writing pass as the tutorial bead that needs the image, not as a
 separate follow-up pass. An article and its screenshots ship in the same
 PR.
+
+Three sets are instead regenerated from gated, fully mocked Playwright
+specs that use fictional data and touch no live system. They skip unless
+`ECM_DOCS_CAPTURE=1`, so normal e2e runs never execute them:
+`npm run docs:capture:event-sync`, `npm run docs:capture:getting-started`
+and `npm run docs:capture:normalization`. The operator-workspace images
+come from `npm run test:e2e:operator-workspace-release` (copy the four
+named states out of `test-results/operator-workspace-release/`).
 
 ## Information architecture
 
@@ -281,9 +290,16 @@ This index covers the workflow end-to-end. As the surface grows, the following d
 | Article | Purpose |
 |-|-|
 | `email-recipients-deep-dive.md` | RFC 5322 edge cases, paste normalization rules, the Alert Methods data model behind the scenes, migrating from older free-text recipient fields. |
-| `discord-webhook-customization.md` | Embed formatting, mentioning roles in alerts, channel routing strategies if you outgrow a single shared webhook. |
-| `telegram-bot-setup.md` | Step-by-step BotFather walk-through with screenshots, locating chat IDs in groups vs. channels vs. supergroups, bot privacy mode caveats. |
-| `alert-routing-patterns.md` | Worked examples: "send only errors to Discord, all severities to email," "info alerts for one task only," etc. |
+| `discord-webhook-customization.md` | Embed formatting, mentioning roles in alerts, splitting alerts across several Discord destinations. |
+| `telegram-bot-setup.md` | Step-by-step BotFather walk-through, locating chat IDs in groups vs. channels vs. supergroups, bot privacy mode caveats. |
+| `alert-routing-patterns.md` | Worked examples: "errors only to one Discord channel, everything to Telegram," "stop EPG refresh noise on one destination," "info alerts for one task only," etc. |
+
+### Stats
+
+| Article | Purpose |
+|-|-|
+| `interpretation-guide.md` | "What does it mean when X is Y?" (common patterns and what they indicate). Not yet written. |
+| `stats-vs-slos.md` | How the operator-facing Stats relate to the SRE-facing SLOs in `docs/sre/slos.md`. Not yet written; the Stats index "Going deeper" section links the SLO document directly in the meantime. |
 
 ### Troubleshooting
 

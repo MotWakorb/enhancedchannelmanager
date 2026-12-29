@@ -166,9 +166,11 @@ class TestCreateChannel:
             })
 
         assert response.status_code == 400
-        detail = response.json()["detail"]
-        assert "channel_group_id" in detail
-        assert "does not exist" in detail
+        # Pinned exactly: the detail is the field -> message mapping, not the
+        # raw JSON envelope (enhancedchannelmanager-0tdde).
+        assert response.json()["detail"] == (
+            'channel_group_id: Invalid pk "999" - object does not exist.'
+        )
 
     @pytest.mark.asyncio
     async def test_genuine_server_error_still_500(self, async_client):
@@ -274,9 +276,11 @@ class TestUpdateChannel:
             response = await async_client.patch("/api/channels/1", json={"channel_group_id": 999})
 
         assert response.status_code == 400
-        detail = response.json()["detail"]
-        assert "channel_group_id" in detail
-        assert "does not exist" in detail
+        # Pinned exactly: the detail is the field -> message mapping, not the
+        # raw JSON envelope (enhancedchannelmanager-0tdde).
+        assert response.json()["detail"] == (
+            'channel_group_id: Invalid pk "999" - object does not exist.'
+        )
 
     @pytest.mark.asyncio
     async def test_genuine_server_error_still_500(self, async_client):
@@ -1207,6 +1211,7 @@ class TestAssignNumbers:
             response = await async_client.post("/api/channels/assign-numbers", json={
                 "channel_ids": [1],
                 "starting_number": 100,
+                "expected_numbers": {"1": 1},
             })
 
         assert response.status_code == 200
@@ -1789,7 +1794,7 @@ class TestBulkCommitLogoIndex:
         ])
         created_logo_ids = iter(range(1000, 2000))
         mock_client.create_logo.side_effect = (
-            lambda data: {"id": next(created_logo_ids), "url": data["url"]}
+            lambda data, **kwargs: {"id": next(created_logo_ids), "url": data["url"]}
         )
         created_channel_ids = iter(range(1, 1000))
         mock_client.create_channel.side_effect = (
@@ -2099,6 +2104,89 @@ class TestBulkCommitPartialSuccess:
         router_module._BULK_COMMIT_JOBS.clear()
         yield
         router_module._BULK_COMMIT_JOBS.clear()
+
+    @pytest.mark.asyncio
+    async def test_settled_indexes_refer_to_submitted_operations_after_consolidation(self, async_client):
+        client = AsyncMock()
+        client.get_channels.return_value = {
+            "results": [{"id": 44, "name": "A"}, {"id": 45, "name": "B"}],
+            "count": 2, "next": None,
+        }
+        client.get_streams.return_value = {"results": [], "count": 0, "next": None}
+
+        async def update(channel_id, _payload):
+            if channel_id == 44:
+                raise ValueError("Synthetic update rejected")
+
+        client.update_channel.side_effect = update
+        operations = [
+            {"type": "updateChannel", "channelId": 45, "data": {"name": "B2"}},
+            {"type": "updateChannel", "channelId": 44, "data": {"name": "A2"}},
+            {"type": "updateChannel", "channelId": 45, "data": {"tvg_id": "B guide"}},
+        ]
+        with patch("routers.channels.get_client", return_value=client), patch("routers.channels.journal"):
+            _, result = await _commit_and_wait(async_client, {
+                "operations": operations, "continueOnError": True, "consolidate": True,
+                "returnSettledOperationIndexes": True,
+            })
+        assert (result["operationsApplied"], result["operationsFailed"]) == (1, 1)
+        assert result["settledOperationIndexes"] == [0, 2]
+
+    @pytest.mark.asyncio
+    async def test_settled_number_is_reported_even_if_superseded_update_fails(self, async_client):
+        client = AsyncMock()
+        client.get_channels.return_value = {
+            "results": [{"id": 44, "name": "Original", "channel_number": 80}],
+            "count": 1, "next": None,
+        }
+        client.get_streams.return_value = {"results": [], "count": 0, "next": None}
+        client.update_channel.side_effect = ValueError("Synthetic rename rejected")
+        operations = [
+            {"type": "updateChannel", "channelId": 44, "data": {"name": "New", "channel_number": 70},
+             "expectedNumber": {"number": 80}},
+            {"type": "bulkAssignChannelNumbers", "channelIds": [44], "startingNumber": 80,
+             "expectedNumbers": {"44": 80}},
+        ]
+        with patch("routers.channels.get_client", return_value=client), patch("routers.channels.journal"):
+            _, result = await _commit_and_wait(async_client, {
+                "operations": operations, "continueOnError": True, "consolidate": True,
+                "returnSettledOperationIndexes": True,
+            })
+        client.update_channel.assert_awaited_once_with(44, {"name": "New"})
+        assert (result["operationsApplied"], result["operationsFailed"]) == (1, 1)
+        assert result["settledOperationIndexes"] == [1]
+        assert result["settledChannelNumbers"] == {"44": 80}
+
+    @pytest.mark.asyncio
+    async def test_settled_middle_placement_does_not_settle_other_range_members(self, async_client):
+        client = AsyncMock()
+        client.get_channels.return_value = {
+            "results": [{"id": cid, "name": str(cid), "channel_number": cid + 36} for cid in (44, 45, 46)],
+            "count": 3, "next": None,
+        }
+        client.get_streams.return_value = {"results": [], "count": 0, "next": None}
+
+        async def assign(channel_ids, _start):
+            if channel_ids != [45]:
+                raise ValueError("Synthetic range rejected")
+
+        client.assign_channel_numbers.side_effect = assign
+        with patch("routers.channels.get_client", return_value=client), patch("routers.channels.journal"):
+            _, result = await _commit_and_wait(async_client, {
+                "operations": [
+                    {"type": "bulkAssignChannelNumbers", "channelIds": [44, 45, 46], "startingNumber": 70,
+                     "expectedNumbers": {"44": 80, "45": 81, "46": 82}},
+                    {"type": "bulkAssignChannelNumbers", "channelIds": [45], "startingNumber": 81,
+                     "expectedNumbers": {"45": 81}},
+                ],
+                "continueOnError": True, "consolidate": True, "returnSettledOperationIndexes": True,
+            })
+        assert sorted(call.args for call in client.assign_channel_numbers.await_args_list) == [
+            ([44], 70), ([45], 81), ([46], 72),
+        ]
+        assert (result["operationsApplied"], result["operationsFailed"]) == (1, 2)
+        assert result["settledOperationIndexes"] == [1]
+        assert result["settledChannelNumbers"] == {"45": 81}
 
     @pytest.mark.asyncio
     async def test_partial_success_envelope(self, async_client):
@@ -2727,7 +2815,7 @@ class TestBulkCommitAsync:
 
     @pytest.mark.asyncio
     async def test_get_failed_job_returns_failed_status(self, async_client):
-        """A worker that raises is marked failed and exposed via GET status."""
+        """A worker failure stays pollable without exposing raw exception text."""
         import asyncio as _asyncio
 
         mock_client = AsyncMock()
@@ -2748,7 +2836,8 @@ class TestBulkCommitAsync:
             assert poll.status_code == 200
             body = poll.json()
             assert body["status"] == "failed"
-            assert "dispatcharr unreachable" in body["error"]
+            assert body["error"] == "Bulk commit failed; check server logs and current state before retrying."
+            assert "dispatcharr unreachable" not in body["error"]
             # Failed jobs stay in the dict until TTL prune so the operator
             # can re-poll and read the error (matches debug-bundle pattern).
             from routers.channels import _BULK_COMMIT_JOBS
@@ -3292,7 +3381,8 @@ class TestBulkMergeChannelsStaleSourceIds:
 _GATED_CHANNEL_ENDPOINTS = [
     ("/api/channels/clear-auto-created", "post", {"json": {"group_ids": [1]}}),
     ("/api/channels/assign-numbers", "post",
-     {"json": {"channel_ids": [1, 2], "starting_number": 100}}),
+     {"json": {"channel_ids": [1, 2], "starting_number": 100,
+               "expected_numbers": {"1": 1, "2": 2}}}),
     ("/api/channels/bulk-commit", "post", {"json": {"operations": []}}),
     ("/api/channels/merge", "post",
      {"json": {"source_channel_ids": [1, 2], "target_name": "Merged"}}),
@@ -3782,3 +3872,42 @@ class TestFindDuplicatesFoldMatchKey:
         data = response.json()
         assert data["total_groups"] == 1
         assert sorted(c["id"] for c in data["groups"][0]["channels"]) == [1, 3]
+
+
+class TestBulkLogoCreateReviewFollowups:
+    """PR #1014 review items 1 and 5 on the bulk createChannel logo path."""
+
+    def _paginated_logos(self, pages):
+        responses = []
+        for index, page in enumerate(pages):
+            responses.append({
+                "results": page,
+                "next": "more" if index < len(pages) - 1 else None,
+                "count": sum(len(p) for p in pages),
+            })
+        return responses
+
+    @pytest.mark.asyncio
+    async def test_known_miss_skips_the_clients_catalog_precheck(self, async_client):
+        """The batch already indexed the catalog; create_logo must be told so."""
+        mock_client = AsyncMock()
+        mock_client.get_channels.return_value = {"results": [], "count": 0, "next": None}
+        mock_client.get_streams.return_value = {"results": [], "count": 0, "next": None}
+        mock_client.get_logos.side_effect = self._paginated_logos([[]])
+        mock_client.create_logo.return_value = {"id": 7777, "url": "http://logos/new.png"}
+        mock_client.create_channel.return_value = {"id": 1, "name": "A"}
+
+        with patch("routers.channels.get_client", return_value=mock_client), \
+             patch("routers.channels.journal"):
+            response, data = await _commit_and_wait(
+                async_client, {"operations": [
+                    {"type": "createChannel", "tempId": -1, "name": "A",
+                     "logoUrl": "http://logos/new.png"},
+                ], "continueOnError": True}
+            )
+        assert response.status_code == 202
+        assert data["operationsApplied"] == 1
+        mock_client.create_logo.assert_awaited_once_with(
+            {"name": "A", "url": "http://logos/new.png"}, precheck=False,
+        )
+        assert mock_client.get_logos.await_count == 1

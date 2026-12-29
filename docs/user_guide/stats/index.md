@@ -54,16 +54,14 @@ This section documents the Stats page for operators:
 
 | Article | Purpose |
 |-|-|
-| `overview-top-watched.md` | Live-counts header, Active Channels, Recent Events, Top Watched Channels, and the per-channel drill-down modal: the "what's streaming right now" tour that replaces the earlier planned `stats-tab-overview.md`. |
-| `bandwidth.md` | Bandwidth Usage (headline totals + 7-day chart) and Bandwidth In/Out (inbound vs. outbound, peak bitrates), both part of ECM's legacy bandwidth pipeline, unaffected by the Stats v2 telemetry opt-out. |
-| `enhanced-statistics.md` | The Enhanced Statistics panel: 7-day unique-viewer counts and per-channel bandwidth/connections/watch-time ranking. |
-| `popularity.md` | Popularity Rankings and Trending: how the score is calculated and refreshed. |
-| `watch-history.md` | Session-by-session watch log with time/channel/IP filters. |
-| `metric-glossary.md` | One entry per metric: name, definition, units, what causes it to move. |
-| `users-panel.md` | Operator guide to the Users panel (admin-only). |
-| `providers.md` | The admin-only Providers telemetry panel (buffering, watch time, top channels, bitrate, per provider) and the non-admin Provider Stream Usage catalog table. |
-| `interpretation-guide.md` | "What does it mean when X is Y?" (common patterns and what they indicate). |
-| `stats-vs-slos.md` | How the operator-facing Stats relate to the SRE-facing SLOs in [`docs/sre/slos.md`](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/docs/sre/slos.md). |
+| [Overview, Top Watched & Channel Drill-Down](overview-top-watched.md) | Live-counts header, Active Channels, Recent Events, Top Watched Channels, and the per-channel drill-down modal: the "what's streaming right now" tour. |
+| [Bandwidth](bandwidth.md) | Bandwidth Usage (headline totals + 7-day chart) and Bandwidth In/Out (inbound vs. outbound, peak bitrates), both part of ECM's legacy bandwidth pipeline, unaffected by the Stats v2 telemetry opt-out. |
+| [Enhanced Statistics](enhanced-statistics.md) | The Enhanced Statistics panel: 7-day unique-viewer counts and per-channel bandwidth/connections/watch-time ranking. |
+| [Popularity Rankings](popularity.md) | Popularity Rankings and Trending: how the score is calculated and refreshed. |
+| [Watch History](watch-history.md) | Session-by-session watch log with time/channel/IP filters. |
+| [Metric Glossary](metric-glossary.md) | One entry per metric: name, definition, units, what causes it to move. |
+| [Users Panel](users-panel.md) | Operator guide to the Users panel (admin-only). |
+| [Providers](providers.md) | The admin-only Providers telemetry panel (buffering, watch time, top channels, bitrate, per provider) and the non-admin Provider Stream Usage catalog table. |
 
 ## Going deeper
 

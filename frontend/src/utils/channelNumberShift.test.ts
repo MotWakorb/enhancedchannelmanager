@@ -402,17 +402,34 @@ describe('planChannelNumberShift', () => {
     // carries the one-decimal constraint; this pins how the planner copes
     // until then, and it is a pinned behaviour, not an enforced guarantee.
     //
-    // 1.05 rounds onto tick 11, the same tick as 1.1, so an insert at 1.1
+    // 1.06 rounds onto tick 11, the same tick as 1.1, so an insert at 1.1
     // reads the slot as occupied and moves it, even though no channel sits at
     // exactly 1.1. That is the conservative direction: the planner can only
     // move a channel it might have left alone, never leave one sitting on a
     // number the insert was supposed to free. The output lands on the grid
-    // (1.2, not 1.15), which is the number the contract can actually hold.
-    const channels = [channel(1.05, GROUP_A)];
+    // (1.2, not 1.16), which is the number the contract can actually hold.
+    //
+    // This used 1.05 until bead 0l16v. 1.05 is an exact half tick, and
+    // `Math.round` put it on 1.1 while the server put it on 1.0; the tie now
+    // goes to even on both sides (see the next test), so a non-tie value
+    // carries this test's point.
+    const channels = [channel(1.06, GROUP_A)];
     const plan = planChannelNumberShift({ channels, startingNumber: 1.1, count: 1, step: 0.1 });
 
-    expect(plan.shifts.map((s) => [s.fromNumber, s.toNumber])).toEqual([[1.05, 1.2]]);
+    expect(plan.shifts.map((s) => [s.fromNumber, s.toNumber])).toEqual([[1.06, 1.2]]);
     expect(plan.stopNumber).toBe(1.2);
+  });
+
+  it('collapses an exact half tick to the even tenth, as the server does (bead 0l16v)', () => {
+    // 1.05 * 10 is exactly 10.5, so it sits on tick 10 (1.0), the slot
+    // `same_channel_number` gives it. An insert at 1.0 moves it; one at 1.1
+    // does not, because 1.1 is free.
+    const channels = [channel(1.05, GROUP_A)];
+    const atTen = planChannelNumberShift({ channels, startingNumber: 1.0, count: 1, step: 0.1 });
+    expect(atTen.shifts.map((s) => [s.fromNumber, s.toNumber])).toEqual([[1.05, 1.1]]);
+
+    const atEleven = planChannelNumberShift({ channels, startingNumber: 1.1, count: 1, step: 0.1 });
+    expect(atEleven.shifts).toEqual([]);
   });
 
   // Property 6

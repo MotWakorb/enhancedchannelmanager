@@ -4,8 +4,8 @@
  * These tests define the expected behavior of the main channel pipeline tab BEFORE implementation.
  */
 import type * as React from 'react';
-import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import {
@@ -18,6 +18,7 @@ import {
 import { ChannelPipelineTab } from './ChannelPipelineTab';
 import { NotificationProvider } from '../../contexts/NotificationContext';
 import { AuthProvider } from '../../hooks/useAuth';
+import type { BulkUpdateRulesPatch } from '../../types/channelPipeline';
 
 const renderWithProviders = (ui: React.JSX.Element) =>
   render(
@@ -36,15 +37,177 @@ function expectDialogLabelledByVisibleHeading(dialog: HTMLElement, expectedName:
   expect(title).toHaveAttribute('id', titleId);
 }
 
+/**
+ * The rollback confirmation is open and its preview has answered (bead
+ * hjtln.30): its Rollback button is aria-disabled until the operator has
+ * been shown which later changes it would overwrite.
+ */
+function rollbackDialog() {
+  return screen.getByRole('dialog', { name: 'Confirm Rollback' });
+}
+
+function rollbackConfirmButton() {
+  return within(rollbackDialog()).getByRole('button', { name: 'Rollback' });
+}
+
+async function waitForRollbackConfirmReady() {
+  await waitFor(() => {
+    expect(screen.getByText(/confirm.*rollback/i)).toBeInTheDocument();
+    expect(rollbackConfirmButton()).toHaveAttribute('aria-disabled', 'false');
+  });
+}
+
+async function confirmRollback(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(rollbackConfirmButton());
+}
+
 // Setup MSW server
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
 afterEach(() => {
+  // Bead bkhf7: a run still in flight when a test ends keeps polling every
+  // second after the unmount. Once the file's jsdom window is torn down, its
+  // next tick calls window.setTimeout and its catch raises a toast, so React's
+  // setState throws "window is not defined" as an unhandled rejection that
+  // fails an otherwise green coverage run. Runs once per test, before the
+  // shared cleanup unmounts the tab (hooks run in stack order).
+  const inFlight = screen.queryByText(/running\.\.\./i);
+  vi.useRealTimers();
   server.resetHandlers();
   resetMockDataStore();
+  if (inFlight) {
+    cleanup(); // a throwing hook skips the shared cleanup; unmount here instead
+    throw new Error('The test ended with a Channel Pipeline run still in flight; wait for the run to finish.');
+  }
 });
 afterAll(() => server.close());
 
 describe('ChannelPipelineTab', () => {
+  describe('GH969 duplicate targeting', () => {
+    it.each([
+      { scope: true, pin: 42, manual: true, fold: true, providers: [1, 2] },
+      { scope: false, pin: null, manual: false, fold: false, providers: [] },
+      { scope: true, pin: null, manual: false, fold: false, providers: [] },
+    ])('preserves targeting through Duplicate and reopen: %j', async ({ scope, pin, manual, fold, providers }) => {
+      const user = userEvent.setup();
+      const targeting = {
+        match_scope_target_group: scope, match_scope_group_id: pin,
+        allow_manual_channel_merge: manual, fold_match_key: fold,
+        required_provider_ids: providers, m3u_account_id: 1, target_group_id: scope ? 43 : null,
+      };
+      const source = {
+        ...createMockChannelPipelineRule({
+          name: 'Targeted', priority: 0, match_count: 9,
+          actions: [{ type: 'create_channel', name_template: '{stream_name}', group_id: 43 }],
+        }),
+        ...targeting, managed_channel_ids: [123],
+      };
+      const before = structuredClone(source);
+      mockDataStore.channelPipelineRules.push(source);
+      const requests: Record<string, unknown>[] = [];
+      server.use(
+        http.get('/api/channel-groups', () => HttpResponse.json([
+          { id: 42, name: 'Pinned Sports' }, { id: 43, name: 'Action Sports' },
+        ])),
+        http.post('/api/channel-pipeline/rules', async ({ request }) => {
+          const payload = await request.json() as Record<string, unknown>;
+          requests.push(payload);
+          const copy = { ...createMockChannelPipelineRule(), ...payload };
+          mockDataStore.channelPipelineRules.push(copy);
+          return HttpResponse.json(copy);
+        }),
+      );
+      const view = renderWithProviders(<ChannelPipelineTab />);
+      await screen.findByText('Targeted');
+      await user.click(screen.getByRole('button', { name: 'Duplicate' }));
+      await screen.findByText('Targeted (Copy)');
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).toMatchObject({
+        ...targeting, name: 'Targeted (Copy)', enabled: false,
+        conditions: source.conditions, actions: source.actions,
+      });
+      for (const key of ['id', 'last_run_at', 'match_count', 'managed_channel_ids', 'created_at', 'updated_at']) {
+        expect(requests[0]).not.toHaveProperty(key);
+      }
+      expect(source).toEqual(before);
+      const copy = mockDataStore.channelPipelineRules.find(rule => rule.name === 'Targeted (Copy)')!;
+      expect(copy.id).not.toBe(source.id);
+      view.unmount();
+      renderWithProviders(<ChannelPipelineTab />);
+      const row = (await screen.findByText('Targeted (Copy)')).closest('[data-testid="rule-row"]')!;
+      await user.click(within(row as HTMLElement).getByRole('button', { name: /^edit$/i }));
+      await user.click(screen.getByRole('button', { name: /next/i }));
+      expect(screen.getByRole('checkbox', { name: 'Scope merge lookups to a target group' })).toHaveProperty('checked', scope);
+      expect(screen.getByRole('checkbox', { name: 'Allow merging into manual channels' })).toHaveProperty('checked', manual);
+      expect(screen.getByRole('checkbox', { name: 'Ignore spacing and case differences when matching' })).toHaveProperty('checked', fold);
+      if (scope) {
+        expect(screen.getByRole('button', { name: pin === null ? /Auto.*use the Create Channel/ : /Pinned Sports/ })).toBeVisible();
+      }
+    });
+  });
+
+  describe('GH968 bulk channel sorting', () => {
+    it.each(['clear', 'set', 'unchecked'] as const)(
+      '%s goes through the bulk handler and survives reopening from GET',
+      async (choice) => {
+        const user = userEvent.setup();
+        const rules = [
+          createMockChannelPipelineRule({ name: 'Sort A', sort_field: 'stream_name' }),
+          createMockChannelPipelineRule({ name: 'Sort B', sort_field: 'quality' }),
+          createMockChannelPipelineRule({ name: 'Unselected', sort_field: 'provider_order' }),
+        ];
+        mockDataStore.channelPipelineRules.push(...rules);
+        const requests: (BulkUpdateRulesPatch & { rule_ids: number[] })[] = [];
+        server.use(http.post('/api/channel-pipeline/rules/bulk-update', async ({ request }) => {
+          const payload = await request.json() as BulkUpdateRulesPatch & { rule_ids: number[] };
+          requests.push(payload);
+          const { rule_ids, ...patch } = payload;
+          // HTTP boundary only: persistence is exercised by the real SQLite API tests.
+          const updated = mockDataStore.channelPipelineRules
+            .filter(rule => rule_ids.includes(rule.id))
+            .map(rule => Object.assign(rule, patch));
+          return HttpResponse.json({ rules: updated, updated_count: updated.length });
+        }));
+
+        const view = renderWithProviders(<ChannelPipelineTab />);
+        await user.click(await screen.findByRole('checkbox', { name: 'Select Sort A' }));
+        await user.click(screen.getByRole('checkbox', { name: 'Select Sort B' }));
+        await user.click(screen.getByRole('button', { name: 'Bulk edit selected rules' }));
+        const dialog = screen.getByRole('dialog', { name: /bulk edit rules/i });
+        await user.click(within(dialog).getByRole('checkbox', { name: 'Apply channel sort' }));
+        await user.click(within(dialog).getByRole('button', { name: /^Stream Name/ }));
+        const label = choice === 'set' ? 'Group Name' : 'No sorting (keep manual numbers)';
+        await user.click(screen.getByRole('option', { name: label }));
+        if (choice === 'unchecked') {
+          await user.click(within(dialog).getByRole('checkbox', { name: 'Apply channel sort' }));
+          await user.click(within(dialog).getByRole('checkbox', { name: 'Apply orphan cleanup' }));
+        }
+        await user.click(within(dialog).getByRole('button', { name: /apply to selected/i }));
+        await waitFor(() => expect(dialog).not.toBeInTheDocument());
+        expect(requests).toEqual([{
+          rule_ids: [rules[0].id, rules[1].id],
+          ...(choice === 'unchecked'
+            ? { orphan_action: 'delete' }
+            : { sort_field: choice === 'set' ? 'group_name' : null, sort_order: 'asc', sort_regex: null }),
+        }]);
+        expect(screen.getByRole('checkbox', { name: 'Select Sort A' })).not.toBeChecked();
+        expect(rules[2].sort_field).toBe('provider_order');
+
+        // A fresh tab fetches rules instead of reusing hook state from the POST.
+        view.unmount();
+        renderWithProviders(<ChannelPipelineTab />);
+        await user.click(await screen.findByRole('checkbox', { name: 'Select Sort A' }));
+        await user.click(screen.getByRole('checkbox', { name: 'Select Sort B' }));
+        await user.click(screen.getByRole('button', { name: 'Bulk edit selected rules' }));
+        const reopened = screen.getByRole('dialog', { name: /bulk edit rules/i });
+        await user.click(within(reopened).getByRole('checkbox', { name: 'Apply channel sort' }));
+        expect(within(reopened).getByRole('button', {
+          name: choice === 'unchecked' ? /^Stream Name/ : (name) => name.includes(label),
+        })).toBeVisible();
+        expect(rules[1].sort_field).toBe(choice === 'unchecked' ? 'quality' : choice === 'set' ? 'group_name' : null);
+      },
+    );
+  });
+
   describe('rendering', () => {
     it('renders the channel pipeline tab container', () => {
       renderWithProviders(<ChannelPipelineTab />);
@@ -70,7 +233,125 @@ describe('ChannelPipelineTab', () => {
 
       expect(screen.getByRole('button', { name: /create rule/i })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /^run$/i })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /dry run/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^dry run$/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Dry Run as M3U Refresh' })).toBeInTheDocument();
+    });
+
+    // enhancedchannelmanager-dpwds: a toolbar control that previews the run as
+    // the unattended M3U refresh (preview_trigger=m3u_refresh), so the
+    // pending-merge deferral prediction is reachable from the UI.
+    describe('Dry Run as M3U Refresh (dpwds)', () => {
+      type RunBody = { dry_run?: boolean; rule_ids?: number[]; preview_trigger?: string };
+      const captureRuns = () => {
+        const bodies: RunBody[] = [];
+        server.use(
+          http.post('/api/channel-pipeline/run', async ({ request }) => {
+            const body = await request.json() as RunBody;
+            bodies.push(body);
+            const execution = createMockChannelPipelineExecution({
+              mode: 'dry_run', triggered_by: 'm3u_refresh', status: 'completed',
+              warnings: [{
+                type: 'pending_merge_deferral_predicted', predicted: true,
+                stream_count: 3, action_count: 3, pending_merge_ids: [7],
+                new_row_count: 0, message: 'PREDICTED: 3 streams would be deferred',
+              }] as never,
+            });
+            mockDataStore.channelPipelineExecutions.unshift(execution);
+            return HttpResponse.json(
+              { execution_id: execution.id, status: 'running', message: 'started' },
+              { status: 202 },
+            );
+          }),
+        );
+        return bodies;
+      };
+
+      it('has its own clearly named button that explains the difference', async () => {
+        mockDataStore.channelPipelineRules.push(
+          createMockChannelPipelineRule({ name: 'Active Rule', enabled: true }),
+        );
+        renderWithProviders(<ChannelPipelineTab />);
+        const button = await screen.findByRole('button', { name: 'Dry Run as M3U Refresh' });
+        // Existing buttons are unchanged and distinct.
+        expect(screen.getByRole('button', { name: /^dry run$/i })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /^run$/i })).toBeInTheDocument();
+        // Help text is exposed to assistive tech (aria-describedby) and on hover (title).
+        const describedBy = button.getAttribute('aria-describedby');
+        expect(describedBy).toBeTruthy();
+        const help = document.getElementById(describedBy!);
+        expect(help).toHaveTextContent(/run on refresh/i);
+        expect(help).toHaveTextContent(/pending merge/i);
+        expect(help).toHaveTextContent(/never changes anything/i);
+        expect(button).toHaveAttribute('title', help!.textContent!);
+      });
+
+      it('posts dry_run with preview_trigger=m3u_refresh and no rule_ids', async () => {
+        const user = userEvent.setup();
+        const bodies = captureRuns();
+        mockDataStore.channelPipelineRules.push(
+          createMockChannelPipelineRule({ name: 'Active Rule', enabled: true }),
+        );
+        renderWithProviders(<ChannelPipelineTab />);
+        await user.click(await screen.findByRole('button', { name: 'Dry Run as M3U Refresh' }));
+        await waitFor(() => expect(bodies).toHaveLength(1));
+        expect(bodies[0]).toEqual({ dry_run: true, preview_trigger: 'm3u_refresh' });
+        // Worded as a prediction, naming the predicted deferral.
+        expect(await screen.findByText(/dry run as m3u refresh complete/i)).toBeInTheDocument();
+        expect(screen.getByText(/3 streams.*deferred by pending merges/i)).toBeInTheDocument();
+      });
+
+      it('leaves the existing Dry Run and Run requests without preview_trigger', async () => {
+        const user = userEvent.setup();
+        const bodies = captureRuns();
+        mockDataStore.channelPipelineRules.push(
+          createMockChannelPipelineRule({ name: 'Active Rule', enabled: true }),
+        );
+        renderWithProviders(<ChannelPipelineTab />);
+        await user.click(await screen.findByRole('button', { name: /^dry run$/i }));
+        await waitFor(() => expect(bodies).toHaveLength(1));
+        expect(bodies[0]).toEqual({ dry_run: true });
+        expect(bodies[0]).not.toHaveProperty('preview_trigger');
+      });
+
+      it('is disabled when no rule is enabled, like the other run buttons', async () => {
+        mockDataStore.channelPipelineRules.push(createMockChannelPipelineRule({ enabled: false }));
+        renderWithProviders(<ChannelPipelineTab />);
+        await waitFor(() => {
+          expect(screen.getByRole('button', { name: 'Dry Run as M3U Refresh' })).toBeDisabled();
+        });
+      });
+
+      it('shows the server reason when the refresh is suppressed', async () => {
+        const user = userEvent.setup();
+        server.use(
+          http.post('/api/channel-pipeline/run', () => HttpResponse.json(
+            { detail: { code: 'refresh_suppressed', message: 'Rules do not run after an M3U refresh right now: the circuit breaker is tripped.' } },
+            { status: 409 },
+          )),
+        );
+        mockDataStore.channelPipelineRules.push(
+          createMockChannelPipelineRule({ name: 'Active Rule', enabled: true }),
+        );
+        renderWithProviders(<ChannelPipelineTab />);
+        await user.click(await screen.findByRole('button', { name: 'Dry Run as M3U Refresh' }));
+        expect(await screen.findByText(/circuit breaker is tripped/i)).toBeInTheDocument();
+      });
+
+      it('shows the server explanation when no rule would run on a refresh', async () => {
+        const user = userEvent.setup();
+        server.use(
+          http.post('/api/channel-pipeline/run', () => HttpResponse.json(
+            { detail: { code: 'no_refresh_rules', message: 'No enabled rule would run on an M3U refresh.' } },
+            { status: 409 },
+          )),
+        );
+        mockDataStore.channelPipelineRules.push(
+          createMockChannelPipelineRule({ name: 'Active Rule', enabled: true }),
+        );
+        renderWithProviders(<ChannelPipelineTab />);
+        await user.click(await screen.findByRole('button', { name: 'Dry Run as M3U Refresh' }));
+        expect(await screen.findByText(/no enabled rule would run on an m3u refresh/i)).toBeInTheDocument();
+      });
     });
 
     it('labels the header debug bundle action "Pipeline Debug Bundle" to disambiguate from the whole-app bundle in Settings (bead 09x38.15 item 4)', () => {
@@ -154,6 +435,270 @@ describe('ChannelPipelineTab', () => {
         expect(enabledBadge).toHaveClass('badge', 'badge-sm', 'badge-uppercase', 'badge-success');
         expect(disabledBadge).toHaveClass('badge', 'badge-sm', 'badge-uppercase');
       });
+    });
+
+    it('shows enabled standard and Event Sync rules outside their inclusive UTC active window as inactive', async () => {
+      const today = new Date().toISOString().slice(0, 10);
+      const offsetUtcDate = (days: number) => {
+        const date = new Date(`${today}T00:00:00Z`);
+        date.setUTCDate(date.getUTCDate() + days);
+        return date.toISOString().slice(0, 10);
+      };
+      mockDataStore.channelPipelineRules.push(
+        createMockChannelPipelineRule({
+          name: 'Future Standard Rule',
+          enabled: true,
+          active_from: offsetUtcDate(1),
+        }),
+        createMockChannelPipelineRule({
+          name: 'Expired Event Sync Rule',
+          enabled: true,
+          active_until: offsetUtcDate(-1),
+          event_sync_config: {
+            master_group_id: 1, secondary_group_ids: [2], auto_run: false,
+          },
+        }),
+        createMockChannelPipelineRule({
+          name: 'Boundary Rule',
+          enabled: true,
+          active_from: today,
+          active_until: today,
+        }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+
+      const futureRow = (await screen.findByText('Future Standard Rule')).closest('tr')!;
+      const expiredEventSyncRow = screen.getByText('Expired Event Sync Rule').closest('tr')!;
+      const boundaryRow = screen.getByText('Boundary Rule').closest('tr')!;
+      const inactiveLabel = 'Inactive: enabled, but outside its active date window in UTC';
+
+      expect(within(futureRow).getByRole('cell', { name: inactiveLabel })).toBeInTheDocument();
+      expect(within(expiredEventSyncRow).getByRole('cell', { name: inactiveLabel })).toBeInTheDocument();
+      expect(within(boundaryRow).getByRole('cell', { name: 'Enabled' }))
+        .toContainElement(within(boundaryRow).getByText('Enabled'));
+    });
+
+    it('updates active-window statuses and selected-rule eligibility across UTC midnight without remounting', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      // One second before UTC midnight: the reschedule floor is one second.
+      vi.setSystemTime(new Date('2026-09-02T23:59:59.000Z'));
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      mockDataStore.channelPipelineRules.push(
+        createMockChannelPipelineRule({
+          name: 'Expires Tonight', enabled: true, active_until: '2026-09-02',
+        }),
+        createMockChannelPipelineRule({
+          name: 'Starts Tomorrow', enabled: true, active_from: '2026-09-03',
+        }),
+      );
+
+      const view = renderWithProviders(<ChannelPipelineTab />);
+      const expiringRow = (await screen.findByText('Expires Tonight')).closest('tr')!;
+      const startingRow = screen.getByText('Starts Tomorrow').closest('tr')!;
+      expect(within(expiringRow).getByRole('cell', { name: 'Enabled' })).toBeInTheDocument();
+      expect(within(startingRow).getByRole('cell', {
+        name: 'Inactive: enabled, but outside its active date window in UTC',
+      })).toBeInTheDocument();
+
+      await user.click(within(expiringRow).getByRole('checkbox', { name: 'Select Expires Tonight' }));
+      await user.click(screen.getByRole('button', { name: /run selected rules/i }));
+      const dialog = await screen.findByRole('dialog', { name: /run 1 selected rule/i });
+      expect(within(dialog).getByRole('button', { name: /^run selected$/i })).toBeEnabled();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+
+      expect(view.container).toContainElement(expiringRow);
+      expect(within(expiringRow).getByRole('cell', {
+        name: 'Inactive: enabled, but outside its active date window in UTC',
+      })).toBeInTheDocument();
+      expect(within(startingRow).getByRole('cell', { name: 'Enabled' })).toBeInTheDocument();
+      expect(within(dialog).getByText(/outside its active date window/i)).toBeInTheDocument();
+      expect(within(dialog).getByRole('button', { name: /^run selected$/i })).toBeDisabled();
+    });
+
+    // oo2mx: active dates are days in the Settings timezone, not UTC days.
+    describe('operator timezone (oo2mx)', () => {
+      const seedTonightAndTomorrow = (tonight: string, tomorrow: string) => {
+        mockDataStore.channelPipelineRules.push(
+          createMockChannelPipelineRule({
+            name: 'Expires Tonight', enabled: true, active_until: tonight,
+          }),
+          createMockChannelPipelineRule({
+            name: 'Starts Tomorrow', enabled: true, active_from: tomorrow,
+          }),
+        );
+      };
+      const statusCell = (row: HTMLElement, name: string) => within(row).getByRole('cell', { name });
+
+      it.each([
+        // 23:59:59 on 14 March in US Central; UTC is already the 15th.
+        ['America/Chicago', 'US: Central Time (CT)', '2026-03-15T04:59:59.000Z'],
+        // 23:59:59 on 14 March in Tokyo; UTC is still the 14th at 14:59.
+        ['Asia/Tokyo', 'Asia: Tokyo (JST)', '2026-03-14T14:59:59.000Z'],
+      ])('decides the badge on %s days and rolls over at its midnight', async (zone, label, instant) => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        vi.setSystemTime(new Date(instant));
+        seedTonightAndTomorrow('2026-03-14', '2026-03-15');
+        const inactive = `Inactive: enabled, but outside its active date window in ${label}`;
+
+        renderWithProviders(<ChannelPipelineTab userTimezone={zone} />);
+        const expiringRow = (await screen.findByText('Expires Tonight')).closest('tr')!;
+        const startingRow = screen.getByText('Starts Tomorrow').closest('tr')!;
+        expect(statusCell(expiringRow, 'Enabled')).toBeInTheDocument();
+        expect(statusCell(startingRow, inactive)).toBeInTheDocument();
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(1000);
+        });
+
+        expect(statusCell(expiringRow, inactive)).toBeInTheDocument();
+        expect(statusCell(startingRow, 'Enabled')).toBeInTheDocument();
+      });
+
+      it('does not roll over at UTC midnight west of UTC', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        // 18:59:59 on 15 March in US Central, one second before UTC midnight.
+        vi.setSystemTime(new Date('2026-03-15T23:59:59.000Z'));
+        seedTonightAndTomorrow('2026-03-15', '2026-03-16');
+        const inactive = 'Inactive: enabled, but outside its active date window in US: Central Time (CT)';
+
+        renderWithProviders(<ChannelPipelineTab userTimezone="America/Chicago" />);
+        const expiringRow = (await screen.findByText('Expires Tonight')).closest('tr')!;
+        const startingRow = screen.getByText('Starts Tomorrow').closest('tr')!;
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(2000);
+        });
+
+        expect(statusCell(expiringRow, 'Enabled')).toBeInTheDocument();
+        expect(statusCell(startingRow, inactive)).toBeInTheDocument();
+      });
+
+      it('reads an invalid timezone as UTC', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        // 23:30 on 14 March in US Central, but the UTC date is the 15th.
+        vi.setSystemTime(new Date('2026-03-15T04:30:00Z'));
+        seedTonightAndTomorrow('2026-03-14', '2026-03-15');
+
+        renderWithProviders(<ChannelPipelineTab userTimezone="Not/AZone" />);
+        const expiringRow = (await screen.findByText('Expires Tonight')).closest('tr')!;
+        const startingRow = screen.getByText('Starts Tomorrow').closest('tr')!;
+        expect(statusCell(expiringRow, 'Inactive: enabled, but outside its active date window in UTC'))
+          .toBeInTheDocument();
+        expect(statusCell(startingRow, 'Enabled')).toBeInTheDocument();
+      });
+
+      it('names a zone missing from the Settings list by its IANA name', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        vi.setSystemTime(new Date('2026-03-15T04:30:00Z')); // 01:30 on the 15th in Santiago
+        seedTonightAndTomorrow('2026-03-14', '2026-03-16');
+
+        renderWithProviders(<ChannelPipelineTab userTimezone="America/Santiago" />);
+        const expiringRow = (await screen.findByText('Expires Tonight')).closest('tr')!;
+        expect(statusCell(expiringRow, 'Inactive: enabled, but outside its active date window in America/Santiago'))
+          .toBeInTheDocument();
+      });
+
+      // Review W2: a Settings save hands the tab a new zone without a remount.
+      it('re-decides the badge at once when the timezone prop changes', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        vi.setSystemTime(new Date('2026-03-15T04:30:00Z')); // UTC 15th; US Central 14th
+        seedTonightAndTomorrow('2026-03-14', '2026-03-15');
+
+        const view = renderWithProviders(<ChannelPipelineTab />);
+        const expiringRow = (await screen.findByText('Expires Tonight')).closest('tr')!;
+        const startingRow = screen.getByText('Starts Tomorrow').closest('tr')!;
+        expect(statusCell(expiringRow, 'Inactive: enabled, but outside its active date window in UTC'))
+          .toBeInTheDocument();
+
+        view.rerender(
+          <AuthProvider>
+            <NotificationProvider><ChannelPipelineTab userTimezone="America/Chicago" /></NotificationProvider>
+          </AuthProvider>,
+        );
+
+        await waitFor(() => expect(statusCell(expiringRow, 'Enabled')).toBeInTheDocument());
+        expect(statusCell(startingRow, 'Inactive: enabled, but outside its active date window in US: Central Time (CT)'))
+          .toBeInTheDocument();
+      });
+
+      // Review N3: a sleeping laptop freezes timers; showing the tab again
+      // must re-read the day rather than wait for a midnight timer.
+      it('re-reads the day when the page becomes visible again', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        vi.setSystemTime(new Date('2026-03-14T20:00:00Z')); // 15:00 on the 14th in US Central
+        seedTonightAndTomorrow('2026-03-14', '2026-03-15');
+
+        renderWithProviders(<ChannelPipelineTab userTimezone="America/Chicago" />);
+        const expiringRow = (await screen.findByText('Expires Tonight')).closest('tr')!;
+        expect(statusCell(expiringRow, 'Enabled')).toBeInTheDocument();
+
+        // The machine slept through midnight: the wall clock jumped, but no
+        // timer fired.
+        vi.setSystemTime(new Date('2026-03-15T14:00:00Z')); // 09:00 on the 15th
+        const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+        act(() => {
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+
+        expect(statusCell(expiringRow, 'Inactive: enabled, but outside its active date window in US: Central Time (CT)'))
+          .toBeInTheDocument();
+        visibility.mockRestore();
+      });
+
+      it('uses the zone for Run Selected eligibility', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        vi.setSystemTime(new Date('2026-03-15T04:30:00Z')); // 23:30 on the 14th in US Central
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+        seedTonightAndTomorrow('2026-03-14', '2026-03-15');
+
+        renderWithProviders(<ChannelPipelineTab userTimezone="America/Chicago" />);
+        const expiringRow = (await screen.findByText('Expires Tonight')).closest('tr')!;
+        await user.click(within(expiringRow).getByRole('checkbox', { name: 'Select Expires Tonight' }));
+        await user.click(screen.getByRole('button', { name: /run selected rules/i }));
+        const dialog = await screen.findByRole('dialog', { name: /run 1 selected rule/i });
+        expect(within(dialog).queryByText(/outside its active date window/i)).not.toBeInTheDocument();
+        expect(within(dialog).getByRole('button', { name: /^run selected$/i })).toBeEnabled();
+      });
+
+      it.each([
+        [/standard rule/i],
+        [/event sync rule/i],
+      ])('names the zone in the rule editor opened from Create Rule (%s)', async (kind) => {
+        const user = userEvent.setup();
+        renderWithProviders(<ChannelPipelineTab userTimezone="America/Chicago" />);
+
+        await user.click(screen.getByRole('button', { name: /create rule/i }));
+        await user.click(await screen.findByRole('button', { name: kind }));
+
+        expect(await screen.findByText('Active date window (optional), in US: Central Time (CT)'))
+          .toBeInTheDocument();
+      });
+    });
+
+    it('keeps disabled status and selected-rule reason ahead of out-of-window status', async () => {
+      const user = userEvent.setup();
+      mockDataStore.channelPipelineRules.push(
+        createMockChannelPipelineRule({
+          name: 'Disabled Future Rule',
+          enabled: false,
+          active_from: '2099-01-01',
+        }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      const row = (await screen.findByText('Disabled Future Rule')).closest('tr')!;
+      expect(within(row).getByRole('cell', { name: 'Disabled' })).toBeInTheDocument();
+      expect(within(row).queryByRole('cell', { name: /inactive/i })).not.toBeInTheDocument();
+
+      await user.click(within(row).getByRole('checkbox', { name: 'Select Disabled Future Rule' }));
+      await user.click(screen.getByRole('button', { name: /run selected rules/i }));
+      const dialog = await screen.findByRole('dialog', { name: /run 1 selected rule/i });
+      expect(within(dialog).getByText('Disabled rules cannot run.')).toBeInTheDocument();
+      expect(within(dialog).queryByText(/outside its active date window/i)).not.toBeInTheDocument();
+      expect(within(dialog).getByRole('button', { name: /^run selected$/i })).toBeDisabled();
     });
 
     it('shows rule priority', async () => {
@@ -381,7 +926,7 @@ describe('ChannelPipelineTab', () => {
         expect(screen.getByText('Active Rule')).toBeInTheDocument();
       });
 
-      await user.click(screen.getByRole('button', { name: /dry.*run/i }));
+      await user.click(screen.getByRole('button', { name: /^dry run$/i }));
 
       await waitFor(() => {
         expect(screen.getByText(/dry.*run complete/i)).toBeInTheDocument();
@@ -395,28 +940,25 @@ describe('ChannelPipelineTab', () => {
         createMockChannelPipelineRule({ enabled: true })
       );
 
-      // Override the run handler to delay the response long enough for the test to observe
+      // Hold the run request until the loading state has been observed, then
+      // let the run reach a terminal status the poller can find (bead bkhf7:
+      // execution 1 was never stored, so the poller retried a 404 every second
+      // long after the test ended).
+      let releaseRun!: () => void;
+      const runHeld = new Promise<void>(resolve => { releaseRun = resolve; });
       server.use(
         http.post('/api/channel-pipeline/run', async () => {
-          await new Promise(resolve => setTimeout(resolve, 1000));
-          return HttpResponse.json({
-            success: true,
-            execution_id: 1,
-            mode: 'execute',
-            duration_seconds: 1.5,
-            streams_evaluated: 100,
-            streams_matched: 5,
-            channels_created: 3,
-            channels_updated: 0,
-            groups_created: 0,
-            streams_merged: 0,
-            streams_skipped: 0,
-            created_entities: [],
-            modified_entities: [],
+          await runHeld;
+          const execution = createMockChannelPipelineExecution({
+            mode: 'execute', status: 'completed', channels_created: 3,
           });
+          mockDataStore.channelPipelineExecutions.unshift(execution);
+          return HttpResponse.json(
+            { execution_id: execution.id, status: 'running', message: 'started' },
+            { status: 202 }
+          );
         })
       );
-
       renderWithProviders(<ChannelPipelineTab />);
 
       await waitFor(() => {
@@ -430,6 +972,11 @@ describe('ChannelPipelineTab', () => {
       await waitFor(() => {
         expect(screen.getByText(/running\.\.\./i)).toBeInTheDocument();
       });
+
+      // Let the run finish before the test ends.
+      releaseRun();
+      expect(await screen.findByText(/execution complete - created 3 channels/i)).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByText(/running\.\.\./i)).not.toBeInTheDocument());
     });
 
     it('disables run buttons when no enabled rules exist', async () => {
@@ -441,12 +988,122 @@ describe('ChannelPipelineTab', () => {
 
       await waitFor(() => {
         expect(screen.getByRole('button', { name: /^run$/i })).toBeDisabled();
-        expect(screen.getByRole('button', { name: /dry.*run/i })).toBeDisabled();
+        expect(screen.getByRole('button', { name: /^dry run$/i })).toBeDisabled();
       });
     });
 
-    // Note: Per-rule selection with checkboxes is not implemented.
-    // The run pipeline executes all enabled rules.
+    it('confirms and runs exactly the selected rules in displayed order, then clears selection', async () => {
+      const user = userEvent.setup();
+      const bodies: Array<{ dry_run?: boolean; rule_ids?: number[] }> = [];
+      const later = createMockChannelPipelineRule({ name: 'Later', priority: 20, enabled: true });
+      const first = createMockChannelPipelineRule({ name: 'First', priority: 10, enabled: true });
+      const unselected = createMockChannelPipelineRule({ name: 'Unselected', priority: 30, enabled: true });
+      mockDataStore.channelPipelineRules.push(later, first, unselected);
+      server.use(
+        http.post('/api/channel-pipeline/run-selected', async ({ request }) => {
+          const body = await request.json() as { dry_run?: boolean; rule_ids?: number[] };
+          bodies.push(body);
+          const execution = createMockChannelPipelineExecution({
+            status: 'completed',
+            selected_rule_ids: body.rule_ids,
+            run_scope: 'selected',
+          });
+          mockDataStore.channelPipelineExecutions.unshift(execution);
+          return HttpResponse.json(
+            { execution_id: execution.id, status: 'running', message: 'started' },
+            { status: 202 },
+          );
+        }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await screen.findByText('First');
+      await user.click(screen.getByRole('checkbox', { name: 'Select Later' }));
+      await user.click(screen.getByRole('checkbox', { name: 'Select First' }));
+      await user.click(screen.getByRole('button', { name: /run selected rules/i }));
+
+      const dialog = await screen.findByRole('dialog', { name: /run 2 selected rules/i });
+      expect(within(dialog).getByText('First')).toBeInTheDocument();
+      expect(within(dialog).getByText('Later')).toBeInTheDocument();
+      expect(within(dialog).queryByText('Unselected')).not.toBeInTheDocument();
+      await user.click(within(dialog).getByRole('button', { name: /^run selected$/i }));
+
+      await waitFor(() => expect(bodies).toEqual([
+        { dry_run: false, rule_ids: [first.id, later.id] },
+      ]));
+      await waitFor(() => {
+        expect(screen.getByRole('checkbox', { name: 'Select First' })).not.toBeChecked();
+        expect(screen.getByRole('checkbox', { name: 'Select Later' })).not.toBeChecked();
+      });
+    });
+
+    it('rejects partial eligibility in confirmation without sending a request', async () => {
+      const user = userEvent.setup();
+      let requestCount = 0;
+      const runnable = createMockChannelPipelineRule({ name: 'Runnable', priority: 1, enabled: true });
+      const disabled = createMockChannelPipelineRule({ name: 'Disabled', priority: 2, enabled: false });
+      mockDataStore.channelPipelineRules.push(runnable, disabled);
+      server.use(
+        http.post('/api/channel-pipeline/run-selected', () => {
+          requestCount += 1;
+          return HttpResponse.json({}, { status: 500 });
+        }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await screen.findByText('Runnable');
+      await user.click(screen.getByRole('checkbox', { name: 'Select Runnable' }));
+      await user.click(screen.getByRole('checkbox', { name: 'Select Disabled' }));
+      await user.click(screen.getByRole('button', { name: /run selected rules/i }));
+
+      const dialog = await screen.findByRole('dialog', { name: /run 2 selected rules/i });
+      expect(within(dialog).getByText(/disabled rules cannot run/i)).toBeInTheDocument();
+      expect(within(dialog).getByRole('button', { name: /^run selected$/i })).toBeDisabled();
+      await user.click(within(dialog).getByRole('button', { name: /cancel/i }));
+      expect(requestCount).toBe(0);
+      expect(screen.getByRole('checkbox', { name: 'Select Runnable' })).toBeChecked();
+      expect(screen.getByRole('checkbox', { name: 'Select Disabled' })).toBeChecked();
+    });
+
+    it('identifies an out-of-window selection as ineligible', async () => {
+      const user = userEvent.setup();
+      const inactive = createMockChannelPipelineRule({
+        name: 'Future Rule', enabled: true, active_from: '2099-01-01',
+      });
+      mockDataStore.channelPipelineRules.push(inactive);
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await screen.findByText('Future Rule');
+      await user.click(screen.getByRole('checkbox', { name: 'Select Future Rule' }));
+      await user.click(screen.getByRole('button', { name: /run selected rules/i }));
+
+      const dialog = await screen.findByRole('dialog', { name: /run 1 selected rule/i });
+      expect(within(dialog).getByText(/outside its active date window/i)).toBeInTheDocument();
+      expect(within(dialog).getByRole('button', { name: /^run selected$/i })).toBeDisabled();
+    });
+
+    it('blocks a selected rule that disappears during a rules refresh', async () => {
+      const user = userEvent.setup();
+      const vanishing = createMockChannelPipelineRule({
+        name: 'Vanishing Rule', enabled: true,
+      });
+      mockDataStore.channelPipelineRules.push(vanishing);
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await screen.findByText('Vanishing Rule');
+      await user.click(screen.getByRole('checkbox', { name: 'Select Vanishing Rule' }));
+
+      mockDataStore.channelPipelineRules.length = 0;
+      await user.click(screen.getByRole('button', { name: /^run$/i }));
+      await waitFor(() => {
+        expect(screen.queryByText('Vanishing Rule')).not.toBeInTheDocument();
+      });
+
+      await user.click(screen.getByRole('button', { name: /run selected rules/i }));
+      const dialog = await screen.findByRole('dialog', { name: /run 1 selected rule/i });
+      expect(within(dialog).getByText(/rule no longer exists/i)).toBeInTheDocument();
+      expect(within(dialog).getByRole('button', { name: /^run selected$/i })).toBeDisabled();
+    });
   });
 
   describe('event_sync per-rule run (utswf)', () => {
@@ -622,10 +1279,13 @@ describe('ChannelPipelineTab', () => {
 
     it('disables the per-rule Run/Test buttons while a run is in flight', async () => {
       const user = userEvent.setup();
-      // Delay the run so the in-flight (running) state is observable.
+      // Hold the run so the in-flight (running) state is observable, then let
+      // it finish before the test ends (bead bkhf7).
+      let releaseRun!: () => void;
+      const runHeld = new Promise<void>(resolve => { releaseRun = resolve; });
       server.use(
         http.post('/api/channel-pipeline/run', async () => {
-          await new Promise(resolve => setTimeout(resolve, 500));
+          await runHeld;
           const execution = createMockChannelPipelineExecution({
             mode: 'dry_run', status: 'completed', channels_created: 0,
           });
@@ -648,6 +1308,13 @@ describe('ChannelPipelineTab', () => {
       await waitFor(() => {
         expect(within(row).getByRole('button', { name: `Run ${rule.name}` })).toBeDisabled();
         expect(within(row).getByRole('button', { name: `Test ${rule.name}` })).toBeDisabled();
+      });
+
+      releaseRun();
+      expect(await screen.findByText(/event sync dry run complete/i)).toBeInTheDocument();
+      await waitFor(() => {
+        expect(within(row).getByRole('button', { name: `Run ${rule.name}` })).toBeEnabled();
+        expect(within(row).getByRole('button', { name: `Test ${rule.name}` })).toBeEnabled();
       });
     });
 
@@ -676,6 +1343,130 @@ describe('ChannelPipelineTab', () => {
   });
 
   describe('execution history', () => {
+    it('shows persisted rule names and explicit multi-rule/full-pipeline scopes from history fixtures', async () => {
+      const user = userEvent.setup();
+      mockDataStore.channelPipelineRules.push(
+        createMockChannelPipelineRule({ id: 41, name: 'Renamed Sports Rule' }),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({
+          id: 101,
+          rule_id: 41,
+          rule_name: 'Original Sports Rule',
+          run_scope: 'single',
+        }),
+        createMockChannelPipelineExecution({
+          id: 102,
+          run_scope: 'selected',
+          selected_rule_ids: [4, 9],
+          selected_rule_integrity: 'valid',
+          selected_rule_outcomes: [
+            { rule_id: 4, rule_name: 'First Rule', rule_kind: 'standard', status: 'completed' },
+            { rule_id: 9, rule_name: 'Second Rule', rule_kind: 'event_sync', status: 'completed' },
+          ],
+        }),
+        createMockChannelPipelineExecution({
+          id: 103,
+          rule_id: null,
+          rule_name: 'Deleted Rule Snapshot',
+          run_scope: 'single',
+        }),
+        createMockChannelPipelineExecution({
+          id: 104,
+          rule_id: null,
+          rule_name: null,
+          run_scope: 'all',
+        }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      const historyRows = await screen.findAllByTestId('execution-item');
+
+      const expectedScopes = [
+        'Original Sports Rule',
+        'Selected Rules: First Rule, Second Rule',
+        'Deleted Rule Snapshot',
+        'Full Pipeline (all enabled rules)',
+      ];
+      for (const [index, expectedScope] of expectedScopes.entries()) {
+        await user.click(within(historyRows[index]).getByRole('button', { name: /view details/i }));
+        const dialog = within(screen.getByRole('dialog', { name: 'Execution Details' }));
+        expect(dialog.getByText('Rule Name:').closest('.detail-row')).toHaveTextContent(expectedScope);
+        await user.click(dialog.getByRole('button', { name: 'Close' }));
+      }
+
+      expect(screen.queryByText('Renamed Sports Rule')).toBeInTheDocument();
+    });
+
+    it('labels selected-rule history and names its scope', async () => {
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({
+          run_scope: 'selected',
+          selected_rule_ids: [4, 9],
+          selected_rule_outcomes: [
+            { rule_id: 4, rule_name: 'First', rule_kind: 'standard', status: 'completed', match_count: 3, error_count: 0 },
+            { rule_id: 9, rule_name: 'Second', rule_kind: 'event_sync', status: 'completed_with_errors', attach_count: 1, error_count: 2 },
+          ],
+          selected_rule_integrity: 'valid',
+        }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+
+      expect(await screen.findByText('Selected Rules (2)')).toBeInTheDocument();
+      expect(screen.getByText(/first.*completed.*3 matched.*0 errors/i)).toBeInTheDocument();
+      expect(screen.getByText(/second.*completed with errors.*1 attached.*2 errors/i)).toBeInTheDocument();
+    });
+
+    it('renders corrupt selected audit data as unavailable, never zero rules', async () => {
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({
+          run_scope: 'selected',
+          selected_rule_integrity: 'corrupt',
+          selected_rule_ids: [],
+          selected_rule_outcomes: [],
+        }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+
+      expect(await screen.findByText('Selected Rules (data corrupt)')).toBeInTheDocument();
+      expect(screen.getByText(/selected rule outcome data is unavailable or corrupt/i)).toBeInTheDocument();
+      expect(screen.queryByText('Selected Rules (0)')).not.toBeInTheDocument();
+    });
+
+    it('shows selected rule skip and cap facts in execution details', async () => {
+      const user = userEvent.setup();
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({
+          run_scope: 'selected',
+          selected_rule_integrity: 'valid',
+          selected_rule_ids: [4, 9],
+          selected_rule_outcomes: [
+            {
+              rule_id: 4, rule_name: 'Fetch skipped', rule_kind: 'event_sync',
+              status: 'skipped', attach_count: 0, error_count: 1,
+              skip_reason: 'secondary stream fetch failed',
+            },
+            {
+              rule_id: 9, rule_name: 'Promotion capped', rule_kind: 'event_sync',
+              status: 'capped', attach_count: 2, error_count: 0,
+              cap_reason: 'promotion cap reached',
+            },
+          ],
+        }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /view details/i }));
+
+      const dialog = within(screen.getByRole('dialog', { name: 'Execution Details' }));
+      expect(dialog.getByText(/fetch skipped.*skipped.*0 attached.*1 error/i)).toBeInTheDocument();
+      expect(dialog.getByText(/secondary stream fetch failed/i)).toBeInTheDocument();
+      expect(dialog.getByText(/promotion capped.*capped.*2 attached.*0 errors/i)).toBeInTheDocument();
+      expect(dialog.getByText(/promotion cap reached/i)).toBeInTheDocument();
+    });
+
     it('displays execution history', async () => {
       mockDataStore.channelPipelineExecutions.push(
         createMockChannelPipelineExecution({ status: 'completed', channels_created: 5 }),
@@ -728,6 +1519,296 @@ describe('ChannelPipelineTab', () => {
         expect(screen.getByText(/channels created/i)).toBeInTheDocument();
         expect(screen.getByText('10')).toBeInTheDocument();
       });
+    });
+
+    // enhancedchannelmanager-du3pj: dry-run runs use hypothetical vocabulary in
+    // the standard (non-Event-Sync) history row and Execution Details; live
+    // runs keep actual-outcome wording.
+    describe('dry-run vocabulary (du3pj)', () => {
+      const counts = {
+        streams_matched: 126, channels_created: 124, channels_updated: 4,
+        streams_skipped: 2, streams_excluded: 1, groups_created: 3,
+      };
+
+      it('history row: a dry run reads would-match/would-create, never "created"', async () => {
+        mockDataStore.channelPipelineExecutions.push(
+          createMockChannelPipelineExecution({ mode: 'dry_run', ...counts }),
+        );
+        const { container } = renderWithProviders(<ChannelPipelineTab />);
+        await waitFor(() => {
+          expect(container.querySelector('.execution-stats')).not.toBeNull();
+        });
+        const stats = container.querySelector('.execution-stats')!.textContent ?? '';
+        expect(stats).toBe(
+          '126 would match, 4 would merge, 124 would create, 2 would skip, 1 would exclude',
+        );
+        expect(stats).not.toMatch(/\b(matched|created|merged|skipped|excluded)\b/);
+      });
+
+      it('history row: a live run keeps actual-outcome wording', async () => {
+        mockDataStore.channelPipelineExecutions.push(
+          createMockChannelPipelineExecution({ mode: 'execute', ...counts }),
+        );
+        const { container } = renderWithProviders(<ChannelPipelineTab />);
+        await waitFor(() => {
+          expect(container.querySelector('.execution-stats')).not.toBeNull();
+        });
+        expect(container.querySelector('.execution-stats')!.textContent).toBe(
+          '126 matched, 4 merged, 124 created, 2 skipped, 1 excluded',
+        );
+      });
+
+      it('details: a dry run labels every result count as hypothetical', async () => {
+        const user = userEvent.setup();
+        mockDataStore.channelPipelineExecutions.push(
+          createMockChannelPipelineExecution({ mode: 'dry_run', ...counts }),
+        );
+        renderWithProviders(<ChannelPipelineTab />);
+        await user.click(await screen.findByRole('button', { name: /view details/i }));
+        const dialog = within(await screen.findByRole('dialog', { name: 'Execution Details' }));
+        expect(dialog.getByText('Streams That Would Match:')).toBeInTheDocument();
+        expect(dialog.getByText('Channels That Would Be Created:')).toBeInTheDocument();
+        expect(dialog.getByText('Channels That Would Be Updated:')).toBeInTheDocument();
+        expect(dialog.getByText('Groups That Would Be Created:')).toBeInTheDocument();
+        expect(dialog.getByText('Streams That Would Be Skipped:')).toBeInTheDocument();
+        expect(dialog.getByText('Streams That Would Be Excluded:')).toBeInTheDocument();
+        // Evaluated is a real count (streams were actually read), unchanged.
+        expect(dialog.getByText('Streams Evaluated:')).toBeInTheDocument();
+        expect(dialog.queryByText('Channels Created:')).toBeNull();
+        expect(dialog.queryByText('Streams Matched:')).toBeNull();
+      });
+
+      it('details: a live run keeps actual-outcome labels', async () => {
+        const user = userEvent.setup();
+        mockDataStore.channelPipelineExecutions.push(
+          createMockChannelPipelineExecution({ mode: 'execute', ...counts }),
+        );
+        renderWithProviders(<ChannelPipelineTab />);
+        await user.click(await screen.findByRole('button', { name: /view details/i }));
+        const dialog = within(await screen.findByRole('dialog', { name: 'Execution Details' }));
+        expect(dialog.getByText('Streams Matched:')).toBeInTheDocument();
+        expect(dialog.getByText('Channels Created:')).toBeInTheDocument();
+        expect(dialog.getByText('Channels Updated:')).toBeInTheDocument();
+        expect(dialog.getByText('Groups Created:')).toBeInTheDocument();
+        expect(dialog.getByText('Streams Skipped:')).toBeInTheDocument();
+        expect(dialog.getByText('Streams Excluded:')).toBeInTheDocument();
+        expect(dialog.queryByText(/would/i)).toBeNull();
+      });
+    });
+
+    it('requests log filters from the server and renders a filtered empty state', async () => {
+      const user = userEvent.setup();
+      const execution = createMockChannelPipelineExecution({
+        id: 844,
+        execution_log: [
+          {
+            stream_id: 1,
+            stream_name: 'Recent stream',
+            rules_evaluated: [],
+            actions_executed: [{ type: 'skip', description: 'Skipped', success: true }],
+          },
+          {
+            stream_id: 2,
+            stream_name: 'Another stream',
+            rules_evaluated: [],
+            actions_executed: [{ type: 'create_channel', description: 'Created', success: true }],
+          },
+          {
+            stream_id: 3,
+            stream_name: 'Third stream',
+            rules_evaluated: [],
+            actions_executed: [{ type: 'merge_stream', description: 'Merged', success: true }],
+          },
+          {
+            stream_id: 4,
+            stream_name: 'Fourth stream',
+            rules_evaluated: [],
+            actions_executed: [{ type: 'assign_epg', description: 'Assigned', success: true }],
+          },
+        ],
+      });
+      mockDataStore.channelPipelineExecutions.push(execution);
+      const requestedSearches: string[] = [];
+      let releaseFilteredResponse: (() => void) | undefined;
+      let markFilterRequested: (() => void) | undefined;
+      const filterRequested = new Promise<void>(resolve => { markFilterRequested = resolve; });
+      const filteredResponseReleased = new Promise<void>(resolve => { releaseFilteredResponse = resolve; });
+      server.use(
+        http.get('/api/channel-pipeline/executions/:id', async ({ request }) => {
+          const url = new URL(request.url);
+          const search = url.searchParams.get('log_search') ?? '';
+          requestedSearches.push(search);
+          if (search) {
+            markFilterRequested?.();
+            await filteredResponseReleased;
+          }
+          const entries = search ? [] : execution.execution_log;
+          return HttpResponse.json({
+            ...execution,
+            execution_log: entries,
+            execution_log_total: 4,
+            execution_log_filtered_total: entries?.length ?? 0,
+            execution_log_filter_counts: { created: 1, merged: 1, updated: 0, removed: 0, excluded: 0, skipped: 1, assigned: 1, errors: 0 },
+            execution_log_limit: 500,
+            execution_log_offset: 0,
+          });
+        })
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /view details/i }));
+      const search = await screen.findByPlaceholderText('Search streams...');
+      await user.type(search, 'missing %_ stream');
+
+      await filterRequested;
+      expect(await screen.findByText('Filtering execution log...')).toBeInTheDocument();
+      releaseFilteredResponse?.();
+      expect(await screen.findByText('No execution log entries match these filters.')).toBeInTheDocument();
+      expect(requestedSearches).toContain('missing %_ stream');
+    });
+
+    it('sends the selected category chips in the execution-log request', async () => {
+      const user = userEvent.setup();
+      const execution = createMockChannelPipelineExecution({
+        id: 846,
+        execution_log: [
+          {
+            stream_id: 1,
+            stream_name: 'Created stream',
+            rules_evaluated: [],
+            actions_executed: [{ type: 'create_channel', description: 'Created', success: true }],
+          },
+          {
+            stream_id: 2,
+            stream_name: 'Skipped stream',
+            rules_evaluated: [],
+            actions_executed: [{ type: 'skip', description: 'Skipped', success: true }],
+          },
+        ],
+      });
+      mockDataStore.channelPipelineExecutions.push(execution);
+      const requestedCategories: Array<string | null> = [];
+      server.use(
+        http.get('/api/channel-pipeline/executions/:id', ({ request }) => {
+          const categories = new URL(request.url).searchParams.get('log_categories');
+          requestedCategories.push(categories);
+          return HttpResponse.json({
+            ...execution,
+            execution_log_total: 2,
+            execution_log_filtered_total: 2,
+            execution_log_filter_counts: { created: 1, skipped: 1 },
+            execution_log_limit: 500,
+            execution_log_offset: 0,
+          });
+        })
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /view details/i }));
+
+      const createdChip = await screen.findByText('Created', { selector: 'button.log-filter-chip' });
+      await waitFor(() => {
+        expect(createdChip).toHaveClass('active');
+        expect(requestedCategories.length).toBeGreaterThanOrEqual(2);
+      });
+      requestedCategories.length = 0;
+
+      await user.click(createdChip);
+
+      await waitFor(() => expect(requestedCategories).toContain('skipped'));
+    });
+
+    it('shows filter request errors instead of stale execution-log results', async () => {
+      const user = userEvent.setup();
+      const execution = createMockChannelPipelineExecution({
+        id: 845,
+        execution_log: Array.from({ length: 4 }, (_, index) => ({
+          stream_id: index + 1,
+          stream_name: `Stream ${index + 1}`,
+          rules_evaluated: [],
+          actions_executed: [{ type: 'skip', description: 'Skipped', success: true }],
+        })),
+      });
+      mockDataStore.channelPipelineExecutions.push(execution);
+      server.use(
+        http.get('/api/channel-pipeline/executions/:id', ({ request }) => {
+          const search = new URL(request.url).searchParams.get('log_search');
+          if (search) {
+            return HttpResponse.json({ detail: 'Filter unavailable' }, { status: 500 });
+          }
+          return HttpResponse.json({
+            ...execution,
+            execution_log_total: 4,
+            execution_log_filtered_total: 4,
+            execution_log_filter_counts: { skipped: 4 },
+            execution_log_limit: 500,
+            execution_log_offset: 0,
+          });
+        })
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /view details/i }));
+      await user.type(await screen.findByPlaceholderText('Search streams...'), 'fails');
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('Filter unavailable');
+      expect(screen.queryByText('Stream 1')).not.toBeInTheDocument();
+    });
+
+    it('ignores a stale slower filter response', async () => {
+      const user = userEvent.setup();
+      const execution = createMockChannelPipelineExecution({
+        id: 846,
+        execution_log: Array.from({ length: 4 }, (_, index) => ({
+          stream_id: index + 1,
+          stream_name: `Stream ${index + 1}`,
+          rules_evaluated: [],
+          actions_executed: [{ type: 'skip', description: 'Skipped', success: true }],
+        })),
+      });
+      mockDataStore.channelPipelineExecutions.push(execution);
+      let markSlowRequested: (() => void) | undefined;
+      let releaseSlowResponse: (() => void) | undefined;
+      const slowRequested = new Promise<void>(resolve => { markSlowRequested = resolve; });
+      const slowResponseReleased = new Promise<void>(resolve => { releaseSlowResponse = resolve; });
+      server.use(
+        http.get('/api/channel-pipeline/executions/:id', async ({ request }) => {
+          const search = new URL(request.url).searchParams.get('log_search') ?? '';
+          if (search === 'slow') {
+            markSlowRequested?.();
+            await slowResponseReleased;
+          }
+          const streamName = search === 'slow' ? 'Stale slow result' : search === 'fast' ? 'Current fast result' : 'Initial result';
+          return HttpResponse.json({
+            ...execution,
+            execution_log: [{
+              stream_id: search === 'slow' ? 10 : search === 'fast' ? 11 : 9,
+              stream_name: streamName,
+              rules_evaluated: [],
+              actions_executed: [{ type: 'skip', description: 'Skipped', success: true }],
+            }],
+            execution_log_total: 4,
+            execution_log_filtered_total: 1,
+            execution_log_filter_counts: { skipped: 4 },
+            execution_log_limit: 500,
+            execution_log_offset: 0,
+          });
+        })
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /view details/i }));
+      const search = await screen.findByPlaceholderText('Search streams...');
+      await user.type(search, 'slow');
+      await slowRequested;
+      await user.clear(search);
+      await user.type(search, 'fast');
+
+      expect(await screen.findByText('Current fast result')).toBeInTheDocument();
+      releaseSlowResponse?.();
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(screen.getByText('Current fast result')).toBeInTheDocument();
+      expect(screen.queryByText('Stale slow result')).not.toBeInTheDocument();
     });
 
     it('surfaces disabled-normalization-group warnings in execution details', async () => {
@@ -954,6 +2035,58 @@ describe('ChannelPipelineTab', () => {
       });
     });
 
+    // GH #1018: a dry run previewed as the M3U-refresh trigger predicts the
+    // streams that run would defer behind pending merges. The prediction is
+    // persisted as a warning and must read as PREDICTED, never as applied.
+    const PREDICTED_DEFERRAL_MSG =
+      'PREDICTED: 2 streams would be deferred by pending merges (no channel ' +
+      'would be created) — rows: 7. Nothing was queued; a live M3U-refresh ' +
+      'run with the same rules, streams, channels and queue would defer these ' +
+      'streams until the rows are resolved in Pending Merges.';
+
+    const predictedDeferralWarning = () => ({
+      type: 'pending_merge_deferral_predicted' as const,
+      predicted: true as const,
+      stream_count: 2,
+      action_count: 2,
+      pending_merge_ids: [7],
+      new_row_count: 0,
+      message: PREDICTED_DEFERRAL_MSG,
+    });
+
+    it('expanded dry-run details with a predicted deferral: renders a predicted banner with the blocking rows', async () => {
+      const user = userEvent.setup();
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({
+          mode: 'dry_run',
+          triggered_by: 'm3u_refresh',
+          streams_matched: 2,
+          channels_created: 0,
+          status: 'completed',
+          warnings: [predictedDeferralWarning()],
+        }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: /view details/i })).toBeInTheDocument();
+      });
+      await user.click(screen.getByRole('button', { name: /view details/i }));
+
+      await waitFor(() => {
+        expect(
+          screen.getByText(/predicted: 2 streams would be deferred by pending merges/i, {
+            selector: '.norm-warning-title',
+          }),
+        ).toBeInTheDocument();
+      });
+      expect(screen.getByText(/blocking pending-merge rows: 7/i)).toBeInTheDocument();
+      expect(screen.getByText(/nothing was queued/i)).toBeInTheDocument();
+      expect(
+        screen.queryByText(/normalization applied no changes/i),
+      ).toBeNull();
+    });
+
     // enhancedchannelmanager-7wuhd: event_sync runs need an event_sync-aware
     // summary — the standard evaluated/matched/created counters are
     // structurally 0 for them and read as "nothing happened".
@@ -1117,11 +2250,9 @@ describe('ChannelPipelineTab', () => {
       await user.click(screen.getByRole('button', { name: /rollback/i }));
 
       // Confirm rollback
-      await waitFor(() => {
-        expect(screen.getByText(/confirm.*rollback/i)).toBeInTheDocument();
-      });
+      await waitForRollbackConfirmReady();
 
-      await user.click(screen.getByRole('button', { name: /confirm/i }));
+      await confirmRollback(user);
 
       await waitFor(() => {
         expect(screen.getByText(/rolled.*back/i)).toBeInTheDocument();
@@ -1172,9 +2303,7 @@ describe('ChannelPipelineTab', () => {
 
       await user.click(rollbackBtn);
 
-      await waitFor(() => {
-        expect(screen.getByText(/confirm.*rollback/i)).toBeInTheDocument();
-      });
+      await waitForRollbackConfirmReady();
       expect(screen.queryByTestId('rollback-profile-disclosure')).toBeNull();
     });
 
@@ -1226,6 +2355,99 @@ describe('ChannelPipelineTab', () => {
       expect(screen.queryByRole('button', { name: /rollback/i })).toBeNull();
     });
 
+    // hjtln.25 (DI22-1): an abandoned run (killed mid-flight, moved there by
+    // the startup reaper) must be revertible from the UI — "restart, then roll
+    // back the abandoned run" is the documented escape for a run stuck running.
+    it('offers "Recover from snapshot" on a snapshot-backed abandoned run', async () => {
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'abandoned', mode: 'execute', has_snapshot: true })
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+
+      const recover = await screen.findByRole('button', { name: /recover from snapshot/i });
+      expect(recover.title).toMatch(/interrupted/i);
+      expect(screen.queryByRole('button', { name: /rollback/i })).toBeNull();
+    });
+
+    // GH #1206: a graceful shutdown records the cut-off run as interrupted.
+    // It recovers like an abandoned run, under its own label and tooltip.
+    it('offers "Recover from snapshot" on a snapshot-backed interrupted run', async () => {
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'interrupted', mode: 'execute', has_snapshot: true })
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+
+      const recover = await screen.findByRole('button', { name: /recover from snapshot/i });
+      expect(recover.title).toMatch(/interrupted by an ECM shutdown/i);
+      expect(screen.queryByRole('button', { name: /rollback/i })).toBeNull();
+      expect(screen.getByText('Interrupted')).toBeInTheDocument();
+    });
+
+    it('offers no revert on an interrupted run with no snapshot', async () => {
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'interrupted', mode: 'execute', has_snapshot: false })
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+
+      await screen.findByRole('button', { name: /view details/i });
+      expect(screen.queryByRole('button', { name: /rollback/i })).toBeNull();
+      expect(screen.queryByRole('button', { name: /recover from snapshot|undo this run/i })).toBeNull();
+    });
+
+    // hjtln.25 DI25-4: an abandoned run never recorded created/modified
+    // entities (they are written only with a terminal status), so the legacy
+    // per-run Rollback would always be refused. Without a snapshot there is
+    // nothing the UI can revert.
+    it('offers no revert on an abandoned run with no snapshot', async () => {
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'abandoned', mode: 'execute', has_snapshot: false })
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+
+      await screen.findByRole('button', { name: /view details/i });
+      expect(screen.queryByRole('button', { name: /rollback/i })).toBeNull();
+      expect(screen.queryByRole('button', { name: /recover from snapshot|undo this run/i })).toBeNull();
+      expect(screen.queryByTestId('no-snapshot-indicator')).toBeNull();
+    });
+
+    // A capped run recorded the channels it created (and any it modified),
+    // so it reverts like a completed run.
+    it('offers "Undo this run" on a snapshot-backed capped run', async () => {
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'capped', mode: 'execute', has_snapshot: true })
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+
+      expect(await screen.findByRole('button', { name: /undo this run/i })).toBeInTheDocument();
+    });
+
+    it('offers Rollback on a capped run with no snapshot', async () => {
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'capped', mode: 'execute', has_snapshot: false })
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+
+      expect(await screen.findByRole('button', { name: /rollback/i })).toBeInTheDocument();
+    });
+
+    it('offers no revert on an abandoned dry run', async () => {
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'abandoned', mode: 'dry_run', has_snapshot: true })
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+
+      await screen.findByRole('button', { name: /view details/i });
+      expect(screen.queryByRole('button', { name: /rollback/i })).toBeNull();
+      expect(screen.queryByRole('button', { name: /recover from snapshot|undo this run/i })).toBeNull();
+    });
+
     it('shows Rollback on a legacy no-snapshot run', async () => {
       mockDataStore.channelPipelineExecutions.push(
         createMockChannelPipelineExecution({ status: 'completed', mode: 'execute', has_snapshot: false })
@@ -1237,6 +2459,602 @@ describe('ChannelPipelineTab', () => {
       expect(await screen.findByRole('button', { name: /rollback/i })).toBeInTheDocument();
       // ...and there is no snapshot-restore action to offer.
       expect(screen.queryByRole('button', { name: /undo this run/i })).toBeNull();
+    });
+
+    // Bead hjtln.30: the rollback restores logo, tvg_id, EPG and stream
+    // profile even over a later change, so the confirmation says which
+    // later changes it would overwrite before the operator confirms.
+    it('warns, before confirming, which later field changes the rollback overwrites', async () => {
+      const user = userEvent.setup();
+      let rollbackCalled = false;
+      const longTvg = `${'x'.repeat(70)}.tvg`;
+      server.use(
+        http.get('/api/channel-pipeline/executions/:id/rollback-preview', () =>
+          HttpResponse.json({
+            success: true, execution_id: 1, field_restores_checked: true,
+            overwritten_field_changes: [
+              {
+                channelId: 3, channelName: 'CNN', field: 'tvg_id',
+                replacedValue: longTvg, restoredValue: 'old.tvg', runValue: 'new.tvg',
+                reason: 'changed_since_run',
+              },
+              {
+                channelId: 3, channelName: 'CNN', field: 'epg_data_id',
+                replacedValue: 17, restoredValue: 4, runValue: 88, reason: 'changed_since_run',
+              },
+            ],
+            skipped_field_restores: [{
+              channelId: 4, channelName: 'BBC', field: 'logo_id',
+              previousValue: 5, reason: 'channel_deleted',
+            }],
+          }),
+        ),
+        http.post('/api/channel-pipeline/executions/:id/rollback', () => {
+          rollbackCalled = true;
+          return HttpResponse.json({ success: true, entities_removed: 0, entities_restored: 1 });
+        }),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitForRollbackConfirmReady();
+
+      const dialog = rollbackDialog();
+      // Headings carry counts; each list is a table named by its heading.
+      const overwrites = within(dialog).getByRole('table', { name: 'Changed after this run (2)' });
+      expect(within(overwrites).getAllByRole('columnheader').map((h) => h.textContent)).toEqual([
+        'Channel', 'Field', 'Now', 'Restored to',
+      ]);
+      // Grouped by channel: one channel header spanning its two rows.
+      expect(within(overwrites).getAllByRole('rowheader').map((h) => h.textContent)).toEqual(['CNN']);
+      expect(overwrites).toHaveTextContent(/EPG #17/);
+      expect(overwrites).toHaveTextContent(/EPG #4/);
+      // A long value is cut, and the full value stays available.
+      const cut = within(overwrites).getByTitle(`"${longTvg}"`);
+      expect(cut.textContent).toContain('…');
+      const skipped = within(dialog).getByRole('table', { name: 'Cannot be restored (1)' });
+      expect(skipped).toHaveTextContent(/logo #5/);
+      expect(skipped).toHaveTextContent(/no longer exists in Dispatcharr/);
+      // The dialog's description is the short summary, not the lists.
+      const summary = document.getElementById(dialog.getAttribute('aria-describedby')!);
+      expect(summary).toHaveAttribute('role', 'status');
+      expect(summary).toHaveTextContent(
+        '2 later changes will be overwritten; 1 field cannot be restored.',
+      );
+      expect(rollbackCalled).toBe(false);
+
+      await confirmRollback(user);
+      await waitFor(() => expect(rollbackCalled).toBe(true));
+    });
+
+    it('keeps Rollback focusable but inert while the check runs, and says why', async () => {
+      const user = userEvent.setup();
+      let release: () => void = () => {};
+      let rollbackCalled = false;
+      server.use(
+        http.get('/api/channel-pipeline/executions/:id/rollback-preview', async () => {
+          await new Promise<void>((resolve) => { release = resolve; });
+          return HttpResponse.json({
+            success: true, execution_id: 1, field_restores_checked: true,
+            overwritten_field_changes: [], skipped_field_restores: [],
+          });
+        }),
+        http.post('/api/channel-pipeline/executions/:id/rollback', () => {
+          rollbackCalled = true;
+          return HttpResponse.json({ success: true, entities_removed: 0, entities_restored: 0 });
+        }),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitFor(() => expect(rollbackConfirmButton()).toHaveAttribute('aria-disabled', 'true'));
+      const button = rollbackConfirmButton();
+      expect(button).not.toBeDisabled();
+      expect(button).toHaveAccessibleDescription(/checking for changes made after this run/i);
+      await user.click(button);
+      expect(rollbackCalled).toBe(false);
+
+      release();
+      await waitForRollbackConfirmReady();
+      expect(screen.getByRole('status')).toHaveTextContent('No later changes will be overwritten.');
+    });
+
+    it('keeps the plain confirmation when no later change would be overwritten', async () => {
+      const user = userEvent.setup();
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitForRollbackConfirmReady();
+
+      const dialog = rollbackDialog();
+      expect(within(dialog).queryByRole('table')).toBeNull();
+      expect(dialog).not.toHaveAttribute('aria-describedby');
+    });
+
+    it('alerts that the check failed, offers a retry, and still allows the rollback', async () => {
+      const user = userEvent.setup();
+      let calls = 0;
+      server.use(
+        http.get('/api/channel-pipeline/executions/:id/rollback-preview', () => {
+          calls += 1;
+          if (calls === 1) {
+            return HttpResponse.json({ detail: 'Internal server error' }, { status: 500 });
+          }
+          return HttpResponse.json({
+            success: true, execution_id: 1, field_restores_checked: true,
+            overwritten_field_changes: [{
+              channelId: 3, channelName: 'CNN', field: 'tvg_id',
+              replacedValue: 'mine', restoredValue: 'old', runValue: 'new',
+              reason: 'changed_since_run',
+            }],
+            skipped_field_restores: [],
+          });
+        }),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitForRollbackConfirmReady();
+
+      expect(within(rollbackDialog()).getByRole('alert')).toHaveTextContent(
+        /could not check\. if you continue, later edits to logo, tvg-id, epg or stream profile may be replaced/i,
+      );
+      await user.click(within(rollbackDialog()).getByRole('button', { name: /retry check/i }));
+      expect(
+        await within(rollbackDialog()).findByRole('table', { name: 'Changed after this run (1)' }),
+      ).toBeInTheDocument();
+      expect(within(rollbackDialog()).queryByRole('alert')).toBeNull();
+    });
+
+    // Bead 96wbv: a restored channel number another channel uses is listed
+    // after the rollback too, beside the field lists.
+    it('lists restored numbers another channel uses in the rollback results', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.post('/api/channel-pipeline/executions/:id/rollback', () =>
+          HttpResponse.json({
+            success: true, entities_removed: 0, entities_restored: 1,
+            skipped_number_restores: [],
+            overwritten_field_changes: [], skipped_field_restores: [],
+            number_collisions: [{
+              channelId: 3, channelName: 'CNN', number: 105,
+              otherChannelId: 77, otherChannelName: 'ESPN',
+            }],
+            number_collisions_checked: true,
+          }),
+        ),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitForRollbackConfirmReady();
+      await confirmRollback(user);
+
+      expect(
+        await screen.findByText('1 restored number already in use'),
+      ).toBeInTheDocument();
+      const results = await screen.findByRole('dialog', { name: 'Rollback Results' });
+      // Review round 1 (UX3, UX6): heading label and plain channel name.
+      const shared = within(results).getByRole('table', { name: 'Number already in use (1 channel)' });
+      expect(within(shared).getAllByRole('cell').map((c) => c.textContent)).toEqual(['105', 'ESPN']);
+      // Review round 1 (UX2): the results speak in the past tense.
+      expect(results).toHaveTextContent(/so Rollback restored these numbers anyway/);
+      expect(results).not.toHaveTextContent(/restores these numbers anyway/);
+    });
+
+    // Review round 1 (UX1): a duplicate-number check that could not run is
+    // said after the rollback even when nothing else is listed.
+    it('says when restored numbers could not be checked for duplicates', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.post('/api/channel-pipeline/executions/:id/rollback', () =>
+          HttpResponse.json({
+            success: true, entities_removed: 0, entities_restored: 1,
+            skipped_number_restores: [], overwritten_field_changes: [], skipped_field_restores: [],
+            stream_list_changes: [], number_collisions: [], number_collisions_checked: false,
+          }),
+        ),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitForRollbackConfirmReady();
+      await confirmRollback(user);
+
+      expect(
+        await screen.findByText('restored numbers not checked for duplicates'),
+      ).toBeInTheDocument();
+      const results = await screen.findByRole('dialog', { name: 'Rollback Results' });
+      expect(results).toHaveTextContent(/could not check whether the restored channel numbers are already used/i);
+    });
+
+    // Review M1 (round 1): replaced stream lists are listed after the rollback.
+    it('lists the stream lists the rollback replaced, in the preview order', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.post('/api/channel-pipeline/executions/:id/rollback', () =>
+          HttpResponse.json({
+            success: true, entities_removed: 0, entities_restored: 2,
+            skipped_number_restores: [],
+            overwritten_field_changes: [{
+              channelId: 3, channelName: 'CNN', field: 'tvg_id', replacedValue: 'x',
+              restoredValue: 'a', runValue: 'b', reason: 'changed_since_run',
+            }],
+            skipped_field_restores: [{
+              channelId: 4, channelName: 'BBC', field: 'logo_id', previousValue: 5, reason: 'channel_deleted',
+            }],
+            stream_list_changes: [{
+              channelId: 3, channelName: 'CNN', removedStreams: [{ id: 12 }], restoredStreams: [], orderOnly: false,
+            }],
+            number_collisions: [{ channelId: 3, channelName: 'CNN', number: 9, otherChannelId: 7, otherChannelName: 'ESPN' }],
+            number_collisions_checked: true,
+          }),
+        ),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitForRollbackConfirmReady();
+      await confirmRollback(user);
+
+      expect(
+        await screen.findByText(
+          '1 field restored over later changes, 1 not restored, 1 stream list replaced, 1 restored number already in use',
+        ),
+      ).toBeInTheDocument();
+      const results = await screen.findByRole('dialog', { name: 'Rollback Results' });
+      expect(within(results).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
+        'Not restored (1)',
+        'Restored over a later change (1)',
+        'Stream lists replaced (1)',
+        'Number already in use (1 channel)',
+      ]);
+      expect(within(results).getByRole('table', { name: 'Stream lists replaced (1)' })).toHaveTextContent('stream #12');
+    });
+
+    it('keeps the fields the rollback overwrote or could not restore on screen until closed', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.post('/api/channel-pipeline/executions/:id/rollback', () =>
+          HttpResponse.json({
+            success: true, entities_removed: 0, entities_restored: 1,
+            skipped_number_restores: [],
+            overwritten_field_changes: [{
+              channelId: 3, channelName: 'CNN', field: 'stream_profile_id',
+              replacedValue: 9, restoredValue: null, runValue: 3, reason: 'changed_since_run',
+            }],
+            skipped_field_restores: [{
+              channelId: 4, channelName: 'BBC', field: 'epg_data_id',
+              previousValue: 1, reason: 'rejected', statusCode: 400,
+            }],
+          }),
+        ),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitForRollbackConfirmReady();
+      await confirmRollback(user);
+
+      // The toast is a one-line summary.
+      expect(
+        await screen.findByText('1 field restored over later changes, 1 not restored'),
+      ).toBeInTheDocument();
+      // The lists stay in a results dialog until it is closed.
+      const results = await screen.findByRole('dialog', { name: 'Rollback Results' });
+      const notRestored = within(results).getByRole('table', { name: 'Not restored (1)' });
+      expect(notRestored).toHaveTextContent(/BBC/);
+      expect(notRestored).toHaveTextContent(/EPG #1/);
+      expect(notRestored).toHaveTextContent(/Dispatcharr would not accept this value/);
+      expect(notRestored).not.toHaveTextContent(/HTTP/);
+      const overwritten = within(results).getByRole('table', { name: 'Restored over a later change (1)' });
+      expect(overwritten).toHaveTextContent(/stream profile #9/);
+      expect(overwritten).toHaveTextContent(/none/);
+
+      await user.click(within(results).getByRole('button', { name: 'Close' }));
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog', { name: 'Rollback Results' })).toBeNull();
+      });
+    });
+
+    // Bead wbqlf review W1: a channel number the rollback left as found (it
+    // was changed since the run, or could not be read) is shown to the user,
+    // not only written to the journal.
+    it('names each channel number the rollback left as found', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.post('/api/channel-pipeline/executions/:id/rollback', () =>
+          HttpResponse.json({
+            success: true,
+            entities_removed: 0,
+            entities_restored: 0,
+            skipped_number_restores: [
+              {
+                channelId: 3, channelName: 'CNN', previousNumber: 7,
+                baselineNumber: 120, serverNumber: 555, reason: 'changed_since_run',
+              },
+              {
+                channelId: 4, channelName: 'BBC', previousNumber: 8,
+                baselineNumber: 121, reason: 'unreadable',
+              },
+            ],
+            journalRowsUnwritten: 0,
+          }),
+        ),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitForRollbackConfirmReady();
+      await confirmRollback(user);
+
+      expect(
+        await screen.findByText(/2 channel numbers were left as found/i),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(/CNN is now on 555, not 120 as the run left it, so it was not put back to 7/i),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(/BBC could not be read, so it was not put back to 8/i),
+      ).toBeInTheDocument();
+    });
+
+    // Review S2 (wbqlf): a run that merged streams rolls back through the
+    // journal unmerge, which restores no numbers; the notice says why.
+    it('says a merge rollback restores only the streams', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.post('/api/channel-pipeline/executions/:id/rollback', () =>
+          HttpResponse.json({
+            success: true, entities_removed: 0, entities_restored: 1,
+            skipped_number_restores: [{
+              channelId: 3, channelName: 'CNN', previousNumber: 7,
+              baselineNumber: 120, reason: 'not_restored_merge_rollback',
+            }],
+          }),
+        ),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitForRollbackConfirmReady();
+      await confirmRollback(user);
+
+      expect(
+        await screen.findByText(
+          /CNN was not put back to 7, because rolling back a run that merged streams restores only the streams/i,
+        ),
+      ).toBeInTheDocument();
+    });
+
+    // Confirmation review (wbqlf): a restore write that failed is named.
+    it('says when the write to put a number back failed', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.post('/api/channel-pipeline/executions/:id/rollback', () =>
+          HttpResponse.json({
+            success: true, entities_removed: 0, entities_restored: 0,
+            skipped_number_restores: [{
+              channelId: 3, channelName: 'CNN', previousNumber: 50,
+              baselineNumber: 2001, reason: 'restore_failed',
+            }],
+          }),
+        ),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitForRollbackConfirmReady();
+      await confirmRollback(user);
+
+      expect(
+        await screen.findByText(
+          /The write to put CNN back to 50 failed, so it is still where the run left it \(2001\)/i,
+        ),
+      ).toBeInTheDocument();
+    });
+
+    // Bead hjtln.9: a stream the run removed that the rollback could not put
+    // back (deleted from Dispatcharr since the run) is named to the user.
+    it('names each removed stream the rollback could not put back', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.post('/api/channel-pipeline/executions/:id/rollback', () =>
+          HttpResponse.json({
+            success: true, entities_removed: 0, entities_restored: 1,
+            skipped_number_restores: [],
+            streams_not_restored: [
+              { channelId: 3, channelName: 'CNN', streamId: 30, reason: 'stream_deleted' },
+              { channelId: 4, channelName: null, streamId: 41, reason: 'restore_failed' },
+            ],
+          }),
+        ),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitForRollbackConfirmReady();
+      await confirmRollback(user);
+
+      expect(
+        await screen.findByText(/2 streams the run removed were not put back/i),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(/Stream 30 no longer exists in Dispatcharr, so it was not put back on CNN/i),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(/Stream 41 could not be written back to Channel 4/i),
+      ).toBeInTheDocument();
+    });
+
+    // Bead hjtln.17: a rollback whose writes failed is left retryable. The
+    // notice says it is incomplete and names everything not reverted.
+    it('says an incomplete rollback can be retried and names what was not reverted', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.post('/api/channel-pipeline/executions/:id/rollback', () =>
+          HttpResponse.json({
+            success: false, retryable: true,
+            error: 'Rollback of execution 1 is incomplete',
+            entities_removed: 0, entities_restored: 0,
+            skipped_number_restores: [],
+            streams_not_restored: [
+              { channelId: 3, channelName: 'CNN', streamId: 20, reason: 'restore_failed' },
+              { channelId: 3, channelName: 'CNN', streamId: 40, reason: 'remove_failed' },
+            ],
+            entities_not_reverted: [
+              { entityType: 'channel', entityId: 900, entityName: 'New Sports', reason: 'delete_failed' },
+            ],
+          }),
+        ),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitForRollbackConfirmReady();
+      await confirmRollback(user);
+
+      const notice = await screen.findByText(
+        /Rollback incomplete: some changes could not be reverted, so the run was not marked rolled back\. Run Rollback again to retry\./i,
+      );
+      expect(notice).toHaveTextContent(/1 stream the run removed was not put back: Stream 20 could not be written back to CNN\./i);
+      expect(notice).toHaveTextContent(/1 stream the run added was not taken off: Stream 40 is still on CNN\./i);
+      expect(notice).toHaveTextContent(/1 channel or group was not reverted: The channel New Sports could not be deleted\./i);
+      expect(screen.queryByText(/^Rolled back\./i)).not.toBeInTheDocument();
+    });
+
+    // DI-6 review F-2: a deleted channel or a refused write finishes the
+    // rollback and is named with its own reason.
+    it('names a deleted channel and a refused write on a finished rollback', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.post('/api/channel-pipeline/executions/:id/rollback', () =>
+          HttpResponse.json({
+            success: true, entities_removed: 0, entities_restored: 0,
+            skipped_number_restores: [],
+            streams_not_restored: [
+              { channelId: 3, channelName: 'CNN', streamId: 20, reason: 'channel_deleted', statusCode: 404 },
+              { channelId: 4, channelName: 'BBC', streamId: 21, reason: 'rejected', statusCode: 422 },
+              { channelId: 4, channelName: 'BBC', streamId: 40, reason: 'remove_rejected', statusCode: 422 },
+            ],
+            entities_not_reverted: [
+              { entityType: 'channel', entityId: 7, entityName: 'Old', reason: 'channel_deleted', statusCode: 404 },
+            ],
+          }),
+        ),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitForRollbackConfirmReady();
+      await confirmRollback(user);
+
+      const notice = await screen.findByText(/^Rolled back\. 2 streams the run removed were not put back/i);
+      expect(notice).toHaveTextContent(/CNN no longer exists in Dispatcharr, so stream 20 was not put back on it\./i);
+      expect(notice).toHaveTextContent(/Dispatcharr refused the write \(HTTP 422\), so stream 21 was not put back on BBC\./i);
+      expect(notice).toHaveTextContent(/1 stream the run added was not taken off: Dispatcharr refused the write \(HTTP 422\), so stream 40 is still on BBC\./i);
+      expect(notice).toHaveTextContent(/The channel Old no longer exists in Dispatcharr\./i);
+    });
+
+    // Bead 3smia: Dispatcharr 0.33+ will not delete a group an M3U account
+    // links. The rollback names the group and that reason, not just the status.
+    it('names a group an M3U account links and gives the reason', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.post('/api/channel-pipeline/executions/:id/rollback', () =>
+          HttpResponse.json({
+            success: true, entities_removed: 0, entities_restored: 0,
+            skipped_number_restores: [],
+            streams_not_restored: [],
+            entities_not_reverted: [
+              {
+                entityType: 'group', entityId: 77, entityName: 'Sports',
+                reason: 'rejected', statusCode: 400, refusal: 'm3u_account_linked',
+              },
+            ],
+          }),
+        ),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitForRollbackConfirmReady();
+      await confirmRollback(user);
+
+      const notice = await screen.findByText(/1 channel or group was not reverted/i);
+      expect(notice).toHaveTextContent(
+        /Dispatcharr refused to delete the group Sports because it is linked to an M3U account \(HTTP 400\)\./i,
+      );
+    });
+
+    it('shows no left-as-found notice when every number was restored', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.post('/api/channel-pipeline/executions/:id/rollback', () =>
+          HttpResponse.json({
+            success: true, entities_removed: 0, entities_restored: 1,
+            skipped_number_restores: [],
+          }),
+        ),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitForRollbackConfirmReady();
+      await confirmRollback(user);
+
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      });
+      expect(screen.queryByText(/left as found/i)).toBeNull();
     });
 
     it('does not call the rollback API when the confirm dialog is cancelled', async () => {
@@ -1257,9 +3075,7 @@ describe('ChannelPipelineTab', () => {
 
       await user.click(await screen.findByRole('button', { name: /rollback/i }));
 
-      await waitFor(() => {
-        expect(screen.getByText(/confirm.*rollback/i)).toBeInTheDocument();
-      });
+      await waitForRollbackConfirmReady();
       // The dialog explains the legacy-undo mechanism and (h2oxl) that this
       // run has no snapshot, not just a bare confirmation.
       expect(screen.getByText(/legacy per-run undo/i)).toBeInTheDocument();
@@ -1488,6 +3304,187 @@ describe('ChannelPipelineTab', () => {
         expect(screen.getByTestId('revert-restored-count').textContent).toBe('8');
         expect(screen.getByTestId('revert-failed-count').textContent).toBe('2');
       });
+    });
+
+    // Bead hjtln.36: a snapshot channel deleted since the run is skipped, not
+    // failed. It is named, but the result is not shown as a failure.
+    const confirmRevertWith = async (body: Record<string, unknown>) => {
+      const user = userEvent.setup();
+      server.use(
+        http.post('/api/channel-pipeline/executions/:id/restore-snapshot', () =>
+          HttpResponse.json(body),
+        ),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute', has_snapshot: true })
+      );
+      renderWithProviders(<ChannelPipelineTab />);
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: /undo this run/i })).toBeInTheDocument();
+      });
+      await user.click(screen.getByRole('button', { name: /undo this run/i }));
+      await waitFor(() => screen.getByTestId('revert-confirm-btn'));
+      await user.click(screen.getByTestId('revert-confirm-btn'));
+      await waitFor(() => screen.getByTestId('revert-result-stats'));
+    };
+
+    it('lists a channel deleted since the run as skipped, not as a failure', async () => {
+      await confirmRevertWith({
+        success: true,
+        removed_channels: 0,
+        restored_channels: 4,
+        skipped_channels: [
+          { id: 101, name: 'ESPN HD', reason: 'channel_deleted', statusCode: 404 },
+        ],
+        failed_channels: [],
+      });
+
+      const skipped = screen.getByTestId('revert-skipped-channels');
+      expect(within(skipped).getByText(/skipped \(not found in dispatcharr\)/i)).toBeInTheDocument();
+      expect(within(skipped).getByText('ESPN HD')).toBeInTheDocument();
+      expect(screen.getByTestId('revert-skipped-count').textContent).toBe('1');
+      expect(screen.queryByTestId('revert-partial-failure')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('revert-failed-channels')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('revert-failed-count')).not.toBeInTheDocument();
+    });
+
+    it('keeps a deleted channel and a failed channel in separate lists', async () => {
+      await confirmRevertWith({
+        success: false,
+        removed_channels: 0,
+        restored_channels: 2,
+        skipped_channels: [
+          { id: 101, name: 'ESPN HD', reason: 'channel_deleted', statusCode: 404 },
+        ],
+        failed_channels: [
+          { id: 102, name: 'CNN', error: 'Dispatcharr returned an error (HTTP 503).' },
+        ],
+      });
+
+      const failed = screen.getByTestId('revert-failed-channels');
+      const skipped = screen.getByTestId('revert-skipped-channels');
+      expect(within(failed).getByText('CNN')).toBeInTheDocument();
+      expect(within(failed).queryByText('ESPN HD')).not.toBeInTheDocument();
+      expect(within(skipped).getByText('ESPN HD')).toBeInTheDocument();
+      expect(within(skipped).queryByText('CNN')).not.toBeInTheDocument();
+      expect(screen.getByTestId('revert-partial-failure')).toHaveTextContent(/1 failure\b/);
+      expect(screen.getByTestId('revert-failed-count').textContent).toBe('1');
+      expect(screen.getByTestId('revert-skipped-count').textContent).toBe('1');
+    });
+
+    // Bead ew4p6: a run-created group Dispatcharr will not delete because an
+    // M3U account links it is left in place. Named with the reason, but the
+    // restore finished, so it is neither a failure nor a retry prompt.
+    it('names a group left in place because an M3U account links it', async () => {
+      await confirmRevertWith({
+        success: true,
+        removed_channels: 0,
+        restored_channels: 4,
+        skipped_channels: [],
+        failed_channels: [],
+        entities_not_reverted: [
+          {
+            entityType: 'group', entityId: 77, entityName: 'Sports',
+            reason: 'rejected', statusCode: 400, refusal: 'm3u_account_linked',
+          },
+        ],
+      });
+
+      const left = screen.getByTestId('revert-left-in-place');
+      expect(within(left).getByText(/left in place/i)).toBeInTheDocument();
+      expect(left).toHaveTextContent(
+        'Dispatcharr refused to delete the group Sports because it is linked to an M3U account (HTTP 400).',
+      );
+      expect(screen.getByTestId('revert-left-in-place-count').textContent).toBe('1');
+      expect(screen.queryByTestId('revert-partial-failure')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('revert-failed-channels')).not.toBeInTheDocument();
+    });
+
+    // Bead 9bnrd: any delete Dispatcharr refused for good leaves the entity
+    // in place, a channel as well as a group.
+    it('names a channel whose delete Dispatcharr refused for good', async () => {
+      await confirmRevertWith({
+        success: true,
+        removed_channels: 0,
+        restored_channels: 4,
+        skipped_channels: [],
+        failed_channels: [],
+        entities_not_reverted: [
+          {
+            entityType: 'channel', entityId: 900, entityName: 'New Sports',
+            reason: 'rejected', statusCode: 422,
+          },
+        ],
+      });
+
+      const left = screen.getByTestId('revert-left-in-place');
+      expect(left).toHaveTextContent(
+        'Dispatcharr refused to delete the channel New Sports (HTTP 422).',
+      );
+      expect(screen.getByTestId('revert-left-in-place-count').textContent).toBe('1');
+      expect(screen.queryByTestId('revert-partial-failure')).not.toBeInTheDocument();
+    });
+
+    it('renders a response without skipped_channels from an older server', async () => {
+      await confirmRevertWith({
+        success: true,
+        removed_channels: 1,
+        restored_channels: 3,
+        failed_channels: [],
+      });
+
+      expect(screen.getByTestId('revert-restored-count').textContent).toBe('3');
+      expect(screen.queryByTestId('revert-skipped-channels')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('revert-dropped-references')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('revert-left-in-place')).not.toBeInTheDocument();
+    });
+
+    // Bead hjtln.38: a stream, group or EPG entry deleted since the run is
+    // left out of its channel's restore. Named, but not shown as a failure.
+    it('lists references Dispatcharr no longer has, with what each channel got', async () => {
+      await confirmRevertWith({
+        success: true,
+        removed_channels: 0,
+        restored_channels: 2,
+        skipped_channels: [],
+        dropped_references: [
+          { id: 101, name: 'ESPN HD', field: 'streams', referenceId: 30, reason: 'stream_deleted', result: 'removed' },
+          { id: 102, name: 'CNN', field: 'channel_group_id', referenceId: 5, reason: 'group_deleted', result: 'kept_current' },
+          { id: 102, name: 'CNN', field: 'epg_data_id', referenceId: 9, reason: 'epg_deleted', result: 'set_to_none' },
+        ],
+        failed_channels: [],
+      });
+
+      const dropped = screen.getByTestId('revert-dropped-references');
+      expect(within(dropped).getByText(/^no longer in Dispatcharr$/i)).toBeInTheDocument();
+      expect(within(dropped).getByText('ESPN HD: stream 30 removed')).toBeInTheDocument();
+      expect(within(dropped).getByText('CNN: group 5 kept as current')).toBeInTheDocument();
+      expect(within(dropped).getByText('CNN: EPG entry 9 set to none')).toBeInTheDocument();
+      expect(screen.getByTestId('revert-dropped-count').textContent).toBe('3');
+      expect(screen.queryByTestId('revert-partial-failure')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('revert-failed-channels')).not.toBeInTheDocument();
+    });
+
+    it('keeps a dropped reference and a failed channel in separate lists', async () => {
+      await confirmRevertWith({
+        success: false,
+        removed_channels: 0,
+        restored_channels: 1,
+        dropped_references: [
+          { id: 101, name: 'ESPN HD', field: 'streams', referenceId: 30, reason: 'stream_deleted', result: 'removed' },
+        ],
+        failed_channels: [
+          { id: 102, name: 'CNN', error: 'Dispatcharr returned an error (HTTP 503).' },
+        ],
+      });
+
+      const failed = screen.getByTestId('revert-failed-channels');
+      const dropped = screen.getByTestId('revert-dropped-references');
+      expect(within(failed).getByText('CNN')).toBeInTheDocument();
+      expect(within(failed).queryByText(/ESPN HD/)).not.toBeInTheDocument();
+      expect(within(dropped).getByText('ESPN HD: stream 30 removed')).toBeInTheDocument();
+      expect(within(dropped).queryByText(/CNN/)).not.toBeInTheDocument();
+      expect(screen.getByTestId('revert-dropped-count').textContent).toBe('1');
     });
   });
 

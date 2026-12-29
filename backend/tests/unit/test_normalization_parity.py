@@ -330,7 +330,7 @@ def test_pinned_fixtures_present_in_bank():
 
 # =============================================================================
 # Feature-flag fallback — ECM_NORMALIZATION_UNIFIED_POLICY=false
-# PO decision 10: the flag is a one-way-door rollback switch. When false,
+# Policy decision 10: the flag is a one-way-door rollback switch. When false,
 # engine falls back to pre-bd-eio04.1 behavior (superscript conversion only,
 # no NFC, no Cf-stripping).
 # =============================================================================

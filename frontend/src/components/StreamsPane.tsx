@@ -2,16 +2,18 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import type { Stream, StreamGroupInfo, M3UAccount, Channel, ChannelGroup, ChannelProfile, M3UGroupSetting } from '../types';
 import { useSelection, useExpandCollapse, useAddStreamDedup } from '../hooks';
-import { detectRegionalVariants, filterStreamsByTimezone, resolveCreateChannelNames, stripQualitySuffixes, type ResolvedCreateChannelNames, type TimezonePreference, type NumberSeparator, type PrefixOrder, type SortCriterion, type SortEnabledMap, type M3UAccountPriorities } from '../services/api';
+import { detectRegionalVariants, filterStreamsByTimezone, resolveCreateChannelNames, type ResolvedCreateChannelNames, type TimezonePreference, type NumberSeparator, type PrefixOrder, type SortCriterion, type SortEnabledMap, type M3UAccountPriorities } from '../services/api';
 import { naturalCompare } from '../utils/naturalSort';
 import { channelNumberInputError, parseChannelNumberInput } from '../utils/channelNumber';
 import { categorizeStreamGroups } from '../utils/streamGroupCategories';
+import { isDisplayableM3UAccount } from '../utils/m3uAccountVisibility';
 import { openInVLC } from '../utils/vlc';
 import { useCopyFeedback } from '../hooks/useCopyFeedback';
 import { useDropdown } from '../hooks/useDropdown';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import { CustomSelect } from './CustomSelect';
 import { StreamCreateMenu } from './StreamCreateMenu';
+import { MappedChannels } from './MappedChannels';
 import { PreviewStreamModal } from './PreviewStreamModal';
 import { ModalOverlay } from './ModalOverlay';
 import { useOwnedDialog } from '../hooks/useOwnedDialog';
@@ -162,6 +164,7 @@ interface StreamsPaneProps {
     customNetworkPrefixes: string[] | undefined,
     stripNetworkSuffix: boolean | undefined,
     customNetworkSuffixes: string[] | undefined,
+    // Undefined means the configured defaults; `[]` means no profiles.
     profileIds: number[] | undefined,
     pushDownOnConflict: boolean | undefined,
     /**
@@ -189,7 +192,8 @@ interface StreamsPaneProps {
   // manual entry now reaches: it moves whatever already occupies
   // `channelNumber` rather than creating a duplicate
   // (bead enhancedchannelmanager-fprsq).
-  onCreateChannel?: (name: string, channelNumber?: number, groupId?: number, newGroupName?: string, pushDownOnConflict?: boolean) => Promise<void>;
+  // `profileIds` undefined means the configured defaults; `[]` means none.
+  onCreateChannel?: (name: string, channelNumber?: number, groupId?: number, newGroupName?: string, pushDownOnConflict?: boolean, profileIds?: number[]) => Promise<void>;
   // Default value for normalize toggle (from settings)
   defaultNormalizeOnCreate?: boolean;
   // Callback to check for conflicts with existing channel numbers
@@ -550,6 +554,25 @@ export function StreamsPane({
       }
     });
 
+    // "Mapped hidden" emptied groups (GH #1022, bead 0m06f.6.6). A group is
+    // only known to be empty once ALL of its streams are loaded: an unloaded
+    // or partly loaded placeholder may still hold unmapped streams, so it
+    // stays. Loaded means the unfiltered rows for the group reach the API
+    // count (`loadStreamGroup` in App.tsx fetches every page of a group).
+    const hidingMapped = filteredStreams !== streams;
+    const loadedCounts = new Map<string, number>();
+    if (hidingMapped && !isSearching) {
+      streams.forEach((stream) => {
+        const groupName = stream.channel_group_name || 'Ungrouped';
+        loadedCounts.set(groupName, (loadedCounts.get(groupName) ?? 0) + 1);
+      });
+    }
+    const isKnownEmptyAfterHidingMapped = (name: string, visible: Stream[]) => {
+      if (!hidingMapped || visible.length > 0) return false;
+      const total = streamGroupCounts.get(name);
+      return total !== undefined && (loadedCounts.get(name) ?? 0) >= total;
+    };
+
     // Convert to sorted array of [name, streams] tuples
     // Filter out Ungrouped if hideUngroupedStreams is true
     // When searching, also filter out empty groups (no matching streams)
@@ -557,6 +580,7 @@ export function StreamsPane({
       .filter(([name, streams]) => {
         if (hideUngroupedStreams && name === 'Ungrouped') return false;
         if (isSearching && streams.length === 0) return false;
+        if (isKnownEmptyAfterHidingMapped(name, streams)) return false;
         return true;
       })
       .sort(([a], [b]) => {
@@ -564,7 +588,7 @@ export function StreamsPane({
         if (b === 'Ungrouped') return -1;
         return naturalCompare(a, b);
       });
-  }, [filteredStreams, hideUngroupedStreams, streamGroups, isSearching, selectedStreamGroups]);
+  }, [filteredStreams, streams, streamGroupCounts, hideUngroupedStreams, streamGroups, isSearching, selectedStreamGroups]);
 
   // Compute streams in display order (flattened array for selection)
   // This must be computed before useSelection so shift-click works correctly
@@ -593,6 +617,7 @@ export function StreamsPane({
   // the `streams` prop no longer contains the previously selected streams.
   // This cache ensures we can still resolve those IDs to full Stream objects.
   const selectedStreamsCacheRef = useRef<Map<number, Stream>>(new Map());
+  const [mappingNames, setMappingNames] = useState<string[] | null>(null);
   useEffect(() => {
     const cache = selectedStreamsCacheRef.current;
     // Add any currently visible selected streams to cache
@@ -650,6 +675,11 @@ export function StreamsPane({
   const [bulkCreateStripNetwork, setBulkCreateStripNetwork] = useState(false);
   const [bulkCreateStripSuffix, setBulkCreateStripSuffix] = useState(false);
   const [bulkCreateSelectedProfiles, setBulkCreateSelectedProfiles] = useState<Set<number>>(new Set());
+  // The picker opens showing the configured defaults. Until the operator
+  // changes it, submitting leaves the profiles unspecified so the defaults in
+  // force at staging apply; once changed, its contents are exact, and an empty
+  // picker means no profiles rather than the defaults.
+  const [bulkCreateProfilesTouched, setBulkCreateProfilesTouched] = useState(false);
   const [bulkCreateGroupSearch, setBulkCreateGroupSearch] = useState('');
   const [profilesExpanded, setProfilesExpanded] = useState(false);
   // Normalization toggle and preview
@@ -738,6 +768,10 @@ export function StreamsPane({
   // Determine if we're using multi-select mode
   const useMultiSelectProviders = !!onSelectedProvidersChange;
   const useMultiSelectGroups = !!onSelectedStreamGroupsChange;
+
+  // Provider filter options hide the internal "custom" account (bead 6qvts).
+  // Id-to-name lookups keep using the unfiltered `providers` list.
+  const filterableProviders = useMemo(() => providers.filter(isDisplayableM3UAccount), [providers]);
 
   // Enabled/visible channel groups offered by the "Create in…" menu — same
   // filter the deleted right-click submenu applied (bead zwhw4).
@@ -973,6 +1007,7 @@ export function StreamsPane({
     setBulkCreateSelectedProfiles(
       channelDefaults?.defaultChannelProfileIds?.length ? new Set(channelDefaults.defaultChannelProfileIds) : new Set()
     );
+    setBulkCreateProfilesTouched(false);
     setNamingOptionsExpanded(false); // Collapse naming options
     setChannelGroupExpanded(false); // Collapse channel group options
     setTimezoneExpanded(false); // Collapse timezone options
@@ -1004,6 +1039,7 @@ export function StreamsPane({
     setBulkCreateSelectedProfiles(
       channelDefaults?.defaultChannelProfileIds?.length ? new Set(channelDefaults.defaultChannelProfileIds) : new Set()
     );
+    setBulkCreateProfilesTouched(false);
     setNamingOptionsExpanded(false); // Collapse naming options
     setChannelGroupExpanded(false); // Collapse channel group options
     setTimezoneExpanded(false); // Collapse timezone options
@@ -1050,6 +1086,7 @@ export function StreamsPane({
     setBulkCreateSelectedProfiles(
       channelDefaults?.defaultChannelProfileIds?.length ? new Set(channelDefaults.defaultChannelProfileIds) : new Set()
     );
+    setBulkCreateProfilesTouched(false);
     setNamingOptionsExpanded(false);
     setChannelGroupExpanded(false);
     setTimezoneExpanded(false);
@@ -1066,6 +1103,7 @@ export function StreamsPane({
     setBulkCreateCustomGroupNames(new Map());
     setBulkCreateGroupStartNumbers(new Map());
     setBulkCreateSelectedProfiles(new Set());
+    setBulkCreateProfilesTouched(false);
     const returnTarget = bulkCreateReturnFocusRef.current;
     bulkCreateReturnFocusRef.current = null;
     if (returnTarget) {
@@ -1108,6 +1146,7 @@ export function StreamsPane({
     setBulkCreateSelectedProfiles(
       channelDefaults?.defaultChannelProfileIds?.length ? new Set(channelDefaults.defaultChannelProfileIds) : new Set()
     );
+    setBulkCreateProfilesTouched(false);
     setNamingOptionsExpanded(false);
     setChannelGroupExpanded(false);
     setTimezoneExpanded(false);
@@ -1218,6 +1257,7 @@ export function StreamsPane({
     setBulkCreateSelectedProfiles(
       channelDefaults?.defaultChannelProfileIds?.length ? new Set(channelDefaults.defaultChannelProfileIds) : new Set()
     );
+    setBulkCreateProfilesTouched(false);
     setNamingOptionsExpanded(false);
     setChannelGroupExpanded(true); // Expand channel group section so user sees the "new group" option
     setTimezoneExpanded(false);
@@ -1334,6 +1374,7 @@ export function StreamsPane({
     setBulkCreateSelectedProfiles(
       channelDefaults?.defaultChannelProfileIds?.length ? new Set(channelDefaults.defaultChannelProfileIds) : new Set()
     );
+    setBulkCreateProfilesTouched(false);
     setNamingOptionsExpanded(false);
     setChannelGroupExpanded(false);
     setTimezoneExpanded(false);
@@ -1369,6 +1410,7 @@ export function StreamsPane({
     setBulkCreateSelectedProfiles(
       channelDefaults?.defaultChannelProfileIds?.length ? new Set(channelDefaults.defaultChannelProfileIds) : new Set()
     );
+    setBulkCreateProfilesTouched(false);
     setNamingOptionsExpanded(false);
     setChannelGroupExpanded(false);
     setTimezoneExpanded(false);
@@ -1571,7 +1613,7 @@ export function StreamsPane({
         // groups is two entries rather than a collision. NUL is the joiner
         // because a group name may contain any printable separator, and
         // "A B" + "C" must not collide with "A" + "B C".
-        const groupingKey = `${bucket.key}\u0000${stripQualitySuffixes(resolvedName)}`;
+        const groupingKey = `${bucket.key}\u0000${createNameResolution.groupingKeyFor(stream.name)}`;
         const existing = channelMap.get(groupingKey);
         if (existing) {
           existing.streams.push(stream);
@@ -1722,6 +1764,8 @@ export function StreamsPane({
     // count exists to prevent (bead enhancedchannelmanager-e9e5o).
     if (createNameResolution === null) return;
 
+    const chosenProfileIds = bulkCreateProfilesTouched ? Array.from(bulkCreateSelectedProfiles) : undefined;
+
     // Handle manual entry mode - create a single channel without streams
     if (isManualEntry && onCreateChannel) {
       if (!manualEntryChannelName.trim()) return;
@@ -1790,7 +1834,8 @@ export function StreamsPane({
           channelNumber,
           groupId ?? undefined,
           newGroupName,
-          pushDown
+          pushDown,
+          chosenProfileIds,
         );
 
         // Normalization was asked for and the engine could not be reached, so
@@ -1868,7 +1913,7 @@ export function StreamsPane({
             channelDefaults?.customNetworkPrefixes,
             bulkCreateStripSuffix,
             channelDefaults?.customNetworkSuffixes,
-            bulkCreateSelectedProfiles.size > 0 ? Array.from(bulkCreateSelectedProfiles) : undefined,
+            chosenProfileIds,
             pushDown,
             nameResolution
           );
@@ -1917,7 +1962,7 @@ export function StreamsPane({
           channelDefaults?.customNetworkPrefixes,
           bulkCreateStripSuffix,
           channelDefaults?.customNetworkSuffixes,
-          bulkCreateSelectedProfiles.size > 0 ? Array.from(bulkCreateSelectedProfiles) : undefined,
+          chosenProfileIds,
           pushDown,
           nameResolution
         );
@@ -1970,6 +2015,7 @@ export function StreamsPane({
     bulkCreateStripNetwork,
     bulkCreateStripSuffix,
     bulkCreateSelectedProfiles,
+    bulkCreateProfilesTouched,
     createNameResolution,
     channelGroups,
     onBulkCreateFromGroup,
@@ -2176,6 +2222,12 @@ export function StreamsPane({
               {selectedCount} stream{selectedCount !== 1 ? 's' : ''}
               {selectedGroupNames.size > 0 && ` (${selectedGroupNames.size} group${selectedGroupNames.size !== 1 ? 's' : ''})`}
             </span>
+            <button className="create-channels-btn" onClick={() => setMappingNames(
+              Array.from(new Set(Array.from(selectedIds).flatMap(streamId => {
+                const stream = selectedStreamsCacheRef.current.get(streamId);
+                return stream ? [stream.name] : [];
+              })))
+            )}>Add mapping</button>
             {isEditMode && onBulkCreateFromGroup && (
               <button
                 className="create-channels-btn"
@@ -2225,6 +2277,10 @@ export function StreamsPane({
         )}
       </div>
 
+      {mappingNames && <div>
+        <button className="btn-secondary" onClick={() => setMappingNames(null)}>Close mapping editor</button>
+        <MappedChannels key={JSON.stringify(mappingNames)} selectedNames={mappingNames} />
+      </div>}
       <div className="streams-pane-filters">
         <div className="search-row">
           <div className="search-input-wrapper">
@@ -2299,7 +2355,7 @@ export function StreamsPane({
                   <div className="filter-dropdown-actions">
                     <button
                       className="filter-dropdown-action"
-                      onClick={() => onSelectedProvidersChange!(providers.map((p) => p.id))}
+                      onClick={() => onSelectedProvidersChange!(filterableProviders.map((p) => p.id))}
                     >
                       Select All
                     </button>
@@ -2311,7 +2367,7 @@ export function StreamsPane({
                     </button>
                   </div>
                   <div className="filter-dropdown-options">
-                    {providers.map((provider) => (
+                    {filterableProviders.map((provider) => (
                       <label key={provider.id} className="filter-dropdown-option">
                         <input
                           type="checkbox"
@@ -2340,7 +2396,7 @@ export function StreamsPane({
               className="streams-filter-select"
               options={[
                 { value: '', label: 'All Providers' },
-                ...providers.map((provider) => ({
+                ...filterableProviders.map((provider) => ({
                   value: String(provider.id),
                   label: provider.name,
                 })),
@@ -2797,8 +2853,10 @@ export function StreamsPane({
                   : isFromGroup
                     ? `Create Channels from "${bulkCreateGroup!.name}"`
                     : isFromMultipleGroups
-                      ? `Create Channels from ${bulkCreateGroups.length} Groups`
-                      : `Create Channels from ${streamsToCreate.length} Selected Streams`
+                      ? `Create Channels from ${bulkCreateGroups.length} Group${bulkCreateGroups.length !== 1 ? 's' : ''}`
+                      : streamsToCreate.length === 1
+                        ? 'Create Channel from 1 Selected Stream'
+                        : `Create Channels from ${streamsToCreate.length} Selected Streams`
                 }
               </h3>
               <button className="modal-close-btn" onClick={closeBulkCreateModal} aria-label="Close" title="Close">
@@ -2828,7 +2886,7 @@ export function StreamsPane({
                   <div className="multi-group-info">
                     <span className="material-icons">folder_copy</span>
                     <span>
-                      <strong>{bulkCreateGroups.length}</strong> groups selected: {bulkCreateGroups.map(g => g.name).join(', ')}
+                      <strong>{bulkCreateGroups.length}</strong> group{bulkCreateGroups.length !== 1 ? 's' : ''} selected: {bulkCreateGroups.map(g => g.name).join(', ')}
                     </span>
                   </div>
                   <label className="form-label">Channel Group Creation</label>
@@ -2977,6 +3035,8 @@ export function StreamsPane({
                         const endNum = startNum + (bulkCreateStats.channelCount - 1) * increment;
                         // Format end number to match decimal places of start
                         const endNumStr = hasDecimal ? endNum.toFixed(1) : Math.floor(endNum).toString();
+                        // One channel is one number, not a range (bead 9vyuc).
+                        if (bulkCreateStats.channelCount === 1) return `Channel ${bulkCreateStartingNumber}`;
                         return `Channels ${bulkCreateStartingNumber} - ${endNumStr}`;
                       })()}
                     </div>
@@ -3207,9 +3267,18 @@ export function StreamsPane({
                     <span className="expand-icon">{profilesExpanded ? '▼︎' : '▶︎'}</span>
                     <span className="collapsible-title">Channel Profiles</span>
                     <span className="collapsible-summary">
-                      {bulkCreateSelectedProfiles.size === 0
-                        ? 'None selected'
-                        : `${bulkCreateSelectedProfiles.size} profile${bulkCreateSelectedProfiles.size !== 1 ? 's' : ''} selected`}
+                      {/* An empty picker means two different things, so the
+                          summary names which one is in force: untouched leaves
+                          visibility to Dispatcharr, and cleared hides the
+                          channel from every profile, with or without defaults
+                          (bead enhancedchannelmanager-xvame). */}
+                      {bulkCreateSelectedProfiles.size > 0
+                        ? `${bulkCreateSelectedProfiles.size} profile${bulkCreateSelectedProfiles.size !== 1 ? 's' : ''} selected`
+                        : bulkCreateProfilesTouched
+                          ? 'None (hidden from all profiles)'
+                          : channelDefaults?.defaultChannelProfileIds?.length
+                            ? 'None selected'
+                            : 'Dispatcharr default'}
                     </span>
                   </div>
 
@@ -3233,11 +3302,14 @@ export function StreamsPane({
                                   newSet.delete(profile.id);
                                 }
                                 setBulkCreateSelectedProfiles(newSet);
+                                setBulkCreateProfilesTouched(true);
                               }}
                             />
                             <span>{profile.name}</span>
                             <span className="profile-channel-count">
-                              ({profile.channels.length > 0 ? profile.channels.length : 'all'} channels)
+                              ({profile.channels.length === 0
+                                ? 'all channels'
+                                : `${profile.channels.length} channel${profile.channels.length !== 1 ? 's' : ''}`})
                             </span>
                           </label>
                         ))}
@@ -3245,7 +3317,10 @@ export function StreamsPane({
                       {bulkCreateSelectedProfiles.size > 0 && (
                         <button
                           className="btn-clear-profiles"
-                          onClick={() => setBulkCreateSelectedProfiles(new Set())}
+                          onClick={() => {
+                            setBulkCreateSelectedProfiles(new Set());
+                            setBulkCreateProfilesTouched(true);
+                          }}
                         >
                           Clear selection
                         </button>
@@ -3524,7 +3599,9 @@ export function StreamsPane({
                     <span className="material-icons">add</span>
                     {!bulkCreateStats.resolved
                       ? 'Resolving names...'
-                      : isManualEntry ? 'Create Channel' : `Create ${bulkCreateStats.channelCount} Channels`}
+                      : isManualEntry
+                        ? 'Create Channel'
+                        : `Create ${bulkCreateStats.channelCount} Channel${bulkCreateStats.channelCount !== 1 ? 's' : ''}`}
                   </>
                 )}
               </button>

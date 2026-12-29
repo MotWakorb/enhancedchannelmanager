@@ -17,6 +17,8 @@ cd frontend && npm test && npm run build
 
 `scripts/backend-gate.sh` is **the** backend gate — the same invocation CI runs to decide the PR, held there by `backend/tests/unit/test_backend_gate_contract.py`. Do not substitute a hand-typed pytest command: the two that used to circulate differed by 72 collected tests. It also pins the project interpreter, because ambient `python` resolves an older `cryptography` and silently self-skips 9 TLS tests instead of failing, so a green gate can mean 9 fewer tests ran than the command implies. Pin the venv for `py_compile` too. See [`docs/testing.md`](testing.md#what-the-backend-gate-runs).
 
+`scripts/backend-gate.sh --subset <files>` is for focused runs and is not the gate. Name explicit test files. It refuses, before pytest starts, an empty argument, `.`, `tests`, the backend directory, and any path under `tests/e2e`, and it always passes `--ignore=tests/e2e`. Those refusals exist because an empty trailing argument once collected the whole tree and ran `backend/tests/e2e` against the operator's live ECM. The gate's `ecm_e2e_guard` pytest plugin also fails any run that would collect `tests/e2e` without `--allow-live-e2e`, and the suite is not collected unless `ECM_E2E_LIVE=1` is set. Never run it as part of shipping verification. See [`docs/testing.md`](testing.md#the-live-backend-e2e-suite).
+
 **CRITICAL**: If syntax checks or tests fail, fix errors before proceeding. Never commit broken code.
 
 > **Deploying to the dev container** (the local edit→deploy→verify loop, separate from this PR flow): use `scripts/deploy-frontend.sh` for the frontend. It clears stale `/app/static/assets/*` before copying, which a hand-run `docker cp` skips. See CLAUDE.md → "Container-First Development".
@@ -31,16 +33,31 @@ bd update <id> --description "Detailed description of changes made"
 
 #### 3a. First decide whether this change gets a version bump at all
 
-**Not every change does.** A change containing only approved root machine-generated `.beads` state carries no build to advance. Every other path requires a bump.
+**Not every change does.** Two kinds of change carry no build to advance: one containing only approved root machine-generated `.beads` state, and one confined to the audited **docs allowlist** (the docs-only lane, bead `enhancedchannelmanager-wf6dq.29`). Every other path requires a bump.
+
+The docs allowlist, as `scripts/classify_changed_paths.py` defines it:
+
+| On the allowlist | Not on it (a change here is code) |
+| --- | --- |
+| `CHANGELOG.md` | `mkdocs.yml`, `docs/requirements-docs.txt`, `.github/workflows/docs-pages.yml` |
+| any `*.md` under `docs/` | anything under `docs/design/evidence/` (the image build copies it) |
+| `*.png`, `*.jpg`, `*.jpeg`, `*.gif`, `*.webp` under `docs/images/` | `docs/sre/prometheus_rules.yaml`, `docs/schemas/*.json`, `docs/validation/*.py` and `*.json` |
+| | `README.md` and every `*.md` outside `docs/` (product tests read `README.md`; the seal inventories `backend/CLAUDE.md` and `frontend/CLAUDE.md`) |
+| | an `.svg`, an image outside `docs/images/`, `.MD`, `.markdown`, anything else |
+
+None of the allowlisted files is in the application seal, in `sbom/dev`, or in the image, and no application code reads them, so a docs-only change has no version, seal record or SBOM to advance.
+
+**Bump on every delivery** that is not inert or docs-only, including UI/CSS repairs and corrective follow-ups; a previous delivery's bump does not cover the next one. Before committing, compare against current `origin/dev` and increment its zero-padded `BUILD` suffix for the same target release. Do not reuse a build number. This is a manual checklist requirement, not an advancement gate.
 
 The rule is mechanical and you can apply it from what you edited, without running anything:
 
 | Every file you changed | What to do |
 | --- | --- |
-| every path is on the classifier's explicit inert allowlist | **Do not bump.** Skip 3b entirely, leave all three touchpoints untouched, and go to step 4. |
-| any code-gate input or unknown path is in the set | Bump all three, per 3b below. |
+| every path is on the inert allowlist | **Do not bump.** Skip 3b entirely, leave all three touchpoints untouched, and go to step 4. |
+| every path is on the docs or inert allowlist, at least one docs | **Docs-only lane. Do not bump**, add no seal record, do not regenerate `sbom/dev`. Skip 3b and go to step 4. A `CHANGELOG.md` entry is optional and, if you add one, goes under `[Unreleased]` with no build number. |
+| any other path is in the set | Bump all three, per 3b below, with the seal record and SBOM. |
 
-**"Documentation-only" is not a judgement call.** `scripts/classify_changed_paths.py` is the arbiter, and one source file anywhere in the set makes the whole change code, no matter how small.
+**"Documentation-only" is not a judgement call.** `scripts/classify_changed_paths.py` is the arbiter, and one path off the allowlists anywhere in the set makes the whole change code, no matter how small. A mixed docs-and-code change is a code change and gets every gate.
 
 **You cannot run that arbiter yet, and that is deliberate.** It reads the branch's committed diff against `origin/dev`, and at this step the branch does not exist: it is created and committed in [step 6](#6-commit-and-open-the-pr). Run it there and nowhere else. Running it here returns `code_paths_changed=true` for *every* change, because the diff is empty and an empty changed-file set is classified as code. That answer looks like a verdict and is not one, and acting on it would bump every documentation PR exactly as the pre-carve-out document did.
 
@@ -48,7 +65,7 @@ So the mechanical confirmation happens at **[step 6a](#6a-confirm-the-bump-decis
 
 > **Why the order matters.** A version touchpoint is a source file. If you bump first and classify afterwards, the diff contains `frontend/package.json`, `backend/main.py` and `backend/routers/backup.py`, the verdict is `code_paths_changed=true`, and the bump has justified itself. Nothing downstream ever contradicts you, because by then the change really is a code change. That self-justifying loop is how 15 of 40 consecutive merged PRs carried a version bump for changes that were nothing but Markdown.
 
-Nothing downstream will ask an inert machine-state PR for a bump. The `Version Consistency` job, `scripts/check_version_advances.py`, `scripts/check_version_consistency.py` and the local `version-advance-guard` PreToolUse hook have all been removed.
+Nothing downstream will ask an inert or docs-only PR for a bump. The `Version Consistency` job, `scripts/check_version_advances.py`, `scripts/check_version_consistency.py` and the local `version-advance-guard` PreToolUse hook have all been removed.
 
 Be precise about what that leaves, because the two halves of the rule are not in the same state:
 
@@ -77,6 +94,34 @@ cd frontend && npm run build
 
 The version-bump commit lands via PR like every other change to `dev`. The branch protection rule applies regardless of how trivial the diff is. This was surfaced by `bd-i6a1m`'s tag-stone bump (commit `c479b99a`, `0.16.0-0058 → 0.16.0-0059`), which was rejected on direct push and had to merge via [PR #175](https://github.com/MotWakorb/enhancedchannelmanager/pull/175). Tag-stone bumps follow the same §6 PR flow as feature work; there is no fast-path exemption.
 
+**Alpine source preflight is separate from version agreement.** The three version
+files are also exact byte/mode inputs in
+`docker/alpine-native/application-source.json`. After an approved application
+edit or version bump, review the complete inventory, update only the changed
+files' SHA-256 values (and executable flags only if intentionally changed), then
+update that manifest's exact `MANIFEST_SHA256` pin in
+`scripts/verify_alpine_application_source.py`. The verifier intentionally has no
+automatic resealing command: keep the file set and compatibility records intact,
+and never exempt or normalize version declarations. Run the actual native-CI
+preflight before compilation, with a fresh evidence path:
+
+```bash
+python3 scripts/verify_alpine_application_source.py --output-file <fresh-evidence-path>
+scripts/backend-gate.sh --subset tests/unit/test_version_touchpoint_consistency.py tests/unit/test_verify_alpine_application_source.py
+```
+
+The latter module exercises the real evidence-producing CLI and rejects stale
+version bytes at each touchpoint. Both run in a working checkout: when the
+root is a git work tree, the verifier skips untracked files that a committed,
+unmodified `.gitignore` ignores (build output such as `frontend/.dist_root/`,
+`frontend/junit.xml`, `backend/.coverage`) and counts them in the evidence's
+`ignored_untracked_excluded`. Tracked files, and untracked files that are not
+ignored, are still reported, as are files hidden only by `.git/info/exclude`, a
+personal excludes file, an untracked `.gitignore` or an uncommitted
+`.gitignore` edit. Without `.git` (a `git archive` export) every file counts. Regenerate and verify `sbom/dev/` **after** the
+manifest and pin are final, preserving its existing creation timestamp. Neither
+this source-only preflight nor the targeted subset replaces fresh native CI.
+
 ### 4. Close the Bead
 
 ```bash
@@ -104,7 +149,7 @@ git checkout -b <feature-or-chore-branch> origin/dev
 #   Stage the files this change actually touched, whatever they are.
 git add <the files you changed>
 #   CODE CHANGE ONLY: add the three version touchpoints bumped in step 3b.
-#   An inert machine-state change bumped nothing, so it stages nothing here;
+#   An inert or docs-only change bumped nothing, so it stages nothing here;
 #   adding these paths with no bump in them stages an empty change and the
 #   commit fails.
 git add frontend/package.json backend/main.py backend/routers/backup.py
@@ -122,10 +167,22 @@ git fetch origin
 git diff --name-only --no-renames -z origin/dev...HEAD | python3 scripts/classify_changed_paths.py --input-format nul
 ```
 
+The classifier prints four verdicts. For the bump decision, read `code_paths_changed` and `docs_paths_changed` together (`docs_site_affected` and `browser_specs_affected` only decide whether the docs site rebuilds and whether the backend-free browser specs run):
+
 | Verdict | What it means |
 | --- | --- |
-| `code_paths_changed=false` | No bump was needed and none is present. Go on to `gh pr create`. |
+| `code_paths_changed=false`, `docs_paths_changed=false` | Inert machine state. No bump was needed and none is present. Go on to `gh pr create`. |
+| `code_paths_changed=false`, `docs_paths_changed=true` | Docs-only lane. No bump, seal record or SBOM was needed. If you bumped anyway, the touchpoints make the change code: drop the bump, amend, and re-run. Go on to `gh pr create`. |
 | `code_paths_changed=true` | This change needs a bump. If step 3b was skipped, go back and do it now: bump the three touchpoints, `git add` them, `git commit --amend --no-edit`, and re-run the command above. |
+
+The stderr line names every path that forced the code verdict. If it names a doc you expected to be allowlisted, read the allowlist table in 3a before arguing with it: each exclusion is there because a build, a seal, a test fixture or the site build executes or inventories that file.
+
+**What CI runs on a docs-only pull request.** Every required check still reports, exactly once. `Backend Tests` runs every test marked `docs_content` (each backend test that reads an allowlisted path) instead of the full suite. `Docs Link Check` runs `mkdocs build --strict`; it stays advisory, as for every other change. `Frontend Tests`, `MCP Server Tests` and both `CodeQL Analysis` checks pass without running, because no file they analyse changed and none of their tests reads an allowlisted doc. No image is built. `backend/tests/_docs_lane_guard.py` fails, in every full backend run, any test that reads an allowlisted doc without the `docs_content` marker; add the marker when it does.
+
+**After a docs-only merge, no image is published.** The dev Tests run skips `Publish Verified Dev Images`, because no image was built and the version did not change, and `:dev` keeps the image of the last code merge. Two consequences:
+
+- `scripts/check_publish.py` on the docs-only merge commit reports that no publish job ran for it. That is expected; run it with `--commit <the last code merge>` instead to confirm `:dev` is current.
+- A docs-only merge may land while an earlier code merge's publication is still being authorized. That code merge still publishes: on `dev`, authorization accepts a candidate whose every newer commit is docs-only (bead `enhancedchannelmanager-fapr2`; see "Check publish evidence and current tag markers" below). No merge ordering is needed. `:dev` then carries the code merge's image, and its `GIT_COMMIT` marker and `dev-<short sha>` tag name the code merge, not `dev`'s head; that is correct, because none of the docs-only files is in the image.
 
 `--no-renames` is not optional here. Without it `git diff --name-only` prints only the *destination* of a rename, so moving a source file to a `.md` path presents a changed-file set that is entirely Markdown. It is the same flag the `detect` jobs in `test.yml` and `build.yml` use, for the same reason.
 
@@ -161,7 +218,7 @@ gh pr merge <#> --merge --delete-branch
 git checkout dev && git pull
 git status  # MUST show "up to date with origin"
 
-# Confirm the image actually published (see below - this step is NOT optional)
+# Check publish evidence and current tag markers (see below; this is NOT optional)
 .venv/bin/python scripts/check_publish.py
 ```
 
@@ -201,19 +258,160 @@ Re-run the `gh pr view` command above until all three conditions hold:
 
 #### What a green check actually ran
 
-All four required checks gate their real work on `scripts/classify_changed_paths.py`: only approved root machine-generated `.beads` state can pass without running a suite. Every other path runs the suites. The check name is identical either way, so every required job writes one line to the run's **Summary** page saying which of the two happened.
+All four required checks gate their real work on `scripts/classify_changed_paths.py`. Approved root machine-generated `.beads` state passes without running a suite. A docs-only change (step 3a's allowlist) runs only the doc-content tests in `Backend Tests` and the strict site build in `Docs Link Check`. Every other path runs the suites. The check name is identical in all three cases, so every required job writes one line to the run's **Summary** page saying which happened.
 
 Read that summary before treating a green rollup as proof the suite passed. `gh run view <run-id>` links it, or open the run in the browser.
 
-#### Confirm the image published
+#### Watching a run without exhausting the API quota
+
+Every monitor on this machine draws on one authenticated REST quota of 5000
+requests an hour. `gh run watch` polls every 3 seconds by default, about 1200
+requests an hour each, so a few monitors left running can spend the whole
+quota. On 2026-11-08 they were running when it ran out: the monitors exited
+with HTTP 403, which read like a failed workflow while every job had passed
+(bead `enhancedchannelmanager-r7dww`). The rules:
+
+- **One monitor per run.** Whoever owns the merge owns its monitor; nobody
+  else starts a second one for the same run.
+- **Poll at 60 seconds or longer, never under 15, with a request budget and a
+  deadline.** A 60-second poll costs 60 requests an hour, about 1% of the
+  quota. A dev Build has taken up to 76 minutes and the publication wait has
+  a 120-minute ceiling, so 150 minutes covers a full dev cycle.
+- **Back off from the polled endpoint's own headers.** Honour `Retry-After`
+  first, then wait for `x-ratelimit-reset` when `x-ratelimit-remaining` is 0.
+  Do not consult `/rate_limit` to decide: during the incident it reported
+  4185 remaining while the run endpoint returned 0. Never retry a refusal at
+  once, and never switch to another credential to get around it.
+- **A monitor error is not a job failure.** A 403, a 404, a timeout or an
+  exhausted budget means the monitor could not read the run. It says nothing
+  about the run's result. Read the run again before acting, and never rerun a
+  workflow or waive a gate because a monitor died.
+- **Exact-head verification still applies.** A finished monitor does not
+  replace the merge gate above or the publish check below.
+
+`scripts/gh_watch_budget.py` follows all of these rules. It costs one request
+per poll:
+
+```bash
+.venv/bin/python scripts/gh_watch_budget.py --repo MotWakorb/enhancedchannelmanager \
+  <run-id> --expect-sha <merge-sha>
+```
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | The run completed with conclusion `success`. |
+| `1` | The run completed with any other conclusion, a real failure. Open it. |
+| `2` | Bad arguments, for example `--interval` under 15. |
+| `3` | Monitor error, not a run failure: budget or deadline spent, still rate limited when the deadline arrives, HTTP 4xx, repeated read failures, or a run for another commit. |
+
+The defaults are `--interval 60`, `--max-requests 150`,
+`--deadline-minutes 150` and `--reserve 100`. When remaining quota falls to
+the reserve or below, the helper waits for the reset rather than spend the
+last of a quota other tools share.
+
+#### Check publish evidence and current tag markers
 
 A merged PR is not a published image. Merging to `dev` triggers independent
 **Tests** and **Build and Push Docker Image** verification workflows. Image
 builds and scans no longer wait on a polling job: a wedged test runner cannot
-hide image-build evidence. Completion of either workflow triggers **Publish
-Verified Images**, which publishes only when both exact-SHA push workflows are
-successful and the SHA is still the current branch head. Until then, mutable
-tags retain their last known-good image.
+hide image-build evidence. After its required test jobs succeed, the **Tests**
+workflow calls `publish-images.yml` as the reusable **Publish Verified Dev
+Images** job. That called workflow publishes only when the exact-SHA build
+evidence is successful and the SHA is still current on `dev`: `dev`'s head, or
+an ancestor of it whose every newer change is docs-only (below). Standalone
+**Publish Verified Images** runs still appear on the dev path, triggered when
+Tests or Build completes; they publish nothing and skip at **Authorize
+Exact-SHA Publication**. Each skipped run gets a concurrency group of its own,
+so it cannot cancel the reusable publisher. Standalone `workflow_run` runs
+execute the default branch's copy of `publish-images.yml`, which may key its
+group on the branch name, so the reusable dev lane is named
+`publish-images-dev:reusable`: `:` is not allowed in git ref names, so no
+branch-derived group can match it (bead
+`enhancedchannelmanager-9iagf`). Until publication succeeds, mutable tags
+retain their last known-good image.
+
+**Authorize Exact-SHA Publication** waits until the exact SHA's Tests and
+Build runs reach a terminal state, up to a 120-minute ceiling (job timeout
+135 minutes). It replaced a fixed 30-minute poll that dev Builds (median 59,
+maximum 76 minutes) regularly outlasted (bead `enhancedchannelmanager-xw7xh`).
+The wait stays fail-closed: a Build or Tests run that ends in anything but
+`success` refuses at once, as do a missing Build run and mismatched evidence.
+
+A `dev` head that has moved past the candidate decides by what moved it (bead
+`enhancedchannelmanager-fapr2`). The step asks GitHub's compare API for the
+candidate against the new head, and `scripts/image_publish_policy.py
+docs-only-successor` accepts it only when all of these hold: the candidate is
+a strict ancestor of the head (status `ahead`, `behind_by` 0, the candidate
+as merge base), the commit list is complete and contains the head, the
+changed-file list is below the API's 300-file cap, and
+`scripts/classify_changed_paths.py` itself reports `code_paths_changed=false`
+for every changed file and rename source. The candidate then stays current
+and publishes, with a `Publishing past documentation-only commits` notice;
+the publish decision re-judges the same compare evidence. The image, its tags
+and labels, and its attestation are the candidate's. This applies on `dev`
+only: `main` still publishes only its exact head, because its tags name
+releases and releases are cut one at a time. The head is judged before the
+wait, on every poll, and once more after the decision, and a head the check
+does not accept at any of those points ends publication.
+
+Any other moved head does not publish, but it is not a failure either: the
+newer commit carries code, and its own run publishes. Any doubt the policy
+raises about a compare answer it could read (an error payload, an incomplete
+answer, the 300-file cap) is treated the same way, deliberately: when such a
+doubt hits a head that really is docs-only, nothing publishes the candidate
+until the next code merge, and `check_publish.py --commit <the code merge>`
+reports the lag. A compare that cannot be fetched or parsed at all (3 failed
+tries, or output that is not one JSON array of pages) is different: it fails
+the run with an `::error::` naming a compare API failure, at whichever check
+it happens, because the head may well be docs-only and a docs-only merge never
+runs the publisher (bead `enhancedchannelmanager-748v0`). Rerun the failed
+run; the compare for two fixed SHAs is safe to ask again. A stale skip then
+ends green with a `Publication skipped: stale candidate` notice ("Candidate X
+is stale; refs/heads/dev is Y") and output `publishable=false`, and the
+**Publish Images** and manifest jobs skip, because they run only on
+`publishable == 'true'` (bead `enhancedchannelmanager-wf6dq.32`). After a refusal for a failed Build, rerun the
+Build first, then `gh run rerun <tests-run-id> --failed` once it is green,
+**but only while that SHA is still `dev`'s head** (`git ls-remote origin
+refs/heads/dev`). Rerunning Tests for a superseded SHA re-enters the
+`publish-images-dev:reusable` lane and, through `cancel-in-progress`, cancels
+the current head's in-flight authorization. The stale rerun then skips as
+stale, so neither SHA publishes. Only this repository's `push` runs on the branch
+count as the latest Tests or Build run, so a fork PR's run of the same commit
+cannot block publication. Read-only API calls inside the wait are retried 3
+times, and a persistent error still refuses.
+The `dev` path is a reusable call, so it runs `dev`'s copy of the file and
+this applies as soon as it merges. The `main` path is a `workflow_run`, which
+runs the default branch's copy, so it applies there only after a release cut.
+
+**Known transient failures are rerun once automatically.** The last job of
+Build and of Tests, **Request Transient Rerun Evaluation**, dispatches
+`.github/workflows/ci-transient-rerun.yml` (dev's copy) with the run's id.
+That workflow reruns the failed jobs with `gh run rerun --failed` once, and
+only when `scripts/ci_transient_rerun.py` finds every failed job's log
+transient: a dropped TLS connection, `[Errno 101] Network unreachable`, an
+evicted buildx or Actions cache entry, a missing Trivy release, a busybox.net
+timeout on the last retry, a GHCR `writing blob: ... EOF`, a `mirror.gcr.io`
+request-quota error, Docker Hub rejecting the runner's login, or a publication
+refused because Build had failed. A test, coverage or hash-mismatch failure
+anywhere in the log vetoes it. The manual recovery above is what it automates,
+under the same rules: Tests is rerun only after the commit's Build has
+succeeded, never for a commit that is no longer the branch head, never for a
+fork, and never past attempt 1. A job that hits its `timeout-minutes` is
+cancelled, not failed, so it is never rerun: a rerun would meet the same
+limit. GitHub marks such a job grey with "The job has exceeded the maximum
+execution time", and its `always()` steps still upload the evidence; on
+**Stable Alpine Native Python Acceptance** the backend gate's own result is
+in `backend-gate.log` in the `alpine-python-native-<arch>-<sha>` artifact.
+That job's limit is 180 minutes (bead `enhancedchannelmanager-khe2e`).
+Each evaluation's verdict and reason are on
+the **CI Transient Rerun** run's Summary page. A failure it declines, or a
+rerun that fails again, still needs a person. The request job is advisory: it
+cannot turn a green run red. **It is not active yet:** GitHub dispatches a
+workflow only when its file exists on the default branch, `main`, and
+`ci-transient-rerun.yml` reaches `main` with the next release cut. Until then
+the request job logs `workflow ci-transient-rerun.yml not found on the default
+branch` as a warning, nothing is rerun, and every transient failure needs the
+manual rerun above.
 
 The published `:dev` tag has silently lagged `dev` four times, from four unrelated causes:
 
@@ -232,10 +430,10 @@ So after `git checkout dev && git pull`, run:
 
 The script checks two things for the merge commit at `HEAD`:
 
-1. The **Publish Verified Images** workflow run for that commit concluded `success`.
-2. The published tag's build marker (`ECM_VERSION`, baked into the image from the `ECM_VERSION` build-arg) equals the version in `frontend/package.json` **at that commit**.
+1. The exact SHA's **Tests** push run concluded `success`, and its final reusable **Publish Verified Dev Images / Publish Verified Multi-Arch Manifests** job concluded `success` on that exact run attempt. An overall green Tests run without exactly one such job is not publish-job evidence.
+2. The manifest contains exactly `linux/amd64` and `linux/arm64`, with neither a missing, duplicate, malformed, nor unexpected platform. Each config carries exactly one `ECM_VERSION` and one full 40-character `GIT_COMMIT`; both platforms agree, the version equals `frontend/package.json` **at that commit**, and the commit marker equals the resolved SHA. Missing, duplicate, malformed, conflicting, or stale markers fail the check.
 
-Both must hold. A green workflow with a stale marker means the push did not land on the tag. A correct marker with a failed workflow means the tag is still serving an older build.
+Both must hold. The script reports the exact workflow attempt/job outcome and current mutable-tag marker values as separate evidence. This point-in-time check trusts actors allowed to write the tag; it does not cryptographically bind image bytes to that workflow job.
 
 **It is a post-merge check, deliberately not a CI gate.** A check that runs after the merge cannot gate the merge it follows, and adding it to the PR flow would put a permanently-failing context on every open PR. Running it *before* the merge is the one way to misread it: on a feature branch the version bump has not reached `dev` yet, so the registry cannot possibly carry it. The script detects that case and prints a `PRE-MERGE RUN` banner saying the mismatch is expected.
 
@@ -250,10 +448,24 @@ Useful flags:
 | Flag | Effect |
 | --- | --- |
 | `--commit <sha>` | Verify a specific commit instead of `HEAD`. |
-| `--pull` | Read the marker by dropping and re-pulling the tag, the heavier check, instead of reading the registry config blob. |
-| `--skip-workflow` / `--skip-image` | Run only one of the two checks. |
+| `--pull` | After mandatory inspection of exactly `linux/amd64` and `linux/arm64`, drop and re-pull the tag and require the host image's `ECM_VERSION` and full `GIT_COMMIT` to match those manifest markers. A successful pull cannot rescue failed manifest inspection. |
+| `--skip-workflow` / `--skip-image` | Run only one of the two checks. The flags cannot be combined because that would check nothing. With `--skip-image`, `--pull` has no image operation to perform. |
 
-The same "prove the image before you trust it" discipline applies to any other manual image check you run: drop the local tag, pull it fresh, and read the version markers baked into the image before trusting it, the same way `--pull` above does.
+The default check requires the ECM platform contract: exactly `linux/amd64` and `linux/arm64`, each carrying one copy of both markers. The additive `--pull` check confirms that a fresh host pull resolves to the same marker values. Image history/digest lookup remains a fallback for historical images that predate these markers.
+
+#### Where CI pulls Docker Hub images from
+
+CI image jobs fetch Docker Hub images (the BuildKit daemon, and the `python` and `node` base images that Dockerfiles name) through Google's Docker Hub mirror, `mirror.gcr.io`, not from Docker Hub directly. GitHub-hosted runners come with a Docker Hub login already configured. Since 2026-12-16, Docker Hub has rejected that login ("unauthorized: incorrect username or password", actions/runner-images#15549), and every image job then failed while starting BuildKit.
+
+- **BuildKit daemon:** each `docker/setup-buildx-action` step starts `mirror.gcr.io/moby/buildkit:<version>@sha256:<digest>`.
+- **Base images:** the same step gives BuildKit a registry mirror for `docker.io`, through `buildkitd-config-inline`. Dockerfiles, `FROM` lines, SBOMs and provenance still name `docker.io` images, but BuildKit downloads them from the mirror.
+- **No fallback once a download starts:** BuildKit can try Docker Hub instead of the mirror only while it looks an image up, and that fails too while the runner's Docker Hub login is broken. Once the image is found, its layers come from the mirror alone. A mirror error during a layer download fails the build: CI has seen `429 Too Many Requests` / `Quota exceeded for quota metric ... artifactregistry.googleapis.com` on a base-image layer end the job with no retry from Docker Hub. The BuildKit daemon image itself names `mirror.gcr.io` directly, so its pull has no fallback at all.
+- **Content cannot change:** every Docker Hub image CI uses is pinned to a `sha256` digest, so the mirror and Docker Hub can only serve the same bytes. The mirror changes where an image is downloaded from, not what is built.
+- **Nothing else pulls:** no workflow runs `docker pull`, uses service containers or job containers, and every `docker run` passes `--pull never`. The runner's own Docker daemon therefore needs no mirror.
+
+**When the mirror hits its quota, rerun.** Google limits how many requests `mirror.gcr.io` accepts per minute, and a busy CI run can go over it. The failed job then shows `429 Too Many Requests` or `Quota exceeded for quota metric ... of service 'artifactregistry.googleapis.com'`. The policy is to keep the mirror and rerun the failed jobs (`gh run rerun <run-id> --failed`, or **Re-run failed jobs** in the Actions UI), not to copy the images to another registry. `scripts/ci_transient_rerun.py` classifies these quota errors, and Docker Hub's rejection of the runner's login, as transient, so a failed **Build** or **Tests** run gets its one automatic rerun for them. That automatic rerun takes effect only once `.github/workflows/ci-transient-rerun.yml` reaches `main` (see "Known transient failures are rerun once automatically" above); until then, and for any other workflow that builds images, such as **Stable Alpine Native Python Acceptance**, rerun by hand.
+
+`backend/tests/unit/test_buildkit_daemon_pin.py` and `backend/tests/unit/test_ci_registry_mirror.py` fail if a `setup-buildx-action` step loses the mirror or the pinned daemon image, if a Dockerfile that CI builds names an unpinned base image, or if a workflow pulls through the runner's daemon. To go back to pulling from Docker Hub directly, change the `driver-opts` image, drop `buildkitd-config-inline`, and update both tests in the same change.
 
 ### 7. File Beads for Remaining Work
 
@@ -303,7 +515,7 @@ of `npm run`:
 You also need `node` on `PATH`. The correct fnm path on this system is:
 
 ```bash
-export PATH="$HOME/.local/share/fnm/node-versions/v24.13.0/installation/bin:./frontend/node_modules/.bin:$PATH"
+export PATH="$HOME/.local/share/fnm/node-versions/v22.22.2/installation/bin:./frontend/node_modules/.bin:$PATH"
 ```
 
 Note: the fnm root is `$HOME/.local/share/fnm/` (NOT `$HOME/.fnm/`, which does
@@ -591,7 +803,7 @@ Step-by-step hotfix commands follow the same shell pattern as the release cut ab
 - **Required status checks** (strict, branch must be up-to-date): `Backend Tests`, `Frontend Tests` (both in `.github/workflows/test.yml`), `CodeQL Analysis (python)` and `CodeQL Analysis (javascript-typescript)` (matrix in `.github/workflows/build.yml`), and `Release Cut Gate` (mechanical G1a/G1b/G5/G6/G7/G8 verification in `.github/workflows/release-cut-gate.yml` per `bd-3d0tv` and `enhancedchannelmanager-3t0ht`).
 - **Force-pushes blocked** and **deletions blocked**.
 - **Required conversation resolution** on PRs.
-- **Admins are NOT enforced**: the PO can push hotfixes directly if a check outage would otherwise block a release. Use sparingly.
+- **Admins ARE enforced** (`enforce_admins=true`, per [ADR-005](adr/ADR-005-code-security-gating-strategy.md) §Decision item 4): no one, including the PO, can push directly or admin-merge past a failing required check. Read 2026-11-29 with `gh api repos/MotWakorb/enhancedchannelmanager/branches/main/protection -q .enforce_admins.enabled` (`true`). A check outage therefore blocks a release until it is fixed, unless the PO deliberately authorizes a change to the protection setting itself. Bead `enhancedchannelmanager-0m06f.2.2` records an admin merge being refused on 2026-08-30 for exactly this reason.
 - **PR reviews are NOT required**: solo-maintainer workaround; add a review requirement when contributor count grows.
 - **Linear history not required** and **signed commits not required**: matches current merge-commit-tolerant workflow.
 

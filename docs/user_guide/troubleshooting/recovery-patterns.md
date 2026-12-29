@@ -11,7 +11,7 @@ should do next.
 
 | What you did | What to reach for |
 |-|-|
-| Edited or renumbered channels in the workspace, in this browser session | [Undo and redo](#undo-and-redo-in-channel-manager) |
+| Staged channel edits in Edit Mode, in this browser session | [Undo and redo](#undo-and-redo-in-channel-manager) |
 | Staged edits in Edit Mode and have not committed them | [Discard staged changes](#discard-staged-changes) |
 | Ran the Channel Pipeline and it did the wrong thing | [Undo a pipeline run](#undo-a-pipeline-run) |
 | Applied normalization to existing channels | No undo. See [When there is no undo](#when-there-is-no-undo) |
@@ -41,21 +41,22 @@ See [Journal](../journal/index.md).
 
 ## Undo and redo in Channel Manager
 
-Channel Manager keeps an undo history, up to 100 steps, for changes made in the
-current browser session.
+Channel Manager keeps an undo history of your staged changes while Edit Mode is
+on.
 
 - **Undo** is Ctrl+Z (Cmd+Z on a Mac).
 - **Redo** is Ctrl+Shift+Z (Cmd+Shift+Z).
 
-The visible toolbar carrying these controls, along with **Create checkpoint** and
-a **Checkpoints** list you can revert to, appears **only while Edit Mode is on**.
-Outside Edit Mode the history still works, but only through the keyboard
-shortcuts.
+The toolbar carrying these controls, along with **Create checkpoint** and a
+**Checkpoints** list you can revert to, appears only while Edit Mode is on.
+Undo, Redo and reverting to a checkpoint all act on your staged changes and send
+nothing to Dispatcharr until **Apply All**. Outside Edit Mode there is no undo
+history, and the shortcuts do nothing.
 
 Two limits matter:
 
-- **It is session-local.** Reloading the page or closing the browser discards the
-  history and the checkpoints. This is not a durable undo log.
+- **It belongs to the Edit Mode session.** Applying, discarding or leaving Edit
+  Mode clears the history and the checkpoints. This is not a durable undo log.
 - **It covers what you did in the UI**, not what an automation did. A Channel
   Pipeline run is not on this stack.
 
@@ -78,12 +79,102 @@ Rows carry an action icon on the right when the run can be undone. Which one you
 get depends on whether the run captured a snapshot before it started:
 
 - **Undo this run** restores every channel the run touched to its pre-run state:
-  its streams and its metadata. This is the good case.
+  its streams and its metadata. This is the good case. A channel Dispatcharr
+  reports as not found (deleted since the run) has nothing left to restore, so
+  it is listed under **Skipped (not found in Dispatcharr)** in the results and
+  the undo still finishes. If ECM cannot read Dispatcharr's channel list at
+  that moment (a wrong URL or a failed login, for example), it does not trust
+  the "not found" answer and lists the channel as failed instead. When a
+  stream, channel group or EPG entry a channel used before the run has since
+  been deleted from Dispatcharr, ECM checks that it is really gone, restores
+  the rest of the channel without it, and lists it under **No longer in
+  Dispatcharr** with what the channel got instead: a deleted
+  stream is removed from the channel, a deleted EPG entry is set to none (as
+  if the run never happened), and a deleted group is kept as the channel's
+  current group, because Dispatcharr does not allow a channel without one.
+  If ECM cannot confirm the deletion (Dispatcharr
+  did not answer, for example), nothing is left out and the channel is
+  listed as failed. A channel that could not be saved for any other reason
+  is listed under **Failed channels**, and the run stays open so you can
+  undo it again to retry.
 - **Rollback** is the older mechanism, offered on runs that have no snapshot. It
   deletes the channels the run created and reverts the ones it modified, working
   from the run's own record of what it did.
 
+Both trust a "not found" answer from Dispatcharr only when it is about that
+channel or group itself and ECM can read Dispatcharr's channel list during the
+same undo. With a wrong Dispatcharr URL or a failed login, nothing is counted as
+already deleted: the undo reports the changes it could not make and the run
+stays open (marked **Rollback incomplete**) until you fix the connection and
+retry.
+
 Dry runs cannot be undone because they changed nothing.
+
+### Rollback puts channel fields back, even over later edits
+
+When a run has no snapshot, **Rollback** puts back the streams the run changed
+(taking merged streams off) and the channel number, logo, TVG-ID, EPG and
+stream profile values the run set. This holds whether or not the run merged
+streams. It restores each one to the value the channel had before the run,
+even if you or somebody else changed it after the run. A later edit to one of
+those fields is replaced.
+
+So that you see this before it happens, the confirmation dialog checks the
+channels first. While it checks, it says "Checking for changes made after this
+run", and **Rollback** does nothing until the check has answered. Then a
+one-line summary (for example, "2 later changes will be overwritten; 1 field
+cannot be restored") and up to four tables appear, each with a count in its
+heading:
+
+- **Cannot be restored (N)**: each field the rollback will leave as it is, and
+  why: the channel no longer exists in Dispatcharr, or the value before the
+  run was not recorded. When you confirm, Dispatcharr can still refuse a value
+  (for example an EPG entry that has since been deleted) or the change can
+  fail to save; those are reported after the rollback.
+- **Changed after this run (N)**: each field whose current value is not the
+  one the run set, grouped by channel, with the value it has now and the value
+  the rollback will restore. Confirming replaces those values.
+- **Stream lists replaced (N)**: only for a run that merged no streams. Such a
+  run recorded each channel's whole stream list, and Rollback writes that list
+  back, so any stream added or removed since is undone. Each channel shows the
+  streams Rollback will take off and the ones it will put back (by name when
+  Dispatcharr gives one, otherwise "stream #12"), or says that only the order
+  changes, or that the channel could not be read. A run that merged streams
+  takes off only the streams it added, so this table never appears for it.
+- **Number already in use (N channels)**: each channel whose restored number
+  another channel uses right now, with the number and the other channel's
+  name. Dispatcharr allows two channels to share a number, so Rollback
+  restores the number anyway. This is a warning, not a block: renumber one of
+  the channels afterwards if the duplicate is not what you want. If the
+  channel list cannot be read, a warning says the numbers could not be
+  checked.
+
+Ids are shown with what they refer to (for example "EPG #17" or "stream
+profile #3"), and a value longer than about 60 characters is shortened; hover
+over it to see all of it.
+
+If nothing would be overwritten, the dialog is the plain confirmation. If the
+check fails, or takes longer than 15 seconds, the dialog warns that later edits
+to logo, TVG-ID, EPG or stream profile, later channel numbers and stream
+lists may be replaced if you continue, and that a restored number may already
+be in use, offers **Retry check**, and lets you roll back anyway.
+
+Channels can change between the check and your confirmation, so the rollback
+reports the lists again when it finishes. A short notice summarises them
+(for example, "3 fields restored over later changes, 1 not restored"), and a
+**Rollback Results** dialog lists them until you close it, in the same order
+as the confirmation: **Not restored** (including a value Dispatcharr would not
+accept, or a change that could not be saved), **Restored over a later
+change**, **Stream lists replaced**, **Number already in use**. If the
+restored numbers could not be checked for duplicates, the notice and the
+dialog say so even when nothing else is listed. When the run set a field more
+than once and Dispatcharr refuses one of the run's in-between values, Rollback
+still puts the field back to its value from before the run. A change that
+could not be saved leaves the rollback incomplete, and you can run
+**Rollback** again to retry it. A retry checks for duplicates only the numbers
+it puts back itself. Until the rollback finishes, Database Cleanup keeps what
+the retry needs: the run's saved changes, its pre-run snapshot and the journal
+entries for the streams it added or removed, however old they are.
 
 ### What undoing a pipeline run does not cover
 

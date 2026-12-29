@@ -135,7 +135,8 @@ describe('EventSyncExclusionsPanel — remove', () => {
 
   it('removes an exclusion and explains the pairing is matchable again', async () => {
     mockList([makeRecord()]);
-    vi.mocked(api.deleteEventSyncExclusion).mockResolvedValue(undefined);
+    // Bead hjtln.7: the delete answers 200 with journalRowsUnwritten.
+    vi.mocked(api.deleteEventSyncExclusion).mockResolvedValue({ journalRowsUnwritten: 0 });
 
     render(<EventSyncExclusionsPanel />);
     fireEvent.click(await screen.findByRole('button', { name: /remove/i }));

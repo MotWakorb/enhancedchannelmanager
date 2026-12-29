@@ -223,7 +223,7 @@ async def build_bundle(test_engine, extra_log_lines=None, extra_streams=None,
                         channel_profiles_error=None, return_client=False,
                         recent_logs_provider=None, persistent_log_snapshot=None,
                         ring_log_snapshot=None, persistent_log_policy=None,
-                        persistent_snapshot_observer=None):
+                        persistent_snapshot_observer=None, groups=None):
     """Drive the REAL :func:`_build_debug_bundle` and return its bytes.
 
     ``only_shapes`` narrows the stream set to the named recorded shapes, so a
@@ -231,7 +231,8 @@ async def build_bundle(test_engine, extra_log_lines=None, extra_streams=None,
     union. ``disable_value_rule`` empties EVERY source the harvester reads —
     account records AND settings — so the shape fallback can be exercised
     alone; emptying only the accounts would leave the settings credentials
-    behind and quietly keep the value rule armed.
+    behind and quietly keep the value rule armed. ``groups`` replaces the
+    Dispatcharr channel-group list the fake upstream returns.
     """
     streams = build_streams(only_shapes=only_shapes)
     if extra_streams:
@@ -248,7 +249,8 @@ async def build_bundle(test_engine, extra_log_lines=None, extra_streams=None,
     }
     channel.update(extra_channel_fields or {})
     channels = [channel]
-    groups = [{"id": 10, "name": "Synthetic Group"}]
+    if groups is None:
+        groups = [{"id": 10, "name": "Synthetic Group"}]
     if disable_value_rule:
         m3u_accounts = []
     if m3u_accounts is None:

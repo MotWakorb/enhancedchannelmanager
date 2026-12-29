@@ -58,6 +58,8 @@ separate first refresh. Watch the **Status** column.
 | **Processing** | Parsing M3U content |
 | **Disabled** | Account turned off (the row's toggle) |
 
+Dispatcharr's own internal **custom** account is hidden from this list on purpose, so you may see one fewer account here than Dispatcharr itself reports. ECM hides it from every other account list and picker too: the Streams pane provider filter, the Channel Pipeline **Provider** condition, the M3U Changes **Filter by Account** menu, the M3U Digest account filter, and the probe capacity guidance in Settings. Two consequences follow. Any real account you name "Custom" (in any capitalisation) is hidden the same way, and manually added streams in that bucket cannot be targeted by provider from those pickers.
+
 ### Refresh an account's playlist
 
 1. To refresh one account now, click **Refresh account** on its row.
@@ -65,6 +67,13 @@ separate first refresh. Watch the **Status** column.
 
 **Result:** ECM re-downloads and re-parses the playlist and reports how many
 streams were created, updated, marked stale, or removed.
+
+After **Refresh All**, the button reads **Refreshing...** until every
+account has finished. Then one notification says how it went, for example
+"Refreshed all 3 M3U accounts." or "Refreshed 2 of 3 M3U accounts. Failed:
+Provider B." If an account is still refreshing after 5 minutes, the
+notification names it as still refreshing instead. The notification only
+appears if M3U Manager is still open when the refresh finishes.
 
 For a recurring refresh you don't have to remember to trigger yourself,
 either raise the account's own **Refresh (hours)** field (above, this
@@ -81,11 +90,10 @@ refreshes independently of each account's own **Refresh (hours)** setting.
 
 **Result:** ECM stores the priority, but it has **no effect on stream
 ordering by itself**. It only feeds the **M3U Priority** criterion in
-Smart Sort, which is off by default. Enable it under [Settings → Channel
-Defaults → Set which criteria Smart Sort uses, and in what
-order](../settings/channel-defaults.md#set-which-criteria-smart-sort-uses-and-in-what-order)
-for this priority to actually change how ECM orders streams within a
-channel.
+Smart Sort, which is off by default. Under [Settings → Channel Defaults →
+Choose how Smart Sort ranks streams](../settings/channel-defaults.md#choose-how-smart-sort-ranks-streams),
+either enable **M3U Priority** in Priority mode or add an M3U Priority rule in
+Points mode for this value to change how ECM orders streams within a channel.
 
 ### Filter out streams before they're imported
 

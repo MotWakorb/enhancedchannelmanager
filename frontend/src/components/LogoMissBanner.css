@@ -85,7 +85,7 @@
 
 .logo-miss-channel-id {
   margin-left: 0.375rem;
-  color: var(--text-tertiary, var(--text-secondary));
+  color: var(--text-secondary);
   font-size: 0.8125rem;
 }
 

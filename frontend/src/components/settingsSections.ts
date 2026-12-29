@@ -15,7 +15,7 @@
 
 /**
  * The Settings drill-in's sidebar groups, in rendered order (bead
- * `enhancedchannelmanager-70u0r.3`, PO decision D1).
+ * `enhancedchannelmanager-70u0r.3`, policy decision D1).
  *
  * Ordered along the operator's path, mirroring the rationale
  * `navigationGroups.ts` applies to the primary sidebar: what ECM talks to,
@@ -101,7 +101,7 @@ const SECTION_DEFINITIONS = [
   {
     id: 'normalization', label: 'Channel Normalization', icon: 'auto_fix_high',
     group: 'Channel Processing',
-    description: 'Configure tag-based patterns for cleaning up channel names during bulk channel creation.',
+    description: 'Configure normalization rules and reusable preferred-name mappings for channel creation.',
   },
   {
     id: 'tag-engine', label: 'Tags', icon: 'label',
@@ -118,7 +118,7 @@ const SECTION_DEFINITIONS = [
   {
     id: 'email', label: 'Notification Settings', icon: 'notifications',
     group: 'Notifications & Reports',
-    description: 'Configure notification channels (Email, Discord, Telegram) for alerts and reports.',
+    description: 'Configure email delivery and alert destinations (Discord, Telegram, email, ntfy), and choose which alerts each destination receives.',
   },
   {
     id: 'm3u-digest', label: 'M3U Digest', icon: 'mail',

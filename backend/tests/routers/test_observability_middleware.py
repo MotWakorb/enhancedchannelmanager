@@ -313,11 +313,10 @@ class TestHttpRequestCounter:
 def _mk_dispatcharr_client_mock(status: int = 200):
     mock_client = MagicMock()
     mock_client.base_url = "http://dispatcharr.example:9191"
-    inner = MagicMock()
     mock_response = MagicMock()
     mock_response.status_code = status
-    inner.get = AsyncMock(return_value=mock_response)
-    mock_client._client = inner
+    # The readiness probe pings via ``client.ping()`` (xc5l9).
+    mock_client.ping = AsyncMock(return_value=mock_response)
     return mock_client
 
 

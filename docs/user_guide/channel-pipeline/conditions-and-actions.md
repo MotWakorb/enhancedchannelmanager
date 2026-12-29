@@ -54,6 +54,19 @@ rest of the rule dialog.
 condition in plain English, e.g. *"When a stream matches 1 condition..."*
 This confirms the rule engine parsed what you meant before you add an action.
 
+### Match an assigned channel's group
+
+Choose **Channel Group** / **Is**, then search for and select the group by
+name. The choices show channel counts and include groups with existing channels.
+ECM saves the selected group's integer ID, so you do not need to look it up or
+type it manually. API rules use, for example,
+`{"type": "channel_in_group", "value": 42}` (not `"42"` or a group name).
+
+This condition checks the group of the channel the stream is already assigned
+to. An unassigned stream does not match, even if its provider group has the same
+name. Use **Stream Group Is** to match the provider's M3U group instead, or
+**Normalized Match in Group** to compare names against channels in a group.
+
 ### Add an action to do something with a match
 
 1. Click **Add Action**, then pick an **Action type** from the dropdown.
@@ -64,12 +77,12 @@ This confirms the rule engine parsed what you meant before you add an action.
    | Create Channel | Create a new channel for the stream |
    | Create Group | Create a new channel group |
    | Merge Streams | Merge the stream into an existing channel |
-   | Assign Logo | Assign a logo to the channel |
+   | Assign Logo | Assign a logo to the channel. **Rollback** of a run with no pre-run snapshot puts the old logo back, even over a later change; the confirmation lists any later change it would replace (see [Undo a pipeline run](../troubleshooting/recovery-patterns.md#rollback-puts-channel-fields-back-even-over-later-edits)). The same holds for Assign TVG-ID, Assign EPG and Assign Profile |
    | Assign TVG-ID | Set the TVG-ID for the channel |
-   | Assign EPG | Assign an EPG data source |
+   | Assign EPG | Assign an EPG source: you pick the source, and ECM picks that source's best-matching entry for each channel (a saved rule stores the source's own id, not an id from an EPG match result). In a direct run, when the source is an ECM dummy EPG feed and it has no entry yet for a channel this run created, the assignment is deferred and retried once after the run regenerates and refreshes the feed; a retry that still finds no entry is recorded as a failed action for the rule. A planned run (prepare/commit) cannot regenerate the feed before committing, so there the assignment fails with a reason that says so instead of being deferred. A successful retry assigns the guide data and changes the channel's TVG-ID only when *set TVG-ID* is enabled on the action |
    | Assign Profile | Assign a stream profile |
    | Set Channel Profile | Enable the selected channel profile(s) and remove the channel from all others (exclusive membership) |
-   | Set Channel Number | Set the channel number |
+   | Set Channel Number | Set the channel number. Only **Rollback** of a run with no pre-run snapshot can put the old number back; **Undo this run** (the snapshot restore most runs use) never changes channel numbers. Rollback puts the old number back like the other channel fields, even if somebody changed it after the run; the confirmation lists any later number it would replace and any channel that already uses the number it restores (see [Undo a pipeline run](../troubleshooting/recovery-patterns.md#rollback-puts-channel-fields-back-even-over-later-edits)) |
    | Set Variable | Define a reusable variable from stream data |
    | Remove From Channel | Remove this stream from its current channel |
    | Set Stream Priority | Move the stream to lowest or highest priority within its channel |
@@ -93,6 +106,18 @@ This confirms the rule engine parsed what you meant before you add an action.
      action)"* inline.
    - **If already exists**: what to do when a channel with that name
      already exists, choose **Skip**, **Merge**, or **Merge only**.
+   - **TVG-ID for new channels**: **Inherit from stream** by default, which
+     copies the matched stream's TVG-ID onto the new channel. Choose **Leave
+     empty** when the rule pairs its channels with a dummy EPG or an
+     **Assign EPG** action. This action then creates channels without
+     copying the stream's TVG-ID and skips its own TVG-ID back-fill when
+     **If already exists** is **Update**. Existing IDs and EPG assignments
+     are unchanged, and other actions (an inheriting Create Channel, or
+     **Assign EPG** with *set TVG-ID*) can still assign an ID. This prevents
+     exact matching through the inherited provider ID; Dispatcharr may still
+     match the channel to a guide entry by name. Outside the web UI (the API and MCP
+     tools), inheriting is what happens when the setting is left out or
+     empty; only an explicit "none" suppresses it.
    - **Channel Numbering**: **Auto (sequential from 1)** by default, or a
      fixed starting number. This is the setting behind the "Auto gotcha" in
      [Channel Sort vs. Channel Numbering](sort-vs-numbering.md#the-auto-gotcha).

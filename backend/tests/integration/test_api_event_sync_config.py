@@ -150,6 +150,50 @@ class TestCreateRuleEventSyncConfig:
         )
 
 
+class TestPinMasterStreamFirstApi:
+    """bead g73sm: pin_master_stream_first through POST /rules."""
+
+    def _create(self, test_client, mock_db_session, config):
+        added = []
+        mock_db_session.add = added.append
+        with patch("routers.channel_pipeline.journal.log_entry"):
+            response = test_client.post(
+                "/api/auto-creation/rules",
+                json=_rule_body(event_sync_config=config),
+            )
+        return response, added
+
+    @pytest.mark.parametrize("value", [True, False])
+    def test_explicit_value_persists(self, test_client, mock_db_session, value):
+        response, added = self._create(
+            test_client, mock_db_session,
+            _valid_config(pin_master_stream_first=value),
+        )
+        assert response.status_code == 200
+        assert added[0].get_event_sync_config()[
+            "pin_master_stream_first"] is value
+
+    def test_absent_key_stays_absent(self, test_client, mock_db_session):
+        """Absent follows parse_master_from_stream, so it is not filled."""
+        response, added = self._create(
+            test_client, mock_db_session,
+            _valid_config(parse_master_from_stream=True),
+        )
+        assert response.status_code == 200
+        assert "pin_master_stream_first" not in added[0].get_event_sync_config()
+
+    def test_non_boolean_rejected(self, test_client, mock_db_session):
+        response, _ = self._create(
+            test_client, mock_db_session,
+            _valid_config(pin_master_stream_first="yes"),
+        )
+        assert response.status_code == 400
+        assert any(
+            "pin_master_stream_first" in e
+            for e in response.json()["detail"]["errors"]
+        )
+
+
 class TestUpdateRuleEventSyncConfig:
     def _mock_rule(self, mock_db_session) -> MagicMock:
         rule = MagicMock()
@@ -239,6 +283,7 @@ class TestDuplicateKeepsKind:
         source.name = "Event Rule"
         source.priority = 0
         source.event_sync_config = '{"master_group_id": 10, "secondary_group_ids": [20]}'
+        source.required_provider_ids = None
         mock_db_session.query.return_value.filter.return_value.first.return_value = source
 
         added = []

@@ -44,10 +44,12 @@ jobs:
       pull-requests: read
     outputs:
       code_paths_changed: ${{ steps.classify.outputs.code_paths_changed }}
+      docs_paths_changed: ${{ steps.classify.outputs.docs_paths_changed }}
       docs_site_affected: ${{ steps.classify.outputs.docs_site_affected }}
+      browser_specs_affected: ${{ steps.classify.outputs.browser_specs_affected }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 1
 
@@ -65,7 +67,7 @@ jobs:
       dependency_files_changed: ${{ steps.classify.outputs.dependency_files_changed }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
 
@@ -115,10 +117,10 @@ jobs:
       && needs.detect-dependency-change.outputs.dependency_files_changed == 'true'))
     steps:
       - name: Checkout repository
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '22'
           cache: 'npm'
@@ -147,10 +149,10 @@ jobs:
       && needs.detect-dependency-change.outputs.dependency_files_changed == 'true'))
     steps:
       - name: Checkout repository
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Setup Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
 
@@ -162,6 +164,14 @@ jobs:
         # PYSEC-2024-48: aiohttp (no fix available for our version range)
         run: pip-audit -r requirements.txt --ignore-vuln PYSEC-2024-48
 
+      # The test-only lock (backend/tests/requirements-test.txt) is in no
+      # image, but CI installs it. Its own step because it is hash-pinned and
+      # the runtime lock is not, and so the aiohttp exception above does not
+      # reach it.
+      - name: Run pip-audit on the test-only lock
+        working-directory: backend
+        run: pip-audit -r tests/requirements-test.txt
+
   # MCP dependencies are a publication gate on dev and main as well as a
   # pre-merge signal. Unlike the legacy backend scan above, this job cannot
   # skip on dev: both MCP image builders require it before pushing a digest.
@@ -172,10 +182,10 @@ jobs:
     if: needs.detect.outputs.code_paths_changed != 'false'
     steps:
       - name: Checkout repository
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Setup Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
 
@@ -226,27 +236,28 @@ jobs:
       matrix:
         language: ['javascript-typescript', 'python']
     steps:
-      # Only explicitly inert machine state can reach this no-op. Every
-      # Markdown path runs CodeQL with the rest of the required gates.
-      - name: Inert-only change, no code to analyse
+      # Only inert machine state and the audited docs allowlist (bead
+      # enhancedchannelmanager-wf6dq.29) can reach this no-op: neither holds
+      # Python or TypeScript. Every other path runs CodeQL.
+      - name: No code-gate input changed, no code to analyse
         if: needs.detect.outputs.code_paths_changed == 'false'
         run: |
-          echo "Every changed path is on the classifier's explicit inert allowlist."
+          echo "Every changed path is on the classifier's inert or docs allowlist."
           echo "CodeQL has no changed ${{ matrix.language }} source to scan,"
           echo "so this check passes without running the analysis."
           # The check name is the same whether the analysis ran or not. Say
           # which happened in the run summary so the rollup is readable
           # without opening the job log. See bead enhancedchannelmanager-t4d5w.
-          echo "**CodeQL Analysis (${{ matrix.language }})**: inert machine-state change, the analysis and delta-zero alert gate were NOT run." \
+          echo "**CodeQL Analysis (${{ matrix.language }})**: no code-gate input changed, the analysis and delta-zero alert gate were NOT run." \
             >> "$GITHUB_STEP_SUMMARY"
 
       - name: Checkout repository
         if: needs.detect.outputs.code_paths_changed != 'false'
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Initialize CodeQL
         if: needs.detect.outputs.code_paths_changed != 'false'
-        uses: github/codeql-action/init@ff2f1c621b7f889edc0d3c761ac2e6a3f8cdb0dd # v4
+        uses: github/codeql-action/init@ff2f1c621b7f889edc0d3c761ac2e6a3f8cdb0dd # v4.37.7
         with:
           languages: ${{ matrix.language }}
           queries: security-and-quality
@@ -254,12 +265,12 @@ jobs:
 
       - name: Autobuild
         if: needs.detect.outputs.code_paths_changed != 'false'
-        uses: github/codeql-action/autobuild@ff2f1c621b7f889edc0d3c761ac2e6a3f8cdb0dd # v4
+        uses: github/codeql-action/autobuild@ff2f1c621b7f889edc0d3c761ac2e6a3f8cdb0dd # v4.37.7
 
       - name: Perform CodeQL Analysis
         id: analyze
         if: needs.detect.outputs.code_paths_changed != 'false'
-        uses: github/codeql-action/analyze@ff2f1c621b7f889edc0d3c761ac2e6a3f8cdb0dd # v4
+        uses: github/codeql-action/analyze@ff2f1c621b7f889edc0d3c761ac2e6a3f8cdb0dd # v4.37.7
         with:
           category: "/language:${{ matrix.language }}"
 
@@ -444,6 +455,45 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # BuildKit cache policy. No image build reads or writes the BuildKit
+  # GitHub Actions layer cache.
+  #   - ECM builds (bead enhancedchannelmanager-wf6dq.26): the runtime-base
+  #     `apk upgrade` layer is never reused (bead wf6dq.24). BuildKit keys it on
+  #     the base digest, the RUN text and its mounts, never on the Alpine
+  #     package index, so a cached layer would silently skip Alpine security
+  #     fixes. ECM_ALPINE_UPGRADE_NONCE is unique to each run attempt, so the
+  #     upgrade and every layer built on it (the source builders and the whole
+  #     final stage) run fresh on every build. The mode=min export that bead
+  #     34vey introduced held only final-stage layers, so from release 0217 on
+  #     it could never be reused: dev Build logs show the cache import running
+  #     and no `CACHED` step, while every dev push still wrote about 1.8 GB per
+  #     architecture into the repository's 10 GB Actions cache. It is gone.
+  #   - MCP builds set `no-cache: true` (bead wf6dq.23), for the same
+  #     `apk upgrade` reason.
+  # scripts/check_mcp_supply_chain.py enforces the nonce and the MCP policy;
+  # backend/tests/unit/test_build_cache_policy.py pins all of it, and keeps
+  # any future gha cache export mode=min and limited to dev pushes.
+
+  # Source-input cache policy (bead enhancedchannelmanager-bt3p3). Each ECM
+  # build fetched its pinned pre-build inputs (resdet, the architecture's 75
+  # musllinux wheels and the GNU source closure, 84 downloads) from upstream on
+  # every run. scripts/source_cache.py keeps a verified copy between runs:
+  #   - The key is the hash of the plan read from the pinned manifests, so any
+  #     pin change is a new key. There are no restore-keys: a cache for other
+  #     pins is never restored.
+  #   - `prime` rehashes every restored entry, discards anything that does not
+  #     match the plan, fetches what is missing with the preparers' own
+  #     verified fetchers, and only then writes the plan marker.
+  #   - The build receives it as the `source-cache` named context. Inside the
+  #     build the preparers refuse a marker for any other plan and rehash every
+  #     entry again; a missing or wrong entry fails the build, never fetches.
+  #     Without the named context the stage is empty and they fetch as before.
+  #   - Only pushes to dev save, and only on a key miss. Pull requests read
+  #     dev's entries and never write.
+  # The delivered bytes are the same either way; only build-time receipts that
+  # never reach the image record a rehashed cache copy instead of a download.
+  # backend/tests/unit/test_source_cache.py pins this.
+
   # Each architecture is built once into an OCI archive. Verification jobs
   # consume that exact archive; publication later promotes it without rebuilding.
   build-amd64:
@@ -456,29 +506,55 @@ jobs:
     outputs:
       digest: ${{ steps.digest.outputs.digest }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
       - id: version
         run: |
+          test "$(uname -m)" = x86_64 || { echo "::error::Runner architecture check failed: uname -m reported '$(uname -m)', the AMD64 image build requires x86_64"; exit 1; }
+          python3 scripts/compose_alpine_dockerfile.py --check
           echo "version=$(jq -r '.version' frontend/package.json)" >> "$GITHUB_OUTPUT"
-          test "${{ github.ref }}" = refs/heads/dev && channel=dev || channel=latest
+          if test "${{ github.ref }}" = refs/heads/dev || test "${{ github.base_ref }}" = dev; then channel=dev; else channel=latest; fi
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      # Verified source-input cache (bead enhancedchannelmanager-bt3p3). See
+      # the source-input cache policy comment above build-amd64.
+      - name: Compute the pinned source-input cache key
+        id: source-cache-key
+        run: echo "key=$(python3 scripts/source_cache.py key --arch amd64)" >> "$GITHUB_OUTPUT"
+      - name: Restore the verified source-input cache
+        id: source-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ecm-source-cache
+          key: ${{ steps.source-cache-key.outputs.key }}
+      - name: Verify and complete the source-input cache
+        run: python3 scripts/source_cache.py prime --arch amd64 --cache-dir "$RUNNER_TEMP/ecm-source-cache"
+      - name: Save the verified source-input cache
+        if: steps.source-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ecm-source-cache
+          key: ${{ steps.source-cache-key.outputs.key }}
       - name: Build immutable ECM AMD64 candidate
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
         with:
           context: .
           platforms: linux/amd64
           outputs: type=oci,dest=/tmp/ecm-amd64.oci.tar
+          build-contexts: source-cache=${{ runner.temp }}/ecm-source-cache
           build-args: |
             GIT_COMMIT=${{ github.sha }}
             ECM_VERSION=${{ steps.version.outputs.version }}
             RELEASE_CHANNEL=${{ steps.version.outputs.channel }}
-          cache-from: type=gha,scope=amd64
-          cache-to: type=gha,mode=max,scope=amd64
+            ECM_ALPINE_UPGRADE_NONCE=${{ github.run_id }}-${{ github.run_attempt }}
       - name: Capture non-empty OCI manifest digest
         id: digest
         run: echo "digest=$(python scripts/candidate_image.py digest /tmp/ecm-amd64.oci.tar)" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ecm-amd64-candidate
           path: /tmp/ecm-amd64.oci.tar
@@ -495,29 +571,55 @@ jobs:
     outputs:
       digest: ${{ steps.digest.outputs.digest }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
       - id: version
         run: |
+          test "$(uname -m)" = aarch64 || { echo "::error::Runner architecture check failed: uname -m reported '$(uname -m)', the ARM64 image build requires aarch64"; exit 1; }
+          python3 scripts/compose_alpine_dockerfile.py --check
           echo "version=$(jq -r '.version' frontend/package.json)" >> "$GITHUB_OUTPUT"
-          test "${{ github.ref }}" = refs/heads/dev && channel=dev || channel=latest
+          if test "${{ github.ref }}" = refs/heads/dev || test "${{ github.base_ref }}" = dev; then channel=dev; else channel=latest; fi
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      # Verified source-input cache (bead enhancedchannelmanager-bt3p3). See
+      # the source-input cache policy comment above build-amd64.
+      - name: Compute the pinned source-input cache key
+        id: source-cache-key
+        run: echo "key=$(python3 scripts/source_cache.py key --arch arm64)" >> "$GITHUB_OUTPUT"
+      - name: Restore the verified source-input cache
+        id: source-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ecm-source-cache
+          key: ${{ steps.source-cache-key.outputs.key }}
+      - name: Verify and complete the source-input cache
+        run: python3 scripts/source_cache.py prime --arch arm64 --cache-dir "$RUNNER_TEMP/ecm-source-cache"
+      - name: Save the verified source-input cache
+        if: steps.source-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ecm-source-cache
+          key: ${{ steps.source-cache-key.outputs.key }}
       - name: Build immutable ECM ARM64 candidate
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
         with:
           context: .
           platforms: linux/arm64
           outputs: type=oci,dest=/tmp/ecm-arm64.oci.tar
+          build-contexts: source-cache=${{ runner.temp }}/ecm-source-cache
           build-args: |
             GIT_COMMIT=${{ github.sha }}
             ECM_VERSION=${{ steps.version.outputs.version }}
             RELEASE_CHANNEL=${{ steps.version.outputs.channel }}
-          cache-from: type=gha,scope=arm64
-          cache-to: type=gha,mode=max,scope=arm64
+            ECM_ALPINE_UPGRADE_NONCE=${{ github.run_id }}-${{ github.run_attempt }}
       - name: Capture non-empty OCI manifest digest
         id: digest
         run: echo "digest=$(python scripts/candidate_image.py digest /tmp/ecm-arm64.oci.tar)" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ecm-arm64-candidate
           path: /tmp/ecm-arm64.oci.tar
@@ -534,20 +636,28 @@ jobs:
     outputs:
       digest: ${{ steps.digest.outputs.digest }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
       - name: Build immutable MCP AMD64 candidate
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
         with:
           context: ./mcp-server
           platforms: linux/amd64
           outputs: type=oci,dest=/tmp/mcp-amd64.oci.tar
-          cache-from: type=gha,scope=mcp-amd64
-          cache-to: type=gha,mode=max,scope=mcp-amd64
+          # Never reuse layer cache (bead wf6dq.23): BuildKit keys the
+          # `apk upgrade` layer on the base digest and RUN text, not on the
+          # Alpine package index, so a cached layer silently skips new Alpine
+          # security fixes. scripts/check_mcp_supply_chain.py enforces this.
+          no-cache: true
       - name: Capture non-empty OCI manifest digest
         id: digest
         run: echo "digest=$(python scripts/candidate_image.py digest /tmp/mcp-amd64.oci.tar)" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mcp-amd64-candidate
           path: /tmp/mcp-amd64.oci.tar
@@ -564,29 +674,179 @@ jobs:
     outputs:
       digest: ${{ steps.digest.outputs.digest }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
       - name: Build immutable MCP ARM64 candidate
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
         with:
           context: ./mcp-server
           platforms: linux/arm64
           outputs: type=oci,dest=/tmp/mcp-arm64.oci.tar
-          cache-from: type=gha,scope=mcp-arm64
-          cache-to: type=gha,mode=max,scope=mcp-arm64
+          # Never reuse layer cache (bead wf6dq.23): BuildKit keys the
+          # `apk upgrade` layer on the base digest and RUN text, not on the
+          # Alpine package index, so a cached layer silently skips new Alpine
+          # security fixes. scripts/check_mcp_supply_chain.py enforces this.
+          no-cache: true
       - name: Capture non-empty OCI manifest digest
         id: digest
         run: echo "digest=$(python scripts/candidate_image.py digest /tmp/mcp-arm64.oci.tar)" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mcp-arm64-candidate
           path: /tmp/mcp-arm64.oci.tar
           retention-days: 1
           if-no-files-found: error
 
+  # Native execution consumes the same OCI subjects as scanning/publication.
+  # Docker transport may rewrite a manifest, but must preserve its verified
+  # config ID, architecture and uncompressed rootfs. No rebuild or registry pull.
+  # Every candidate consumer fetches its archive with
+  # ./.github/actions/fetch-candidate, which checks the download against the
+  # artifact's recorded size and digest and retries a truncated one before the
+  # candidate is judged (bead enhancedchannelmanager-wf6dq.30). Listing the
+  # run's artifacts needs `actions: read`.
+  native-runtime-amd64:
+    name: Native Runtime (AMD64)
+    # This transport is reviewed against skopeo 1.13.3 on Ubuntu 24.04.
+    # A moving runner image must not silently invalidate the version contract.
+    runs-on: ubuntu-24.04
+    needs: [build-amd64]
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: ./.github/actions/fetch-candidate
+        with:
+          name: ecm-amd64-candidate
+          path: /tmp
+      - name: Verify and execute exact native candidate
+        run: |
+          set -euo pipefail
+          mkdir -p native-evidence
+          python scripts/candidate_image.py verify-archive /tmp/ecm-amd64.oci.tar --expected '${{ needs.build-amd64.outputs.digest }}'
+          python scripts/candidate_image.py runtime-config /tmp/ecm-amd64.oci.tar --expected '${{ needs.build-amd64.outputs.digest }}' --architecture amd64 > native-evidence/identity.json
+          skopeo --version
+          test "$(skopeo --version)" = "skopeo version 1.13.3" || { echo "::error::skopeo version check failed: this runner has '$(skopeo --version 2>&1 || true)', the candidate steps require 'skopeo version 1.13.3'"; exit 1; }
+          skopeo copy oci-archive:/tmp/ecm-amd64.oci.tar docker-archive:/tmp/ecm-amd64.runtime.docker.tar:ecm-native-amd64:candidate
+          docker load --input /tmp/ecm-amd64.runtime.docker.tar
+          image_id=$(jq -er '.ConfigDigest' native-evidence/identity.json)
+          docker image inspect "$image_id" > native-evidence/loaded-image.json
+          python scripts/candidate_image.py verify-loaded native-evidence/identity.json --inspect native-evidence/loaded-image.json
+          python scripts/native_image_gate.py --image "$image_id" > native-evidence/runtime.json
+          jq -n --arg sha '${{ github.sha }}' --slurpfile identity native-evidence/identity.json '{sha:$sha,identity:$identity[0]}' > native-evidence/subject.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: native-runtime-amd64-${{ github.sha }}
+          path: native-evidence/
+          retention-days: 14
+          if-no-files-found: error
+
+  # MCP container isolation on the exact candidates (bead
+  # enhancedchannelmanager-bt3p3). This gate used to run in test.yml's MCP
+  # Server Tests on images that job rebuilt from source with no cache: a third
+  # full upstream source fetch on every push, and images that were not the
+  # bytes later published. It now runs on the ECM and MCP AMD64 candidate
+  # archives, each loaded only after its digest is verified, and the gate
+  # checks the containers run exactly those image IDs. attest-image-candidates
+  # requires it, and publication waits for this Build run and its attestation
+  # (bead xw7xh), so no image is published without it.
+  mcp-isolation-amd64:
+    name: MCP Container Isolation (AMD64)
+    # The skopeo 1.13.3 transport contract, as in native-runtime-amd64.
+    runs-on: ubuntu-24.04
+    needs: [build-amd64, build-mcp-amd64]
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: ./.github/actions/fetch-candidate
+        with:
+          name: ecm-amd64-candidate
+          path: /tmp
+      - uses: ./.github/actions/fetch-candidate
+        with:
+          name: mcp-amd64-candidate
+          path: /tmp
+      - name: Load the exact ECM and MCP candidates as the gate's images
+        run: |
+          set -euo pipefail
+          mkdir -p mcp-isolation
+          test "$(skopeo --version)" = "skopeo version 1.13.3" || { echo "::error::skopeo version check failed: this runner has '$(skopeo --version 2>&1 || true)', the candidate steps require 'skopeo version 1.13.3'"; exit 1; }
+          # name, archive, expected digest, compose image name, env variable
+          load_candidate() {
+            python scripts/candidate_image.py verify-archive "$2" --expected "$3"
+            python scripts/candidate_image.py runtime-config "$2" --expected "$3" --architecture amd64 > "mcp-isolation/$1-identity.json"
+            skopeo copy "oci-archive:$2" "docker-archive:/tmp/$1-isolation.docker.tar"
+            docker load --input "/tmp/$1-isolation.docker.tar"
+            image_id=$(jq -er '.ConfigDigest' "mcp-isolation/$1-identity.json")
+            docker image inspect "$image_id" > "mcp-isolation/$1-loaded-image.json"
+            python scripts/candidate_image.py verify-loaded "mcp-isolation/$1-identity.json" --inspect "mcp-isolation/$1-loaded-image.json"
+            # The compose project's image name for the service, which the gate
+            # starts with --no-build.
+            docker tag "$image_id" "$4"
+            echo "$5=$(docker image inspect -f '{{.Id}}' "$image_id")" >> "$GITHUB_ENV"
+          }
+          load_candidate ecm /tmp/ecm-amd64.oci.tar '${{ needs.build-amd64.outputs.digest }}' ecmmcpgate-ecm:latest MCP_GATE_EXPECT_ECM_IMAGE
+          load_candidate mcp /tmp/mcp-amd64.oci.tar '${{ needs.build-mcp-amd64.outputs.digest }}' ecmmcpgate-ecm-mcp:latest MCP_GATE_EXPECT_MCP_IMAGE
+      - name: Assert MCP container runtime isolation
+        env:
+          COMPOSE_BUILD: "false"
+          MCP_GATE_PROJECT: ecmmcpgate
+        run: |
+          # Twice, because the invariant is "any PUID/PGID pair the compose
+          # file accepts", not "1000:1000". Only the second run exercises the
+          # entrypoint's chown against a uid the images were not built with.
+          bash scripts/test_mcp_container_hardening.sh
+          PUID=1571 PGID=1572 bash scripts/test_mcp_container_hardening.sh
+
+  native-runtime-arm64:
+    name: Native Runtime (ARM64)
+    runs-on: ubuntu-24.04-arm
+    needs: [build-arm64]
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: ./.github/actions/fetch-candidate
+        with:
+          name: ecm-arm64-candidate
+          path: /tmp
+      - name: Verify and execute exact native candidate
+        run: |
+          set -euo pipefail
+          mkdir -p native-evidence
+          python scripts/candidate_image.py verify-archive /tmp/ecm-arm64.oci.tar --expected '${{ needs.build-arm64.outputs.digest }}'
+          python scripts/candidate_image.py runtime-config /tmp/ecm-arm64.oci.tar --expected '${{ needs.build-arm64.outputs.digest }}' --architecture arm64 > native-evidence/identity.json
+          skopeo --version
+          test "$(skopeo --version)" = "skopeo version 1.13.3" || { echo "::error::skopeo version check failed: this runner has '$(skopeo --version 2>&1 || true)', the candidate steps require 'skopeo version 1.13.3'"; exit 1; }
+          skopeo copy oci-archive:/tmp/ecm-arm64.oci.tar docker-archive:/tmp/ecm-arm64.runtime.docker.tar:ecm-native-arm64:candidate
+          docker load --input /tmp/ecm-arm64.runtime.docker.tar
+          image_id=$(jq -er '.ConfigDigest' native-evidence/identity.json)
+          docker image inspect "$image_id" > native-evidence/loaded-image.json
+          python scripts/candidate_image.py verify-loaded native-evidence/identity.json --inspect native-evidence/loaded-image.json
+          python scripts/native_image_gate.py --image "$image_id" > native-evidence/runtime.json
+          jq -n --arg sha '${{ github.sha }}' --slurpfile identity native-evidence/identity.json '{sha:$sha,identity:$identity[0]}' > native-evidence/subject.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: native-runtime-arm64-${{ github.sha }}
+          path: native-evidence/
+          retention-days: 14
+          if-no-files-found: error
+
   # ECM candidate scans, one per architecture. The two jobs are deliberate
-  # mirror images of each other: same Trivy action pin, same
-  # `exit-code: '1'`, same `ignore-unfixed: true`, same
+  # mirror images of each other: same Trivy action pin and Trivy `version`
+  # (the MCP scans pin the same one; bead 2msyv), same
+  # `exit-code: '1'`, no unfixed/suppression exemptions, same
   # `severity: 'CRITICAL,HIGH'`, each reading only the OCI archive its own
   # build job produced. Change one and change the other, or one
   # architecture publishes on a weaker bar than its twin.
@@ -599,93 +859,233 @@ jobs:
     name: Container Security Scan (Trivy)
     runs-on: ubuntu-24.04
     needs: [build-amd64]
+    permissions:
+      actions: read
+      contents: read
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: ./.github/actions/fetch-candidate
         with:
           name: ecm-amd64-candidate
           path: /tmp
       - name: Verify exact candidate identity
         run: |
+          set -euo pipefail
+          mkdir -p native-scan
           python scripts/candidate_image.py verify-archive /tmp/ecm-amd64.oci.tar --expected '${{ needs.build-amd64.outputs.digest }}'
-          test "$(skopeo --version)" = "skopeo version 1.13.3"
+          python scripts/candidate_image.py runtime-config /tmp/ecm-amd64.oci.tar --expected '${{ needs.build-amd64.outputs.digest }}' --architecture amd64 > native-scan/identity.json
+          test "$(skopeo --version)" = "skopeo version 1.13.3" || { echo "::error::skopeo version check failed: this runner has '$(skopeo --version 2>&1 || true)', the candidate steps require 'skopeo version 1.13.3'"; exit 1; }
           skopeo copy oci-archive:/tmp/ecm-amd64.oci.tar docker-archive:/tmp/trivy-ecm-amd64-scan.docker.tar
-      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+          docker load --input /tmp/trivy-ecm-amd64-scan.docker.tar
+          image_id=$(jq -er '.ConfigDigest' native-scan/identity.json)
+          docker image inspect "$image_id" > native-scan/loaded-image.json
+          python scripts/candidate_image.py verify-loaded native-scan/identity.json --inspect native-scan/loaded-image.json
+          docker run --rm --pull never --read-only --network none --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 --entrypoint /usr/local/bin/python "$image_id" -I -c 'import json,subprocess; from pathlib import Path; p=subprocess.run(["/sbin/apk","query","--from","installed","--format","json","--all-matches","*"],check=True,capture_output=True,text=True); print(json.dumps({"packages":json.loads(p.stdout),"installed_database":Path("/lib/apk/db/installed").read_text()}))' > native-scan/live-apks.json
+          python -c 'import json; from pathlib import Path; p=json.loads(Path("native-scan/identity.json").read_text()); p["capture"]=json.loads(Path("native-scan/live-apks.json").read_text()); Path("native-scan/runtime-inventory.json").write_text(json.dumps(p,sort_keys=True,indent=2)+"\n")'
+          printf '%s\n' '${{ github.sha }}' > native-scan/source-sha.txt
+      # Exit 0 collects every severity; the validator and exit-1 scan below
+      # independently block HIGH/CRITICAL (including unfixed) findings.
+      - name: Collect complete findings and inventory
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_DETECTION_PRIORITY: comprehensive
         with:
+          version: v0.76.1
+          input: /tmp/trivy-ecm-amd64-scan.docker.tar
+          format: json
+          output: native-scan/findings.json
+          list-all-pkgs: 'true'
+          exit-code: '0'
+          ignore-unfixed: false
+          vuln-type: os,library
+          scanners: vuln
+          severity: 'UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL'
+          cache-dir: ${{ github.workspace }}/.cache/trivy
+      - name: Validate complete scan evidence
+        run: |
+          set -euo pipefail
+          trivy version --cache-dir "${{ github.workspace }}/.cache/trivy" --format json > native-scan/scanner.json
+          python scripts/check_native_image_scan.py --report native-scan/findings.json --identity native-scan/identity.json --scanner-identity native-scan/scanner.json --architecture amd64 --runtime-inventory native-scan/runtime-inventory.json
+      - name: Block all HIGH and CRITICAL findings
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_DETECTION_PRIORITY: comprehensive
+        with:
+          version: v0.76.1
           input: /tmp/trivy-ecm-amd64-scan.docker.tar
           format: table
           exit-code: '1'
-          ignore-unfixed: true
+          ignore-unfixed: false
           vuln-type: os,library
+          scanners: vuln
           severity: 'CRITICAL,HIGH'
+          cache-dir: ${{ github.workspace }}/.cache/trivy
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: native-scan-amd64-${{ github.sha }}
+          path: native-scan/
+          retention-days: 14
+          if-no-files-found: error
 
   trivy-scan-arm64:
     name: Container Security Scan (Trivy ARM64)
     runs-on: ubuntu-24.04-arm
     needs: [build-arm64]
+    permissions:
+      actions: read
+      contents: read
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: ./.github/actions/fetch-candidate
         with:
           name: ecm-arm64-candidate
           path: /tmp
       - name: Verify exact candidate identity
         run: |
+          set -euo pipefail
+          mkdir -p native-scan
           python scripts/candidate_image.py verify-archive /tmp/ecm-arm64.oci.tar --expected '${{ needs.build-arm64.outputs.digest }}'
-          test "$(skopeo --version)" = "skopeo version 1.13.3"
+          python scripts/candidate_image.py runtime-config /tmp/ecm-arm64.oci.tar --expected '${{ needs.build-arm64.outputs.digest }}' --architecture arm64 > native-scan/identity.json
+          test "$(skopeo --version)" = "skopeo version 1.13.3" || { echo "::error::skopeo version check failed: this runner has '$(skopeo --version 2>&1 || true)', the candidate steps require 'skopeo version 1.13.3'"; exit 1; }
           skopeo copy oci-archive:/tmp/ecm-arm64.oci.tar docker-archive:/tmp/trivy-ecm-arm64-scan.docker.tar
-      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+          docker load --input /tmp/trivy-ecm-arm64-scan.docker.tar
+          image_id=$(jq -er '.ConfigDigest' native-scan/identity.json)
+          docker image inspect "$image_id" > native-scan/loaded-image.json
+          python scripts/candidate_image.py verify-loaded native-scan/identity.json --inspect native-scan/loaded-image.json
+          docker run --rm --pull never --read-only --network none --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 --entrypoint /usr/local/bin/python "$image_id" -I -c 'import json,subprocess; from pathlib import Path; p=subprocess.run(["/sbin/apk","query","--from","installed","--format","json","--all-matches","*"],check=True,capture_output=True,text=True); print(json.dumps({"packages":json.loads(p.stdout),"installed_database":Path("/lib/apk/db/installed").read_text()}))' > native-scan/live-apks.json
+          python -c 'import json; from pathlib import Path; p=json.loads(Path("native-scan/identity.json").read_text()); p["capture"]=json.loads(Path("native-scan/live-apks.json").read_text()); Path("native-scan/runtime-inventory.json").write_text(json.dumps(p,sort_keys=True,indent=2)+"\n")'
+          printf '%s\n' '${{ github.sha }}' > native-scan/source-sha.txt
+      - name: Collect complete findings and inventory
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_DETECTION_PRIORITY: comprehensive
         with:
+          version: v0.76.1
+          input: /tmp/trivy-ecm-arm64-scan.docker.tar
+          format: json
+          output: native-scan/findings.json
+          list-all-pkgs: 'true'
+          exit-code: '0'
+          ignore-unfixed: false
+          vuln-type: os,library
+          scanners: vuln
+          severity: 'UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL'
+          cache-dir: ${{ github.workspace }}/.cache/trivy
+      - name: Validate complete scan evidence
+        run: |
+          set -euo pipefail
+          trivy version --cache-dir "${{ github.workspace }}/.cache/trivy" --format json > native-scan/scanner.json
+          python scripts/check_native_image_scan.py --report native-scan/findings.json --identity native-scan/identity.json --scanner-identity native-scan/scanner.json --architecture arm64 --runtime-inventory native-scan/runtime-inventory.json
+      - name: Block all HIGH and CRITICAL findings
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_DETECTION_PRIORITY: comprehensive
+        with:
+          version: v0.76.1
           input: /tmp/trivy-ecm-arm64-scan.docker.tar
           format: table
           exit-code: '1'
-          ignore-unfixed: true
+          ignore-unfixed: false
           vuln-type: os,library
+          scanners: vuln
           severity: 'CRITICAL,HIGH'
+          cache-dir: ${{ github.workspace }}/.cache/trivy
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: native-scan-arm64-${{ github.sha }}
+          path: native-scan/
+          retention-days: 14
+          if-no-files-found: error
 
   trivy-scan-mcp-amd64:
     name: MCP Container Security Scan (Trivy AMD64)
     runs-on: ubuntu-24.04
     needs: [build-mcp-amd64]
+    permissions:
+      actions: read
+      contents: read
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: ./.github/actions/fetch-candidate
         with:
           name: mcp-amd64-candidate
           path: /tmp
-      - run: |
+      - name: Verify bundled OpenSSL in exact MCP candidate
+        run: |
+          set -euo pipefail
+          mkdir -p mcp-native-crypto
           python scripts/candidate_image.py verify-archive /tmp/mcp-amd64.oci.tar --expected '${{ needs.build-mcp-amd64.outputs.digest }}'
-          test "$(skopeo --version)" = "skopeo version 1.13.3"
+          python scripts/candidate_image.py runtime-config /tmp/mcp-amd64.oci.tar --expected '${{ needs.build-mcp-amd64.outputs.digest }}' --architecture amd64 > mcp-native-crypto/identity.json
+          test "$(skopeo --version)" = "skopeo version 1.13.3" || { echo "::error::skopeo version check failed: this runner has '$(skopeo --version 2>&1 || true)', the candidate steps require 'skopeo version 1.13.3'"; exit 1; }
           skopeo copy oci-archive:/tmp/mcp-amd64.oci.tar docker-archive:/tmp/trivy-mcp-amd64-scan.docker.tar
+          docker load --input /tmp/trivy-mcp-amd64-scan.docker.tar
+          image_id=$(jq -er '.ConfigDigest' mcp-native-crypto/identity.json)
+          docker image inspect "$image_id" > mcp-native-crypto/loaded-image.json
+          python scripts/candidate_image.py verify-loaded mcp-native-crypto/identity.json --inspect mcp-native-crypto/loaded-image.json
+          printf '%s\n' '${{ github.sha }}' > mcp-native-crypto/source-sha.txt
+          docker run --rm --pull never --read-only --network none --cap-drop ALL --security-opt no-new-privileges --mount "type=bind,source=$PWD/scripts/check_bundled_openssl.py,target=/check_bundled_openssl.py,readonly" --mount "type=bind,source=$PWD/mcp-native-crypto,target=/mcp-native-crypto,readonly" --entrypoint /usr/local/bin/python "$image_id" -I -B /check_bundled_openssl.py --identity /mcp-native-crypto/identity.json --loaded-image /mcp-native-crypto/loaded-image.json --source-sha /mcp-native-crypto/source-sha.txt --expected-image-id "$image_id" --expected-source-sha '${{ github.sha }}' --architecture amd64 > mcp-native-crypto/receipt.json
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: v0.76.1
           input: /tmp/trivy-mcp-amd64-scan.docker.tar
           format: table
           exit-code: '1'
           vuln-type: os,library
           severity: 'CRITICAL,HIGH'
 
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: mcp-native-crypto-amd64-${{ github.sha }}
+          path: mcp-native-crypto/
+          retention-days: 14
+          if-no-files-found: error
+
   trivy-scan-mcp-arm64:
     name: MCP Container Security Scan (Trivy ARM64)
     runs-on: ubuntu-24.04-arm
     needs: [build-mcp-arm64]
+    permissions:
+      actions: read
+      contents: read
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: ./.github/actions/fetch-candidate
         with:
           name: mcp-arm64-candidate
           path: /tmp
-      - run: |
+      - name: Verify bundled OpenSSL in exact MCP candidate
+        run: |
+          set -euo pipefail
+          mkdir -p mcp-native-crypto
           python scripts/candidate_image.py verify-archive /tmp/mcp-arm64.oci.tar --expected '${{ needs.build-mcp-arm64.outputs.digest }}'
-          test "$(skopeo --version)" = "skopeo version 1.13.3"
+          python scripts/candidate_image.py runtime-config /tmp/mcp-arm64.oci.tar --expected '${{ needs.build-mcp-arm64.outputs.digest }}' --architecture arm64 > mcp-native-crypto/identity.json
+          test "$(skopeo --version)" = "skopeo version 1.13.3" || { echo "::error::skopeo version check failed: this runner has '$(skopeo --version 2>&1 || true)', the candidate steps require 'skopeo version 1.13.3'"; exit 1; }
           skopeo copy oci-archive:/tmp/mcp-arm64.oci.tar docker-archive:/tmp/trivy-mcp-arm64-scan.docker.tar
+          docker load --input /tmp/trivy-mcp-arm64-scan.docker.tar
+          image_id=$(jq -er '.ConfigDigest' mcp-native-crypto/identity.json)
+          docker image inspect "$image_id" > mcp-native-crypto/loaded-image.json
+          python scripts/candidate_image.py verify-loaded mcp-native-crypto/identity.json --inspect mcp-native-crypto/loaded-image.json
+          printf '%s\n' '${{ github.sha }}' > mcp-native-crypto/source-sha.txt
+          docker run --rm --pull never --read-only --network none --cap-drop ALL --security-opt no-new-privileges --mount "type=bind,source=$PWD/scripts/check_bundled_openssl.py,target=/check_bundled_openssl.py,readonly" --mount "type=bind,source=$PWD/mcp-native-crypto,target=/mcp-native-crypto,readonly" --entrypoint /usr/local/bin/python "$image_id" -I -B /check_bundled_openssl.py --identity /mcp-native-crypto/identity.json --loaded-image /mcp-native-crypto/loaded-image.json --source-sha /mcp-native-crypto/source-sha.txt --expected-image-id "$image_id" --expected-source-sha '${{ github.sha }}' --architecture arm64 > mcp-native-crypto/receipt.json
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: v0.76.1
           input: /tmp/trivy-mcp-arm64-scan.docker.tar
           format: table
           exit-code: '1'
           vuln-type: os,library
           severity: 'CRITICAL,HIGH'
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: mcp-native-crypto-arm64-${{ github.sha }}
+          path: mcp-native-crypto/
+          retention-days: 14
+          if-no-files-found: error
 
   attest-image-candidates:
     name: Attest Verified Image Candidates
@@ -703,6 +1103,9 @@ jobs:
       - trivy-scan-arm64
       - trivy-scan-mcp-amd64
       - trivy-scan-mcp-arm64
+      - native-runtime-amd64
+      - native-runtime-arm64
+      - mcp-isolation-amd64
     if: >-
       always() && github.event_name == 'push'
       && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
@@ -714,6 +1117,9 @@ jobs:
       && needs.trivy-scan-arm64.result == 'success'
       && needs.trivy-scan-mcp-amd64.result == 'success'
       && needs.trivy-scan-mcp-arm64.result == 'success'
+      && needs.native-runtime-amd64.result == 'success'
+      && needs.native-runtime-arm64.result == 'success'
+      && needs.mcp-isolation-amd64.result == 'success'
       && needs.security-scan-mcp.result == 'success'
     steps:
       - name: Bind digests and per-SHA SCA evidence
@@ -723,11 +1129,25 @@ jobs:
           BACKEND_SCA: ${{ needs.security-scan-backend.result }}
         run: |
           set -euo pipefail
+          # Each refusal names its check and the value it saw. A bare `test`
+          # here once exited 1 with no message, and the log showed only this
+          # script, so the 0226 publish failure was misread.
+          refused=0
           if test "$DEPENDENCY_CHANGE" = true; then
-            test "$FRONTEND_SCA" = success
-            test "$BACKEND_SCA" = success
+            if test "$FRONTEND_SCA" != success; then
+              echo "::error::Frontend dependency scan (security-scan-frontend) concluded '$FRONTEND_SCA', not 'success'; dependency files changed, so it must pass before images are attested"
+              refused=1
+            fi
+            if test "$BACKEND_SCA" != success; then
+              echo "::error::Backend dependency scan (security-scan-backend) concluded '$BACKEND_SCA', not 'success'; dependency files changed, so it must pass before images are attested"
+              refused=1
+            fi
           elif test "$DEPENDENCY_CHANGE" != false; then
-            echo "::error::Missing dependency-change verdict"
+            echo "::error::Missing dependency-change verdict: detect-dependency-change reported '$DEPENDENCY_CHANGE', expected 'true' or 'false'"
+            refused=1
+          fi
+          if test "$refused" != 0; then
+            echo "::error::Refusing to attest image candidates for ${{ github.sha }}; see the errors above"
             exit 1
           fi
           jq -n \
@@ -744,9 +1164,62 @@ jobs:
               frontend_sca:$frontend_sca,backend_sca:$backend_sca,
               digests:{ecm_amd64:$ecm_amd64,ecm_arm64:$ecm_arm64,
                        mcp_amd64:$mcp_amd64,mcp_arm64:$mcp_arm64}}' > candidate-attestation.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: verified-image-candidates
           path: candidate-attestation.json
           retention-days: 1
           if-no-files-found: error
+
+  # ─── One automatic rerun of known transient failures (yhxx7) ──────────
+  # Hands this run to .github/workflows/ci-transient-rerun.yml, which reruns
+  # the failed jobs once if every failure matches a known transient
+  # signature (scripts/ci_transient_rerun.py). It runs on success too, on
+  # every attempt: a green Build is what lets a Tests run that failed while
+  # waiting on it be evaluated. `needs` lists every other job so no failure
+  # goes unseen; backend/tests/unit/test_ci_transient_rerun.py enforces it.
+  request-transient-rerun:
+    name: Request Transient Rerun Evaluation
+    needs:
+      - detect
+      - detect-dependency-change
+      - security-scan-frontend
+      - security-scan-backend
+      - security-scan-mcp
+      - codeql-analysis
+      - build-amd64
+      - build-arm64
+      - build-mcp-amd64
+      - build-mcp-arm64
+      - native-runtime-amd64
+      - native-runtime-arm64
+      - mcp-isolation-amd64
+      - trivy-scan
+      - trivy-scan-arm64
+      - trivy-scan-mcp-amd64
+      - trivy-scan-mcp-arm64
+      - attest-image-candidates
+    if: >-
+      ${{ !cancelled()
+      && (github.event_name == 'push'
+      || (github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Advisory: this job never decides the run's color. A dispatch error is
+    # a warning annotation, and continue-on-error covers anything else.
+    continue-on-error: true
+    permissions:
+      actions: write
+    steps:
+      - name: Ask CI Transient Rerun to evaluate this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if ! gh workflow run ci-transient-rerun.yml --repo "$REPO" --ref dev \
+              -f run_id="$RUN_ID" -f head_sha="$HEAD_SHA"; then
+            echo "::warning::Could not request a transient-failure rerun evaluation for run $RUN_ID; nothing in it will be retried automatically."
+          fi

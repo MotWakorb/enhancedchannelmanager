@@ -212,6 +212,16 @@ docker inspect ecm-ecm-1 --format '{{.Config.Image}} @ {{.Image}}'
 docker exec ecm-ecm-1 env | grep -E 'ECM_VERSION|GIT_COMMIT|RELEASE_CHANNEL'
 ```
 
+These variables can be stale. A container recreated by Portainer, Unraid or
+Watchtower can carry the previous container's values onto a new image. When
+`ECM_VERSION` disagrees with the code, preflight logs
+`! This container's environment was carried over from an older ECM container.`
+The code's own version is the ground truth:
+
+```bash
+docker exec ecm-ecm-1 grep '^APP_VERSION' /app/routers/backup.py
+```
+
 If the `GIT_COMMIT` / `ECM_VERSION` does **not** match the PR1 merge commit, this
 runbook is the wrong runbook. Fall back to the symptom-specific runbook
 ([HTTP Error Rate](./http_error_rate.md), [HTTP Latency](./http_latency.md),
@@ -280,6 +290,7 @@ but step-4 tracebacks are absent.
 | **uvicorn 0.46 event-loop / cancellation**: `backend/main.py:361 request_timeout_middleware` wraps `call_next` in `asyncio.wait_for(..., timeout=ECM_REQUEST_TIMEOUT_SECONDS)` and catches `asyncio.TimeoutError` to return 504. uvicorn 0.46 changes cancellation propagation at the transport layer; if `wait_for`'s cancellation does not reach the inner task the same way, the 504 path either doesn't fire (request hangs) or fires twice (ASGI protocol error). | Slow endpoints hang past the configured timeout instead of returning 504; or the connection resets mid-response with a `RuntimeError: Response content longer than Content-Length` in logs. | `curl -w '%{http_code} %{time_total}\n' -o /dev/null -s -m 60 http://localhost:${ECM_PORT:-6100}/api/_slow_test_endpoint` (if available): the code must be 504 and `time_total` within 1.5× of `ECM_REQUEST_TIMEOUT_SECONDS`. If it returns 200 after a long wait, or the curl times out at -m 60 with no response, cancellation regressed. |
 | **Lifespan protocol renegotiation**: starlette 1.0 may reject the `@app.on_event("startup")` / `@app.on_event("shutdown")` decorators (deprecated since 0.28) in favor of the `lifespan=` context manager. ECM still uses `@app.on_event` per the PR #170 audit. | Startup never completes (uvicorn logs "Waiting for application startup" but never "Application startup complete"); or shutdown hangs and SIGKILL is needed. | `docker logs ecm-ecm-1 2>&1 \| grep -E "Application (startup \|shutdown) complete"`: both must appear within 30s of boot/stop. If `startup complete` is missing, lifespan regressed. Migrate to `lifespan=` in a follow-up bead if starlette 1.0 has *hard*-removed `@app.on_event`. |
 | **`StreamingResponse` contract**: `backend/routers/channel_pipeline.py:22` imports `StreamingResponse` from `starlette.responses`. Starlette 1.0 may tighten what an async generator body can yield (bytes-only, no strings). | Streaming endpoints (DBAS import streaming, any SSE) break with `TypeError: expected bytes, got str`. | Exercise the DBAS import streaming endpoint; verify the response streams and completes. If `docker logs` shows a `TypeError` in a StreamingResponse frame, the contract regressed. |
+| **Upload body read before authorization**: no upload route declares a `File` or `Form` parameter (bead `enhancedchannelmanager-73cht`). FastAPI reads a body before it solves a route's dependencies only when the route has a body parameter, so the admin gates run first and the handler reads the upload itself (`backend/upload_intake.py`). The restore routes parse the multipart body with `python_multipart.MultipartParser` directly. A FastAPI change that reads the body unconditionally, or a `python-multipart` change to the parser callbacks, breaks this without a traceback. | A non-admin's upload is written to `/tmp` (or `/config/dbas/restore_uploads/`) before the 403, which is the disk-fill this fixed; or restore uploads start failing with 400 "There was an error parsing the body". | Run `pytest backend/tests/security/test_73cht_upload_auth_before_body.py backend/tests/security/test_request_body_limit.py -v`. Every case must pass; the non-admin cases assert that zero body bytes were read. |
 
 If any row above confirms a regression, treat it the same as a
 step-4 decision-tree hit: route to the Resolution section and roll the
@@ -490,7 +501,7 @@ the rollback target SHA you used.
 - `backend/main.py`: the five-middleware stack (`security_headers` → `observability` → `request_timeout` → `auth` → `request_timing`) verified by the starlette-1.0 regression-mode table.
 - [`docs/discord_release_notes.md`](../discord_release_notes.md): notification convention used by the post-rollback Notify step.
 - Beads `enhancedchannelmanager-vjlzf` (9 known-red container-baseline tests) + `enhancedchannelmanager-pvq6s` (12 known-red, partial overlap with vjlzf): the stable red set used by the "test count regresses" rollback trigger.
-- `backend/entrypoint.sh`: exact uvicorn invocation (`uvicorn main:app --host 0.0.0.0 --port ${ECM_PORT} --loop "${ECM_UVICORN_LOOP}" --limit-concurrency ${ECM_LIMIT_CONCURRENCY} --timeout-keep-alive ${ECM_TIMEOUT_KEEP_ALIVE}`); one worker, no `--workers` flag. `ECM_UVICORN_LOOP` is whitelisted (`auto`/`asyncio`/`uvloop`) and defaults to `asyncio` (bead wadu3: uvloop 0.22.1 upstream issues #645/#706).
+- `backend/entrypoint.sh`: exact uvicorn invocation (`uvicorn main:app --host 0.0.0.0 --port ${ECM_PORT} --loop "${ECM_UVICORN_LOOP}" --limit-concurrency ${ECM_LIMIT_CONCURRENCY} --timeout-keep-alive ${ECM_TIMEOUT_KEEP_ALIVE} --timeout-graceful-shutdown ${ECM_TIMEOUT_GRACEFUL_SHUTDOWN}`); one worker, no `--workers` flag. `ECM_UVICORN_LOOP` is whitelisted (`auto`/`asyncio`/`uvloop`) and defaults to `asyncio` (bead wadu3: uvloop 0.22.1 upstream issues #645/#706).
 - `backend/requirements.txt`: the pins rolled back by this runbook.
 - `docker-compose.yml`: container config (`ecm-config` volume, port mapping).
 - `.github/workflows/build.yml`: GHCR tag scheme (`dev`, `dev-<short-sha>`, semver tags on `main`).

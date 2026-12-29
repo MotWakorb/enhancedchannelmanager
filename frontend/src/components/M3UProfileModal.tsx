@@ -47,7 +47,17 @@ function M3UProfileModalInner({
 
   // Separate async operations for loading vs saving
   const { loading, error, execute: executeLoad, setError } = useAsyncOperation<M3UAccountProfile[]>();
-  const { loading: saving, execute: executeSave } = useAsyncOperation();
+  // The save error is rendered in the same banner as a load error: a refused
+  // write (403 "Admin access required" since bead
+  // enhancedchannelmanager-f88y3.10) used to vanish without a trace.
+  const { loading: saving, error: saveError, execute: executeSave } = useAsyncOperation();
+  const bannerError = error ?? saveError;
+  // Clear a stale validation (or load) error first, so it cannot hide the
+  // newer save error behind it in the banner.
+  const runSave = (operation: () => Promise<void>) => {
+    setError(null);
+    return executeSave(operation);
+  };
 
   const loadProfiles = useCallback(async () => {
     const data = await executeLoad(async () => {
@@ -110,7 +120,7 @@ function M3UProfileModalInner({
       }
     }
 
-    await executeSave(async () => {
+    await runSave(async () => {
       const profileData: M3UProfileCreateRequest = {
         name: editingProfile.name.trim(),
         max_streams: editingProfile.max_streams,
@@ -146,7 +156,7 @@ function M3UProfileModalInner({
       return;
     }
 
-    await executeSave(async () => {
+    await runSave(async () => {
       await api.deleteM3UProfile(account.id, profile.id);
       await loadProfiles();
       onSaved();
@@ -154,7 +164,7 @@ function M3UProfileModalInner({
   };
 
   const handleToggleActive = async (profile: M3UAccountProfile) => {
-    await executeSave(async () => {
+    await runSave(async () => {
       await api.updateM3UProfile(account.id, profile.id, {
         name: profile.name,
         max_streams: profile.max_streams,
@@ -185,10 +195,10 @@ function M3UProfileModalInner({
         </div>
 
         <div className="modal-body">
-          {error && (
+          {bannerError && (
             <div className="modal-error-banner">
               <span className="material-icons">error</span>
-              {error}
+              {bannerError}
             </div>
           )}
 

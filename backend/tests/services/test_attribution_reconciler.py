@@ -94,24 +94,6 @@ def _assigned_names(result) -> dict[str, str | None]:
     }
 
 
-def test_malformed_trusted_network_log_does_not_retain_input(caplog):
-    sensitive_value = "username:provider-password@example.invalid"
-
-    with caplog.at_level(logging.DEBUG, logger="services.attribution_reconciler"):
-        assert build_trusted_networks(configured_cidrs=[sensitive_value]) == []
-
-    records = [
-        record
-        for record in caplog.records
-        if record.name == "services.attribution_reconciler"
-    ]
-    assert [record.getMessage() for record in records] == [
-        "[ATTR-RECONCILE] Skipping unparsable trusted-network entry"
-    ]
-    assert all(sensitive_value not in repr(record.args) for record in records)
-    assert all(sensitive_value not in JsonFormatter().format(record) for record in records)
-
-
 # ---------------------------------------------------------------------------
 # Eligibility — the URL-identity discriminator that replaces the IP gate
 # ---------------------------------------------------------------------------
@@ -132,12 +114,12 @@ class TestUrlIdentityDiscriminator:
     @pytest.mark.parametrize(
         "url",
         [
-            "http://provider.tv/live/mot/secretpw/85796.ts",
-            "http://provider.tv/movie/mot/secretpw/12345.mkv",
-            "http://provider.tv/mot/secretpw/85796",
-            "http://provider.tv/mot/secretpw/85796.ts",
-            "http://provider.tv/get.php?username=mot&password=pw&type=m3u_plus",
-            "http://provider.tv/player_api.php?username=mot&password=pw",
+            "http://provider.tv/live/example-user/secretpw/85796.ts",
+            "http://provider.tv/movie/example-user/secretpw/12345.mkv",
+            "http://provider.tv/example-user/secretpw/85796",
+            "http://provider.tv/example-user/secretpw/85796.ts",
+            "http://provider.tv/get.php?username=example-user&password=pw&type=m3u_plus",
+            "http://provider.tv/player_api.php?username=example-user&password=pw",
         ],
     )
     def test_xc_credentialed_urls_are_url_identity(self, url):
@@ -286,6 +268,26 @@ class TestIpPriority:
         # A junk operator entry must not raise and must not poison ranking.
         nets = build_trusted_networks(configured_cidrs=["garbage", "172.16.0.0/24"])
         assert ip_priority("172.16.0.19", nets) == 0
+
+    def test_malformed_trusted_network_log_does_not_retain_input(self, caplog):
+        # The JsonFormatter assertion is the one that catches exc_info=True and
+        # an extra= field carrying the entry; the first two do not.
+        sensitive_value = "username:provider-password@example.invalid"
+
+        with caplog.at_level(logging.DEBUG, logger="services.attribution_reconciler"):
+            networks = build_trusted_networks(configured_cidrs=[sensitive_value])
+
+        assert networks == []
+        records = [
+            record
+            for record in caplog.records
+            if record.name == "services.attribution_reconciler"
+        ]
+        assert [record.getMessage() for record in records] == [
+            "[ATTR-RECONCILE] Skipping unparsable trusted-network entry at index 0"
+        ]
+        assert all(sensitive_value not in repr(record.args) for record in records)
+        assert all(sensitive_value not in JsonFormatter().format(record) for record in records)
 
 
 # ---------------------------------------------------------------------------
@@ -540,7 +542,7 @@ class TestOptionBRollup:
 class TestServerProxyBranch:
     """The proxy branch had ZERO coverage on this PR — these pin the B1 fix.
 
-    The PO decision is NEVER DROP THE VIEWER: distinct direct connections
+    The policy decision is NEVER DROP THE VIEWER: distinct direct connections
     are reconciled FIRST, and the server-proxy connection carries only the
     REMAINING (unconsumed) users. A browser-direct viewer sharing a channel
     with a proxy pull therefore always gets its own name when an unconsumed

@@ -11,7 +11,9 @@ import json
 import pytest
 from unittest.mock import MagicMock, AsyncMock, patch
 
+from fastapi import HTTPException
 from models import AlertMethod
+from tests.conftest import patch_ssrf_dns
 
 
 def _create_alert_method(session, **overrides):
@@ -170,6 +172,164 @@ class TestCreateAlertMethod:
         assert "webhook_url" in response.json()["detail"]
 
 
+class TestNtfyOwnedInstanceWriteGate:
+    @pytest.fixture(autouse=True)
+    def _public_ntfy_host(self):
+        # Save checks the ntfy server against the outbound policy (bead tr6mh).
+        with patch_ssrf_dns("93.184.216.34"):
+            yield
+
+    @staticmethod
+    def _ntfy_body():
+        return {
+            "name": "Private ntfy",
+            "method_type": "ntfy",
+            "config": {"server_url": "https://ntfy.example.test", "topic": "private"},
+        }
+
+    @pytest.mark.parametrize("operation", ["post", "patch"])
+    @pytest.mark.asyncio
+    async def test_anonymous_owned_auth_disabled_instance_refuses_ntfy_write_without_network(
+        self, operation, async_client, test_session
+    ):
+        path = "/api/alert-methods"
+        request = self._ntfy_body()
+        if operation == "patch":
+            method = _create_alert_method(
+                test_session,
+                method_type="ntfy",
+                config=json.dumps(request["config"]),
+            )
+            path += f"/{method.id}"
+            request = {"config": request["config"]}
+
+        auth_settings = MagicMock(require_auth=False, setup_complete=True)
+        with patch("auth.dependencies.get_auth_settings", return_value=auth_settings), patch(
+            "auth.dependencies.instance_has_operator_identity", return_value=True
+        ), patch(
+            "auth.dependencies.get_current_user",
+            new=AsyncMock(side_effect=HTTPException(status_code=401, detail="Not authenticated")),
+        ), patch("alert_methods_ntfy._transport") as network, patch(
+            "security.ssrf._resolve"
+        ) as lookup:
+            response = await getattr(async_client, operation)(path, json=request)
+
+        assert response.status_code == 401
+        network.assert_not_called()
+        lookup.assert_not_called()
+
+    @pytest.mark.parametrize("operation", ["post", "patch"])
+    @pytest.mark.asyncio
+    async def test_authenticated_human_admin_can_write_ntfy_on_owned_auth_disabled_instance(
+        self, operation, async_client, test_session
+    ):
+        path = "/api/alert-methods"
+        request = self._ntfy_body()
+        if operation == "patch":
+            method = _create_alert_method(
+                test_session,
+                method_type="ntfy",
+                config=json.dumps(request["config"]),
+            )
+            path += f"/{method.id}"
+            request = {"config": request["config"]}
+        admin = MagicMock(is_admin=True)
+        auth_settings = MagicMock(require_auth=False, setup_complete=True)
+        with patch("auth.dependencies.get_auth_settings", return_value=auth_settings), patch(
+            "auth.dependencies.instance_has_operator_identity", return_value=True
+        ), patch("auth.dependencies.get_current_user", new=AsyncMock(return_value=admin)):
+            response = await getattr(async_client, operation)(path, json=request)
+
+        assert response.status_code == 200
+
+    @pytest.mark.parametrize("operation", ["post", "patch"])
+    @pytest.mark.asyncio
+    async def test_genuine_first_run_keeps_ntfy_write_reachable(
+        self, operation, async_client, test_session
+    ):
+        path = "/api/alert-methods"
+        request = self._ntfy_body()
+        if operation == "patch":
+            method = _create_alert_method(
+                test_session,
+                method_type="ntfy",
+                config=json.dumps(request["config"]),
+            )
+            path += f"/{method.id}"
+            request = {"config": request["config"]}
+        auth_settings = MagicMock(require_auth=False, setup_complete=False)
+        current_user = AsyncMock(side_effect=AssertionError("first run must not resolve a user"))
+        with patch("auth.dependencies.get_auth_settings", return_value=auth_settings), patch(
+            "auth.dependencies.instance_has_operator_identity", return_value=False
+        ), patch("auth.dependencies.get_current_user", new=current_user):
+            response = await getattr(async_client, operation)(path, json=request)
+
+        assert response.status_code == 200
+        current_user.assert_not_awaited()
+
+
+class TestNtfyOutboundPolicyOnSave:
+    """Bead tr6mh: Save holds the ntfy server to the outbound address policy."""
+
+    @pytest.mark.parametrize("operation", ["post", "patch"])
+    @pytest.mark.parametrize("mode", ["lan_friendly", "public_only"])
+    @pytest.mark.asyncio
+    async def test_metadata_address_is_refused_and_nothing_is_stored(
+        self, operation, mode, async_client, test_session
+    ):
+        from security import ssrf
+        from security.ssrf import SSRFMode
+
+        body = {
+            "name": "Rebound ntfy",
+            "method_type": "ntfy",
+            "config": {"server_url": "https://ntfy.example.test", "topic": "ecm"},
+        }
+        path = "/api/alert-methods"
+        stored = None
+        if operation == "patch":
+            method = _create_alert_method(
+                test_session, method_type="ntfy", config=json.dumps(body["config"]),
+            )
+            stored = method.config
+            path += f"/{method.id}"
+            body = {"config": {"server_url": "https://rebind.example.test", "topic": "ecm"}}
+
+        with patch_ssrf_dns("169.254.169.254"), patch.object(
+            ssrf, "get_ssrf_mode", return_value=SSRFMode(mode),
+        ):
+            response = await getattr(async_client, operation)(path, json=body)
+
+        assert response.status_code == 400
+        assert "outbound address policy" in response.json()["detail"]
+        if operation == "patch":
+            test_session.refresh(method)
+            assert method.config == stored
+        else:
+            assert test_session.query(AlertMethod).filter_by(name="Rebound ntfy").count() == 0
+
+    @pytest.mark.asyncio
+    async def test_lan_server_is_refused_only_in_public_only(self, async_client):
+        from security import ssrf
+        from security.ssrf import SSRFMode
+
+        def body(name):
+            return {
+                "name": name,
+                "method_type": "ntfy",
+                "config": {"server_url": "http://ntfy.internal:8080", "topic": "ecm"},
+            }
+
+        with patch_ssrf_dns("192.168.1.20"):
+            with patch.object(ssrf, "get_ssrf_mode", return_value=SSRFMode.PUBLIC_ONLY):
+                refused = await async_client.post("/api/alert-methods", json=body("Public only"))
+            with patch.object(ssrf, "get_ssrf_mode", return_value=SSRFMode.LAN_FRIENDLY):
+                allowed = await async_client.post("/api/alert-methods", json=body("LAN friendly"))
+
+        assert refused.status_code == 400
+        assert allowed.status_code == 200
+
+
 class TestGetAlertMethod:
     """Tests for GET /api/alert-methods/{method_id}."""
 
@@ -254,6 +414,58 @@ class TestUpdateAlertMethod:
             )
 
         assert response.status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_ntfy_patch_rejects_mask_literal_and_omission_replaces_config(
+        self, async_client, test_session
+    ):
+        with patch_ssrf_dns("93.184.216.34"):
+            await self._ntfy_patch_rejects_mask_literal_and_omission_replaces_config(
+                async_client, test_session,
+            )
+
+    async def _ntfy_patch_rejects_mask_literal_and_omission_replaces_config(
+        self, async_client, test_session
+    ):
+        method = _create_alert_method(
+            test_session,
+            name="ntfy",
+            method_type="ntfy",
+            config=json.dumps({
+                "server_url": "https://ntfy.example.test",
+                "topic": "private-topic",
+                "access_token": "<stored-token>",
+            }),
+        )
+
+        masked = await async_client.get(f"/api/alert-methods/{method.id}")
+        assert masked.json()["config"]["access_token"] == "********"
+
+        rejected = await async_client.patch(
+            f"/api/alert-methods/{method.id}",
+            json={"config": {
+                "server_url": "https://ntfy.example.test",
+                "topic": "new-topic",
+                "access_token": "********",
+            }},
+        )
+        assert rejected.status_code == 400
+        test_session.refresh(method)
+        assert json.loads(method.config)["access_token"] == "<stored-token>"
+
+        omitted = await async_client.patch(
+            f"/api/alert-methods/{method.id}",
+            json={"config": {
+                "server_url": "https://ntfy.example.test",
+                "topic": "new-topic",
+            }},
+        )
+        assert omitted.status_code == 200
+        test_session.refresh(method)
+        assert json.loads(method.config) == {
+            "server_url": "https://ntfy.example.test",
+            "topic": "new-topic",
+        }
 
 
 class TestDeleteAlertMethod:

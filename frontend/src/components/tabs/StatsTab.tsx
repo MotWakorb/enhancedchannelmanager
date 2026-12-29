@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import type { ChannelStatsResponse, SystemEvent, BandwidthSummary, M3UAccount, ChannelWatchStats, TopWatchedSortBy, EPGProgram } from '../../types';
 import * as api from '../../services/api';
 import { logger } from '../../utils/logger';
+import { isActiveDisplayableM3UAccount } from '../../utils/m3uAccountVisibility';
 import { getProgramStart, getProgramEnd, buildProgramsByTvgId, findCurrentProgram } from '../../utils/epgProgram';
 import {
   LineChart,
@@ -16,6 +17,7 @@ import {
   ReferenceLine,
   ResponsiveContainer,
 } from 'recharts';
+import type { BarShapeProps } from 'recharts';
 import { CustomSelect } from '../CustomSelect';
 import { EnhancedStatsPanel } from './EnhancedStatsPanel';
 import { PopularityPanel } from './PopularityPanel';
@@ -243,7 +245,16 @@ function formatProgramTime(date: Date): string {
   return date.toLocaleTimeString(getDateLocale(), { hour: 'numeric', minute: '2-digit' });
 }
 
-export function StatsTab() {
+interface StatsTabProps {
+  /**
+   * Stopping a channel or disconnecting a viewer ends playback for whoever is
+   * watching, so both are admin-only (bead vrjwg). False for a signed-in
+   * non-administrator.
+   */
+  canStopPlayback?: boolean;
+}
+
+export function StatsTab({ canStopPlayback = true }: StatsTabProps = {}) {
   const statsContentRef = useRef<HTMLDivElement>(null);
   // Data state
   const [channelStats, setChannelStats] = useState<ChannelStatsResponse | null>(null);
@@ -742,15 +753,6 @@ export function StatsTab() {
   //      payload where the backend resolver didn't populate the field.
   //   3. Otherwise → "Unknown" bucket.
   const m3uConnectionStats = (() => {
-    // Predicate: an M3U account that should appear as its own badge.
-    // Active accounts with the name "custom" are provider-internal
-    // pseudo-accounts that should never surface to the operator as a
-    // first-class capacity badge. Extracting the predicate once prevents
-    // silent divergence between the displayedAccountIds set and the
-    // result filter below (bd-ib3c9).
-    const isDisplayedAccount = (a: { is_active: boolean; name: string }) =>
-      a.is_active && a.name.toLowerCase() !== 'custom';
-
     // Build a map of profile ID -> account ID for the legacy fallback.
     const profileToAccountMap = new Map<number, number>();
     for (const account of m3uAccounts) {
@@ -765,7 +767,7 @@ export function StatsTab() {
     // is_active=false) or hasn't been side-loaded yet.
     const displayedAccountIds = new Set<number>(
       m3uAccounts
-        .filter(isDisplayedAccount)
+        .filter(isActiveDisplayableM3UAccount)
         .map(a => a.id),
     );
 
@@ -810,9 +812,9 @@ export function StatsTab() {
     // behind an `as unknown as number` cast.
     const result: { id: number; name: string; current: number; max: number | null }[] = m3uAccounts
       .filter(account => {
-        const include = isDisplayedAccount(account);
+        const include = isActiveDisplayableM3UAccount(account);
         if (!include) {
-          logger.debug(`Stats Tab M3U Debug: Excluding M3U account "${account.name}" (id=${account.id}) - is_active: ${account.is_active}, name check: ${account.name.toLowerCase() !== 'custom'}`);
+          logger.debug(`Stats Tab M3U Debug: Excluding M3U account "${account.name}" (id=${account.id}) - is_active: ${account.is_active}`);
         }
         return include;
       })
@@ -1231,7 +1233,8 @@ export function StatsTab() {
                     <button
                       className="stop-btn"
                       onClick={() => handleStopChannel(channel.channel_id)}
-                      title="Stop channel"
+                      disabled={!canStopPlayback}
+                      title={canStopPlayback ? 'Stop channel' : 'Only an administrator can stop a playing channel.'}
                       aria-label="Stop channel"
                     >
                       <span className="material-icons" aria-hidden="true">stop</span>
@@ -1670,8 +1673,10 @@ export function StatsTab() {
                             <button
                               className="client-disconnect-btn"
                               onClick={() => handleDisconnectClient(channel.channel_id)}
-                              disabled={disconnectingChannelId === channel.channel_id}
-                              title="Disconnect a client from this channel"
+                              disabled={!canStopPlayback || disconnectingChannelId === channel.channel_id}
+                              title={canStopPlayback
+                                ? 'Disconnect a client from this channel'
+                                : 'Only an administrator can disconnect a viewer.'}
                               aria-label="Disconnect client"
                             >
                               <span className="material-icons" aria-hidden="true">
@@ -1816,10 +1821,9 @@ export function StatsTab() {
               const maxBytes = Math.max(...chartData.map(d => d.bytes), 1024);
 
               // Custom bar shape to handle fill color
-              // eslint-disable-next-line @typescript-eslint/no-explicit-any
-              const CustomBar = (props: any) => {
+              const CustomBar = (props: BarShapeProps) => {
                 const { x = 0, y = 0, width = 0, height = 0, payload } = props;
-                const fill = payload?.isToday ? '#14b8a6' : '#3b82f6';
+                const fill = (payload as BandwidthChartPoint | undefined)?.isToday ? '#14b8a6' : '#3b82f6';
                 const radius = 4;
                 // Render empty rect if no height
                 if (height <= 0) {

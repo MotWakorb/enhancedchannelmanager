@@ -797,7 +797,7 @@ class TestVenueConflictRail:
     at Shelby County' scores 0.9032 (clears the 0.90 teamless floor) while
     denoting different venues, hence different events. Such pairs DEMOTE to
     the ambiguous band (operator review) — never auto-attach, never hard
-    reject (a true match stays operator-rescuable; PO decision)."""
+    reject (a true match stays operator-rescuable; policy decision)."""
 
     _TIME = " @ Jul 16 7:15 PM ET"
     _NOW_JUL16 = _ET.localize(datetime(2026, 7, 16, 12, 0, 0))
@@ -895,7 +895,7 @@ class TestVenueConflictRail:
         assert result.band == BAND_ATTACH
 
     def test_demotion_is_ambiguous_band_not_reject(self):
-        # PO decision: rescuable by an operator — the demoted pair must sit
+        # Policy decision: rescuable by an operator — the demoted pair must sit
         # in the review band, never hard-reject.
         result = self._score(
             "Lucas Oil Late Models Adams County",

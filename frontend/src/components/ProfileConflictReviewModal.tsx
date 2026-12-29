@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { acceptProfileConflictReview, getProfileConflictReviews } from '../services/api';
 import type { ProfileConflictChoice, ProfileConflictReview } from '../types/profileConflict';
 import { useOwnedDialog } from '../hooks/useOwnedDialog';
+import { useResetWhenChanged } from '../hooks/useResetWhenChanged';
 import './ProfileConflictReviewModal.css';
 
 export const PROFILE_CONFLICT_REVIEW_EVENT = 'ecm:open-profile-conflict-review';
@@ -137,13 +138,14 @@ export function ProfileConflictReviewModal() {
     };
   }, [loadReviews]);
 
-  useEffect(() => {
+  // During render, not in effects: the dialog appears when reviews load, and
+  // an effect reset would wipe a choice picked before it ran (bead e5inp).
+  useResetWhenChanged([activeFingerprint, savedChoice], () => {
     setSelectedChoice(savedChoice);
-  }, [activeFingerprint, savedChoice]);
-
-  useEffect(() => {
+  });
+  useResetWhenChanged([activeFingerprint], () => {
     setMessage(null);
-  }, [activeFingerprint]);
+  });
 
   const dismissCurrent = useCallback(() => {
     if (!current) return;

@@ -444,10 +444,11 @@ async def test_a_rejected_group_settings_write_is_counted_and_named():
 def test_the_one_line_summary_names_the_unapplied_selection():
     """The operator surface an unattended scheduled run produces says it.
 
-    ``report.notes`` does not count: the restore-complete UI renders it only when
-    there is rollback residue, and the sync task's one-line message never carries
-    it at all — which is exactly how the live run reported nine accurate counters
-    and stayed silent about this.
+    ``report.notes`` does not count: the sync task's one-line message never
+    carries it at all, which is exactly how the live run reported nine accurate
+    counters and stayed silent about this. (At the time the restore-complete UI
+    also rendered notes only on rollback residue; since bead kuul9 it renders
+    them on every restore.)
     """
     from tasks.dbas_restore import DbasRestoreTask
 

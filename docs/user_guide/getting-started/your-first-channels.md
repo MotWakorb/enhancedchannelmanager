@@ -56,8 +56,9 @@ available to match against, not ECM channels you've created yet.
 Most providers organize streams into groups (Sports, News, Movies, and so
 on). You rarely want every group synced.
 
-1. Back on **M3U Manager**, find your account's row and click the **Manage
-   Groups** (folder) icon.
+1. Back on **M3U Manager**, find your account's row, open its **More
+   actions** (three-dot) menu at the end of the row, and choose **Manage
+   Groups**.
 2. In the **Manage Groups** modal, toggle **Enabled** per group. Turn off any
    placeholder or unwanted groups (a provider's `Default Group` is a common
    one to leave off).
@@ -67,14 +68,19 @@ on). You rarely want every group synced.
 
 **Result:** The modal closes and ECM starts re-pulling streams for only the
 groups you enabled. You don't need a separate manual refresh right after
-this step, but convergence is not instant: on a large account it can take
-on the order of tens of minutes, with no progress indication beyond the
-account row staying **Ready**. Until it settles, the Streams panel can keep
-showing streams from groups you just disabled, and the Create Channel
-dialog's group dropdown can transiently list provider stream groups it will
-later exclude. Both resolve on their own once the cleanup finishes. This is
-expected, not a sign that group selection failed. Give it time before
-concluding something is stuck.
+this step, but convergence is not instant. While Dispatcharr is still
+importing the playlist, Channel Manager shows **M3U refresh in progress for**
+*your account* above the Streams panel. When the import finishes, ECM
+reloads the stream list, the group counts and the channel groups, bypassing
+its own cache. Until then the Streams panel can keep showing streams from
+groups you just disabled, and the Create Channel dialog's group dropdown can
+transiently list provider stream groups it will later exclude. This is
+expected, not a sign that group selection failed.
+
+If streams from disabled groups are still listed after the in-progress line
+has gone, Dispatcharr may still be removing them. Click **Refresh streams
+from Dispatcharr** (the circular arrow beside the **Streams** heading) to
+reload the group list and counts again.
 
 ### 4. Refresh the M3U account
 
@@ -83,7 +89,7 @@ step whenever you want to re-sync later without touching group selection:
 click the **Refresh account** (circular arrow) icon on the account's row at
 any time to pull the latest stream list from your provider.
 
-![M3U Accounts table row after a refresh, showing an updated stream-processing summary, a reduced groups count, and a fresh Last Updated timestamp](../../images/user_guide/getting-started/6-refresh-m3u.png)
+![M3U Accounts table after a refresh, with the Ready status, a reduced groups count on the new account's row, and a fresh Last Updated timestamp](../../images/user_guide/getting-started/6-refresh-m3u.png)
 
 **Result:** **Last Updated** advances to the refresh time. The row itself
 doesn't print how many streams were created, updated, or removed; hover the
@@ -112,7 +118,8 @@ re-login, so you shouldn't need to reselect it each time you come back.
 4. Enter a **Channel Name** and a **Starting Channel Number**. Pick a
    number range you know is unused (check the existing channel list first).
    You can also set the **Channel Group** right here if the group already
-   exists.
+   exists: expand the **Channel Group** section of the dialog and pick it
+   under **Select existing group**.
 5. Click **Create Channel**. Repeat for each channel you want.
 
 ![Channel Manager with Edit Mode just enabled, showing the new Create new channel and Create new channel group icons in the toolbar](../../images/user_guide/getting-started/7-edit-mode-on.png)
@@ -164,7 +171,8 @@ actually wires a channel up to content.
    each channel.
 4. When you're done creating channels, groups, and stream assignments,
    click **Done** next to Edit Mode. ECM shows a summary of everything
-   that's staged (for example, "3 new channels created"). Click **Apply
+   that's staged (for example, "1 stream added", "3 new channels created"
+   and "2 new groups created"). Click **Apply
    All** to push it all to Dispatcharr in one commit, **Keep Editing** to
    go back, or **Discard** to throw the staged changes away.
 
@@ -184,8 +192,8 @@ seems to be missing, look for it in Default Group rather than Uncategorized.
 
 ## Going deeper
 
-- [`docs/user_guide/channels-streams/index.md`](../channels-streams/index.md): day-to-day channel and stream management once your first batch exists.
-- [`docs/user_guide/epg/index.md`](../epg/index.md): matching channels to EPG data and the dummy EPG template engine.
-- [`docs/user_guide/channel-pipeline/index.md`](../channel-pipeline/index.md): automate channel creation from incoming streams instead of creating them one at a time.
+- [Channels & Streams](../channels-streams/index.md): day-to-day channel and stream management once your first batch exists.
+- [EPG](../epg/index.md): matching channels to EPG data and the dummy EPG template engine.
+- [Channel Pipeline](../channel-pipeline/index.md): automate channel creation from incoming streams instead of creating them one at a time.
 - [`docs/architecture.md`](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/docs/architecture.md) (in the repository, not part of this published guide): how the M3U → Channel Pipeline → Dispatcharr data flow fits together under the hood.
 - [`docs/api.md`](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/docs/api.md) (in the repository, not part of this published guide): the HTTP endpoints behind every action in this walkthrough, for scripting or automation.

@@ -31,7 +31,12 @@ Temp-artifact cleanup
 ---------------------
 The task deletes the temp artifact on BOTH success and failure (the endpoint
 owns creation; the task owns teardown so the file does not outlive the run).
-``cleanup_artifact`` defaults to True; the restore endpoint sets it.
+``cleanup_artifact`` defaults to True; the restore endpoint sets it. Each run
+first binds the artifact to the private restore pool
+(``routers.backup.dbas_restore_pool_dir``): only a regular, non-symlink file
+whose resolved directory is in the pool is read, and cleanup applies the same
+rule. A manual run, a schedule and a config write may not supply
+``artifact_path`` at all (bead iuf0f).
 
 Security (untrusted upload — security-review surface)
 -----------------------------------------------------
@@ -46,14 +51,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
-import tempfile
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple, Optional
 
 from dbas.restore_contracts import ChannelReattachMode
+from log_utils import redact_exception, redact_exception_text
 from task_registry import register_task
 from task_scheduler import ScheduleConfig, ScheduleType, TaskResult, TaskScheduler
 
@@ -80,6 +84,26 @@ _STAGE_KEYS: tuple[str, ...] = (
     "finalize",
 )
 _TOTAL_STAGES = len(_STAGE_KEYS)
+
+# Sentinel from DbasRestoreTask._bind_to_pool: an in-pool path with no file.
+_MISSING = object()
+
+
+def _restore_pool() -> Optional[Path]:
+    """The private restore pool, or ``None`` (logged) when it cannot be resolved.
+
+    Every caller treats ``None`` as a refusal: nothing is read or deleted.
+    """
+    try:
+        from routers.backup import dbas_restore_pool_dir
+
+        return dbas_restore_pool_dir()
+    except Exception as exc:
+        logger.warning(
+            "[DBAS-RESTORE] Restore pool unavailable (%s); refusing the artifact",
+            type(exc).__name__,
+        )
+        return None
 
 
 class RestoreCounts(NamedTuple):
@@ -108,6 +132,13 @@ class RestoreCounts(NamedTuple):
     success_count: int
     failed_count: int
     skipped_count: int
+
+
+def _channels(count: int, singular_verb: str, plural_verb: str) -> str:
+    """``"1 channel has"`` / ``"2 channels have"`` (bead 9bspb)."""
+    if count == 1:
+        return "1 channel %s" % singular_verb
+    return "%d channels %s" % (count, plural_verb)
 
 
 @register_task
@@ -188,6 +219,53 @@ class DbasRestoreTask(TaskScheduler):
                 config["channel_reattach_mode"]
             )
 
+    @classmethod
+    def validate_run_parameters(cls, parameters: Optional[dict]) -> None:
+        """Refuse a caller-chosen ``artifact_path`` on a manual run (bead iuf0f).
+
+        Both HTTP restore routes stage their artifact in the private restore
+        pool and hand it to the engine in-process; neither the frontend nor the
+        MCP sidecar sends ``artifact_path`` to ``POST /api/tasks/{id}/run``. A
+        path arriving there would bypass the saved-restore snapshot binding and,
+        with ``cleanup_artifact`` defaulting to True, name a file to delete.
+        The message is fixed and never echoes the supplied path.
+        """
+        if parameters and "artifact_path" in parameters:
+            raise ValueError(
+                "artifact_path cannot be supplied to a manual run; start a "
+                "restore from an upload or a saved backup instead"
+            )
+
+    # A schedule replays its stored parameters, so the same refusal keeps a
+    # path from being persisted on one and run later. Opting in below makes
+    # the engine also apply it to a manual run that names a schedule_id.
+    validate_schedule_parameters = validate_run_parameters
+    validate_manual_schedule_replay = True
+
+    @classmethod
+    def validate_task_config(cls, config: Optional[dict]) -> None:
+        """Refuse an operator config write that stages or arms a restore.
+
+        ``PATCH /api/tasks/dbas_restore`` goes through ``update_config``, as
+        the engine's per-run overlay does, so the refusal lives here rather
+        than in ``update_config`` (the upload and saved flows need that to
+        accept their pool path and ``confirm_apply``). A null ``artifact_path``
+        and a false ``confirm_apply`` are the baseline TaskEditorModal sends
+        back, and stay accepted. Messages are fixed.
+        """
+        if not config:
+            return
+        if config.get("artifact_path") is not None:
+            raise ValueError(
+                "artifact_path cannot be set in task configuration; start a "
+                "restore from an upload or a saved backup instead"
+            )
+        if config.get("confirm_apply"):
+            raise ValueError(
+                "confirm_apply cannot be set in task configuration; confirm "
+                "an apply when starting the restore"
+            )
+
     # -- progress helpers ----------------------------------------------------
 
     def _stage(self, key: str, *, success: int = 0, failed: int = 0, skipped: int = 0) -> None:
@@ -219,11 +297,10 @@ class DbasRestoreTask(TaskScheduler):
         the more dangerous of the two: a stale ``True`` arms a DESTRUCTIVE apply
         on a run the operator asked nothing of.
 
-        ``cleanup_artifact`` is the fifth, and it defaults back to ``True``
-        rather than to its last value: ``/restore-dbas-saved`` sets it ``False``
-        DELIBERATELY, because the artifact there is the operator's own saved
-        backup and must survive the restore. Left sticky on the singleton, that
-        ``False`` governs whether a LATER run deletes the file it was handed.
+        ``cleanup_artifact`` is the fifth, and defaults back to ``True`` rather
+        than retaining a previous caller's setting. Both HTTP restore routes now
+        hand the task disposable input; saved restores use a private snapshot,
+        never the operator's original backup.
 
         Called from execute()'s ``finally`` so it runs on EVERY exit path.
         """
@@ -251,7 +328,19 @@ class DbasRestoreTask(TaskScheduler):
         if not artifact:
             return self._fail(started_at, "No artifact_path configured for restore")
 
-        artifact_path = Path(artifact)
+        # --- Pool binding (bead iuf0f). --------------------------------------
+        # Whatever channel configured artifact_path (restore route, schedule,
+        # config write, direct call), only a regular, non-symlink file whose
+        # resolved directory is inside the private restore pool is ever opened.
+        # From here on the task uses the resolved path, never the given string.
+        bound = self._bind_to_pool(Path(artifact))
+        if bound is None:
+            return self._fail(
+                started_at, "Restore artifact is not in the private restore pool"
+            )
+        if bound is _MISSING:
+            return self._fail(started_at, "Restore artifact is missing")
+        artifact_path = bound
 
         # --- Decrypt-at-ingest gate (ADR-012 D12 / u81kh). -----------------
         # The SINGLE place an encrypted artifact is decrypted, BEFORE any ZIP is
@@ -300,7 +389,10 @@ class DbasRestoreTask(TaskScheduler):
         try:
             artifact_crypto.read_header(artifact_path)
         except artifact_crypto.UnsupportedArtifactFormatError as exc:
-            logger.warning("[DBAS-RESTORE] Encrypted artifact rejected pre-decrypt: %s", exc)
+            logger.warning(
+                "[DBAS-RESTORE] Encrypted artifact rejected pre-decrypt: %s",
+                redact_exception_text(exc),
+            )
             return artifact_path, None, self._fail(started_at, "Unsupported backup version")
 
         if not self.passphrase:
@@ -311,11 +403,34 @@ class DbasRestoreTask(TaskScheduler):
         self._set_progress(
             total=_TOTAL_STAGES, current=0, status="running", current_item="preflight",
         )
-        fd, tmp_name = tempfile.mkstemp(
-            prefix="ecm-restore-dec-", suffix=".zip", dir=str(artifact_path.parent)
+        # Bead 52tym: the plaintext is written beside the ciphertext and is no
+        # larger than it, so the ciphertext's size is the need. Checked here,
+        # not by mapping a write error, because decrypt_file deliberately turns
+        # every failure (ENOSPC included) into the one wrong-passphrase error.
+        from routers.backup import (
+            BackupInsufficientSpaceError,
+            _create_locked_temp,
+            _hold_temp_lock,
+            _require_free_space,
         )
-        os.close(fd)
-        decrypted = Path(tmp_name)
+
+        try:
+            _require_free_space(
+                [(artifact_path.parent, artifact_path.stat().st_size,
+                  "the decrypted copy of the backup")],
+                operation="restore",
+            )
+        except BackupInsufficientSpaceError as exc:
+            return artifact_path, None, self._fail(started_at, str(exc))  # stored-exception-text: BackupInsufficientSpaceError is fixed text by construction (volume path and MB figures)
+        # The plaintext can carry credentials. Its descriptor stays open, holding
+        # an exclusive flock, until _cleanup_decrypted removes it, so the startup
+        # sweep (which has no age floor for this name) never takes a copy a
+        # running restore uses, and does take one a killed restore left (bead
+        # 52tym review F3).
+        fd, decrypted = _create_locked_temp(
+            "ecm-restore-dec-", ".zip", artifact_path.parent
+        )
+        _hold_temp_lock(decrypted, fd)
         loop = asyncio.get_running_loop()
         try:
             await loop.run_in_executor(
@@ -339,7 +454,11 @@ class DbasRestoreTask(TaskScheduler):
         from dispatcharr_client import get_client
         from dbas.destination_read import ReadObservingClient, destination_read_reason
         from routers.backup import validate_artifact_manifest
-        from dbas.restore_artifact import decode_artifact_to_plan, logo_content_provider
+        from dbas.restore_artifact import (
+            ArtifactCategoryRefused,
+            decode_artifact_to_plan,
+            logo_content_provider,
+        )
         from dbas.restore_orchestrator import run_dry_run, run_restore, new_restore_id
         from dbas.restore_contracts import IdRemapTable, RestoreReport, RollbackLedger
         from dbas.restore_orchestrator import default_importer_steps
@@ -358,7 +477,10 @@ class DbasRestoreTask(TaskScheduler):
         try:
             zf = zipfile.ZipFile(artifact_path, "r")
             manifest = validate_artifact_manifest(zf)  # .17 — raises HTTPException(400)
-            plan = decode_artifact_to_plan(zf, manifest=manifest)
+            # Decoding parses every category YAML with the pure-Python bounded
+            # loader; run it off the event loop (bead yx2pn). Nothing else
+            # touches ``zf`` until it returns.
+            plan = await asyncio.to_thread(decode_artifact_to_plan, zf, manifest=manifest)
         except zipfile.BadZipFile:
             if zf is not None:
                 zf.close()
@@ -369,6 +491,14 @@ class DbasRestoreTask(TaskScheduler):
             # .17 refused (version/integrity). NO importer ran. Surface the
             # sanitized message; never leak schema internals.
             return self._fail(started_at, str(exc.detail))
+        except ArtifactCategoryRefused as exc:
+            if zf is not None:
+                zf.close()
+            # A category over the structure budget, or one that does not
+            # parse (…-zmcuc: never read as empty). The same failed result for
+            # preview and apply, so a refused preview offers no Apply. NO
+            # destination call or importer ran.
+            return self._fail(started_at, str(exc))  # stored-exception-text: ArtifactCategoryRefused builds fixed text naming the category (dbas/restore_artifact.py)
         except Exception:
             if zf is not None:
                 zf.close()
@@ -424,7 +554,10 @@ class DbasRestoreTask(TaskScheduler):
                     logo_content_provider=logo_content_provider(zf),
                 )
         except Exception as exc:  # noqa: BLE001 - any orchestration error is a sanitized failure
-            logger.exception("[DBAS-RESTORE] Restore orchestration failed: %s", exc)
+            # A Dispatcharr error can quote a provider URL with credentials:
+            # the scrubbed chain, never logger.exception's raw traceback
+            # (enhancedchannelmanager-f88y3.13).
+            logger.error("[DBAS-RESTORE] Restore orchestration failed: %s", redact_exception(exc))
             return self._fail(started_at, "Restore failed during orchestration")
         finally:
             zf.close()
@@ -437,7 +570,11 @@ class DbasRestoreTask(TaskScheduler):
         self._stage("deferred")
         self._set_progress(current=_TOTAL_STAGES, status="completed", current_item="finalize")
 
-        outcome = report.outcome.value if report.outcome else "dry_run"
+        # An apply refused before it computed an outcome (pre-flight) is still an
+        # apply: label it unknown, as the summary message does, never dry_run.
+        outcome = report.outcome.value if report.outcome else (
+            "unknown" if is_apply and not report.is_dry_run else "dry_run"
+        )
         mode = "apply" if is_apply else "dry-run"
         logger.info(
             "[DBAS-RESTORE] Restore task complete (mode=%s, outcome=%s, %d categories)",
@@ -448,6 +585,9 @@ class DbasRestoreTask(TaskScheduler):
             success=self._report_succeeded(report, is_apply),
             completed_degraded=self._degraded_not_failed(report, is_apply),
             message=self._summary_message(report, is_apply),
+            # Either mode: a preview pre-flight refused predicted nothing, so it
+            # is a failure with the same code as a refused apply (bead lfv4g).
+            error="RESTORE_PREFLIGHT_REFUSED" if report.preflight_refused else None,
             started_at=started_at,
             completed_at=datetime.now(timezone.utc),
             total_items=counts.total_items,
@@ -500,10 +640,17 @@ class DbasRestoreTask(TaskScheduler):
 
     @staticmethod
     def _report_succeeded(report, is_apply: bool) -> bool:
-        """A dry-run always 'succeeds' (it produced a plan); an apply succeeds
-        only on a clean SUCCESS outcome (never on a rolled-back/incomplete state)."""
+        """A dry-run 'succeeds' when it produced a plan; an apply succeeds only
+        on a clean SUCCESS outcome (never on a rolled-back/incomplete state).
+
+        A dry run that pre-flight refused produced no plan. Its empty counts
+        look like a preview that found nothing to change, and the restore
+        modals offer Apply after a dry run, so it fails (bead lfv4g).
+        """
         from dbas.restore_contracts import RestoreOutcome
         if report.destination_unreadable is not None:
+            return False
+        if report.preflight_refused:
             return False
 
         if not is_apply or report.is_dry_run:
@@ -514,7 +661,7 @@ class DbasRestoreTask(TaskScheduler):
     def _degraded_not_failed(report, is_apply: bool) -> bool:
         """True when the restore RAN TO COMPLETION and rolled nothing back.
 
-        Beads ``…-daziw`` (PO decision 2) and ``…-cwmid``. Such a run is a
+        Beads ``…-daziw`` (policy decision 2) and ``…-cwmid``. Such a run is a
         WARNING, not a red "Task Failed": the applied state is real and kept, and
         the summary names the shortfall. The task declares that state here;
         ``task_engine`` maps it to the alert severity
@@ -573,6 +720,36 @@ class DbasRestoreTask(TaskScheduler):
         )
 
     @staticmethod
+    def preflight_refusal_message(report, run_label: str) -> str:
+        """Say that pre-flight refused the plan, and why, without any counts.
+
+        PUBLIC for the same reason as :meth:`stream_reattach_phrases`:
+        ``tasks.dbas_sync`` runs the same orchestrator and states the same
+        refusal. A refused run has an empty report, so the usual summary would
+        read "would create 0 ... across 0 categories", which is what a preview
+        that found nothing to change says (bead lfv4g). Only the first reason
+        is quoted; ``preflight_refusal_reasons`` carries every one.
+
+        Args:
+            report: The ``RestoreReport`` with ``preflight_refused`` set.
+            run_label: What was refused, e.g. ``"Restore preview"``.
+
+        Returns:
+            One operator-facing sentence.
+        """
+        reasons = list(getattr(report, "preflight_refusal_reasons", None) or [])
+        if not reasons:
+            because = ""
+        elif len(reasons) == 1:
+            because = ": %s" % reasons[0]
+        else:
+            because = ": %s (and %d more)" % (reasons[0], len(reasons) - 1)
+        return (
+            "%s was not run because pre-flight refused the plan%s. Nothing was "
+            "changed and no counts are reported." % (run_label, because)
+        )
+
+    @staticmethod
     def stream_reattach_phrases(report) -> list[str]:
         """Name the placeholder populations WITHOUT overstating either (…-daziw).
 
@@ -598,13 +775,15 @@ class DbasRestoreTask(TaskScheduler):
         holding = getattr(report, "channels_needing_stream_reattach", 0) or 0
         if unplayable and holding > unplayable:
             return [
-                "%d channel(s) have NO playable stream (of %d still holding a "
-                "placeholder stream)" % (unplayable, holding)
+                "%s NO playable stream (of %d still holding a placeholder stream)"
+                % (_channels(unplayable, "has", "have"), holding)
             ]
         if unplayable:
-            return ["%d channel(s) have NO playable stream" % unplayable]
+            return ["%s NO playable stream" % _channels(unplayable, "has", "have")]
         if holding:
-            return ["%d channel(s) still hold a placeholder stream" % holding]
+            return [
+                "%s a placeholder stream" % _channels(holding, "still holds", "still hold")
+            ]
         return []
 
     @staticmethod
@@ -635,19 +814,20 @@ class DbasRestoreTask(TaskScheduler):
         details = getattr(report, "channel_group_drift_details", None) or []
         moved = sum(1 for d in details if getattr(d, "moved", False))
         if moved >= total:
+            moved_verb = ("would be moved", "would be moved") if is_preview else ("was moved", "were moved")
             return [
-                "%d channel(s) %s into the group the backup assigns them"
-                % (total, "would be moved" if is_preview else "were moved")
+                "%s into the group the backup assigns %s"
+                % (_channels(total, *moved_verb), "it" if total == 1 else "them")
             ]
         if moved:
             return [
-                "%d channel(s) are in a different group than the backup "
+                "%s in a different group than the backup "
                 "(%d %s, the rest left as they are)"
-                % (total, moved, "would be moved" if is_preview else "moved")
+                % (_channels(total, "is", "are"), moved, "would be moved" if is_preview else "moved")
             ]
         return [
-            "%d channel(s) are in a different group than the backup; left as they are"
-            % total
+            "%s in a different group than the backup; left as %s"
+            % (_channels(total, "is", "are"), "it is" if total == 1 else "they are")
         ]
 
     # Post-restore action items, as ``(attribute, apply_template,
@@ -657,17 +837,53 @@ class DbasRestoreTask(TaskScheduler):
     # prediction as "N profile membership(s) corrected" reads as though the
     # restore already happened — which is exactly the trust the preview exists
     # to earn. The counters and the summary structure are identical either way;
-    # only the verb moves.
+    # only the verb moves. A template may be a ``(singular, plural)`` pair, so
+    # a count of one reads "1 channel" (bead 9bspb).
     _ACTION_ITEM_TEMPLATES = (
         (
             "logo_misses",
             "%d logo(s) could not be reinstated",
             "%d logo(s) would not be reinstated",
         ),
+        # Bead …-v4bh6 (GH #1061). INFORMATIONAL, not a loss and not a member of
+        # DELIVERY_SHORTFALL_FIELDS: the source Dispatcharr cannot serve these
+        # logos either (a relative provider path, neither /data nor http(s)), so
+        # nothing was re-created and nothing was lost. Named so the count is
+        # visible; worded so it can never be read as "could not be reinstated".
+        (
+            "logos_source_unavailable",
+            "%d logo(s) not re-created: the source Dispatcharr cannot serve "
+            "their image either",
+            "%d logo(s) would not be re-created: the source Dispatcharr cannot "
+            "serve their image either",
+        ),
+        # Bead …-5j4sd. INFORMATIONAL, not a loss and not a member of
+        # DELIVERY_SHORTFALL_FIELDS: several existing logos shared these logos'
+        # name or filename, so the restore treated each as new instead of
+        # binding its channels to a guessed image.
+        (
+            "logos_ambiguous_match",
+            "%d logo(s) not matched to an existing logo: several share their "
+            "name or filename, so they were treated as new",
+            "%d logo(s) would not be matched to an existing logo: several share "
+            "their name or filename, so they would be treated as new",
+        ),
         (
             "epg_links_unrestored",
-            "%d channel(s) restored without an EPG link",
-            "%d channel(s) would be restored without an EPG link",
+            ("%d channel restored without an EPG link",
+             "%d channels restored without an EPG link"),
+            ("%d channel would be restored without an EPG link",
+             "%d channels would be restored without an EPG link"),
+        ),
+        # INFORMATIONAL, not a loss: the channel was linked to a guide entry in
+        # a different EPG source than the one it uses on the source instance,
+        # and now matches. The detail rows name each channel and both sources.
+        (
+            "epg_links_corrected",
+            ("%d channel moved to the EPG source it uses on the source",
+             "%d channels moved to the EPG source they use on the source"),
+            ("%d channel would be moved to the EPG source it uses on the source",
+             "%d channels would be moved to the EPG source they use on the source"),
         ),
         # Bead …-msqf7. An Xtream Codes stream URL carries the provider's
         # username and password in its PATH, so the address cannot be carried
@@ -678,10 +894,14 @@ class DbasRestoreTask(TaskScheduler):
         # is not the same clause.
         (
             "stream_urls_redacted",
-            "%d stream(s) restored without a playable URL "
-            "(it carried the provider's credentials)",
-            "%d stream(s) would be restored without a playable URL "
-            "(it carried the provider's credentials)",
+            ("%d stream restored without a playable URL "
+             "(it carried the provider's credentials)",
+             "%d streams restored without a playable URL "
+             "(they carried the provider's credentials)"),
+            ("%d stream would be restored without a playable URL "
+             "(it carried the provider's credentials)",
+             "%d streams would be restored without a playable URL "
+             "(they carried the provider's credentials)"),
         ),
         (
             "profile_membership_drift",
@@ -824,7 +1044,10 @@ class DbasRestoreTask(TaskScheduler):
         for attribute, applied, predicted in DbasRestoreTask._ACTION_ITEM_TEMPLATES:
             count = getattr(report, attribute, 0) or 0
             if count > 0:
-                parts.append((predicted if is_preview else applied) % count)
+                template = predicted if is_preview else applied
+                if isinstance(template, tuple):
+                    template = template[0] if count == 1 else template[1]
+                parts.append(template % count)
         if not parts:
             return ""
         return "; " + "; ".join(parts)
@@ -835,6 +1058,11 @@ class DbasRestoreTask(TaskScheduler):
             return (
                 "Restore failed because the destination could not be read safely: %s"
                 % report.destination_unreadable
+            )
+        if report.preflight_refused:
+            return DbasRestoreTask.preflight_refusal_message(
+                report,
+                "Restore preview" if (report.is_dry_run or not is_apply) else "Restore",
             )
         if report.is_dry_run or not is_apply:
             total_create = sum(c.would_create for c in report.categories)
@@ -876,16 +1104,63 @@ class DbasRestoreTask(TaskScheduler):
             failed_count=1,
         )
 
+    @staticmethod
+    def _bind_to_pool(artifact_path: Path):
+        """The resolved in-pool artifact, ``_MISSING``, or ``None`` when refused.
+
+        Shares ``restore_snapshot_storage``'s containment rule with
+        :meth:`_cleanup`, so the file the task reads is exactly the kind of
+        file it may delete.
+        """
+        from restore_snapshot_storage import bind_pool_file
+
+        pool = _restore_pool()
+        if pool is None:
+            return None
+        try:
+            return bind_pool_file(pool, artifact_path)
+        except FileNotFoundError:
+            return _MISSING
+        except OSError as exc:
+            logger.warning(
+                "[DBAS-RESTORE] Could not check the restore artifact (%s)",
+                type(exc).__name__,
+            )
+            return None
+
     def _cleanup(self, artifact_path: Path) -> None:
-        """Delete the temp artifact on completion/failure (best-effort)."""
+        """Delete the temp artifact on completion/failure (best-effort).
+
+        Only a regular, non-symlink file whose resolved directory is inside the
+        private restore pool is ever removed (bead iuf0f). Anything else is
+        left in place with a warning, however the task was driven: the run
+        endpoint, a schedule, a config PATCH, or a direct call. The warning
+        names no path.
+        """
         if not self.cleanup_artifact:
             return
+        from restore_snapshot_storage import unlink_pool_file
+
+        pool = _restore_pool()
+        if pool is None:
+            return
         try:
-            if artifact_path.exists():
-                artifact_path.unlink()
-                logger.info("[DBAS-RESTORE] Cleaned up temp artifact")
+            removed = unlink_pool_file(pool, artifact_path)
+        except FileNotFoundError:
+            return
         except OSError as exc:
-            logger.warning("[DBAS-RESTORE] Failed to clean up temp artifact: %s", exc)
+            logger.warning(
+                "[DBAS-RESTORE] Failed to clean up temp artifact (%s)",
+                type(exc).__name__,
+            )
+            return
+        if removed:
+            logger.info("[DBAS-RESTORE] Cleaned up temp artifact")
+        else:
+            logger.warning(
+                "[DBAS-RESTORE] Refusing to clean up an artifact outside the "
+                "private restore pool (not a regular in-pool file)"
+            )
 
     def _cleanup_decrypted(self, decrypted_path: Path) -> None:
         """Delete the transient DECRYPTED plaintext temp (always, best-effort).
@@ -894,11 +1169,18 @@ class DbasRestoreTask(TaskScheduler):
         operator's secrets in the clear, so it is ALWAYS removed regardless of
         ``cleanup_artifact`` — it must never linger on disk after the restore.
         """
+        from routers.backup import _release_temp_lock
+
         try:
             if decrypted_path.exists():
                 decrypted_path.unlink()
                 logger.info("[DBAS-RESTORE] Cleaned up decrypted plaintext temp")
         except OSError as exc:
+            # The exception text carries the filename; log only its type.
             logger.warning(
-                "[DBAS-RESTORE] Failed to clean up decrypted temp: %s", exc
+                "[DBAS-RESTORE] Failed to clean up decrypted temp (%s)",
+                type(exc).__name__,
             )
+        finally:
+            # A copy that could not be removed is left for the startup sweep.
+            _release_temp_lock(decrypted_path)

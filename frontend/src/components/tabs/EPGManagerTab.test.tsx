@@ -15,6 +15,7 @@ import { useServerDataInvalidation } from '../../hooks/useServerDataInvalidation
 import { EPGManagerTab, getTiedPriorities } from './EPGManagerTab';
 import type { EPGSource } from '../../types';
 import { HttpError } from '../../services/httpClient';
+import { actAsItAppears, typeNatively } from '../../test/utils/dialogOpenRace';
 
 vi.mock('../../services/api', () => ({
   getEPGSources: vi.fn(),
@@ -148,6 +149,35 @@ describe('EPGManagerTab — legacy Dummy EPG Sources section', () => {
     expect(
       screen.queryByRole('button', { name: /Add Dummy EPG/i })
     ).not.toBeInTheDocument();
+  });
+});
+
+describe('EPGManagerTab: editing a source (bead e5inp)', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+  });
+
+  it('keeps a name typed the moment the editor appears after fetching the source', async () => {
+    const listed = makeSource({ id: 5, name: 'Guru XMLTV' });
+    vi.mocked(api.getEPGSources).mockResolvedValue([listed]);
+    vi.mocked(api.getEPGSource).mockResolvedValue({ ...listed });
+    render(<EPGManagerTab />);
+    const edit = await screen.findByRole('button', { name: 'Edit EPG source' });
+
+    // Edit fetches the full source first, so the editor opens from an async
+    // update; type in the gap between its commit and its effects.
+    const stop = actAsItAppears('input#name', (input) => typeNatively(input, 'Guru Renamed'));
+    try {
+      fireEvent.click(edit);
+      const dialog = await screen.findByRole('dialog', { name: /Edit/ });
+      await waitFor(() => expect(within(dialog).getByLabelText(/Name/)).toHaveValue('Guru Renamed'));
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(within(dialog).getByLabelText(/Name/)).toHaveValue('Guru Renamed');
+    } finally {
+      stop();
+    }
   });
 });
 
@@ -450,5 +480,57 @@ describe('EPGManagerTab — guide-data invalidation (bead 3vtim)', () => {
     });
 
     expect(reload).not.toHaveBeenCalled();
+  });
+});
+
+// bead enhancedchannelmanager-vrjwg: EPG source writes, refreshes and the
+// Schedules Direct lineup routes are admin-only, so a non-admin gets the tab
+// read-only with a notice instead of a refusal after the click.
+describe('EPGManagerTab — read-only for a non-admin (vrjwg)', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(api.getEPGSources).mockResolvedValue([
+      makeSource({ id: 1, name: 'Guide A', priority: 2 }),
+      makeSource({ id: 2, name: 'Guide B', priority: 1 }),
+    ]);
+  });
+
+  it('disables every source write and shows the notice', async () => {
+    render(<EPGManagerTab readOnly />);
+    await screen.findByText('Guide A');
+
+    expect(screen.getByTestId('epg-admin-only-notice')).toHaveTextContent(
+      'Only an administrator can change EPG sources.',
+    );
+    for (const button of screen.getAllByRole('button', { name: /Add Standard EPG/ })) {
+      expect(button).toBeDisabled();
+    }
+    expect(screen.getByRole('button', { name: /Refresh All/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Reorder/ })).toBeDisabled();
+    for (const label of ['Edit EPG source', 'Refresh EPG source', 'Disable EPG source']) {
+      for (const button of screen.getAllByRole('button', { name: label })) {
+        expect(button).toBeDisabled();
+      }
+    }
+  });
+
+  // bead 5k016: the notice had borrowed `.settings-load-status`, which lives in
+  // the Settings chunk's stylesheet and is sticky; it has a shared class now.
+  it('styles the notice with the shared admin-only class, not a Settings one', async () => {
+    render(<EPGManagerTab readOnly />);
+    await screen.findByText('Guide A');
+
+    const notice = screen.getByTestId('epg-admin-only-notice');
+    expect(notice).toHaveClass('admin-only-notice');
+    expect(notice).not.toHaveClass('settings-load-status');
+  });
+
+  it('keeps the controls enabled for an admin', async () => {
+    render(<EPGManagerTab />);
+    await screen.findByText('Guide A');
+
+    expect(screen.queryByTestId('epg-admin-only-notice')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Refresh All/ })).not.toBeDisabled();
+    expect(screen.getAllByRole('button', { name: 'Edit EPG source' })[0]).not.toBeDisabled();
   });
 });

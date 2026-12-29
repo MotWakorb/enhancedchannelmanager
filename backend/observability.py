@@ -205,9 +205,13 @@ def install_json_logging(level: int = logging.INFO) -> None:
     so the trace id survives regardless of whether a subclassed logger adds
     its own handler.
     """
+    from log_utils import RedactingFormatter
+
     root = logging.getLogger()
     json_handler = logging.StreamHandler()
-    json_handler.setFormatter(JsonFormatter())
+    # The container log: scrub credentials like ecm.log does
+    # (enhancedchannelmanager-f88y3.29).
+    json_handler.setFormatter(RedactingFormatter(JsonFormatter(), json_output=True))
     json_handler.addFilter(_TraceIdFilter())
 
     for existing in list(root.handlers):
@@ -329,7 +333,7 @@ def _build_metrics(registry: CollectorRegistry) -> Dict[str, Any]:
         # ``tag_group``, ``legacy_tag``, ``other``). Per-rule-id breakdown
         # is NOT a metric label (cardinality bomb — there is no upper
         # bound on user-created rules) — it goes in the sampled INFO log
-        # instead, per PO decision 6 (hybrid metric + log).
+        # instead, per policy decision 6 (hybrid metric + log).
         #
         # ``auto_creation_channels_created_total`` labels by
         # ``normalized`` ∈ {true, false, skipped} (three fixed values).
@@ -745,9 +749,9 @@ def _build_metrics(registry: CollectorRegistry) -> Dict[str, Any]:
         # DBAS cloud upload outcomes (bead 0i2vt.8).
         #
         # ``ecm_backup_upload_total`` labels by ``provider`` and ``result``:
-        #   provider ∈ {s3, gdrive, webdav} — the three shipping adapters in
-        #            v0.18.0 (dropbox/onedrive deferred to v0.18.x). Cardinality
-        #            is bounded by the get_adapter() provider_type allowlist.
+        #   provider ∈ cloud_storage.SUPPORTED_PROVIDERS — the shipping
+        #            adapters. Cardinality is bounded by the get_adapter()
+        #            provider_type allowlist.
         #   result   ∈ {success, failed} — one increment per outbound upload of
         #            the sealed artifact (and its .sha256 sidecar) to a
         #            configured+enabled target. A target that is skipped by the
@@ -790,9 +794,10 @@ def _build_metrics(registry: CollectorRegistry) -> Dict[str, Any]:
         #              (the staleness clock never resets). That is correct:
         #              target B is drifting either way.
         #   'failed'   the run raised, the freshness gate aborted (target
-        #              missing / disabled / revoked / rotated), or no
-        #              sync_target_id was configured — every non-clean,
-        #              non-partial terminal state. Freshness aborts are
+        #              missing / disabled / revoked / rotated), no
+        #              sync_target_id was configured, or a PREVIEW failed
+        #              (pre-flight refused / destination unreadable) — every
+        #              non-clean, non-partial terminal state. Freshness aborts are
         #              non-silent (WARN + journal + notification) independent of
         #              this counter.
         #
@@ -829,7 +834,8 @@ def _build_metrics(registry: CollectorRegistry) -> Dict[str, Any]:
             "an APPLY with a mixed/rolled-back outcome (target B drifting; "
             "tri-state discipline — never a clean success, and does NOT stamp "
             "the last-success gauge). 'failed' = the run raised, the credential-"
-            "freshness gate aborted, or no target was configured.",
+            "freshness gate aborted, no target was configured, or a preview "
+            "failed (pre-flight refused or destination unreadable).",
             ["result", "sync_target_id"],
             registry=registry,
         ),
@@ -879,7 +885,8 @@ def _build_metrics(registry: CollectorRegistry) -> Dict[str, Any]:
         # ``os.path.getsize`` calls per emit point (single syscall each),
         # so the gauges are wired only at points that already do real I/O:
         #
-        #   1. ``database._perform_maintenance`` at startup (post-VACUUM).
+        #   1. Process startup, after ``database._perform_maintenance``'s
+        #      purge (startup no longer VACUUMs; bead ykq87).
         #   2. ``CleanupTask.execute`` (post-VACUUM) — the gauge reflects
         #      the freshly-vacuumed file size, not the pre-VACUUM bloat
         #      that the operator would otherwise see between the weekly
@@ -898,8 +905,8 @@ def _build_metrics(registry: CollectorRegistry) -> Dict[str, Any]:
         "database_size_bytes": Gauge(
             "ecm_database_size_bytes",
             "Size in bytes of the SQLite database file (``journal.db``). "
-            "Updated post-VACUUM at startup (database._perform_maintenance) "
-            "and after the weekly cleanup task (CleanupTask.execute). No "
+            "Updated at startup and after the weekly cleanup task "
+            "(CleanupTask.execute). No "
             "labels — single-file, single-tenant.",
             registry=registry,
         ),
@@ -1064,7 +1071,7 @@ def _build_metrics(registry: CollectorRegistry) -> Dict[str, Any]:
         #   * ``unapplied`` — accept succeeded and ECM could NOT apply it
         #                   upstream, so the queue row deliberately stays
         #                   ``pending``, flagged and retryable (bead
-        #                   enhancedchannelmanager-i5ic0, PO decision
+        #                   enhancedchannelmanager-i5ic0, policy decision
         #                   2026-08-16). NOT a resolution: SLI-10b's
         #                   numerator is terminal-state transitions out of
         #                   the queue, and this makes none, so counting it
@@ -1374,7 +1381,7 @@ def update_database_size_metrics(db_path: Optional[str] = None) -> None:
 
     Called from the two points that already do real DB I/O:
 
-    * ``database._perform_maintenance`` — at process startup, post-VACUUM.
+    * process startup, after ``database._perform_maintenance``'s purge.
     * ``tasks.cleanup.CleanupTask.execute`` — after the weekly VACUUM.
 
     Cost is two ``os.path.getsize`` calls (single syscall each). The body
@@ -1636,7 +1643,7 @@ def reset_for_tests() -> None:
 #     is True AND matched_rule_ids is non-empty. Bug-hunting only cares
 #     about decisions that acted; "ran and did nothing" traffic is what
 #     the stride sampler keeps bounded.
-#   * PO decision (grooming 2026-04-22): deterministic every-N stride,
+#   * Policy decision (grooming 2026-04-22): deterministic every-N stride,
 #     not random sampling, so the same traffic produces the same log
 #     content across replays (helps canary failure forensics).
 #

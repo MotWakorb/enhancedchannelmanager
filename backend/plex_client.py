@@ -64,7 +64,12 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-import httpx
+import httpx  # ssrf-ok: every request goes through security.stream_outbound.SSRFPinnedTransport
+
+from log_utils import redact_exception_text
+from media_connection_errors import media_server_origin, outbound_refusal_message, redact_media_diagnostic
+from security.ssrf import SSRFError
+from security.stream_outbound import SSRFPinnedTransport
 
 logger = logging.getLogger(__name__)
 
@@ -236,7 +241,10 @@ class PlexClient:
         # configured for reverse-proxy setups.
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
-        self._client = httpx.AsyncClient(timeout=timeout)
+        # Bead cl8z5: the base URL is checked on Save, but a name can resolve
+        # differently later (DNS rebinding), so every request resolves once
+        # under the live outbound mode and connects to the checked address.
+        self._client = httpx.AsyncClient(timeout=timeout, transport=SSRFPinnedTransport())
 
     # ------------------------------------------------------------------
     # Public API
@@ -337,7 +345,7 @@ class PlexClient:
                 # multi-DVR operators.
                 logger.warning(
                     "[PLEX] EPG sweep: section list failed for dvr=%s: %s",
-                    dvr_key, exc,
+                    dvr_key, redact_exception_text(exc),
                 )
                 continue
             for section_key in section_keys:
@@ -349,7 +357,7 @@ class PlexClient:
                     logger.warning(
                         "[PLEX] EPG sweep: airings failed for "
                         "dvr=%s section=%s: %s",
-                        dvr_key, section_key, exc,
+                        dvr_key, section_key, redact_exception_text(exc),
                     )
                     continue
                 for entry in entries:
@@ -383,7 +391,7 @@ class PlexClient:
             root = ET.fromstring(xml)
         except ET.ParseError as exc:
             logger.warning(
-                "[PLEX] /livetv/dvrs returned malformed XML: %s", exc,
+                "[PLEX] /livetv/dvrs returned malformed XML: %s", redact_exception_text(exc),
             )
             raise PlexClientError(
                 f"Plex /livetv/dvrs returned malformed XML: {exc}",
@@ -418,7 +426,9 @@ class PlexClient:
         try:
             root = ET.fromstring(xml)
         except ET.ParseError as exc:
-            logger.warning("[PLEX] %s returned malformed XML: %s", path, exc)
+            logger.warning(
+                "[PLEX] %s returned malformed XML: %s", path, redact_exception_text(exc),
+            )
             raise PlexClientError(
                 f"Plex {path} returned malformed XML: {exc}",
             ) from exc
@@ -481,7 +491,10 @@ class PlexClient:
         try:
             await self.get_sessions()
         except PlexClientError as exc:
-            logger.info("[PLEX] test_connection failed: %s", exc)
+            logger.info(
+                "[PLEX] test_connection failed: %s",
+                redact_media_diagnostic(str(exc), self.api_key),
+            )
             return False
         return True
 
@@ -503,27 +516,42 @@ class PlexClient:
         contract verbatim. All XML endpoints use the same
         ``X-Plex-Token`` header and same expected status codes.
 
-        SSRF posture: ``self.base_url`` was sanitized at client
-        construction time (bd-r5f0c.4 test-connection endpoint) — every
-        path concatenation here goes through that same trusted host.
-        We never accept a host override per-call.
+        SSRF posture: every path is joined to ``self.base_url``; no call
+        takes a host override. The base URL is checked on Save, and each
+        request is checked again by the client's pinned transport (bead
+        cl8z5): one lookup under the live outbound mode, every record
+        checked, and the connection made to the checked address. A refusal
+        raises :class:`PlexClientError` before any socket opens.
         """
         url = f"{self.base_url}{path}"
         headers = {"X-Plex-Token": self.api_key}
 
-        logger.debug("[PLEX] GET %s params=%s", url, params)
+        logger.debug(
+            "[PLEX] GET %s%s params=%s", media_server_origin(self.base_url), path, params,
+        )
         try:
             response = await self._client.request(
                 "GET", url, headers=headers, params=params,
             )
+        except SSRFError as exc:
+            logger.warning(
+                "[PLEX] %s refused before connecting: %s", path,
+                redact_media_diagnostic(str(exc), self.api_key),
+            )
+            raise PlexClientError(outbound_refusal_message("Plex", exc)) from exc
         except httpx.HTTPError as exc:
-            logger.warning("[PLEX] %s request failed: %s", path, exc)
+            logger.warning(
+                "[PLEX] %s request failed: %s", path,
+                redact_media_diagnostic(str(exc), self.api_key),
+            )
             raise PlexClientError(f"Plex request failed: {exc}") from exc
 
         if response.status_code == 401:
             logger.warning("[PLEX] %s returned 401 unauthorized", path)
             raise PlexClientError(
                 f"Plex {path} returned 401 unauthorized — check token",
+            ) from httpx.HTTPStatusError(
+                "Plex upstream status", request=httpx.Request("GET", url), response=response,
             )
 
         if response.status_code >= 400:
@@ -533,6 +561,8 @@ class PlexClient:
             )
             raise PlexClientError(
                 f"Plex {path} returned {response.status_code}",
+            ) from httpx.HTTPStatusError(
+                "Plex upstream status", request=httpx.Request("GET", url), response=response,
             )
 
         return response.text
@@ -574,7 +604,9 @@ def _parse_sessions_xml(xml_text: str) -> list[PlexSession]:
     try:
         root = ET.fromstring(xml_text)
     except ET.ParseError as exc:
-        logger.warning("[PLEX] Failed to parse /status/sessions XML: %s", exc)
+        logger.warning(
+            "[PLEX] Failed to parse /status/sessions XML: %s", redact_exception_text(exc),
+        )
         raise PlexClientError(f"Plex /status/sessions returned malformed XML: {exc}") from exc
 
     sessions: list[PlexSession] = []
@@ -666,7 +698,7 @@ def _parse_epg_xml(xml_text: str) -> list[PlexEpgEntry]:
         root = ET.fromstring(xml_text)
     except ET.ParseError as exc:
         logger.warning(
-            "[PLEX] Failed to parse EPG section XML: %s", exc,
+            "[PLEX] Failed to parse EPG section XML: %s", redact_exception_text(exc),
         )
         raise PlexClientError(
             f"Plex EPG section returned malformed XML: {exc}",

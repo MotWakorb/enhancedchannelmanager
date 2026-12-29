@@ -117,6 +117,7 @@ from pathlib import Path
 from typing import Optional
 
 import journal
+import journal_residue
 from dbas.destination_read import (
     ReadObservingClient as _ReadObservingClient,
     destination_read_reason,
@@ -155,7 +156,7 @@ from dbas.restore_orchestrator import (
     run_restore,
 )
 from dbas.importers import logos as logos_mod
-from dbas.importers.channels import import_channels
+from dbas.importers.channels import CHANNEL_PREVIEW_ATTACHMENT_CAVEAT, import_channels
 from dbas.importers.logos import import_logos
 from dbas.importers.m3u_accounts import import_m3u_accounts
 from credential_sentinel import credential_is_present, strip_redaction_sentinels
@@ -172,6 +173,11 @@ from routers.backup import (
 from tasks.dbas_sync_client import make_remote_client, sync_freshness_reason
 
 logger = logging.getLogger(__name__)
+
+#: The report note of a cycle a gate stopped before any change (bead 05lmu:
+#: operator text; it was "sync aborted: "). Nothing matches on its wording:
+#: readers use ``report.aborted_by_gate`` and ``destination_read_failures``.
+SYNC_STOPPED_NOTE = "Sync stopped before changing anything on the sync target: %s"
 
 
 # ---------------------------------------------------------------------------
@@ -329,7 +335,7 @@ SYNC_CORE_SETTINGS_BLOBS: frozenset[str] = frozenset(
     }
 )
 
-# NEVER REPLICATED — the one exclusion that survives the principle intact.
+# NEVER REPLICATED — access control tied to the instance, by name and reason.
 #
 # ``network_access`` is Dispatcharr's per-endpoint CIDR ALLOWLIST
 # (0.29.0 ``core/models.py:714``), and ``dispatcharr.utils.network_access_allowed``
@@ -339,11 +345,24 @@ SYNC_CORE_SETTINGS_BLOBS: frozenset[str] = frozenset(
 # that sits somewhere else on the network either LOCKS THE OPERATOR OUT OF B or
 # OPENS B UP, depending on which way the two differ. That is a specific,
 # named harm of the same class as ``dispatcharr_users``, not an unease, and it
-# is the ONLY core-settings blob that keeps its exclusion.
+# is the one 0.29 blob that keeps its exclusion.
+#
+# ``reverse_proxy_auth`` (added in Dispatcharr 0.35, measured on 0.35.1 under
+# bead ``…-pge24``; excluded by bead ``…-saalv``) is an AUTHENTICATION setting
+# for sign-in through an upstream reverse proxy. pge24 recorded the key, not its
+# value, so this harm is reasoned from what the setting governs rather than
+# measured: copying A's value onto B could have B trust a sign-in it should
+# not, or lock the operator out of B, depending on what sits in front of each.
+# Same harm class as ``network_access``. The archive restore
+# refuses it too, by its credential/auth denylist
+# (``dbas.importers.settings_agents.DANGEROUS_SETTING_KEY_MARKERS``, ``auth``).
 #
 # Code-enforced rather than merely omitted: :func:`select_core_settings_blobs`
-# subtracts this set unconditionally, so a per-target setting cannot opt INTO it.
-NEVER_SYNC_CORE_SETTINGS_BLOBS: frozenset[str] = frozenset({"network_access"})
+# subtracts this set unconditionally, so a per-target setting cannot opt INTO
+# it, and adding a member to ``SYNC_CORE_SETTINGS_BLOBS`` does not sync it.
+NEVER_SYNC_CORE_SETTINGS_BLOBS: frozenset[str] = frozenset(
+    {"network_access", "reverse_proxy_auth"}
+)
 
 
 # The failure categories that must NOT roll a REPLICA back (bead …-10wnq).
@@ -595,11 +614,13 @@ async def _gather_live_channels() -> list[dict]:
             channel["streams"] = []
 
     # Convert the source-instance EPG row id into the portable row identity
-    # before the channel importer deliberately discards that unsafe FK. A
-    # ceiling hit is unresolved for live sync: partial provenance is not proof.
+    # (its tvg_id plus the name and type of its EPG source) before the channel
+    # importer deliberately discards that unsafe FK. A ceiling hit, or a row
+    # whose source cannot be named, is unresolved for live sync: partial
+    # provenance is not proof.
     try:
         await backup_mod._resolve_epg_link_natural_keys(
-            client, channels, allow_truncated=False
+            client, channels, allow_truncated=False, require_epg_source=True
         )
     except Exception as exc:  # noqa: BLE001 - optional identity enrichment
         logger.warning(
@@ -781,7 +802,9 @@ def _remote_logo_records(
             continue
         url = logos_mod.remote_logo_url(logo)
         if url is None:
-            continue  # ECM-local or Dispatcharr-hosted — the other two shapes.
+            # ECM-local, Dispatcharr-hosted, or a url A cannot serve at all
+            # (:func:`_source_unavailable_logo_records`) — the other shapes.
+            continue
         if logo_id in mirrored_ids:
             continue
         name = logo.get("name")
@@ -800,20 +823,64 @@ def _remote_logo_records(
     return records
 
 
+def _source_unavailable_logo_records(
+    source_logos: list[dict], *, mirrored_ids: set[int]
+) -> list[dict]:
+    """Metadata-only records for logos A's Dispatcharr cannot serve (…-v4bh6).
+
+    THE FOURTH URL SHAPE (GH #1061): a url that is neither absolute ``http(s)``
+    nor a Dispatcharr ``/data`` path, typically a relative provider path copied
+    verbatim from an EPG ``icon_url``. A's own cache endpoint 404s on it, so
+    before this bead the gather treated it as HOSTED and spent one doomed fetch
+    per logo inside the per-cycle budget, then reported every one as a miss.
+
+    Each travels as ``{id, name, url}`` with NO ``filename``, the same shape the
+    archive restore decodes from ``categories/logos.yaml`` for the same logo, so
+    the importer reaches the same verdict on both paths through the one
+    classifier (:func:`dbas.importers.logos.logo_source_kind`): "source
+    unavailable", informational, not re-created, not a miss. The url is carried
+    only so the importer can classify it; it is never logged or written to B.
+
+    Args:
+        source_logos: the source Dispatcharr logo rows.
+        mirrored_ids: source ids an ECM-LOCAL file record already claims — those
+            have real bytes in ECM's uploads dir and keep the local record.
+    """
+    records: list[dict] = []
+    for logo in source_logos:
+        logo_id = logo.get("id")
+        if not isinstance(logo_id, int) or isinstance(logo_id, bool):
+            continue
+        if logos_mod.logo_source_kind(logo) != logos_mod.LOGO_SOURCE_UNSERVEABLE:
+            continue
+        if logo_id in mirrored_ids:
+            continue
+        name = logo.get("name")
+        records.append({
+            "id": logo_id,
+            "name": (
+                name if isinstance(name, str) and name.strip()
+                else "logo %d" % logo_id
+            ),
+            "url": logo["url"],
+        })
+    return records
+
+
 def _drop_superseded_local_logos(
     local_records: list[dict], hosted_source_ids: set[int]
 ) -> list[dict]:
     """Drop local records a Dispatcharr-hosted record supersedes.
 
-    ``_build_source_logo_index`` correlates a file in ECM's
-    ``/config/uploads/logos/`` to a Dispatcharr logo BY BASENAME and stamps that
-    logo's ``id`` onto it. If the hosted record for the same id also travels,
+    ``routers.backup._SourceLogoIndex`` correlates a file in ECM's
+    ``/config/uploads/logos/`` to a Dispatcharr logo (legacy upload name, else an
+    unrivalled /data path or basename) and stamps that logo's ``id`` onto it. If the hosted record for the same id also travels,
     TWO records claim ONE source id: the first to be imported registers the LOGO
     remap, and the second resolves through it and is skipped
     ``ALREADY_EXISTS_IDENTICAL`` — a claim of sameness about bytes that are not
     the same.
 
-    Dispatcharr is ECM's source of truth for logos (PO decision, 2026-08-04), so
+    Dispatcharr is ECM's source of truth for logos (policy decision, 2026-08-04), so
     the hosted record wins and the ECM-local file — a mirror that on the live
     instance is months stale — is dropped. This mirrors the ruling
     :func:`routers.backup._drop_superseded_local_logos` makes for the artifact,
@@ -841,7 +908,7 @@ def _drop_superseded_local_logos(
     return kept
 
 
-async def _gather_live_logos() -> list[dict]:
+async def _gather_live_logos(notes: Optional[list[str]] = None) -> list[dict]:
     """Gather source-A logos as METADATA-ONLY records (bead 7ipq2.1 — D8).
 
     THREE sources, which is every storage shape a Dispatcharr logo can have,
@@ -850,7 +917,9 @@ async def _gather_live_logos() -> list[dict]:
 
     * the files under ECM's OWN ``/config/uploads/logos/``
       (:func:`routers.backup._gather_logo_binary_subtree`), correlated to the
-      source Dispatcharr logo ``id``/``name`` by URL basename, and
+      source Dispatcharr logo ``id``/``name`` by the backup's own correlation
+      (legacy upload name, else an unrivalled /data path or basename; bead
+      …-v74pe), and
     * every DISPATCHARR-HOSTED logo (:func:`_hosted_logo_records`). Dispatcharr
       is ECM's source of truth for logos, so on a normal install this is where
       the real set lives and ECM's own upload dir holds at most a stale mirror.
@@ -864,6 +933,12 @@ async def _gather_live_logos() -> list[dict]:
       read only the byte-bearing halves, so on an XC-sourced instance — where
       this is 59 logos in 60 — the LOGO category was very nearly empty.
 
+    A FOURTH shape is carried for REPORTING only (bead …-v4bh6, GH #1061): a url
+    A's own Dispatcharr cannot serve (neither ``/data`` nor absolute http(s)).
+    :func:`_source_unavailable_logo_records` emits it byte-less and
+    filename-less, never fetched, so the importer reports it "source
+    unavailable" exactly as an archive restore of the same logo would.
+
     One Dispatcharr listing serves both concerns (the id correlation and the
     hosted set), the same lifetime the backup builder gives them. A logo whose
     bytes both sources claim resolves to the hosted record
@@ -876,6 +951,13 @@ async def _gather_live_logos() -> list[dict]:
     assembling every logo's base64 into the plan up front would hold the whole
     logo set in memory and defeat D8.
 
+    Args:
+        notes: The cycle report's ``notes`` (bead …-8if3b L4). When given, a
+            non-zero count of ECM-local logo files the correlation declined to
+            link (several source logos, or several local files, share the name)
+            is appended as one informational line, the sync counterpart of the
+            backup task's ``ambiguous_local_logo_files`` detail.
+
     Returns:
         Metadata-only logo records; empty when no source yields anything.
     """
@@ -887,12 +969,20 @@ async def _gather_live_logos() -> list[dict]:
     source_index = backup_mod._build_source_logo_index(source_logos)
 
     try:
-        _entries, metadata, _url_mappings = backup_mod._gather_logo_binary_subtree(
-            source_index
-        )
+        (
+            _entries, metadata, _url_mappings, ambiguous_local_files,
+        ) = backup_mod._gather_logo_binary_subtree(source_index)
     except Exception as exc:  # noqa: BLE001 - fail-soft: no logos rather than crash
         logger.warning("[SYNC] Could not enumerate source logos: %s", exc)
         metadata = {"logos": []}
+        ambiguous_local_files = 0
+    if ambiguous_local_files and notes is not None:
+        notes.append(
+            "%d logo file(s) in ECM's own logo folder could not be linked to a "
+            "single source logo (several logos, or several files, share the "
+            "name), so they were sent without one rather than linked to a "
+            "guess. Nothing was lost." % ambiguous_local_files
+        )
 
     # Supersede FIRST, then name: a local file the hosted set replaces must not
     # still be holding the filename its own replacement wants, or the hosted
@@ -906,24 +996,52 @@ async def _gather_live_logos() -> list[dict]:
     hosted_records = _hosted_logo_records(hosted_logos, taken_filenames=taken)
     # The remote set is the complement of the hosted one, so it cannot collide
     # with a hosted record; it CAN collide with an ECM-local file that
-    # correlates to the same source id by basename, and the local file wins
+    # correlates to the same source id, and the local file wins
     # there (see _remote_logo_records' ``mirrored_ids``).
-    remote_records = _remote_logo_records(
-        source_logos,
-        mirrored_ids={
-            record["id"] for record in local_records
-            if isinstance(record.get("id"), int)
-        },
+    mirrored_ids = {
+        record["id"] for record in local_records
+        if isinstance(record.get("id"), int)
+    }
+    remote_records = _remote_logo_records(source_logos, mirrored_ids=mirrored_ids)
+    # Logos A itself cannot serve (bead …-v4bh6): carried so the importer can
+    # REPORT them, never fetched.
+    unavailable_records = _source_unavailable_logo_records(
+        source_logos, mirrored_ids=mirrored_ids
     )
-    records = local_records + hosted_records + remote_records
+    # The byte-bearing records gain their source url, as an archive restore's
+    # do (``restore_artifact._merge_logo_records``), so the importer's match
+    # sees the same evidence on both paths (bead …-5j4sd).
+    _attach_source_urls(local_records + hosted_records, source_logos)
+    records = local_records + hosted_records + remote_records + unavailable_records
 
     logger.info(
         "[SYNC] Gathered %d source logo record(s) (metadata-only): %d local "
-        "file(s), %d Dispatcharr-hosted, %d remote-url.",
+        "file(s), %d Dispatcharr-hosted, %d remote-url, %d source-unavailable.",
         len(records), len(local_records), len(hosted_records),
-        len(remote_records),
+        len(remote_records), len(unavailable_records),
     )
     return records
+
+
+def _attach_source_urls(records: list[dict], source_logos: list[dict]) -> None:
+    """Give each record with a source id that logo's ``url``, when it has none.
+
+    Mirrors :func:`dbas.restore_artifact._merge_logo_records`, which gives an
+    archive's byte-bearing records their inventory url. The logos importer
+    matches a ``/data`` url exactly against the destination
+    (:func:`dbas.importers.logos.plan_logo_matches`); without it, sync and
+    restore judged the same logo on different evidence. The url is never
+    logged and does not change how the bytes are hydrated. Mutates ``records``.
+    """
+    urls: dict[int, str] = {}
+    for logo in source_logos:
+        logo_id, url = logo.get("id"), logo.get("url")
+        if isinstance(logo_id, int) and not isinstance(logo_id, bool) and isinstance(url, str) and url:
+            urls.setdefault(logo_id, url)
+    for record in records:
+        source_id = record.get("id")
+        if "url" not in record and isinstance(source_id, int) and source_id in urls:
+            record["url"] = urls[source_id]
 
 
 async def _fetch_logo_content_b64(logo_id: int) -> Optional[str]:
@@ -1236,9 +1354,9 @@ def select_core_settings_blobs(
     code-enforced rather than conventional:
 
     1. :data:`NEVER_SYNC_CORE_SETTINGS_BLOBS` is subtracted UNCONDITIONALLY, so
-       a per-target setting cannot opt back INTO ``network_access``. Its harm
-       (locking the operator out of B, or opening B up) does not become
-       acceptable because someone ticked a box.
+       a per-target setting cannot opt back INTO ``network_access`` or
+       ``reverse_proxy_auth``. Their harm (locking the operator out of B, or
+       opening B up) does not become acceptable because someone ticked a box.
     2. Only :data:`SYNC_CORE_SETTINGS_BLOBS` members survive. A blob Dispatcharr
        adds in a future release therefore does NOT cross until someone has read
        it and made a decision — the one place in this engine where the
@@ -1385,6 +1503,7 @@ async def build_live_source_plan(
     include_logos: bool = False,
     schedules_direct_password: Optional[str] = None,
     excluded_core_settings: frozenset[str] = frozenset(),
+    notes: Optional[list[str]] = None,
 ) -> ImportPlan:
     """Gather the LOCAL source-A config, redact it, and assemble an ImportPlan.
 
@@ -1422,6 +1541,8 @@ async def build_live_source_plan(
             ``proxy_settings`` / ``backup_settings`` tensions). Subtracted on top
             of the code-enforced :data:`NEVER_SYNC_CORE_SETTINGS_BLOBS`, which
             it can never override.
+        notes: the cycle report's ``notes``, handed to the logo gather so its
+            informational lines reach the report (bead …-8if3b L4).
 
     Returns:
         An :class:`ImportPlan` of the config categories PLUS the channels
@@ -1522,7 +1643,7 @@ async def build_live_source_plan(
     # the replica holds the same provider credential, so a url it can fetch is
     # worth more than a named miss.
     if include_logos:
-        logo_records = await _gather_live_logos()
+        logo_records = await _gather_live_logos(notes=notes)
         categories.append(
             PlanCategory(entity_type=EntityType.LOGO, entities=logo_records)
         )
@@ -1861,6 +1982,45 @@ def _sync_core_settings_step() -> ImporterCallable:
     return _settings
 
 
+def _sync_epg_step() -> ImporterCallable:
+    """Build the EPG_SOURCE importer step for the sync path (bead ``…-v7d37``).
+
+    Identical to the orchestrator's shared ``_epg`` builder except that it
+    turns ``repair_blank_addresses`` on. A source that already exists on the
+    replica is matched by ``(source_type, name)`` and skipped, so a replica
+    whose XC guide source was left with a blank ``url`` by a sync from before
+    ADR-013 amendment (b) kept it blank forever: the carried address only ever
+    reached the CREATE path, and nothing was reported because the artifact had
+    redacted nothing. The repair fills only fields the replica holds blank;
+    it is not source-wins convergence for EPG sources. The archive-restore
+    registries keep writing nothing to existing rows, and report instead.
+
+    It also turns ``write_supplied_password`` on, so the Schedules Direct
+    password :func:`_inject_schedules_direct_password` puts on the plan reaches
+    a source the replica already has, on every apply, and not only the cycle
+    that creates it. Without it the existing-source skip dropped the one
+    credential the operator types, and a corrected password never arrived.
+    """
+    from dbas.importers.epg_sources import import_epg_sources
+
+    async def _epg(ctx: ApplyContext) -> list[dict] | None:
+        cat = ctx.plan.category(EntityType.EPG_SOURCE)
+        await import_epg_sources(
+            archive_sources=list(cat.entities) if cat else [],
+            client=ctx.client,
+            selected=bool(cat.selected) if cat else False,
+            report=ctx.report,
+            ledger=ctx.ledger,
+            remap=ctx.remap,
+            is_dry_run=ctx.is_dry_run,
+            repair_blank_addresses=True,
+            write_supplied_password=True,
+        )
+        return None
+
+    return _epg
+
+
 def _sync_m3u_step() -> ImporterCallable:
     """Build the M3U_ACCOUNT importer step for the sync path (bead ``…-zszjd``).
 
@@ -1939,6 +2099,10 @@ def _sync_channels_step(*, allow_fuzzy_stream_match: bool) -> ImporterCallable:
             is_dry_run=ctx.is_dry_run,
             allow_fuzzy_stream_match=allow_fuzzy_stream_match,
             created_source_ids=ctx.created_channel_source_ids,
+            # The plan read both OVERWRITE reattach passes baseline-check
+            # against (…-zyp63). Without it a converged replica had its guide
+            # link and logo rewritten on every cycle.
+            matched_existing_channels=ctx.matched_existing_channels,
         )
         await reattach_epg_links(
             client=ctx.client,
@@ -1949,6 +2113,7 @@ def _sync_channels_step(*, allow_fuzzy_stream_match: bool) -> ImporterCallable:
             mode=ChannelReattachMode.OVERWRITE,
             is_dry_run=ctx.is_dry_run,
             allow_channel_tvg_id_fallback=False,
+            matched_existing_channels=ctx.matched_existing_channels,
         )
         # Channel-profile MEMBERSHIP (bead …-38c5a). Dispatcharr adds every new
         # channel to EVERY profile ENABLED (0.29.0
@@ -2117,9 +2282,8 @@ def _sync_logos_step() -> ImporterCallable:
         # channels, so it needs the channel population to be meaningful: with
         # channels absent from the plan no archived channel resolves through the
         # remap and every one of them would be classified against an empty one.
-        # That mismatch is a live defect on the RESTORE side (bead …-lngo5,
-        # unreachable there today and left to that bead); this gate is what keeps
-        # the sync path from becoming its second home.
+        # The RESTORE registry's logo pass now carries the same gate (bead
+        # …-lngo5); both are pinned at the step.
         #
         # Runs on a DRY RUN too, PATCHing nothing and recording no miss — and it
         # counts the logos the preview knows the apply would CREATE (bead
@@ -2142,6 +2306,7 @@ def _sync_logos_step() -> ImporterCallable:
                 # Coerced defensively: ``import_logos`` is stubbed in several
                 # suites, and a stub's return value is not a LogoImportResult.
                 would_create_logo_source_ids=_would_create_logo_ids(logo_result),
+                matched_existing_channels=ctx.matched_existing_channels,
             )
         return None
 
@@ -2214,7 +2379,9 @@ def sync_config_importer_steps(
         # first-sync values. See _sync_m3u_step for the invariant and for why
         # the archive-restore registries keep the old behaviour.
         ImporterStep(EntityType.M3U_ACCOUNT, _sync_m3u_step(), defers=True),
-        ImporterStep(EntityType.EPG_SOURCE, s["epg"]),
+        # …-v7d37: the sync path's OWN EPG step, so a replica source left with
+        # a blank address by an older cycle is filled in. See _sync_epg_step.
+        ImporterStep(EntityType.EPG_SOURCE, _sync_epg_step()),
         ImporterStep(EntityType.CHANNEL_GROUP, s["channel_groups"]),
         ImporterStep(EntityType.CHANNEL_PROFILE, s["channel_profiles"]),
         ImporterStep(EntityType.STREAM_PROFILE, s["stream_profiles"]),
@@ -2368,7 +2535,11 @@ def _journal_sync_run(
                     result, ran_categories, len(credential_records), tls_verified,
                 )
             )
-        journal.log_entry(
+        # A completed apply changed the sync target, so its lost row is an
+        # unrecorded mutation (bead ftidn, rule 2: the run's completion alert
+        # is amended). A dry run or an abort changed nothing (rule 1).
+        applied = confirm_apply and result not in ("dry_run", "aborted")
+        journal_residue.note(journal.log_entry(
             category="sync_outbound",
             action_type="sync_run",
             entity_name=getattr(target, "name", None) or ("sync target %s" % getattr(target, "id", "?")),
@@ -2387,9 +2558,44 @@ def _journal_sync_run(
                 "tls_verified": tls_verified,
             },
             user_initiated=False,
+        ),
+            kind=journal_residue.MUTATION if applied else journal_residue.LIFECYCLE,
+            context="sync_run target %s (result=%s)" % (getattr(target, "id", None), result),
+            log_tag="SYNC",
         )
     except Exception as exc:  # pragma: no cover — journal best-effort
         logger.warning("[SYNC] Failed to journal sync run: %s", exc)
+
+
+SYNC_STREAM_PREVIEW_CAVEAT = (
+    "Streams are not previewed: the apply matches each source stream against "
+    "the sync target's own streams. A stream with no match is created on the "
+    "sync target as a placeholder."
+)
+SYNC_CHANNEL_PREVIEW_CAVEAT = (
+    "Existing channels' stream lists are not compared in a preview, so a "
+    "channel shown as identical may still have its streams rewritten on the "
+    "sync target when the sync is applied."
+)
+
+
+def _describe_preview_caveats_for_sync(report: RestoreReport) -> None:
+    """Replace the shared channels importer's restore wording on a sync preview.
+
+    The importer explains its STREAM and CHANNEL preview limits in terms of a
+    backup being restored. A sync preview has no backup, so its operator
+    summary states the same limits in terms of the sync target.
+    """
+    if not report.is_dry_run:
+        return
+    for category in report.categories:
+        if category.entity_type == EntityType.STREAM and category.predicted is False:
+            category.caveat = SYNC_STREAM_PREVIEW_CAVEAT
+        elif (
+            category.entity_type == EntityType.CHANNEL
+            and category.caveat == CHANNEL_PREVIEW_ATTACHMENT_CAVEAT
+        ):
+            category.caveat = SYNC_CHANNEL_PREVIEW_CAVEAT
 
 
 async def run_sync(
@@ -2450,8 +2656,10 @@ async def run_sync(
         )
         if reason is not None:
             logger.warning("[SYNC] Aborting sync for %s: %s", target_label, reason)
-            report = RestoreReport(is_dry_run=not confirm_apply)
-            report.notes.append("sync aborted: %s" % reason)
+            report = RestoreReport(
+                is_dry_run=not confirm_apply, aborted_by_gate="freshness"
+            )
+            report.notes.append(SYNC_STOPPED_NOTE % reason)
             # This cycle stopped BEFORE a client existed, so it read nothing of
             # the destination. Without the marker the aborted preview reaches
             # the task wrapper as an ordinary dry run — is_dry_run=True,
@@ -2469,7 +2677,7 @@ async def run_sync(
             return report
 
     # --- 2. Remote dest-B client (SSRF-guarded). ---
-    client = make_remote_client(sync_target)
+    client = await make_remote_client(sync_target)
 
     # --- 2b. Destination-readback gate (…-jqfxm) — fail-closed BEFORE any
     # work. Every count this run will publish is a claim about the destination,
@@ -2482,8 +2690,10 @@ async def run_sync(
             "[SYNC] Aborting sync for %s — destination unreadable: %s",
             target_label, unread_reason,
         )
-        report = RestoreReport(is_dry_run=not confirm_apply)
-        report.notes.append("sync aborted: %s" % unread_reason)
+        report = RestoreReport(
+            is_dry_run=not confirm_apply, aborted_by_gate="destination_read"
+        )
+        report.notes.append(SYNC_STOPPED_NOTE % unread_reason)
         _mark_destination_unread(report, unread_reason)
         _journal_sync_run(
             sync_target,
@@ -2520,6 +2730,8 @@ async def run_sync(
         # already-narrowed set — NEVER_SYNC_CORE_SETTINGS_BLOBS is subtracted
         # first and unconditionally, so this can never opt INTO network_access.
         excluded_core_settings=target_excluded_core_settings(sync_target),
+        # …-8if3b L4: the logo gather's informational lines land on the report.
+        notes=report.notes,
     )
     credential_records = credential_bearing_records(plan)
     for detail in credential_records:
@@ -2568,6 +2780,7 @@ async def run_sync(
 
     # --- 4b. Surface each deduped-out duplicate name as a per-item CONFLICT. ---
     _apply_name_conflict_details(result, excluded_name_conflicts)
+    _describe_preview_caveats_for_sync(result)
 
     # --- 4c. A read that failed AFTER the gate still means the report describes
     # a destination it did not fully read (…-jqfxm). The importer that hit it

@@ -23,14 +23,15 @@ handover repeated it. (The 72 is stable — measured at 35a49d84 when the bead
 was filed, and again at f9f7522: ``tests/e2e/`` is 10 files and
 ``tests/performance/`` is 2.)
 
-Prose gets copied and mutated. ``scripts/backend-gate.sh`` is the single
-invocation; this module is what stops it drifting away from CI, by parsing
-both and comparing them flag for flag.
+Prose gets copied and mutated. ``scripts/backend-gate.sh`` delegates to the
+shared Python runner; this module compares that policy with CI flag for flag.
+The companion runtime controls assert the actual subprocess argv.
 
 WHAT THIS MODULE PINS
 ---------------------
 1. ``scripts/backend-gate.sh`` exists and is executable.
-2. Its pytest flags equal the flags in ``.github/workflows/test.yml``.
+2. Its pytest flags equal the flags in ``.github/workflows/test.yml`` exactly,
+   including the one scheduling flag, ``--numprocesses=logical``.
 3. The tests deselected by ``-m "not slow"`` are exactly the two that are
    documented, so "2 deselected" is never an unexplained number again.
 4. ``backend/CLAUDE.md`` cites the script instead of spelling out flags.
@@ -47,6 +48,7 @@ import pytest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 GATE_SCRIPT = REPO_ROOT / "scripts/backend-gate.sh"
+GATE_POLICY = REPO_ROOT / "scripts/gate_runner.py"
 CI_WORKFLOW = REPO_ROOT / ".github/workflows/test.yml"
 BACKEND_CLAUDE_MD = REPO_ROOT / "backend/CLAUDE.md"
 
@@ -54,6 +56,19 @@ BACKEND_CLAUDE_MD = REPO_ROOT / "backend/CLAUDE.md"
 #: before comparison. ``--junitxml`` writes the report the flake-PR-comment
 #: workflow consumes; it changes no test outcome.
 PLUMBING_PREFIXES = ("--junitxml",)
+
+#: The one scheduling flag, carried by the gate and CI alike.
+#:
+#: ``--numprocesses=logical`` (pytest-xdist; CI since bead
+#: enhancedchannelmanager-wf6dq.3, the gate since enhancedchannelmanager-xo5o3)
+#: changes how the selected tests are scheduled, not which tests are selected
+#: or how coverage is enforced: pytest-cov combines every worker's data before
+#: ``--cov-fail-under`` is checked, and xdist aborts the run if a worker
+#: collects a different test list. CI used to be exempt from parity for it
+#: because xdist was a workflow-only install; it is now locked in
+#: requirements.txt, so the exemption is gone and any other spelling, worker
+#: count or ``--dist`` mode on either side is drift.
+SCHEDULING_FLAG = "--numprocesses=logical"
 
 #: The complete set of tests excluded by ``-m "not slow"``, each with the
 #: reason it is excluded. "2 deselected" with no explanation is unreadable;
@@ -135,35 +150,19 @@ def ci_pytest_flags() -> Set[str]:
 
 
 def gate_script_pytest_flags() -> Set[str]:
-    """The flags of the gate invocation in scripts/backend-gate.sh.
+    """Read the shared policy independently of the shell entrypoint.
 
-    The script contains two pytest invocations: the gate, and the ``--subset``
-    escape hatch. They are told apart by ``--no-cov``, which only the subset
-    mode passes — deliberately not by ``--ignore=tests/e2e``, so that a script
-    which has *lost* an ignore is still recognised as the gate and reported as
-    drift rather than as a missing invocation.
+    Runtime tests additionally assert the argv actually executed. Do not identify
+    the assignment by an ignore flag: losing that flag must be detected as drift.
     """
-    lines = GATE_SCRIPT.read_text(encoding="utf-8").splitlines()
-    candidates: List[str] = []
-    for i, line in enumerate(lines):
-        if line.strip().startswith("#"):
-            continue
-        if "-m pytest" in line:
-            candidates.append(_join_continued_lines(lines, i))
-
-    gate = [c for c in candidates if "--no-cov" not in c]
-    assert gate, (
-        f"Could not find a gate pytest invocation in {GATE_SCRIPT}. "
-        f"Found {len(candidates)} pytest invocation(s), all of which pass "
-        "--no-cov (i.e. all subset-mode). The gate must run with coverage, "
-        "as CI does."
-    )
-    assert len(gate) == 1, (
-        f"{GATE_SCRIPT} has {len(gate)} non-subset pytest invocations. There "
-        "must be exactly one — 'which invocation is the gate?' is the whole "
-        f"question this module answers. Found: {gate}"
-    )
-    return _normalise(gate[0])
+    tree = ast.parse(GATE_POLICY.read_text(encoding="utf-8"))
+    candidates = [node.value for node in tree.body if isinstance(node, ast.Assign)
+                  and any(isinstance(target, ast.Name) and target.id == "BACKEND_FLAGS"
+                          for target in node.targets)]
+    assert len(candidates) == 1, "Expected exactly one BACKEND_FLAGS policy"
+    flags = ast.literal_eval(candidates[0])
+    assert isinstance(flags, list) and flags and all(isinstance(flag, str) for flag in flags)
+    return _normalise(shlex.join(["pytest", *flags]))
 
 
 def _slow_marked_tests() -> Set[str]:
@@ -229,10 +228,10 @@ def test_gate_script_pins_the_interpreter_rather_than_trusting_path():
     tests instead of failing, so the run still reports success. The script must
     select the interpreter itself, and must refuse rather than fall back.
     """
-    body = GATE_SCRIPT.read_text(encoding="utf-8")
+    body = GATE_POLICY.read_text(encoding="utf-8")
     assert ".venv/bin/python" in body
     assert "ECM_PYTHON" in body
-    assert "rev-parse --git-common-dir" in body, (
+    assert '"rev-parse", "--git-common-dir"' in body, (
         "A worktree has no .venv of its own. The script must derive the main "
         "checkout's interpreter instead of leaving the caller to hardcode a "
         "path — that hardcoding is how the wrong interpreter gets used."
@@ -262,6 +261,16 @@ def test_gate_script_invocation_matches_ci_exactly():
     # Guard against a vacuous pass if both parsers silently return nothing.
     assert "--ignore=tests/e2e" in gate
     assert '-m=not slow' in gate
+
+
+def test_gate_and_ci_both_run_the_suite_in_parallel():
+    """The gate and the required check schedule tests the same way.
+
+    The Alpine Python application proof runs the unmodified gate, so this is
+    also what keeps that job parallel (enhancedchannelmanager-xo5o3).
+    """
+    assert SCHEDULING_FLAG in gate_script_pytest_flags()
+    assert SCHEDULING_FLAG in ci_pytest_flags()
 
 
 # --------------------------------------------------------------------------
@@ -388,6 +397,30 @@ class TestParserMechanics:
         drifted = _normalise('pytest --ignore=tests/e2e -m "not slow"')
         assert ci != drifted
         assert sorted(ci - drifted) == ["--ignore=tests/performance"]
+
+    def test_other_xdist_spellings_are_drift(self):
+        """Only the shared spelling matches; other xdist options still drift."""
+        ci = _normalise(
+            'pytest --ignore=tests/e2e -m "not slow" --numprocesses=logical '
+            "--numprocesses=8 --dist=loadfile -n auto"
+        )
+        gate = _normalise(f'pytest --ignore=tests/e2e -m "not slow" {SCHEDULING_FLAG}')
+        assert sorted(ci - gate) == [
+            "--dist=loadfile", "--numprocesses=8", "-n", "auto",
+        ]
+        assert sorted(gate - _normalise('pytest --ignore=tests/e2e -m "not slow"')) == [
+            SCHEDULING_FLAG,
+        ]
+
+    def test_policy_parser_detects_a_removed_ignore(self, tmp_path, monkeypatch):
+        """Exercise the actual AST parser, not just the flag normalizer."""
+        import sys
+
+        path = tmp_path / "drifted_gate.py"
+        path.write_text(GATE_POLICY.read_text().replace('"--ignore=tests/performance",', ""))
+        monkeypatch.setattr(sys.modules[__name__], "GATE_POLICY", path)
+        drift = ci_pytest_flags() - gate_script_pytest_flags()
+        assert drift == {"--ignore=tests/performance"}
 
     def test_slow_detection_finds_a_decorated_function(self, tmp_path):
         src = "import pytest\n\n@pytest.mark.slow\ndef test_x():\n    pass\n"

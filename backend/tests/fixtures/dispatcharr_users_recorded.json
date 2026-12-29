@@ -1,0 +1,33 @@
+{
+  "capture": {
+    "source": "Live read against a throwaway Dispatcharr 0.35.1 (ghcr.io/dispatcharr/dispatcharr@sha256:0885574e929b77e7b7d2f5ab9715b0b731dc84757411a9543aeb6acef35673f5, tmpfs data, loopback only): GET /api/accounts/users/ as the instance's superuser, after creating one user whose form set an XC password (bead enhancedchannelmanager-gb50p)",
+    "fixture_kind": "literal slice of a real response",
+    "literal_raw_capture": true,
+    "captured_at": "2026-12-25",
+    "dispatcharr_version": "0.35.1",
+    "redaction": "Nothing was edited. Every value is synthetic: the instance was created for this capture and destroyed after it. The superuser row is omitted; the slice is the one non-admin user.",
+    "also_observed": "POST /api/accounts/users/ with custom_properties.xc_password set to ***REDACTED*** returned 400: {\"custom_properties\": [\"XC password may only contain letters, numbers, periods (.), underscores (_), at signs (@), and hyphens (-)\"]}. The same POST with the key absent returned 201."
+  },
+  "users": [
+    {
+      "api_key": null,
+      "avatar_config": {},
+      "channel_profiles": [],
+      "custom_properties": {
+        "catchup_enabled": true,
+        "xc_password": "zzXcPw.gb50p-7741"
+      },
+      "date_joined": "2026-12-25T20:49:23.359158Z",
+      "email": "",
+      "first_name": "",
+      "id": 2,
+      "is_staff": false,
+      "is_superuser": false,
+      "last_login": null,
+      "last_name": "",
+      "stream_limit": 0,
+      "user_level": 1,
+      "username": "zz-viewer"
+    }
+  ]
+}

@@ -26,6 +26,18 @@ import josepy as jose
 logger = logging.getLogger(__name__)
 
 
+def _stored_failure_text(error: BaseException) -> str:
+    """The failure text a certificate result stores: the error's type only.
+
+    The result becomes the stored last renewal error and the API message, so
+    it never carries the CA's or the network's raw text, which the log line
+    already records (enhancedchannelmanager-f88y3.18). Same shape as
+    ``log_utils.exception_type_text``, kept local so the ``tls`` package does
+    not import ``log_utils`` into an import cycle.
+    """
+    return f"{type(error).__name__} (see the server log for details)"
+
+
 # ACME directory URLs
 LETSENCRYPT_STAGING = "https://acme-staging-v02.api.letsencrypt.org/directory"
 LETSENCRYPT_PRODUCTION = "https://acme-v02.api.letsencrypt.org/directory"
@@ -355,7 +367,7 @@ class ACMEClient:
 
         except Exception as e:
             logger.error("[TLS-ACME] Failed to request certificate: %s", e)
-            return CertificateResult(success=False, error=str(e))
+            return CertificateResult(success=False, error=_stored_failure_text(e))
 
     def get_pending_challenge(self, token: str) -> Optional[ChallengeInfo]:
         """Get a pending challenge by token."""
@@ -533,7 +545,7 @@ class ACMEClient:
 
         except Exception as e:
             logger.error("[TLS-ACME] Failed to complete certificate request: %s", e)
-            return CertificateResult(success=False, error=str(e))
+            return CertificateResult(success=False, error=_stored_failure_text(e))
 
     def _get_thumbprint(self) -> str:
         """Get the account key thumbprint for key authorization."""

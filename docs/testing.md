@@ -4,6 +4,46 @@
 
 This project has comprehensive test coverage at three levels.
 
+### Security policy contracts
+
+`backend/tests/unit/test_release_gate_policy.py` executes the exact G1b Bash
+step from `.github/workflows/release-cut-gate.yml` with synthetic API pages and
+real jq. It checks pagination arguments, one/multiple pages, malformed entries,
+HIGH/CRITICAL on any page, inert shell metacharacters, and injected failures at
+aggregation, validation/filtering, and counting. It does not query live alerts.
+
+The gate's required projection is an alert object with a positive integer
+`number`, nonempty string `html_url`, and an object `rule` containing `id`
+(nonempty string or explicit null) and `security_severity_level` (explicit null,
+`low`, `medium`, `high`, or `critical`). GitHub leaves `security_severity_level`
+out entirely for non-security quality rules, so the key may be absent only when
+`rule.tags` is an array of strings that does not contain `security`; such an
+alert does not gate. An absent key with missing, null, non-array or non-string
+tags, or with a `security` tag, fails. Other missing fields and other
+types/values fail before PASS; unrelated response fields are allowed. Explicit
+null/low/medium do not gate; high/critical do. The nullable fields and severity vocabulary follow
+GitHub's [repository alert schema](https://docs.github.com/en/rest/code-scanning/code-scanning#list-code-scanning-alerts-for-a-repository).
+This validates the fields consumed by G1b, not every field in GitHub's schema.
+
+`backend/tests/unit/test_mcp_supply_chain_gate.py` mutates the source policy
+checked by `scripts/check_mcp_supply_chain.py`. The MCP Dockerfile must match
+the reviewed complete instruction sequence, allowing horizontal whitespace,
+backslash continuations and ordinary full-line comments. Quotes remain
+significant. Parser directives, extra/reordered instructions, unquoted package
+comparisons, alternate shell syntax, simulation/help flags, short-circuit/no-op
+paths and later removals are rejected, not interpreted. Recipe changes require
+an explicit policy review; this intentionally closed syntax policy is not a
+general Docker/shell interpreter or proof of installed final-image packages.
+The pinned base, trusted dependency installation and build inputs still matter;
+immutable candidate scans on both AMD64 and ARM64 remain blocking, and
+publication must promote those verified digests without rebuilding.
+
+These focused contracts prove their named policy layers only. They do **not**
+establish full backend, frontend, browser, Windows-wrapper or image-gate
+completion. Full gate completion requires the unmodified gate's terminal
+success and matching receipt for the same invocation and tree; subset runs,
+explicit skips and interrupted runs must retain those narrower labels.
+
 > **DBAS round-trip test environment** (ECM ↔ live Dispatcharr): a pinned,
 > throwaway Dispatcharr stack + production-shaped seed tooling lives in
 > [`tests/dbas-test-env/`](../tests/dbas-test-env/). Strategy and rationale:
@@ -81,10 +121,10 @@ Located in `backend/tests/`. **Run them with `scripts/backend-gate.sh`** — see
 
 ## What the backend gate runs
 
-**One invocation: `scripts/backend-gate.sh`.** It takes no arguments, selects the project interpreter itself, and runs exactly what `.github/workflows/test.yml` runs. `backend/tests/unit/test_backend_gate_contract.py` asserts the two still match flag for flag, so they cannot drift apart.
+**One invocation: `scripts/backend-gate.sh`.** With no arguments it selects the project interpreter, verifies installed backend pins, and uses the same pytest selection/coverage policy as `.github/workflows/test.yml`. The shared implementation is `scripts/gate_runner.py`; `backend/tests/unit/test_backend_gate_contract.py` independently compares its flags with CI and runtime tests check executed argv.
 
 ```bash
-scripts/backend-gate.sh    # THE gate. Check $? — do not pipe to `tail` and read that.
+scripts/backend-gate.sh    # Check exit status AND matching completion evidence below.
 ```
 
 Two invocations used to circulate — one from `backend/CLAUDE.md` prose, one from CI — differing by **72 collected tests** (bead `enhancedchannelmanager-c9lb9`). Nothing was failing, so it was an instrument gap rather than a live defect, but it is the false-green class: "backend gate green" could be reported by a run that never executed those 72, and the figure looked authoritative because every handover repeated it.
@@ -95,16 +135,124 @@ Every exclusion is named. A bare "2 deselected" is an unreadable signal.
 
 | Excluded | How | Why |
 | --- | --- | --- |
-| `tests/e2e/` (10 files) | `--ignore` | Hits a live ECM container on `localhost:6100`. Without one it self-skips; with one it exercises whatever that container happens to be running — a result that depends on unrelated local state cannot gate a PR. E2E as a CI gate is deferred to bead `enhancedchannelmanager-2lw25`. |
+| `tests/e2e/` (10 files) | `--ignore` | Hits a live ECM container on `localhost:6100` and **mutates it**. `backend/pytest.ini` ignores it too, and without `ECM_E2E_LIVE=1` its conftest keeps it from being collected; see [The live backend e2e suite](#the-live-backend-e2e-suite). Even opted in, its result depends on whatever that container happens to be running, so it cannot gate a PR. E2E as a CI gate is deferred to bead `enhancedchannelmanager-2lw25`. |
 | `tests/performance/` (2 files) | `--ignore` | Seeds a 250k-row fixture; runs in the dedicated `perf-benchmarks` workflow (`bd-skqln.10`). |
 | `test_find_candidate_under_5ms_per_call_for_500_candidates` | `-m "not slow"` | Wall-clock microbenchmark with a 5 ms soft cap. Host contention on a runner false-fails it, and the latency figure is informational, not a gate. Still runs under an explicit `-m slow`. |
 | `test_migration_up_down_against_5m_rows` | `-m "not slow"` | Times an Alembic up/down against ~5M `session_telemetry` rows. Local pre-merge only (`bd-skqln.2`); also guarded by `ECM_RUN_VOLUME_TESTS`, so it self-skips even when selected. |
 
-Expected shape on a green `dev`: **`3 skipped, 2 deselected`**. A full-tree run (`pytest tests/`, no ignores) reports **9 skipped** instead — the other 6 live in the excluded trees. **`18 skipped` from either means the wrong interpreter** (see below).
+Historical green runs reported `3 skipped, 2 deselected`; full-tree runs reported
+9 skipped instead. Counts vary with the tree and environment. They do not prove
+dependency alignment; use the installed-pin check below.
+
+### The gate and CI run the suite in parallel
+
+The gate and the required `Backend Tests` check both pass
+`--numprocesses=logical` (pytest-xdist, one worker per logical CPU, 4 on
+`ubuntu-latest`). Serially the suite reached the job's time limit on slow
+hosted runners (bead `enhancedchannelmanager-wf6dq.3`), and the Alpine Python
+application job, which runs the unmodified gate in an offline container, grew
+past 100 minutes (bead `enhancedchannelmanager-xo5o3`). The flag changes only
+how tests are scheduled. The same tests are selected, pytest-cov combines every
+worker's data before `--cov-fail-under` is checked, and a worker that collects
+a different test list aborts the run instead of passing it.
+`test_backend_gate_contract.py` requires that exact spelling on both sides, so
+any other xdist option still fails the drift check.
+
+pytest-xdist 3.8.0 and its one added requirement, execnet 2.1.2, are exact pins
+in `backend/requirements.txt` (pinned in turn by `sbom/dev/index.json`), so
+every aligned venv has them, and like pytest they install into the image's
+`/opt/venv`. An existing private venv needs both installed before
+`scripts/backend-gate.sh --check-deps` passes again.
+
+Two rules for tests, because the suite runs on several workers at once:
+
+- **Parametrize from an ordered sequence, never a bare set.** A set's
+  iteration order follows `PYTHONHASHSEED`, which differs per worker, so the
+  workers collect different lists and xdist aborts with "Different tests were
+  collected". Write `sorted(SOME_SET)`.
+- **Write nothing into the source tree.** Each worker writes a `.coverage.*`
+  file when it finishes, while the others are still running, and in `backend/`
+  those files appeared in the application-source inventory that
+  `test_verify_alpine_application_source.py` walks. CI sets `COVERAGE_FILE`
+  under `runner.temp`; the gate, when `COVERAGE_FILE` is unset, points it at
+  the invocation's private directory (the one holding `receipt.json`).
 
 ### The interpreter is part of the gate
 
 Ambient `python` commonly resolves an older `cryptography` build and **silently self-skips 9 TLS tests** instead of failing, so the run still reports success. The gap is invisible unless you compare skip counts. `scripts/backend-gate.sh` resolves the interpreter itself — `$ECM_PYTHON`, else the repo `.venv`, else (in a git worktree, which has no `.venv` of its own) the main checkout's, derived from `git rev-parse --git-common-dir` — and **refuses to run rather than fall back** to ambient `python`.
+
+The runner checks every exact pin in the current `backend/requirements.txt`
+against installed distribution metadata before tests. `--check-deps` runs only
+that check. Unsupported or malformed lock syntax also fails closed. No gate
+installs dependencies. Use a private aligned venv via `ECM_PYTHON` when repair is
+needed; do not update a shared venv while any process uses it. Ambient Python may
+bootstrap interpreter discovery but is not an implicit test environment.
+
+### Test-only dependencies
+
+`backend/tests/requirements-test.txt` holds the packages the suite needs that
+no image ships. Today that is wsgidav, the WebDAV server
+`tests/test_c0fmc_webdav_real_server.py` runs in-process on 127.0.0.1 to test
+the WebDAV adapter and the DBAS backup task against a real server over HTTP
+and HTTPS (bead `enhancedchannelmanager-c0fmc`). The lock is hash-pinned and
+compiled with `backend/requirements.txt` as a constraint; the command is in
+`requirements-test.in`. CI installs it with `pip install --require-hashes`
+after `requirements.txt`, and `backend/scripts/verify_test_deps.py` fails the
+job if wsgidav is missing. Elsewhere, including the Alpine gate, which installs
+the image's lock only, those tests skip. Install it into your private venv to
+run them:
+
+```bash
+uv pip install --python "$ECM_PYTHON" --require-hashes -r backend/tests/requirements-test.txt
+```
+
+Neither `scripts/generate_sbom.py` nor the Dockerfile reads this file, so it
+changes no SBOM and no image.
+
+### Completion evidence and local quality wrappers
+
+Each invocation prints `ECM_GATE_START` with a unique `run_id` and receipt path in
+a fresh temporary directory. A terminal result publishes `receipt.json` with an
+atomic rename, then prints a final `ECM_GATE_COMPLETE` containing the same JSON.
+Require the actual process exit status, matching start/finish ID, receipt, scope,
+tree, interpreter, arguments, and terminal result. A previous successful receipt
+or an appended old success line is not evidence for a new run. Never synthesize
+`gate.exit` using `echo 0`. Interrupted runs have no receipt; pytest exit 2 is
+conservatively classified as interrupted (also covering collection failures).
+Failed commands and preflight failures cannot certify success. Receipts are local
+run records, not signed immutable-source attestations; keep the tree unchanged
+during verification and preserve the full log alongside its receipt.
+
+Tool/harness timeout limits vary; do not assume the historical 10-minute ceiling
+or old suite timings. Allocate sufficient foreground time for the current suite.
+The runner waits synchronously with 30-second heartbeats and no suite timeout or
+automatic retry. Forced cancellation should stop the whole process group/tree.
+No marker, no receipt, or truncated output means incomplete verification, even if
+an external harness reports zero. See `backend/CLAUDE.md` for the reader contract.
+
+`scripts/quality-gates.sh` and `scripts/quality-gates.bat` share the same policy:
+backend syntax and canonical pytest, then explicit frontend `typecheck`, `build`,
+and `test`, then Playwright `test:e2e`. A Vite build is not a typecheck. Missing
+required tools, test files, or setup fail rather than silently skip or install.
+Commands run once with stdout/stderr intact and stop at the first failure.
+`SKIP_E2E=1` remains supported but prints `SKIPPED` and records scope
+`quality-without-e2e`, never full quality verification. These local wrappers do
+not claim full CI parity: CI's frontend lint/coverage jobs remain separate.
+Only run Playwright against a test-owned disposable backend, never live ECM.
+
+The offline regression lane uses private synthetic tools and distribution
+metadata, not the application or a live database:
+
+```bash
+.venv/bin/python -m pytest --noconftest -o addopts= -p no:cacheprovider \
+  backend/tests/unit/test_quality_gate_runtime.py \
+  backend/tests/unit/test_backend_gate_contract.py
+```
+
+This lane tests gate control flow, not application health. The runtime tests use
+native cmd entrypoints when run on Windows; a separately named Windows acceptance
+test is explicitly skipped elsewhere. Linux results do not certify `.bat`
+execution. Windows requires a working project interpreter and installed pins too.
 
 ### The subset-run coverage trap
 
@@ -114,7 +262,42 @@ Ambient `python` commonly resolves an older `cryptography` build and **silently 
 scripts/backend-gate.sh --subset tests/unit/test_foo.py -k some_case
 ```
 
-`--subset` adds `--no-cov` and prints a banner. **A `--subset` run is not the gate** and must never be reported as one.
+`--subset` adds `--no-cov` and `--ignore=tests/e2e`, and prints a banner. **A `--subset` run is not the gate** and must never be reported as one.
+
+`--subset` checks its arguments before pytest starts, and refuses (exit 2, no pytest run) when a selection could reach the live e2e suite or the whole tree:
+
+- an empty or blank argument (`""`): pytest reads it as its working directory, the whole backend tree;
+- `.`, `tests`, `backend` or any other directory that contains `tests/e2e`: that is the whole tree, not a subset;
+- any path at or under `tests/e2e`, with or without a `::` node id: `--ignore` does not apply to paths named on the command line;
+- no argument that is an existing file or directory (for example only `-k foo`): pytest would fall back to `testpaths`, the whole tree. The check counts any existing path, an option value included, so it proves that something was named, not that only tests were;
+- `@file` argument files and `--pyargs` (either spelling), whose targets the check cannot see;
+- options that change what pytest collects or switch off a guard: `-c`/`--config-file`, `-o`/`--override-ini` for `testpaths` or `addopts`, `--noconftest`, and `-p no:skipping` or `-p no:ecm_e2e_guard`, including glued forms such as `-otestpaths=…` and `-qpno:skipping`;
+- pytest-xdist options that choose where workers run: `--tx`, `--px`, `--rsyncdir` and `--rsyncignore` (either spelling), and `-o`/`--override-ini` for `rsyncdirs` or `rsyncignore`. A `--tx popen//python=…` or `ssh=…` worker runs under an interpreter `verify_pins` never checked, so the receipt would certify pins the tests did not run against. The error is `WorkerEnvironmentOptionError`. `-n` and `-d`/`--dist` stay allowed: they only schedule among popen workers on the gate's own interpreter;
+- the same cases inside `PYTEST_ADDOPTS`, including a blank word such as `''`.
+
+Every argument that does not start with `-` is checked as a possible path, option values included: write `-k=tests`, not `-k tests`. Directories below `tests/` that do not contain `tests/e2e`, such as `tests/unit`, are allowed: the always-on `--ignore=tests/e2e` keeps everything else out, and they cannot reach the live suite. Custom runs (extra arguments without `--subset`) apply the same refusals, except the whole-tree and no-path ones. The full gate's selection is unchanged.
+
+Those checks read tokens, and pytest decides what to collect only afterwards. A symlink under `tests/unit` that points into `tests/e2e` is found by the directory walk and passes both the checks and `--ignore`. So every pytest run the gate starts (full, `--subset` and custom) also loads `scripts/pytest_plugins/ecm_e2e_guard.py` with `-p ecm_e2e_guard`. The gate tells it, through `ECM_GATE_ALLOW_LIVE_E2E` and `ECM_GATE_E2E_DIR`, whether `--allow-live-e2e` was given. Without the flag, it replaces any directory or module that resolves into `tests/e2e` with an empty collector, so nothing there is imported, and then ends the run with a usage error (exit code 4). That covers symlinks, `..` segments, `testpaths` overrides and alternate config files. Loaded outside the gate, without those variables, the plugin refuses to start.
+
+`--allow-live-e2e` lifts only the `tests/e2e` path refusal and prints a warning; see [The live backend e2e suite](#the-live-backend-e2e-suite).
+
+### The live backend e2e suite
+
+`backend/tests/e2e/` talks to the ECM on `localhost:6100`, which on a developer host is the operator's live instance. It writes: it marks notifications read (irreversibly), clears the cache, and creates, runs and deletes a channel-pipeline rule. Reachability is therefore not consent. Without `ECM_E2E_LIVE=1`, `backend/tests/e2e/conftest.py` sets `collect_ignore_glob = ["*"]`, so pytest imports none of the suite's modules, and it deselects any e2e test file named on the command line. Neither depends on the skipping plugin, so `-p no:skipping` cannot turn them into passes. Its `e2e_client` fixture also fails before any request without the opt-in. The conftest probes the container only after the opt-in, and with it the suite still skips when the container is unreachable. `backend/pytest.ini` puts `--ignore=tests/e2e` in `addopts`, so a bare `pytest` does not walk into the directory either. Before this, the suite ran whenever `/api/health` answered (its old `pytestmark` skip in the conftest never applied, since `pytestmark` in a conftest marks nothing).
+
+Run it only against an instance that may be mutated, and name it explicitly:
+
+```bash
+ECM_E2E_LIVE=1 scripts/backend-gate.sh --subset --allow-live-e2e tests/e2e
+```
+
+Both opt-ins are needed: the runner flag lets the path through, and the environment variable lets the tests run. `--ignore` does not apply to a path named on the command line, so the `addopts` ignore does not block this command. Without `ECM_E2E_LIVE=1`, nothing is collected and the run prints the reason. No CI workflow runs this suite.
+
+### No test looks a name up on the real resolver
+
+Many backend tests use made-up host names (`dispatcharr`, `emby.other`, `rebind.evil.test`) that reach `socket.getaddrinfo` through the SSRF chokepoint, httpx or websockets. On a machine with working DNS such a lookup fails fast as an unknown name. In CI's network-less Alpine sandbox getaddrinfo is slow to fail, and a Dispatcharr call then ran past the 30 s gateway timeout (`test_import_round_trips_flag`, bead `enhancedchannelmanager-2of26`). So the autouse `_real_dns_guard` fixture in `backend/tests/conftest.py` makes every lookup of a name fail at once as an unknown name (`EAI_NONAME`), the answer those tests already expect. Numeric addresses and `localhost` reach the real getaddrinfo, which looks nothing up for them. A test that needs a name to resolve patches `security.ssrf._resolve` (`patch_ssrf_dns`) or `socket.getaddrinfo` itself.
+
+`ECM_TEST_DNS` changes the default. `slow` waits 2 s before failing each lookup as a dead resolver does (`EAI_AGAIN`), which shows which tests depend on a lookup; add `ECM_TEST_DNS_LOG=<file>` to record each one with its test id. `real` leaves getaddrinfo alone. `backend/tests/unit/test_2of26_dns_guard.py` checks that the guard is installed. When this landed, a `slow` run of the full suite found 279 tests in 27 files that look a name up; all of them pass in every mode, and by default none of them waits.
 
 ## Backend Test Layers: `integration/` vs `routers/`
 
@@ -159,7 +342,6 @@ Do not consolidate these just to reduce line count.
 Located in `frontend/src/`, run with `cd frontend && npm test`
 
 **Hook Tests:**
-- `hooks/useChangeHistory.test.ts` - Change history tracking hook
 - `hooks/useAsyncOperation.test.ts` - Async operation management hook
 - `hooks/useSelection.test.ts` - Selection state management hook
 - `hooks/useChannelPipelineRules.test.ts` - Channel Pipeline rules hook
@@ -207,6 +389,25 @@ npm run test:e2e:debug     # Debug mode with breakpoints
 npm run test:e2e:report    # View test report
 ```
 
+**M3U Changes exclusions seam check (isolated, no live instance):**
+
+```bash
+ECM_PYTHON=/path/to/pinned-backend-venv/bin/python npm run test:e2e:m3u-exclusions
+```
+
+Requires installed root/frontend npm dependencies, Chromium (`npx playwright
+install chromium`) and the backend's pinned Python requirements. The dedicated
+config owns ports 42871/42872 and a temporary SQLite database. It runs the built
+React app against production Changes routes, while intercepting unrelated app
+and upstream APIs. It covers provider identity, reload persistence, bulk search,
+external API edits followed by Refresh, all-excluded feedback and clearing.
+The same lane also runs `e2e/m3u-digest-include-patterns.spec.ts` (GH #1069):
+M3U Digest include patterns saved through the production digest settings route,
+shown again after a reload, and an invalid pattern refused by that route.
+The backend's auth matrix and MCP tool contracts have separate pytest coverage;
+this browser lane uses auth-disabled private state and does not exercise a
+deployed sidecar. The spec is excluded from the normal live-server lane.
+
 > **`E2E_BASE_URL` is required. There is no default.** It used to default to
 > `http://localhost:6100`, the product owner's LIVE ECM instance holding real
 > channel data, so an unset variable silently pointed write-capable specs (a
@@ -244,7 +445,7 @@ thing itself is broken.
 
 | Spec | What it pins | Proven red against |
 |-|-|-|
-| `sr-only-hidden.spec.ts` | `.sr-only` / `.visually-hidden` measure ≤1×1 and are not returned by `elementFromPoint`, **on a cold context with Channel Pipeline never visited** | `.sr-only` moved back into the ChannelPipelineTab chunk (bead `-zncyv`): Dashboard 1004×24, `position: static`, hit-testable |
+| `sr-only-hidden.spec.ts` | `.sr-only` / `.visually-hidden` measure ≤1×1 and are not returned by `elementFromPoint`, **on a cold context with Channel Pipeline never visited** | `.sr-only` moved back into the ChannelPipelineTab chunk (bead `-zncyv`): Dashboard 1004×24, `position: static`, hit-testable; and App.css's 18rem `min-height` on `.main` children reaching the announcer (bead `-3bxzn`): 1×288 |
 | `frozen-chrome.spec.ts` | rail 244px, rail label 14px/400, rail icon 20px, header band 45px, route title 20px/700/26px, all measured across ten routes × dark/light/high-contrast × 1600×1000, 1280×800 and 1280×720 | a bare `.primary-sidebar` / `.navigation-label` redeclaration inside `LogoManagerTab.css`: every route visited *after* Logo Manager reported 248px / 15px |
 | `route-typography-scale.spec.ts` | every visible text node in a route content pane computes to a P1 size: {20, 15, 13, 11, 10} text, {18, 16, 14, 64} icon | a new 22px site on M3U Manager **and** an allowlisted site silently fixed without deleting its entry (reported as `STALE`) |
 | `cross-route-css-leak.spec.ts` | shared-class typography does not depend on route visit order | four historical instances: `.list-header`, `.status-label`, `.group-count`, `.action-btn .material-icons` |
@@ -273,6 +474,19 @@ npm run test:css-guard:edit-mode-numbering        # builds + serves the source; 
 npm run test:css-guard:edit-mode-session-restore  # builds + serves the source; NO backend
 ```
 
+**`contrast-aa.spec.ts` pins its data (bead `-wwhhl`).** It no longer measures
+whatever the served instance holds. The M3U account and EPG source lists (and
+`/api/m3u/server-groups`) are answered by the spec itself, per browser context and
+before the first navigation, in two states: EMPTY (the empty states render
+deliberately and the Dashboard Sources card is `warn`) and POPULATED (one account,
+one source). GETs only, nothing is written to the instance. A route subset can be
+run with no backend: `E2E_START_SERVER=true E2E_EXACT_BUILD=true
+CONTRAST_AA_ROUTES=dashboard,m3u-manager,epg-manager npx playwright test
+e2e/contrast-aa.spec.ts --project=chromium`. That is partial evidence; the gate is
+still the full walk against a live ECM, because on a backend-less build the other
+routes render error states (for example Stats' hard-coded `#f87171` "Bad Gateway"
+text, 2.54 in light) that a live instance never shows.
+
 The three Edit Mode guards do not merely *tolerate* the absence of a backend,
 they **refuse** to run with one. Each requires `E2E_EXACT_BUILD=true` and
 `E2E_START_SERVER=true`, which build the checked-out source and serve it on the
@@ -286,28 +500,49 @@ Two further browser guards, `control-box-size.spec.ts` and
 `test:css-guard:filter-select`) but no row in the table above. That gap predates
 this section's last revision and is recorded here rather than left invisible.
 
-**CI status: read this before assuming coverage. Every browser guard below
-is now manual-only.**
+**CI status: read this before assuming coverage. Every browser guard in the
+table above except `sr-only-hidden.spec.ts` is manual-only.**
 
 The CI gate reduction removed every Playwright job from
 `.github/workflows/test.yml` (`Visual Regression`, `Operator Workspace Release
 Matrix`, `Screen-Reader-Only Rendering Guard`, `Edit Mode Immediacy Surfaces
 Guard`, `Edit Mode Numbering Guards`, `Edit Mode Session Restore Guard`) and
 the two Playwright steps that had been bolted onto the `Frontend Tests` job.
-No surviving workflow installs a browser or invokes `playwright`.
+One Playwright job has since come back, `Playwright Browser Specs (no
+backend)`, and of the guards in the table above it runs only
+`sr-only-hidden.spec.ts`; see
+[Backend-free browser specs in CI](#backend-free-browser-specs-in-ci) for
+what it does run.
 
-- `sr-only-hidden.spec.ts`, `edit-mode-immediacy-surfaces.spec.ts`,
-  `edit-mode-numbering-guards.spec.ts` and `edit-mode-session-restore.spec.ts`
-  **used to run in CI** and no longer do. The specs, their `npm` scripts and
-  `e2e/fixtures/css-guard.ts` are all unchanged, so they still run by hand
-  with `E2E_START_SERVER=true E2E_EXACT_BUILD=true`, which builds the
-  checked-out source and serves it on an isolated preview port with no
-  backend. Nothing runs them for you, and nothing reports when they go red.
-- `e2e/visual/modal-typography-inventory.spec.ts` and
-  `e2e/visual/heatmap.spec.ts` are likewise manual-only, via
-  `npm run test:visual` (`playwright.visual.config.ts`). There is no `npm`
-  script for the modal-typography inventory on its own; invoke it through the
-  config directly.
+- `sr-only-hidden.spec.ts` runs in CI again, in the new job's
+  `npm run test:e2e:backend-free` (build 0.18.2-0236). It was red on `dev`
+  until then: the `created-channel-profiles-announcer` `.sr-only` element
+  measured 1x288 on a cold Dashboard and Settings, because App.css's
+  `.main > :not(.route-page-header) { min-height: 18rem }` reached it and the
+  utility did not zero `min-height` (bead `enhancedchannelmanager-3bxzn`).
+  The clip hid it, so nothing was visible; the box was wrong, not the page.
+- `edit-mode-immediacy-surfaces.spec.ts`, `edit-mode-numbering-guards.spec.ts`
+  and `edit-mode-session-restore.spec.ts` **used to run in CI** and no longer
+  do. The specs, their `npm` scripts and `e2e/fixtures/css-guard.ts` are all
+  unchanged, so they still run by hand with
+  `E2E_START_SERVER=true E2E_EXACT_BUILD=true`, which builds the checked-out
+  source and serves it on an isolated preview port with no backend. Nothing
+  runs them for you, and nothing reports when they go red. **All three are
+  red on `dev` as of build 0.18.2-0234** (measured with no backend, one
+  worker, no retries), which is why the new job does not run them yet: they
+  time out waiting for `.channels-pane` to mount.
+- `e2e/visual/heatmap.spec.ts`, `e2e/visual/modal-typography-inventory.spec.ts`
+  and `e2e/visual/modal-responsive-contract.spec.ts` run in the new job
+  (`npm run test:visual:backend-free`). The two modal specs joined in bead
+  `enhancedchannelmanager-rfi5g`. Until then they were red on `dev` with no
+  product regression behind most of it: the inventory still pinned 84 catalog
+  entries after eight dialogs had been catalogued (92), its focus-debt lists
+  still named three dialogs whose focus had since been fixed, and the
+  `cp-event-sync-review-discard` harness recipe still waited for
+  `role="alertdialog"` after the dialog moved to a `ModalOverlay`-owned
+  `role="dialog"`. One finding was a product defect: the profile-conflict
+  review dialog's bare text rendered at the 16px document default, and it now
+  takes the body type role.
 - `frozen-chrome.spec.ts`, `route-typography-scale.spec.ts`,
   `contrast-aa.spec.ts`, `cross-route-css-leak.spec.ts` and
   `control-typeface.spec.ts` are **manual-only**.
@@ -472,9 +707,11 @@ a small regression buffer. Crossing below those numbers fails the CI job.
 | Frontend (vitest + v8) | functions | 15.28% | 13% | 2 pts | `frontend/vitest.config.ts` `thresholds.functions` |
 | Frontend (vitest + v8) | lines | 15.46% | 13% | 2 pts | `frontend/vitest.config.ts` `thresholds.lines` |
 
-Backend measurement: `docker exec ecm-ecm-1 sh -c 'cd /app && python -m pytest
---ignore=tests/e2e -m "not slow" --cov-config=/tmp/.coveragerc --cov=.
---cov-report=term'` with the three known-drift deselects from the flake
+Backend measurement: `cd backend && "${ECM_PYTHON:-../.venv/bin/python}" -m pytest
+--ignore=tests/e2e -m "not slow" --cov-config=.coveragerc --cov=.
+--cov-report=term`, from a checkout (the image no longer ships `tests/`, so
+the original `docker exec ecm-ecm-1` form of this command no longer runs),
+with the three known-drift deselects from the flake
 section above. 2427 tests, 3 deselected.
 
 Frontend measurement: `cd frontend && npm run test:coverage`. 1118 tests across
@@ -535,7 +772,8 @@ scripts/backend-gate.sh
 cd frontend && npm run test:coverage
 ```
 
-For a quick single-file run, use `scripts/backend-gate.sh --subset <path>`; it
+For a quick single-file run, use `scripts/backend-gate.sh --subset <path>`, naming
+explicit files (it refuses empty, whole-tree and `tests/e2e` selections). It
 adds `--no-cov`, without which the run fails on whole-tree coverage no matter
 how the selected tests do. See [The subset-run coverage trap](#the-subset-run-coverage-trap).
 
@@ -547,7 +785,10 @@ Do **not** lower the threshold in the config.
 
 - **Backend tests**: MANDATORY for any backend code changes
 - **Frontend tests**: MANDATORY for any frontend code changes
-- **E2E tests**: Run on merge to main only (CI/CD pipeline)
+- **E2E tests**: the backend-free subset runs in CI on every pull request
+  that changes a browser-spec input (see
+  [Backend-free browser specs in CI](#backend-free-browser-specs-in-ci)). The
+  rest need a live ECM and run only by hand.
 
 ## One source of truth per required check
 
@@ -592,7 +833,8 @@ of trusting the aggregate.
 3. Every job whose name is a required context **always runs**, so the context
    is emitted exactly once, and gates its expensive **steps** on
    `needs.detect.outputs.code_paths_changed`. On an inert machine-state change the job
-   does a cheap no-op and passes honestly.
+   does a cheap no-op and passes honestly. On a docs-only change (see "The
+   docs-only lane" below) `Backend Tests` runs only the doc-content tests.
 4. `docs-only-pass.yml` is deleted.
 
 ### Two rules when editing these workflows
@@ -620,7 +862,7 @@ job or if `test.yml` / `build.yml` regain a path filter.
 
 ### Fail-open, on purpose
 
-The gate expression is always `needs.detect.outputs.code_paths_changed != 'false'`. If
+The full-suite gate expression is always `needs.detect.outputs.code_paths_changed != 'false'`. If
 the `detect` job dies its output is empty, the comparison is true, and the
 real work runs. Classifying code as documentation is the dangerous direction,
 because it turns a required check green without running the work it is named
@@ -636,10 +878,10 @@ from: anything under `docs/user_guide/` or `docs/images/user_guide/`, plus
 filter of `docs-pages.yml`, where nothing could see it drift out of step with
 the mkdocs nav. It lives in the classifier now, and `docs-pages.yml` reads it.
 
-The two verdicts are independent, and all four combinations occur: editing
-`docs/user_guide/index.md` and `mkdocs.yml` are code-gated **and**
-site-affecting, `docs/testing.md` is code-gated and **not** site-affecting,
-and `.beads/issues.jsonl` is inert to both.
+The verdicts are independent: editing `mkdocs.yml` is code-gated **and**
+site-affecting, `docs/user_guide/index.md` is docs-only **and**
+site-affecting, `docs/testing.md` is docs-only and **not** site-affecting,
+and `.beads/issues.jsonl` is inert to all of them.
 
 `docs_site_affected` fails open in the **opposite** direction, to `true`. Its
 dangerous verdict is a wrong `false`, which skips the rebuild and leaves the
@@ -648,6 +890,47 @@ published site stale behind merged content, so `docs-pages.yml` gates on
 the nav must be a path the classifier recognises, so adding a published page
 outside the known prefixes fails the pull request rather than quietly
 disabling its deploy.
+
+### The third verdict: `docs_paths_changed` and the docs-only lane
+
+Bead `enhancedchannelmanager-wf6dq.29`. A change confined to the audited docs
+allowlist (`CHANGELOG.md`, `*.md` under `docs/` outside
+`docs/design/evidence/`, and pictures under `docs/images/`; the full table and
+the reason for each exclusion are in `docs/shipping.md` step 3a) reports
+`code_paths_changed=false` and `docs_paths_changed=true`. On that lane:
+
+- `Backend Tests` installs the backend and runs `pytest -m docs_content
+  --no-cov`: every test that reads an allowlisted path, and nothing else.
+- `Docs Link Check` runs `mkdocs build --strict` (still advisory).
+- `Frontend Tests`, `MCP Server Tests` and both `CodeQL Analysis` checks pass
+  without running. No frontend or MCP test reads an allowlisted doc;
+  `backend/tests/unit/test_docs_lane_ci.py` scans them and fails when that
+  changes.
+- No image is built or published, and no version bump, seal record or SBOM
+  regeneration is due.
+
+The `docs_content` set is derived from behaviour, not a hand list.
+`backend/tests/_docs_lane_guard.py` is loaded by `backend/tests/conftest.py`
+in every backend run. It watches every `open`, directory listing and `stat`
+a test makes, and fails any test that touches an allowlisted path without the
+marker. So a new doc-reading test is red on the pull request that adds it,
+until it is marked. Its limits: reads made by a child process are invisible,
+a module- or session-scoped fixture is charged to the first test that uses it
+(mark the whole module when a shared fixture reads docs), and listing the
+repository root is not counted.
+
+`docs_paths_changed` fails open to `true`, like `docs_site_affected`. Every
+undetermined input is also code, so in practice an ambiguous change runs the
+full suite, which includes the doc-content tests.
+
+### The fourth verdict: `browser_specs_affected`
+
+Bead `enhancedchannelmanager-wf6dq.31`. True when a changed path is an input
+to the backend-free Playwright specs: anything under `frontend/` or `e2e/`,
+the root `package.json` or `package-lock.json`, a root `playwright*` file, or
+`.github/workflows/test.yml`. It fails open to `true`, like the others. Only
+the non-required `Playwright Browser Specs (no backend)` job reads it; see
+[Backend-free browser specs in CI](#backend-free-browser-specs-in-ci).
 
 ### What a green required check actually ran
 
@@ -662,7 +945,8 @@ than a claim:
 
 ```
 Backend Tests: ran the backend pytest suite. 2147 tests, 0 failed, 0 errored.
-Backend Tests: inert machine-state change, the pytest suite was NOT run.
+Backend Tests: no code-gate input changed, the full pytest suite was NOT run.
+Backend Tests: docs-only change: ran only the doc-content tests (pytest -m docs_content), NOT the full suite. 33 tests, 0 failed, 0 errored.
 ```
 
 The summary changes no conclusion and gates nothing; it makes the rollup
@@ -920,3 +1204,154 @@ Remove the relevant `--deselect` once a flake/drift bead closes.
 > did not take effect; if a plain gate run reports 4, something is deselecting
 > tests that this table does not name. Either way, find out before reading the
 > run as green.
+
+## Backend-free browser specs in CI
+
+Bead `enhancedchannelmanager-wf6dq.31`. The `Playwright Browser Specs (no
+backend)` job in `.github/workflows/test.yml` runs the Playwright specs that
+need no live ECM. Each of them builds the checked-out frontend, serves it on
+a private port, and answers or blocks every API request itself. Before this
+job no workflow ran any browser spec, so their regressions merged unseen: two
+in release 0220, and a `desktop-visual-repairs` case that stayed red for
+about 190 releases.
+
+It runs three `npm` scripts from the repository root, each a separate step so
+one red config does not hide the others:
+
+| Script | What it runs |
+| --- | --- |
+| `npm run test:e2e:verification` | `playwright.verification.config.ts`: the nine specs in its `testMatch` (`operator-shell.spec.ts` joined with 70 tests, backend-free), against per-test synthetic routed backend state (see the next section) |
+| `npm run test:e2e:backend-free` | `desktop-visual-repairs.spec.ts`, `edit-mode-checkbox-bounds.spec.ts` and `sr-only-hidden.spec.ts` on an exact build (`E2E_START_SERVER=true E2E_EXACT_BUILD=true`), one worker, no retries |
+| `npm run test:visual:backend-free` | `e2e/visual/heatmap.spec.ts`, `modal-typography-inventory.spec.ts` and `modal-responsive-contract.spec.ts` under `playwright.visual.config.ts`; the two modal specs build and preview the dev-only modal harness (`frontend/vite.harness.config.ts`, port 4273) themselves |
+
+**When it runs.** On a pull request or push whose changed paths include a
+browser-spec input: anything under `frontend/` or `e2e/`, the root
+`package.json` or `package-lock.json`, a root `playwright*` file, or
+`.github/workflows/test.yml`. That is the classifier's fourth verdict,
+`browser_specs_affected` (`scripts/classify_changed_paths.py`). The job also
+requires `code_paths_changed`, so the docs-only lane never runs it, and a
+backend-only change does not either. Both gates are written `!= 'false'`, so
+a dead `detect` job still runs the specs. It has the always-run, step-gated
+shape of `Docs Link Check`: on a change that does not affect the specs it
+reports success after a no-op step whose summary says the specs were NOT run.
+
+**It is not a required check.** It is not in branch protection, no other job
+emits its name, and `Publish Verified Dev Images` does not wait for it. It
+becomes required only after it has run green and stable, by a separate
+decision. `backend/tests/unit/test_browser_specs_ci.py` pins the job: its
+gate (evaluated against the real classifier's output for docs-only,
+backend-only and frontend change sets), its name, its SHA-pinned actions, its
+timeouts, its browser cache and its report upload, and the three spec lists.
+
+**On failure** it uploads the HTML reports (`playwright-report/<script>/`),
+`test-results/`, `test-results-visual/` and the verification config's
+temporary output as the `playwright-browser-specs` artifact. The browser
+install has its own 10-minute timeout, because `playwright install
+--with-deps` once hung for 2h35m on a dev run; the job's is 45 minutes.
+Chromium is cached by the Playwright version the root lockfile pins, written
+only by dev pushes. The job runs on `ubuntu-24.04`, not `ubuntu-latest`:
+`ubuntu-latest` is Ubuntu 26.04, where Playwright 1.59.1 refuses to install
+Chromium. That is how its first run on a pull request failed, in the install
+step. Move it back once the pinned Playwright supports the newer image.
+
+**How the set was chosen.** Every spec in `e2e/` was run on an exact build
+inside a throwaway `node:22` container (npm 10) where nothing listened on
+`:8000` or `:6100`, with no retries. The default config ran 1089 tests in 68
+files (`channel-name-mappings.spec.ts` excluded, since it refuses to load
+without an `ECM_PYTHON` fixture backend). Only six files passed in full;
+two of them, `task-notification-lifecycle` and `verification-helpers`,
+already run under the verification config. Of the other four, the job
+runs the two that are designed to run with no backend:
+`desktop-visual-repairs` (236 tests) and `edit-mode-checkbox-bounds` (3).
+`sr-only-hidden` (2) joined in build 0.18.2-0236, once its announcer defect
+was fixed. Unlike the other two it lets every data request fail rather than
+answering it, but that is the mode it was written for: the guard measures the
+hiding utility's box on a cold context, which needs no data, and
+`e2e/fixtures/css-guard.ts` stubs only the auth posture so the shell mounts.
+`frozen-chrome` and `control-typeface` also passed, but they are built to
+measure a live app and let `/api` fail rather than answering it, so a pass
+without a backend is not yet known to mean what it means with one; they stay
+manual. The verification config passed 71 of 71. Everything else either
+timed out waiting for data, needs a running app (`export`, `dummy-epg`,
+`settings-nav-groups` among them; `operator-shell` joined the verification
+config later, once it ran backend-free), or is red on `dev` as
+recorded in the CI status list above.
+
+To run the job's set by hand:
+
+```bash
+npm ci && npm ci --prefix frontend && npx playwright install --with-deps chromium
+npm run test:e2e:verification
+npm run test:e2e:backend-free
+npm run test:visual:backend-free
+```
+
+## Verification-Signal E2E Lane (rdnia.2 / rdnia.3)
+
+Run only the navigation/readiness and task-notification verification controls:
+
+```bash
+npm run test:e2e:verification
+```
+
+This uses `playwright.verification.config.ts`: one Chromium worker, zero retries,
+a fresh temporary frontend build, and an owned preview listener at
+`127.0.0.1:42871` (`strictPort`, no reuse of existing servers). Set `TMPDIR` to a
+private existing directory to retain the build and failure artifacts there.
+It does not start a Python backend or use the project's/live database. It uses
+the existing Playwright/Vite dependencies, not an additional test framework.
+The root `npm run test:e2e` gate runs this lane after the normal E2E lane;
+the normal config excludes the two browser specs that require this private
+fixture. `SKIP_E2E=1` still means these browser checks were not run.
+
+For the smaller, browser-free helper lane (the URL is only required by the
+normal config; these two specs never navigate to it):
+
+```bash
+E2E_BASE_URL=http://127.0.0.1:42871 npm run test:e2e:verification-helpers
+```
+
+The committed controls execute `navigateToTab` and the actual enabled/disabled
+spec callbacks. They cover missing content with a surviving shell, one bounded
+blank-shell recovery, repeated absence, stuck loading, unknown routes, exact
+current route roots, original error context, terminal task success versus
+failure/cancellation/timeout, pre-click completion arming, and both original
+notification-setting booleans on success and failure. In-memory mutations of
+terminal-success validation and `finally` restoration must be rejected by the
+same callback controls.
+
+The browser lane renders the checked-out application with **per-test synthetic
+routed backend state**. API traffic is never passed through; unexpected writes
+and off-origin requests are blocked and fail teardown, WebSockets are closed,
+and service workers are blocked. The fixture refuses ordinary/live config
+before navigation. There are no persisted credentials, Database Cleanup runs,
+or global notification deletes. The original `show_notifications` boolean is
+restored in `finally`, and the test page and routed state are torn down even
+after a hung execution. Transient toast dismissal only makes the bell reachable;
+it does not delete persisted notification-center records.
+
+Completion follows the native endpoint contract: `POST /api/tasks/{id}/run`
+awaits execution and returns `TaskResult` (`backend/routers/tasks.py`), not an
+enqueue ID. The test arms that exact task POST response before Run Now, requires
+HTTP 200 plus clean terminal success and valid timestamps, then waits for the
+Run Now/Cancel controls to settle after the consumer's task-list refresh. It
+fetches the bell list, lets React commit, and only then observes notifications.
+The disabled test also watches for a forbidden rendered notification for one
+second. This is bounded UI absence, not a guarantee against later backend
+emission; live task scheduling/emission semantics and notification matching
+improvements tracked separately are outside this lane's claim.
+
+Rendered controls include an actual six-second delayed response, a permanently
+held response, failed/cancelled responses, a held post-run refresh, a late DOM
+notification, Settings' alternate navigation rail, and synthetic login
+success/refusal. The synthetic navigation failures shorten only their injected
+Page deadlines to 250 ms; they do not change `base.ts` timeout policy.
+
+**Configured waits are not measured speedups.** The previous notification
+callbacks contained 9.6 s / 8.8 s of fixed sleeps (disabled/enabled). They now use
+milestones with a 15 s run-response wait and a 1 s disabled-observation window,
+not a guessed 5 s task duration. Missing content with a visible shell previously
+spent a 15 s content wait plus 1 s and incorrectly succeeded; it now rejects at
+the content deadline. Healthy navigation has no fixed sleep. Compare real
+browser timings only within the same rendered fixture and machine; do not
+present these configured wait differences as measured end-to-end improvements.

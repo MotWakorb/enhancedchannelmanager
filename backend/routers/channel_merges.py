@@ -97,6 +97,7 @@ from auth import RequireAdminIfEnabled, RequireAuthIfEnabled
 from config import get_settings
 from database import get_session
 from dispatcharr_client import get_client
+from log_utils import redact_exception, redact_exception_text
 from models import PendingMerge, PendingMergeJournal
 from observability import get_metric
 # The ONE journal writer, which CHECKS both of `journal`'s return values (bead
@@ -107,6 +108,11 @@ from services.dedup_matcher import CONFIDENCE_FLOOR, find_candidate, MatchResult
 from services.m3u_dedup_hook import enqueue_pending_merge
 
 logger = logging.getLogger(__name__)
+
+# Fixed 500 details (enhancedchannelmanager-bvv0m). The exception text is
+# logged scrubbed, never returned.
+_CHANNEL_FETCH_FAILED = "Failed to fetch channels from Dispatcharr."
+_MATCHER_FAILED = "Duplicate matching failed."
 
 router = APIRouter(prefix="/api/channel-merges", tags=["Channel Merges"])
 
@@ -207,7 +213,7 @@ class PendingMergeRecord(BaseModel):
     #: A row with ``status='pending'`` AND this set is a merge the operator
     #: accepted that ECM could not carry out — it stays in the queue, flagged,
     #: and retrying it is an ordinary accept (bead
-    #: ``enhancedchannelmanager-i5ic0``, PO decision 2026-08-16).
+    #: ``enhancedchannelmanager-i5ic0``, policy decision of 2026-08-16).
     unapplied_reason: Optional[str] = None
 
 
@@ -372,7 +378,7 @@ class AcceptOutcome(BaseModel):
     made against without a second round-trip to the journal.
 
     ``status`` describes the QUEUE ROW, and it is no longer always terminal
-    (PO decision 2026-08-16). ``'merged'`` when the merge was applied upstream
+    (policy decision of 2026-08-16). ``'merged'`` when the merge was applied upstream
     and the row left the queue; ``'pending'`` when ECM could not apply it, in
     which case the row STAYS in the queue carrying ``unapplied_reason``, stays
     counted by the queue badge, and stays retryable — a later accept on that
@@ -683,7 +689,7 @@ async def _resolve_candidate_channels(candidate_ids: set) -> dict:
     except Exception as e:
         logger.warning(
             "[CHANNEL-MERGES] Failed to fetch channels from Dispatcharr for "
-            "pending-merges name resolution: %s", e,
+            "pending-merges name resolution: %s", redact_exception_text(e),
         )
         return {}
 
@@ -708,7 +714,7 @@ def _bump_metric(status: str) -> None:
     ``cancelled`` is reserved for the modal surface and never emitted from
     this router.
 
-    ``unapplied`` was added with the PO decision of 2026-08-16 (bead
+    ``unapplied`` was added with the policy decision of 2026-08-16 (bead
     ``enhancedchannelmanager-i5ic0``) and is REQUIRED by SLI-10b's own
     definition rather than being an extra dimension. ``docs/sre/slos.md``
     defines that SLI's numerator as "terminal-state transitions out of the
@@ -775,8 +781,13 @@ async def get_dedup_candidates(
             channel_group=group_id,
         )
     except Exception as e:
-        logger.warning("[CHANNEL-MERGES] Failed to fetch channels from Dispatcharr: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        # The httpx text names the internal Dispatcharr URL and the query
+        # (enhancedchannelmanager-bvv0m): log it scrubbed, return fixed text.
+        logger.warning(
+            "[CHANNEL-MERGES] Failed to fetch channels from Dispatcharr: %s",
+            redact_exception_text(e),
+        )
+        raise HTTPException(status_code=500, detail=_CHANNEL_FETCH_FAILED)
 
     results = channels_data.get("results", [])
 
@@ -798,15 +809,20 @@ async def get_dedup_candidates(
     try:
         match: MatchResult | None = find_candidate(stream_name, candidates, threshold)
     except Exception as e:
-        logger.warning("[CHANNEL-MERGES] Matcher raised unexpectedly: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning(
+            "[CHANNEL-MERGES] Matcher raised unexpectedly: %s", redact_exception_text(e)
+        )
+        raise HTTPException(status_code=500, detail=_MATCHER_FAILED)
     finally:
         duration = time.perf_counter() - start
         try:
             get_metric("dedup_candidate_lookup_duration_seconds").observe(duration)
-        except Exception:
+        except Exception as metric_err:
             # Observability must never break the request path it wraps.
-            logger.debug("[CHANNEL-MERGES] Failed to emit lookup duration metric", exc_info=True)
+            logger.debug(
+                "[CHANNEL-MERGES] Failed to emit lookup duration metric: %s",
+                redact_exception(metric_err),
+            )
 
     logger.debug(
         "[CHANNEL-MERGES] candidates lookup stream_name=%r group_id=%s candidates=%d match=%s duration_ms=%.1f",
@@ -914,9 +930,9 @@ async def enqueue_pending_merge_endpoint(
     except Exception as e:
         logger.warning(
             "[CHANNEL-MERGES] enqueue: failed to fetch channels from "
-            "Dispatcharr: %s", e,
+            "Dispatcharr: %s", redact_exception_text(e),
         )
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=_CHANNEL_FETCH_FAILED)
 
     results = channels_data.get("results", [])
     candidates: list[tuple[str, str]] = [
@@ -941,8 +957,10 @@ async def enqueue_pending_merge_endpoint(
             stream_name, candidates, CONFIDENCE_FLOOR
         )
     except Exception as e:
-        logger.warning("[CHANNEL-MERGES] enqueue: matcher raised: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning(
+            "[CHANNEL-MERGES] enqueue: matcher raised: %s", redact_exception_text(e)
+        )
+        raise HTTPException(status_code=500, detail=_MATCHER_FAILED)
 
     if match is None:
         # No candidate above the floor: nothing to queue. The caller proceeds
@@ -971,9 +989,9 @@ async def enqueue_pending_merge_endpoint(
         )
     except Exception as e:  # noqa: BLE001
         db.rollback()
-        logger.exception(
+        logger.error(
             "[CHANNEL-MERGES] enqueue failed for stream=%r candidate=%s: %s",
-            stream_name, match.candidate_channel_id, e,
+            stream_name, match.candidate_channel_id, redact_exception(e),
         )
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1267,10 +1285,11 @@ async def accept_pending_merge(
             )
         # Any other HTTP error from Dispatcharr is an SLI-10c error.
         _bump_metric("error")
-        logger.exception(
+        logger.error(
             "[DEDUP] accept failed: Dispatcharr get_channel returned %s "
-            "for candidate=%s (pending_merges.id=%s)",
+            "for candidate=%s (pending_merges.id=%s): %s",
             fetch_err.response.status_code, row.candidate_channel_id, row.id,
+            redact_exception(fetch_err),
         )
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1278,9 +1297,9 @@ async def accept_pending_merge(
         )
     except Exception as e:  # noqa: BLE001 — broad on purpose; any failure is SLI-10c
         _bump_metric("error")
-        logger.exception(
+        logger.error(
             "[DEDUP] accept failed: candidate lookup raised "
-            "(pending_merges.id=%s): %s", row.id, e,
+            "(pending_merges.id=%s): %s", row.id, redact_exception(e),
         )
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1339,9 +1358,9 @@ async def accept_pending_merge(
             lookup = await _resolve_streams_by_name(client, row.stream_name)
         except Exception as e:  # noqa: BLE001 — any Dispatcharr failure is SLI-10c
             _bump_metric("error")
-            logger.exception(
+            logger.error(
                 "[DEDUP] accept failed during stream resolution "
-                "(pending_merges.id=%s): %s", row.id, e,
+                "(pending_merges.id=%s): %s", row.id, redact_exception(e),
             )
             raise HTTPException(
                 status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1381,7 +1400,7 @@ async def accept_pending_merge(
         # queue row must not go terminal for a merge Dispatcharr rejected; that
         # residual window is what the queued `stream_add` row below covers.
         #
-        # A MERGE ECM COULD NOT APPLY DOES NOT TRANSITION AT ALL (PO decision
+        # A MERGE ECM COULD NOT APPLY DOES NOT TRANSITION AT ALL (policy decision
         # 2026-08-16, bead …-i5ic0). The previous shape flipped the row to
         # `merged` and let it leave the queue carrying its reason — internally
         # consistent, but the reason then outlived the row where only an
@@ -1418,9 +1437,9 @@ async def accept_pending_merge(
         except Exception as e:  # noqa: BLE001
             db.rollback()
             _bump_metric("error")
-            logger.exception(
+            logger.error(
                 "[DEDUP] accept failed while staging the audit row, BEFORE any "
-                "Dispatcharr write (pending_merges.id=%s): %s", row.id, e,
+                "Dispatcharr write (pending_merges.id=%s): %s", row.id, redact_exception(e),
             )
             raise HTTPException(
                 status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1437,9 +1456,9 @@ async def accept_pending_merge(
             except Exception as e:  # noqa: BLE001 — any Dispatcharr failure is SLI-10c
                 db.rollback()
                 _bump_metric("error")
-                logger.exception(
+                logger.error(
                     "[DEDUP] accept failed during Dispatcharr merge "
-                    "(pending_merges.id=%s): %s", row.id, e,
+                    "(pending_merges.id=%s): %s", row.id, redact_exception(e),
                 )
                 raise HTTPException(
                     status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1472,9 +1491,9 @@ async def accept_pending_merge(
         except Exception as e:  # noqa: BLE001
             db.rollback()
             _bump_metric("error")
-            logger.exception(
+            logger.error(
                 "[DEDUP] accept failed during commit "
-                "(pending_merges.id=%s): %s", row.id, e,
+                "(pending_merges.id=%s): %s", row.id, redact_exception(e),
             )
             if dispatcharr_updated:
                 # The queue row really did roll back, so a failure response is
@@ -1664,9 +1683,9 @@ async def dismiss_pending_merge(
     except Exception as e:  # noqa: BLE001
         db.rollback()
         _bump_metric("error")
-        logger.exception(
+        logger.error(
             "[DEDUP] dismiss failed during journal+commit "
-            "(pending_merges.id=%s): %s", row.id, e,
+            "(pending_merges.id=%s): %s", row.id, redact_exception(e),
         )
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,

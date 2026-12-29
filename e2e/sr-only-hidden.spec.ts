@@ -61,10 +61,17 @@
  * for AND which would require the pipeline visit this spec exists to avoid.
  * They were never at risk: they render inside the chunk that owned the rule.
  *
- * WHEN THIS FAILS: a visually-hidden utility is being declared somewhere that
- * does not load on every route that renders it. The rule belongs in
- * `frontend/src/shared/common.css` § 2 COMMON UTILITIES (eager), never in a
- * lazily-loaded tab chunk. See docs/css_guidelines.md § Other.
+ * WHEN THIS FAILS, one of two things, and the diff says which:
+ *   - `position` / `clip` / `overflow` wrong: a visually-hidden utility is
+ *     being declared somewhere that does not load on every route that renders
+ *     it. The rule belongs in `frontend/src/shared/common.css` § 2 COMMON
+ *     UTILITIES (eager), never in a lazily-loaded tab chunk. See
+ *     docs/css_guidelines.md § Other.
+ *   - only `cssWidth` / `cssHeight` and the rendered size wrong: a layout
+ *     floor (`min-width` / `min-height`) reached the element and the utility
+ *     did not zero it. Bead enhancedchannelmanager-3bxzn: App.css's
+ *     `.main > :not(.route-page-header) { min-height: 18rem }` made the
+ *     created-channel-profiles announcer 1x288.
  */
 import { test, expect } from './fixtures/base'
 import { captureStorageState, goToRoute, openApp, type StorageState } from './fixtures/css-guard'
@@ -237,7 +244,9 @@ test.describe('screen-reader-only regions are hidden without a Channel Pipeline 
                 `until the operator happens to open Channel Pipeline. The utility must be declared in ` +
                 `frontend/src/shared/common.css § 2 COMMON UTILITIES (eager), not in a lazily-loaded ` +
                 `tab chunk. See docs/css_guidelines.md § Other and bead ` +
-                `enhancedchannelmanager-zncyv.\n${notHidden.join('\n')}`
+                `enhancedchannelmanager-zncyv. If only the size is wrong, a min-width/min-height ` +
+                `floor reached the element and the utility does not zero it (bead ` +
+                `enhancedchannelmanager-3bxzn).\n${notHidden.join('\n')}`
         ).toEqual([])
 
         await assertPipelineNeverVisited(page)

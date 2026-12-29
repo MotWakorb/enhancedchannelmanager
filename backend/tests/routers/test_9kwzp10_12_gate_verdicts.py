@@ -100,16 +100,30 @@ handler that happened to fail, and a pass is proved to have reached the
 handler rather than to have been short-circuited somewhere else. That is the
 pattern bead 9kwzp.11 established.
 """
+from contextlib import contextmanager, ExitStack
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Callable, Dict, NamedTuple
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from fastapi.routing import APIRoute
+from route_resolution import iter_api_routes
 
 import database
 from config import DispatcharrSettings
 from models import User
+
+
+def _past_the_allow_list():
+    """Lift the sidecar allow-list so the route's own gate decides.
+
+    The allow-list in front of every route (``auth.mcp_capabilities``, checked
+    by ``main.auth_middleware`` and again in ``get_current_user``) refuses the
+    MCP principal on routes no MCP tool calls, and on the ones it calls but
+    must not drive. It is pinned in ``tests/routers/test_mcp_sidecar_default_deny.py``.
+    The cases using this pin the verdict of the route's own gate beneath it.
+    """
+    return patch("auth.dependencies.is_mcp_route_allowed", return_value=True)
 
 
 # The static MCP key the auth layer will recognize. Hyphenated words rather
@@ -177,14 +191,13 @@ def _engine_mock() -> MagicMock:
     return MagicMock(return_value=engine)
 
 
-def _saved_backups_dir() -> MagicMock:
-    """A ``BACKUPS_DIR`` whose ``iterdir`` yields exactly one saved artifact."""
-    entry = MagicMock()
-    entry.is_file.return_value = True
-    entry.name = SAVED_ARTIFACT
-    backups_dir = MagicMock()
-    backups_dir.iterdir.return_value = [entry]
-    return backups_dir
+@contextmanager
+def _saved_backups_dir():
+    """Real saved storage so descriptor validation cannot mask admission."""
+    with TemporaryDirectory(prefix="ecm-auth-saved-") as directory:
+        root = Path(directory)
+        (root / SAVED_ARTIFACT).write_bytes(b"synthetic-saved-artifact")
+        yield root
 
 
 def _method_types() -> MagicMock:
@@ -295,7 +308,7 @@ CASES = (
             "credentials": {
                 "access_key_id": S3_KEY_PLACEHOLDER,
                 "secret_access_key": S3_SECRET_PLACEHOLDER,
-                "bucket": "gate-probe",
+                "bucket_name": "gate-probe",
             },
         }},
     ),
@@ -388,20 +401,19 @@ class _Gate:
             self.witness = _method_types()
         if case.witness == "task_engine.get_engine":
             self.witness = _engine_mock()
-        self._contexts = [patch(case.witness, new=self.witness)]
-        self._contexts += [
-            patch(target, new=factory()) for target, factory in case.extra
-        ]
+        self._stack = ExitStack()
 
     def __enter__(self):
-        for ctx in self._contexts:
-            ctx.__enter__()
+        self._stack.enter_context(patch(self._case.witness, new=self.witness))
+        for target, factory in self._case.extra:
+            value = factory()
+            if target == "routers.backup.BACKUPS_DIR":
+                value = self._stack.enter_context(value)
+            self._stack.enter_context(patch(target, new=value))
         return self
 
     def __exit__(self, *exc):
-        for ctx in reversed(self._contexts):
-            ctx.__exit__(*exc)
-        return False
+        return self._stack.__exit__(*exc)
 
     async def request(self, **kwargs):
         return await self._client.request(
@@ -454,8 +466,8 @@ def test_every_route_in_the_three_routers_has_a_recorded_verdict(prefix):
 
     live = {
         (method, route.path)
-        for route in app.routes
-        if isinstance(route, APIRoute) and route.path.startswith(prefix)
+        for route in iter_api_routes(app.routes)
+        if route.path.startswith(prefix)
         for method in route.methods - {"HEAD", "OPTIONS"}
     }
     covered = {
@@ -538,6 +550,11 @@ async def test_mcp_principal_is_refused(async_client, case):
 async def test_mcp_principal_still_reaches_the_admitted_routes(async_client, case):
     """Every route a shipped MCP tool calls must still REACH ITS HANDLER.
 
+    That is this route's own gate. End to end the sidecar allow-list decides
+    first, and it refuses several of these (the target writes among them; see
+    ``auth.mcp_capabilities.MCP_REFUSED_TOOL_ROUTES``), so this pins the gate
+    beneath it.
+
     This is the case that would have caught the regression this file was
     rewritten for: eleven of these routes back a shipped bead-jcj0f tool, and
     gating them with a human-admin dependency returned 403 to the tool while
@@ -565,7 +582,7 @@ async def test_mcp_principal_still_reaches_the_admitted_routes(async_client, cas
     Pinning them here means demoting any of them is a deliberate edit rather
     than a copied dependency.
     """
-    with _Gate(async_client, case) as gate, \
+    with _Gate(async_client, case) as gate, _past_the_allow_list(), \
             patch("auth.dependencies.get_settings",
                   return_value=_mcp_runtime_settings()), \
             patch("auth.dependencies.get_auth_settings") as auth_mock:
@@ -694,7 +711,7 @@ class TestDbasSavedApplyCarveOut:
 
     @pytest.mark.asyncio
     async def test_mcp_principal_is_refused_on_apply(self, async_client):
-        with _Gate(async_client, _APPLY_CASE) as gate, \
+        with _Gate(async_client, _APPLY_CASE) as gate, _past_the_allow_list(), \
                 patch("auth.dependencies.get_settings",
                       return_value=_mcp_runtime_settings()), \
                 patch("auth.dependencies.get_auth_settings") as auth_mock:
@@ -716,7 +733,7 @@ class TestDbasSavedApplyCarveOut:
 
     @pytest.mark.asyncio
     async def test_mcp_principal_reaches_the_preview(self, async_client):
-        with _Gate(async_client, _PREVIEW_CASE) as gate, \
+        with _Gate(async_client, _PREVIEW_CASE) as gate, _past_the_allow_list(), \
                 patch("auth.dependencies.get_settings",
                       return_value=_mcp_runtime_settings()), \
                 patch("auth.dependencies.get_auth_settings") as auth_mock:

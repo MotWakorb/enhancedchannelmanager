@@ -14,6 +14,7 @@ All network/SDK is mocked — NO live cloud calls.
 from __future__ import annotations
 
 import ipaddress
+import os
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -24,25 +25,8 @@ from cloud_storage import upload_security
 from cloud_storage import webdav_adapter as webdav_mod
 from cloud_storage.upload_security import redact_secrets
 from security import ssrf
-
-
-@pytest.fixture
-def _fake_googleapiclient():
-    """Inject a fake googleapiclient.http module (the SDK is not installed in
-    the test env) so the gdrive adapter's inline import of MediaFileUpload
-    resolves to a no-op stand-in."""
-    import sys
-    import types
-
-    pkg = types.ModuleType("googleapiclient")
-    http_mod = types.ModuleType("googleapiclient.http")
-    http_mod.MediaFileUpload = MagicMock(name="MediaFileUpload")
-    pkg.http = http_mod
-    with patch.dict(sys.modules, {
-        "googleapiclient": pkg,
-        "googleapiclient.http": http_mod,
-    }):
-        yield http_mod
+from tests._fake_google_drive import fake_drive, service_account  # noqa: F401 -- fake_drive is a fixture
+from tests._outbound_pin_harness import socket_guard  # noqa: F401 -- fixture
 
 
 # ---------------------------------------------------------------------------
@@ -160,21 +144,23 @@ class TestWebDAVSsrfRefusedBeforeSocket:
 
 
 class TestGDriveSsrfRefusedBeforeSocket:
+    """Since bead 9buo8 the check is inside SSRFPinnedTransport: no socket-layer request."""
+
     def _adapter(self):
         return get_adapter("gdrive", {
-            "service_account_json": {"client_email": "x@y.iam", "token_uri": "https://oauth2"},
-            "folder_id": "FID",
+            "service_account_json": service_account(), "folder_id": "FID",
         })
 
     @pytest.mark.asyncio
-    async def test_gdrive_endpoint_resolving_to_imds_refused_before_service(self, tmp_path):
+    async def test_gdrive_endpoint_resolving_to_imds_refused_before_socket(self, tmp_path):
         adapter = self._adapter()
-        get_service = MagicMock()
-        with patch.object(adapter, "_get_service", get_service):
+        socket_layer = MagicMock()
+        handled = socket_layer.return_value.handle_async_request
+        with patch("httpx.AsyncHTTPTransport", socket_layer):
             with _patch_dns("169.254.169.254"):
                 result = await adapter.upload(_artifact(tmp_path), "a.zip")
         assert result.success is False
-        assert get_service.call_count == 0, "Drive service built despite SSRF denial"
+        assert handled.call_count == 0, "a request reached the socket layer despite SSRF denial"
 
 
 # ===========================================================================
@@ -182,7 +168,7 @@ class TestGDriveSsrfRefusedBeforeSocket:
 # ===========================================================================
 class TestExecutorWrapping:
     @pytest.mark.asyncio
-    async def test_s3_upload_file_runs_in_executor(self, tmp_path):
+    async def test_s3_upload_fileobj_runs_in_executor(self, tmp_path):
         adapter = get_adapter("s3", {
             "bucket_name": "b", "access_key_id": "AKIAEXAMPLE", "secret_access_key": "S",
         })
@@ -195,17 +181,18 @@ class TestExecutorWrapping:
             import threading
             seen["thread"] = threading.current_thread().name
 
-        mock_client.upload_file.side_effect = _record_upload
+        mock_client.upload_fileobj.side_effect = _record_upload
         with patch.object(adapter, "_get_client", return_value=mock_client):
             result = await adapter.upload(_artifact(tmp_path), "backups/a.zip")
         assert result.success is True
-        mock_client.upload_file.assert_called_once()
+        mock_client.upload_fileobj.assert_called_once()
         assert seen.get("thread") and "MainThread" not in seen["thread"]
 
     @pytest.mark.asyncio
-    async def test_s3_upload_passes_path_not_bytes(self, tmp_path):
-        """boto3.upload_file is called with the file PATH (it streams from disk),
-        never with whole-file bytes — proves no .read() into RAM."""
+    async def test_s3_upload_passes_a_file_object_not_bytes_or_a_path(self, tmp_path):
+        """boto3.upload_fileobj gets a readable file object over the open
+        artifact (bead dn77m), never whole-file bytes and never a path that
+        boto3 would re-open."""
         artifact = _artifact(tmp_path)
         adapter = get_adapter("s3", {
             "bucket_name": "b", "access_key_id": "A", "secret_access_key": "S",
@@ -213,101 +200,49 @@ class TestExecutorWrapping:
         mock_client = MagicMock()
         with patch.object(adapter, "_get_client", return_value=mock_client):
             await adapter.upload(artifact, "backups/a.zip")
-        call = mock_client.upload_file.call_args
-        assert call.args[0] == str(artifact)  # the on-disk path
-        # No bytes object anywhere in the call args.
-        assert not any(isinstance(a, (bytes, bytearray)) for a in call.args)
+        assert mock_client.upload_file.call_count == 0
+        call = mock_client.upload_fileobj.call_args
+        assert hasattr(call.args[0], "read")
+        assert not any(isinstance(a, (bytes, bytearray, str, os.PathLike)) for a in call.args[:1])
 
     @pytest.mark.asyncio
-    async def test_gdrive_execute_runs_in_executor(self, tmp_path, _fake_googleapiclient):
-        adapter = get_adapter("gdrive", {
-            "service_account_json": {"client_email": "x@y"}, "folder_id": "FID",
-        })
-        threads = []
+    async def test_gdrive_reads_bounded_chunks_in_a_worker_thread(self, tmp_path, fake_drive):
+        """Bead 9buo8: httpx is async; the only blocking work is reading the
+        artifact, one chunk at a time, off the event loop."""
+        import threading
 
-        def _list_execute():
-            import threading
-            threads.append(threading.current_thread().name)
-            return {"files": []}
+        from cloud_storage import gdrive_adapter
 
-        def _create_execute():
-            import threading
-            threads.append(threading.current_thread().name)
-            return {"id": "newid", "webViewLink": "https://drive/x"}
+        drive = fake_drive()
+        reads = []
+        real_read_at = gdrive_adapter._read_at
 
-        mock_service = MagicMock()
-        mock_service.files.return_value.list.return_value.execute.side_effect = _list_execute
-        mock_service.files.return_value.create.return_value.execute.side_effect = _create_execute
+        def _read_at(handle, offset, size):
+            reads.append((threading.current_thread().name, size))
+            return real_read_at(handle, offset, size)
 
-        with patch.object(adapter, "_validate_endpoint"), \
-             patch.object(adapter, "_get_service", return_value=mock_service):
-            result = await adapter.upload(_artifact(tmp_path), "a.zip")
-        assert result.success is True
-        assert threads and all("MainThread" not in t for t in threads)
+        with patch.object(gdrive_adapter, "_read_at", _read_at), \
+             patch.object(gdrive_adapter, "_CHUNK_SIZE", 1024):
+            result = await drive.adapter().upload(_artifact(tmp_path), "a.zip")
+        assert result.success is True, result.error
+        # 4100 bytes in reads of at most 1024; the last asks only for the
+        # 4 bytes left (bead dn77m: never past the size the session declared).
+        assert [size for _thread, size in reads] == [1024, 1024, 1024, 1024, 4]
+        assert all("MainThread" not in thread for thread, _size in reads)
 
 
 # ===========================================================================
-# Streaming — WebDAV uploads via a file handle, not whole-file bytes
+# WebDAV upload streaming, address pinning and error text live elsewhere
+# (bead qo0uj). The fake client that stood here accepted a sync file object,
+# which the real AsyncClient refuses, and so hid bead qbk4t. Now:
+# * streamed in bounded pieces with a Content-Length, through a real
+#   AsyncClient: tests/test_dn77m_upload_from_open_file.py;
+# * upload, list, download and delete against a real WebDAV server, and the
+#   connection made to the validated address with the host name kept in
+#   Host: tests/test_c0fmc_webdav_real_server.py;
+# * fixed failure text that never carries the exception's own text:
+#   tests/security/test_313r6_cloud_adapter_error_text.py.
 # ===========================================================================
-class TestWebDAVStreaming:
-    @pytest.mark.asyncio
-    async def test_webdav_upload_streams_file_handle(self, tmp_path):
-        adapter = get_adapter("webdav", {
-            "base_url": "https://dav.example.com/files", "username": "u", "password": "secretpw",
-        })
-        artifact = _artifact(tmp_path)
-
-        captured = {}
-        mock_resp = MagicMock()
-        mock_resp.raise_for_status = MagicMock()
-
-        class _FakeClient:
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *a):
-                return False
-
-            async def put(self, url, content=None, **kw):
-                # content must be a file-like object (streamed), NOT bytes.
-                captured["content_type"] = type(content).__name__
-                captured["is_bytes"] = isinstance(content, (bytes, bytearray))
-                captured["url"] = url
-                return mock_resp
-
-        with _patch_dns("93.184.216.34"):
-            with patch.object(webdav_mod, "pinned_async_client", return_value=_FakeClient()):
-                result = await adapter.upload(artifact, "a.zip")
-
-        assert result.success is True
-        assert captured["is_bytes"] is False, "WebDAV buffered the whole file into RAM"
-        # The connect URL is pinned to the validated IP, not the hostname.
-        assert "93.184.216.34" in captured["url"]
-
-    @pytest.mark.asyncio
-    async def test_webdav_upload_error_is_masked(self, tmp_path):
-        adapter = get_adapter("webdav", {
-            "base_url": "https://dav.example.com/files",
-            "username": "u", "password": "p",
-        })
-
-        class _BoomClient:
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *a):
-                return False
-
-            async def put(self, *a, **k):
-                raise RuntimeError(
-                    "401 Authorization: Bearer leakedtoken123456 rejected"
-                )
-
-        with _patch_dns("93.184.216.34"):
-            with patch.object(webdav_mod, "pinned_async_client", return_value=_BoomClient()):
-                result = await adapter.upload(_artifact(tmp_path), "a.zip")
-        assert result.success is False
-        assert "leakedtoken123456" not in result.error
 
 
 # ===========================================================================

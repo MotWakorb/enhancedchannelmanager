@@ -4,7 +4,7 @@
  * Contract:
  *   - One click on Settings → Backup & Restore produces the standard DBAS
  *     artifact. No passphrase, no acknowledgement, no trip to Scheduled Tasks.
- *   - The card is named for what it PRODUCES, not for the action (PO decision
+ *   - The card is named for what it PRODUCES, not for the action (policy decision
  *     D3). After bead gi4zn the standard artifact carries no provider
  *     credentials and no ECM accounts, so a control called "Back Up Now" on a
  *     card called "Backup" would let an operator believe they hold a complete
@@ -65,7 +65,7 @@ describe('ConfigurationBackupCard (bead pui76)', () => {
     render(<ConfigurationBackupCard />);
     expect(screen.getByRole('heading', { name: 'Configuration Backup' })).toBeInTheDocument();
     // The retracted framing. "Back Up Now" on a card called "Backup" is exactly
-    // what PO decision D3 rules out.
+    // what policy decision D3 rules out.
     expect(screen.queryByRole('button', { name: /^Back Up Now$/i })).not.toBeInTheDocument();
   });
 

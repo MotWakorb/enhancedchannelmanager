@@ -3,19 +3,36 @@ Tags router — tag group and tag management endpoints.
 
 Extracted from main.py (Phase 2 of v0.13.0 backend refactor).
 """
+import asyncio
 import logging
 from typing import Optional
 
 import yaml
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from auth import RequireAdminIfEnabled
 from database import get_session
+from log_utils import redact_exception, redact_exception_text
+from yaml_safety import (
+    IMPORT_MAX_CHARS,
+    IMPORT_MAX_NODES,
+    YamlSafetyError,
+    limit_message,
+    safe_load_bounded,
+    yaml_error_detail,
+)
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/tags", tags=["Tags"])
+
+# Every route that writes takes ``RequireAdminIfEnabled`` (bead
+# enhancedchannelmanager-f88y3.8): tag vocabularies feed the normalization
+# rules that rename channels, so they are admin configuration, not a per-user
+# preference. Reads, the export and ``POST /test`` (which writes nothing) stay
+# open to any authenticated caller. The MCP service principal is admitted.
 
 
 # Request models
@@ -69,12 +86,12 @@ async def list_tag_groups():
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[TAGS] Failed to list tag groups")
+        logger.error("[TAGS] Failed to list tag groups: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.post("/groups")
-async def create_tag_group(request: CreateTagGroupRequest):
+async def create_tag_group(request: CreateTagGroupRequest, _admin=RequireAdminIfEnabled):
     """Create a new tag group."""
     logger.debug("[TAGS] POST /groups - name=%s", request.name)
     try:
@@ -101,7 +118,7 @@ async def create_tag_group(request: CreateTagGroupRequest):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TAGS] Failed to create tag group")
+        logger.error("[TAGS] Failed to create tag group: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -123,12 +140,14 @@ async def get_tag_group(group_id: int):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TAGS] Failed to get tag group %s", group_id)
+        logger.error("[TAGS] Failed to get tag group %s: %s", group_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.patch("/groups/{group_id}")
-async def update_tag_group(group_id: int, request: UpdateTagGroupRequest):
+async def update_tag_group(
+    group_id: int, request: UpdateTagGroupRequest, _admin=RequireAdminIfEnabled,
+):
     """Update a tag group name/description."""
     logger.debug("[TAGS] PATCH /groups/%s", group_id)
     try:
@@ -165,12 +184,12 @@ async def update_tag_group(group_id: int, request: UpdateTagGroupRequest):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TAGS] Failed to update tag group %s", group_id)
+        logger.error("[TAGS] Failed to update tag group %s: %s", group_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.delete("/groups/{group_id}")
-async def delete_tag_group(group_id: int):
+async def delete_tag_group(group_id: int, _admin=RequireAdminIfEnabled):
     """Delete a tag group and all its tags."""
     logger.debug("[TAGS] DELETE /groups/%s", group_id)
     try:
@@ -198,12 +217,14 @@ async def delete_tag_group(group_id: int):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TAGS] Failed to delete tag group %s", group_id)
+        logger.error("[TAGS] Failed to delete tag group %s: %s", group_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.post("/groups/{group_id}/tags")
-async def add_tags_to_group(group_id: int, request: CreateTagsRequest):
+async def add_tags_to_group(
+    group_id: int, request: CreateTagsRequest, _admin=RequireAdminIfEnabled,
+):
     """Add one or more tags to a group."""
     logger.debug("[TAGS] POST /groups/%s/tags - count=%s", group_id, len(request.tags))
     try:
@@ -259,12 +280,16 @@ async def add_tags_to_group(group_id: int, request: CreateTagsRequest):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TAGS] Failed to add tags to group %s", group_id)
+        logger.error(
+            "[TAGS] Failed to add tags to group %s: %s", group_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.patch("/groups/{group_id}/tags/{tag_id}")
-async def update_tag(group_id: int, tag_id: int, request: UpdateTagRequest):
+async def update_tag(
+    group_id: int, tag_id: int, request: UpdateTagRequest, _admin=RequireAdminIfEnabled,
+):
     """Update a tag's enabled or case_sensitive status."""
     logger.debug("[TAGS] PATCH /groups/%s/tags/%s", group_id, tag_id)
     try:
@@ -296,12 +321,12 @@ async def update_tag(group_id: int, tag_id: int, request: UpdateTagRequest):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TAGS] Failed to update tag %s", tag_id)
+        logger.error("[TAGS] Failed to update tag %s: %s", tag_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.delete("/groups/{group_id}/tags/{tag_id}")
-async def delete_tag(group_id: int, tag_id: int):
+async def delete_tag(group_id: int, tag_id: int, _admin=RequireAdminIfEnabled):
     """Delete a tag from a group."""
     logger.debug("[TAGS] DELETE /groups/%s/tags/%s", group_id, tag_id)
     try:
@@ -332,7 +357,7 @@ async def delete_tag(group_id: int, tag_id: int):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TAGS] Failed to delete tag %s", tag_id)
+        logger.error("[TAGS] Failed to delete tag %s: %s", tag_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -385,7 +410,7 @@ async def test_tags(request: TestTagsRequest):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TAGS] Failed to test tags")
+        logger.error("[TAGS] Failed to test tags: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -426,7 +451,9 @@ async def export_tags():
                 }
                 export_data["tags"]["groups"].append(group_data)
 
-            yaml_content = yaml.dump(export_data, default_flow_style=False, sort_keys=False, allow_unicode=True)
+            # safe_dump: the import reads with the bounded safe loader, which
+            # refuses any !!python tag the full dumper could write (…-zmcuc).
+            yaml_content = yaml.safe_dump(export_data, default_flow_style=False, sort_keys=False, allow_unicode=True)
             return Response(
                 content=yaml_content,
                 media_type="application/x-yaml",
@@ -435,30 +462,43 @@ async def export_tags():
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[TAGS] Failed to export tags")
+        logger.error("[TAGS] Failed to export tags: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
 class ImportTagsRequest(BaseModel):
-    yaml_content: str
+    yaml_content: str = Field(max_length=IMPORT_MAX_CHARS)
     overwrite: bool = False  # If true, delete existing non-builtin groups first
 
 
 @router.post("/import")
-async def import_tags(request: ImportTagsRequest):
+async def import_tags(request: ImportTagsRequest, _admin=RequireAdminIfEnabled):
     """Import tag groups and tags from YAML."""
     logger.debug("[TAGS] POST /import - overwrite=%s", request.overwrite)
     try:
-        data = yaml.safe_load(request.yaml_content)
+        # Pure-Python parse: off the event loop so a large in-budget document
+        # does not stall every other request (bead yx2pn).
+        data = await asyncio.to_thread(
+            safe_load_bounded, request.yaml_content, max_nodes=IMPORT_MAX_NODES
+        )
+    except YamlSafetyError as e:
+        logger.warning("[TAGS] Import refused: %s", redact_exception_text(e))
+        raise HTTPException(status_code=400, detail=limit_message("Tag import", "import", e))
     except yaml.YAMLError as e:
-        raise HTTPException(status_code=400, detail=f"Invalid YAML: {e}")
+        # Problem plus line and column only: the quoted snippet can carry a
+        # credential URL (enhancedchannelmanager-f88y3.5).
+        raise HTTPException(status_code=400, detail=yaml_error_detail(e))
 
-    if not data or "tags" not in data:
+    if not isinstance(data, dict) or "tags" not in data:
         raise HTTPException(status_code=400, detail="Missing 'tags' key in YAML")
 
     tags_data = data["tags"]
-    if "groups" not in tags_data:
+    if not isinstance(tags_data, dict) or "groups" not in tags_data:
         raise HTTPException(status_code=400, detail="Missing 'groups' key in tags")
+    if not isinstance(tags_data["groups"], list) or not all(
+        isinstance(group, dict) for group in tags_data["groups"]
+    ):
+        raise HTTPException(status_code=400, detail="'groups' in tags must be a list of mappings")
 
     try:
         from models import TagGroup, Tag
@@ -552,5 +592,7 @@ async def import_tags(request: ImportTagsRequest):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TAGS] Failed to import tags")
-        raise HTTPException(status_code=500, detail=str(e))
+        # Scrubbed chain as a normal argument; never the raw traceback or
+        # str(e) as the detail (enhancedchannelmanager-f88y3.5, review F6).
+        logger.error("[TAGS] Failed to import tags: %s", redact_exception(e))
+        raise HTTPException(status_code=500, detail="Failed to import tags.")

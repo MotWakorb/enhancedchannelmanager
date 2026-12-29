@@ -41,7 +41,7 @@
 .channel-stats-detail-raw {
   max-height: 260px;
   overflow-y: auto;
-  border: 1px solid var(--border-color, #3a3a5a);
+  border: 1px solid var(--border-primary);
   border-radius: var(--radius-sm, 4px);
 }
 
@@ -50,7 +50,7 @@
   display: flex;
   gap: 0.75rem;
   padding: 0.3rem 0.6rem;
-  border-bottom: 1px solid var(--border-color, #3a3a5a);
+  border-bottom: 1px solid var(--border-primary);
   font-size: var(--type-meta-size);
   line-height: var(--type-meta-line-height);
   font-weight: var(--type-meta-weight);

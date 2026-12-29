@@ -1,0 +1,75 @@
+name: Workflow Lint
+
+# actionlint, with shellcheck on every `run:` script, for any change to a
+# workflow or a local action (bead enhancedchannelmanager-wf6dq.25).
+#
+# This is NOT a branch-protection required context, so the path filter below
+# is allowed (see the invariant at the top of test.yml). Do not make it one
+# without first converting it to test.yml's always-run, step-gated shape.
+#
+# Both tools are release archives whose SHA-256 is checked before they are
+# extracted. actionlint is given the pinned shellcheck explicitly: left to
+# itself it uses whatever shellcheck is on PATH, and skips the script checks
+# when there is none. To bump either tool, take the new SHA-256 from the
+# release's own digest (actionlint also publishes a checksums file) and
+# update the version and the hash together. backend/tests/unit/
+# test_workflow_lint_ci.py pins this shape.
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+    paths:
+      - '.github/workflows/**'
+      - '.github/actions/**'
+  pull_request:
+    branches:
+      - main
+      - dev
+    paths:
+      - '.github/workflows/**'
+      - '.github/actions/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install pinned actionlint and shellcheck
+        id: install
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+          SHELLCHECK_VERSION: 0.12.0
+          SHELLCHECK_SHA256: 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/workflow-lint"
+          mkdir -p "$tools"
+          curl -sSfL --retry 3 -o "$tools/actionlint.tar.gz" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  $tools/actionlint.tar.gz" | sha256sum -c -
+          curl -sSfL --retry 3 -o "$tools/shellcheck.tar.xz" \
+            "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
+          echo "${SHELLCHECK_SHA256}  $tools/shellcheck.tar.xz" | sha256sum -c -
+          tar -xzf "$tools/actionlint.tar.gz" -C "$tools" actionlint
+          tar -xJf "$tools/shellcheck.tar.xz" -C "$tools" --strip-components=1 \
+            "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
+          "$tools/actionlint" -version
+          "$tools/shellcheck" --version
+
+      - name: Lint every workflow
+        id: actionlint
+        run: |
+          "$RUNNER_TEMP/workflow-lint/actionlint" -shellcheck "$RUNNER_TEMP/workflow-lint/shellcheck" -color

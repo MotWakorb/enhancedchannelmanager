@@ -1,0 +1,17 @@
+2026-11-27T02:47:41.5397307Z #146 writing layer sha256:dd22a438c7111265790bab1299ffc66dd2994ed6710b0b26447a7124741b9579 2.5s done
+2026-11-27T02:47:41.7670502Z #146 writing layer sha256:de8ecf08daf64d28dc3d9f779a35d34df43ec9f2bf9119b73a5f03b340c1825b
+2026-11-27T02:47:41.7695887Z #146 sha256:de8ecf08daf64d28dc3d9f779a35d34df43ec9f2bf9119b73a5f03b340c1825b 0B / 42.17kB 0.2s
+2026-11-27T02:47:41.9288523Z #146 sending cache export 837.5s done
+2026-11-27T02:47:41.9288983Z #146 writing layer sha256:de8ecf08daf64d28dc3d9f779a35d34df43ec9f2bf9119b73a5f03b340c1825b 0.2s done
+2026-11-27T02:47:41.9289647Z #146 ERROR: failed to copy: cache entry no longer exists
+2026-11-27T02:47:42.0348504Z ------
+2026-11-27T02:47:42.0348867Z  > exporting to GitHub Actions Cache:
+2026-11-27T02:47:42.0349466Z ------
+2026-11-27T02:47:42.0364940Z ERROR: failed to build: failed to solve: failed to copy: cache entry no longer exists
+2026-11-27T02:47:51.9990419Z ##[group]Reference
+2026-11-27T02:47:52.0934892Z builder-677b895f-d230-45e8-9418-853208c08d5e/builder-677b895f-d230-45e8-9418-853208c08d5e0/r20zsi001z39jcdgjospqnn6o
+2026-11-27T02:47:52.0936590Z ##[endgroup]
+2026-11-27T02:47:52.0937480Z ##[group]Check build summary support
+2026-11-27T02:47:52.0940370Z Build summary supported!
+2026-11-27T02:47:52.0941038Z ##[endgroup]
+2026-11-27T02:47:52.0981914Z ##[error]buildx failed with: ERROR: failed to build: failed to solve: failed to copy: cache entry no longer exists

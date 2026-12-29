@@ -59,7 +59,7 @@ from dataclasses import dataclass, field
 from sqlalchemy.orm import Session
 
 import safe_regex  # bd-eio04.14: ReDoS-guarded wrapper for user-supplied regex
-from models import NormalizationRule, NormalizationRuleGroup, TagGroup, Tag
+from models import NormalizationRule, NormalizationRuleGroup, TagGroup, Tag, ChannelNameAlias, ChannelNameMapping
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +128,17 @@ _STRIPPED_CF_CODEPOINTS = frozenset({
     "‌",  # ZERO WIDTH NON-JOINER
     "‍",  # ZERO WIDTH JOINER
     "﻿",  # BYTE ORDER MARK / ZERO WIDTH NO-BREAK SPACE
+})
+
+
+# Condition types a compound ``conditions[]`` entry can use: exactly the types
+# ``_match_single_condition`` evaluates. ``tag_group`` is a simple-rule type
+# only, because a compound entry ({type, value, negate, case_sensitive}) has no
+# tag group id or match position. The rules router refuses any other type on
+# save (zduak); test_compound_condition_types_are_exactly_the_evaluated_ones
+# pins this set against the evaluator.
+COMPOUND_CONDITION_TYPES = frozenset({
+    "always", "contains", "starts_with", "ends_with", "regex",
 })
 
 
@@ -799,6 +810,7 @@ class NormalizationEngine:
         self.db = db
         self._rules_cache: Optional[list] = None
         self._groups_cache: Optional[list] = None
+        self._mapping_cache: dict[str, str] | None = None
         # Per-instance memo for extract_core_name(for_matching=True) — see
         # extract_core_name (bd-xxzxe). Bounded by the request's unique names.
         self._core_name_match_cache: dict[str, str] = {}
@@ -807,6 +819,7 @@ class NormalizationEngine:
         """Clear cached rules to force reload from database."""
         self._rules_cache = None
         self._groups_cache = None
+        self._mapping_cache = None
         self._core_name_match_cache.clear()
         # Also clear tag group cache
         global _tag_group_cache
@@ -1357,11 +1370,25 @@ class NormalizationEngine:
             logger.warning("[NORMALIZE] Unknown else action type: %s", action_type)
             return text
 
-    def normalize(self, name: str, group_ids: list[int] | None = None) -> NormalizationResult:
+    def get_name_mappings(self) -> dict[str, str]:
+        """Snapshot the mappings for this normalization request or pipeline run."""
+        if self._mapping_cache is None:
+            self._mapping_cache = dict(self.db.query(
+                ChannelNameAlias.match_key, ChannelNameMapping.preferred_name,
+            ).join(ChannelNameMapping, ChannelNameAlias.mapping_id == ChannelNameMapping.id).all())
+        return self._mapping_cache
+
+    def resolve_preferred_name(self, name: str) -> str | None:
+        """Match original whole names only; no preprocessing or regex interpretation."""
+        return self.get_name_mappings().get(name.casefold())
+
+    def normalize(self, name: str, group_ids: list[int] | None = None, *,
+                  resolve_mapping: bool = True) -> NormalizationResult:
         """
         Apply enabled rules to normalize a stream name.
 
-        Rules are applied in multiple passes until no more changes occur.
+        Rules are applied in multiple passes until no more changes occur or a
+        matching stop_processing rule preserves its exact action output.
         This handles cases like "4K/UHD" (both quality tags) or "HD (NA)"
         where stripping one suffix reveals another that should also be stripped.
 
@@ -1369,6 +1396,8 @@ class NormalizationEngine:
             name: The stream name to normalize
             group_ids: Optional list of NormalizationRuleGroup IDs to apply.
                        None = all enabled groups (default behavior).
+            resolve_mapping: False when a caller already resolved ownership on
+                             the original name before applying a name template.
 
         Returns:
             NormalizationResult with original, normalized name, and applied rules.
@@ -1384,7 +1413,7 @@ class NormalizationEngine:
         identically — that is the contract exercised by
         tests/unit/test_normalization_parity.py.
 
-        The prior `preserve_superscripts` kwarg is removed. PO decision
+        The prior `preserve_superscripts` kwarg is removed. Policy decision
         2026-04-22: numerics convert on every path; there is no
         carve-out for intentional marks like ESPN².
         """
@@ -1401,6 +1430,11 @@ class NormalizationEngine:
             rules_applied=[],
             transformations=[]
         )
+
+        preferred = self.resolve_preferred_name(name) if resolve_mapping else None
+        if preferred is not None:
+            result.normalized = preferred
+            return result
 
         current = name.strip()
 
@@ -1426,7 +1460,9 @@ class NormalizationEngine:
             before_pass = current
 
             # Apply database rules
-            current = self._apply_rules_single_pass(current, grouped_rules, result)
+            current, stopped = self._apply_rules_single_pass(current, grouped_rules, result)
+            if stopped:
+                break
 
             # Apply legacy custom_normalization_tags from settings
             current = self._apply_legacy_custom_tags(current, result)
@@ -1494,8 +1530,8 @@ class NormalizationEngine:
         text: str,
         grouped_rules: list,
         result: NormalizationResult
-    ) -> str:
-        """Apply all database rules once through the text."""
+    ) -> tuple[str, bool]:
+        """Return the pass output and whether a matched rule halted normalization."""
         current = text
 
         for group, rules in grouped_rules:
@@ -1516,9 +1552,9 @@ class NormalizationEngine:
                             rule.id, rule.name, group.name, before, current
                         )
 
-                    # Stop processing if rule says so
+                    # A match stops globally, even when the action changed nothing.
                     if rule.stop_processing:
-                        break
+                        return current, True
 
                 elif rule.else_action_type:
                     # Condition didn't match but rule has an else action
@@ -1535,11 +1571,11 @@ class NormalizationEngine:
                             rule.id, rule.name, before, current
                         )
 
-                    # Stop processing applies to else branch too
+                    # Preserve the else branch's group-local stop for this pass.
                     if rule.stop_processing:
                         break
 
-        return current
+        return current, False
 
     def _apply_legacy_custom_tags(self, text: str, result: NormalizationResult) -> str:
         """
@@ -1812,7 +1848,8 @@ class NormalizationEngine:
         tag_match_position: str = "contains",
         else_action_type: Optional[str] = None,
         else_action_value: Optional[str] = None,
-        require_delimiter: bool = False
+        require_delimiter: bool = False,
+        stop_processing: bool = False,
     ) -> dict:
         """
         Test a rule configuration against sample text without saving.
@@ -1832,6 +1869,8 @@ class NormalizationEngine:
             else_action_value: Value for else action
             require_delimiter: Require a strong delimiter (bd-0emgo.2) rather
                 than a bare space for the tag prefix/suffix match
+            stop_processing: Preserve exact action output on a match, without
+                final whitespace cleanup (GH858).
 
         Returns:
             Dict with matched, before, after, match_details
@@ -1879,8 +1918,8 @@ class NormalizationEngine:
 
         if match.matched:
             result["after"] = self._apply_action(preprocessed_text, rule, match)
-            # Final cleanup
-            result["after"] = re.sub(r'\s+', ' ', result["after"]).strip()
+            if not stop_processing:
+                result["after"] = re.sub(r'\s+', ' ', result["after"]).strip()
         elif else_action_type:
             # Condition didn't match, apply else action
             result["after"] = self._apply_else_action(preprocessed_text, rule)

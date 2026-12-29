@@ -195,14 +195,24 @@ class TestUpdateSyncTarget:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        ("update", "expected_value"),
+        ("update", "expected_value", "expected_error"),
         [
-            ({"base_url": "https://redirected.example.com"}, "https://redirected.example.com"),
-            ({"insecure": True}, True),
+            # Bead ev1y8: a new host needs the credentials in the same request.
+            # Bead lpx5d: a move is refused first as an unconfirmed destination,
+            # which a re-saved schedule cannot clear either.
+            (
+                {
+                    "base_url": "https://redirected.example.com",
+                    "credentials": {"token": "stabletoken12345"},
+                },
+                "https://redirected.example.com",
+                "SYNC_DESTINATION_NOT_CONFIRMED",
+            ),
+            ({"insecure": True}, True, "CREDENTIAL_FRESHNESS_ABORT"),
         ],
     )
     async def test_destination_security_change_invalidates_scheduled_apply(
-        self, async_client, test_session, update, expected_value
+        self, async_client, test_session, update, expected_value, expected_error
     ):
         """Destination changes advance the server-side scheduled auth token."""
         from unittest.mock import AsyncMock, patch
@@ -241,7 +251,7 @@ class TestUpdateSyncTarget:
 
         assert mock_run.await_count == 0
         assert result.success is False
-        assert result.error == "CREDENTIAL_FRESHNESS_ABORT"
+        assert result.error == expected_error
 
     @pytest.mark.asyncio
     async def test_update_fuzzy_and_insecure_flags(self, async_client):
@@ -330,28 +340,31 @@ class TestUpdateSyncTarget:
     async def test_credentials_omitted_leaves_the_stored_secret_untouched(
         self, async_client, test_session
     ):
-        """Correcting only the base_url must not touch the stored credentials.
+        """A base_url edit that keeps the destination must not touch the credentials.
 
         Bead ``…-a3lby``: the UI leaves its credential boxes blank to mean "keep
         what is stored", which only works because an omitted ``credentials`` is
         not written. A partial write here would be worse than a no-op — the
-        backend REPLACES the dict rather than merging into it.
+        backend REPLACES the dict rather than merging into it. Since bead ev1y8
+        that holds only for an edit that keeps the destination (trailing slash,
+        scheme or host case): another path, host, port or userinfo needs the
+        credentials (``test_ev1y8_sync_target_secret_destination.py``).
         """
         created = await async_client.post(
             "/api/sync-targets",
             json={
                 "name": "keep-creds",
-                "base_url": "https://k.exmaple.com",
+                "base_url": "https://k.example.com",
                 "credentials": {"username": "admin", "password": "originalpass12"},
             },
         )
         tid = created.json()["id"]
 
         resp = await async_client.put(
-            f"/api/sync-targets/{tid}", json={"base_url": "https://k.example.com"}
+            f"/api/sync-targets/{tid}", json={"base_url": "HTTPS://K.example.com/"}
         )
         assert resp.status_code == 200
-        assert resp.json()["base_url"] == "https://k.example.com"
+        assert resp.json()["base_url"] == "HTTPS://K.example.com/"
         assert resp.json()["credential_version"] == 2  # base_url invalidates authorization
 
         test_session.expire_all()
@@ -392,8 +405,33 @@ class TestDeleteSyncTarget:
         )
         tid = created.json()["id"]
         resp = await async_client.delete(f"/api/sync-targets/{tid}")
-        assert resp.status_code == 204
+        # Bead hjtln.7 (policy decision of 2026-11-29): 200 with journalRowsUnwritten,
+        # replacing the body-free 204.
+        assert resp.status_code == 200
+        assert resp.json() == {"journalRowsUnwritten": 0}
         assert test_session.query(SyncTarget).filter_by(id=tid).first() is None
+
+    @pytest.mark.asyncio
+    async def test_delete_reports_a_lost_journal_row(self, async_client, test_session, caplog):
+        """Bead hjtln.7: a journal row the delete could not write is counted in
+        the body, and still logged at ERROR by identifier."""
+        from unittest.mock import patch
+
+        created = await async_client.post(
+            "/api/sync-targets",
+            json={"name": "lose-row", "base_url": "https://l.example.com", "credentials": {}},
+        )
+        tid = created.json()["id"]
+        with patch("routers.sync_targets.journal") as mock_journal:
+            mock_journal.log_entry.return_value = None
+            resp = await async_client.delete(f"/api/sync-targets/{tid}")
+        assert resp.status_code == 200
+        assert resp.json() == {"journalRowsUnwritten": 1}
+        assert test_session.query(SyncTarget).filter_by(id=tid).first() is None
+        assert any(
+            r.levelname == "ERROR" and f"delete sync target {tid}" in r.getMessage()
+            for r in caplog.records
+        )
 
     @pytest.mark.asyncio
     async def test_delete_missing_returns_404(self, async_client):

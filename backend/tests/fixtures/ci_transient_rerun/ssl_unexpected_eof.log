@@ -1,0 +1,18 @@
+2026-11-27T07:35:30.3351044Z #42 64.30            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+2026-11-27T07:35:30.3351646Z #42 64.30   File "/usr/local/lib/python3.12/ssl.py", line 1054, in _create
+2026-11-27T07:35:30.3352248Z #42 64.30     self.do_handshake()
+2026-11-27T07:35:30.3353081Z #42 64.30   File "/usr/local/lib/python3.12/ssl.py", line 1332, in do_handshake
+2026-11-27T07:35:30.3353845Z #42 64.31     self._sslobj.do_handshake()
+2026-11-27T07:35:30.3354839Z #42 64.31 ssl.SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1011)
+2026-11-27T07:35:30.3355816Z #42 64.31 
+2026-11-27T07:35:30.3356453Z #42 64.31 During handling of the above exception, another exception occurred:
+2026-11-27T07:35:30.7564844Z 64.32   File "/usr/local/lib/python3.12/urllib/request.py", line 1405, in https_open
+2026-11-27T07:35:30.7565650Z 64.32     return self.do_open(http.client.HTTPSConnection, req,
+2026-11-27T07:35:30.7566265Z 64.32            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+2026-11-27T07:35:30.7566838Z 64.32   File "/usr/local/lib/python3.12/urllib/request.py", line 1360, in do_open
+2026-11-27T07:35:30.7567265Z 64.32     raise URLError(err)
+2026-11-27T07:35:30.7568078Z 64.32 urllib.error.URLError: <urlopen error [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1011)>
+2026-11-27T07:35:30.7569007Z ------
+2026-11-27T07:35:30.7575025Z Dockerfile:33
+2026-11-27T07:35:30.7575820Z --------------------
+2026-11-27T07:35:30.9388080Z ##[error]buildx failed with: ERROR: failed to build: failed to solve: process "/bin/sh -c case \"$(uname -m)\" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) exit 1 ;; esac     && python /proof/source/scripts/prepare_musllinux_wheels.py --arch \"$arch\" --output-dir /proof/wheels" did not complete successfully: exit code: 1

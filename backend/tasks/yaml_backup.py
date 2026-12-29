@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from config import CONFIG_DIR
+from log_utils import redact_exception, redact_exception_text, stored_exception_text
 from task_registry import register_task
 from task_scheduler import ScheduleConfig, ScheduleType, TaskResult, TaskScheduler
 
@@ -111,11 +112,19 @@ class YamlBackupTask(TaskScheduler):
                 details={"filename": filename, "size_bytes": len(yaml_str), "deleted_old": deleted},
             )
         except Exception as e:
-            logger.exception("[YAML_BACKUP] Backup failed: %s", e)
+            logger.error("[YAML_BACKUP] Backup failed: %s", redact_exception(e))
+            # Stored on the history row: the safe mapping, never ``str(e)``
+            # (f88y3.14), except ECM's own refusal, which names the limit.
+            from routers.backup import BackupNotRestorableError
+
+            stored = (
+                str(e) if isinstance(e, BackupNotRestorableError)  # stored-exception-text: BackupNotRestorableError is fixed text naming the subject and limit (routers/backup.py)
+                else stored_exception_text(e)
+            )
             return TaskResult(
                 success=False,
-                message="Backup failed: %s" % str(e),
-                error=str(e),
+                message="Backup failed: %s" % stored,
+                error=stored,
                 started_at=started_at,
                 completed_at=datetime.now(timezone.utc),
             )
@@ -124,7 +133,12 @@ class YamlBackupTask(TaskScheduler):
         """Delete oldest backup files beyond retention_count. Returns count deleted."""
         if not BACKUPS_DIR.exists():
             return 0
-        files = sorted(BACKUPS_DIR.glob("ecm-backup-*.yaml"))
+        # A symlink with a backup's name is not a backup (bead a0ifh, the rule
+        # local DBAS retention follows): it is neither deleted nor counted, so
+        # it cannot take a kept slot from a real backup.
+        files = sorted(
+            f for f in BACKUPS_DIR.glob("ecm-backup-*.yaml") if not f.is_symlink()
+        )
         to_delete = len(files) - self.retention_count
         if to_delete <= 0:
             return 0
@@ -135,5 +149,7 @@ class YamlBackupTask(TaskScheduler):
                 logger.info("[YAML_BACKUP] Deleted old backup: %s", f.name)
                 deleted += 1
             except OSError as e:
-                logger.warning("[YAML_BACKUP] Failed to delete %s: %s", f.name, e)
+                logger.warning(
+                    "[YAML_BACKUP] Failed to delete %s: %s", f.name, redact_exception_text(e)
+                )
         return deleted

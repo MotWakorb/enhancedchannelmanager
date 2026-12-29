@@ -1,0 +1,17 @@
+# Build-context exclusions for the MCP image (context: ./mcp-server).
+#
+# The Dockerfile's `COPY . .` shipped the whole test suite and the local
+# caches. The server never imports any of it; the suite runs from the checkout
+# in CI (bead enhancedchannelmanager-9naez).
+# backend/tests/unit/test_9naez_image_excludes_tests.py pins this file.
+tests
+.coveragerc
+.dockerignore
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.hypothesis
+**/.mypy_cache
+**/.ruff_cache
+**/.venv
+**/venv

@@ -1,11 +1,13 @@
 {
  "capture": {
-  "source": "Live GET /api/schema/?format=json from Dispatcharr 0.28.2 (doc-test instance, bead enhancedchannelmanager-q6xjl)",
+  "source": "Live GET /api/schema/?format=json from a disposable Dispatcharr 0.35.1 container seeded with synthetic data only (bead enhancedchannelmanager-pge24). First recorded from 0.28.2 (bead enhancedchannelmanager-q6xjl); the only change in the retained subtrees between the two is User.email, which became a oneOf that also admits an empty string.",
   "fixture_kind": "literal slice of a real response",
   "literal_raw_capture": true,
-  "captured_at": "2026-08-03",
-  "dispatcharr_version": "0.28.2",
-  "slice": "Only the three paths and three component schemas ECM's client actually reads are retained; the full document is ~700 KB. Nothing inside the retained subtrees was edited.",
+  "captured_at": "2026-12-25",
+  "dispatcharr_version": "0.35.1",
+  "image": "ghcr.io/dispatcharr/dispatcharr@sha256:0885574e929b77e7b7d2f5ab9715b0b731dc84757411a9543aeb6acef35673f5",
+  "version_response": {"version": "0.35.1", "timestamp": null},
+  "slice": "Only the three paths and three component schemas ECM's client actually reads are retained; the full document is ~350 KB. Nothing inside the retained subtrees was edited.",
   "why": "Two contract facts this fixture pins: (1) POST /api/accounts/users/ references components.schemas.User via $ref, and the real User schema marks id/api_key readOnly and exposes NO pre-hashed-password write field; (2) the core-settings DETAIL route is /api/core/settings/{id}/ with an INTEGER path parameter -- a key-string URL has no route and 404s, which is the q6xjl restore failure.",
   "renderer_note": "drf-spectacular serves this document as YAML by default (content-type application/vnd.oai.openapi). ECM must request ?format=json to get the JSON rendering captured here."
  },
@@ -383,10 +385,18 @@
        "nullable": true
       },
       "email": {
-       "type": "string",
-       "format": "email",
        "title": "Email address",
-       "maxLength": 254
+       "oneOf": [
+        {
+         "type": "string",
+         "format": "email",
+         "maxLength": 254
+        },
+        {
+         "type": "string",
+         "maxLength": 0
+        }
+       ]
       },
       "user_level": {
        "type": "integer",

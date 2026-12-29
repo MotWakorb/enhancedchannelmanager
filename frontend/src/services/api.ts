@@ -27,6 +27,7 @@ import type {
   JournalQueryParams,
   JournalResponse,
   JournalStats,
+  JournalRowsUnwrittenResponse,
   ChannelStatsResponse,
   SystemEventsResponse,
   NormalizationRuleGroup,
@@ -101,14 +102,16 @@ import type {
   EventSyncExclusionsListResponse,
   EventSyncReviewsListResponse,
   RejectEventSyncReviewOutcome,
+  BulkDiscardEventSyncReviewsOutcome,
 } from '../types/eventSync';
 import type {
   AcceptProfileConflictOutcome,
   ProfileConflictReviewsResponse,
 } from '../types/profileConflict';
+import type { ValidationIssueType } from '../types/editMode';
 import { logger } from '../utils/logger';
 import { voidBackupBannerSnoozeIfScheduled } from '../utils/backupBannerSnooze';
-import { fetchJson, fetchText, buildQuery, HttpError } from './httpClient';
+import { fetchJson, fetchJsonRetrying503, fetchText, buildQuery, HttpError } from './httpClient';
 import {
   type TimezonePreference,
   type NumberSeparator,
@@ -184,6 +187,11 @@ export async function getChannels(params?: {
   return fetchJson(`${API_BASE}/channels${query}`, { signal: params?.signal });
 }
 
+/** One channel as the server holds it now. */
+export async function getChannel(channelId: number): Promise<Channel> {
+  return fetchJson(`${API_BASE}/channels/${channelId}`);
+}
+
 export async function getChannelStreams(channelId: number): Promise<Stream[]> {
   return fetchJson(`${API_BASE}/channels/${channelId}/streams`);
 }
@@ -242,11 +250,46 @@ export async function getChannelsNormalizePreviewBatch(
   });
 }
 
-export async function updateChannel(id: number, data: Partial<Channel>): Promise<Channel> {
+/** The number a caller last read for a channel, `null` for no number. */
+export interface ChannelNumberBaseline {
+  expectedNumber: number | null;
+}
+
+/**
+ * PATCH a channel.
+ *
+ * `baseline` is required whenever `data` sets `channel_number`: it is the
+ * number the caller last read (displayed, or recorded by history) for this
+ * channel. The server answers 422 without it and 409, writing nothing, when the
+ * channel has moved since. It is sent as `expectedNumber: {number}`, the shape
+ * a bulk-commit `updateChannel` carries, and never reaches Dispatcharr.
+ */
+export async function updateChannel(
+  id: number,
+  data: Partial<Channel>,
+  baseline?: ChannelNumberBaseline,
+): Promise<Channel> {
+  const body = baseline === undefined
+    ? data
+    : { ...data, expectedNumber: { number: baseline.expectedNumber } };
   return fetchJson(`${API_BASE}/channels/${id}`, {
     method: 'PATCH',
-    body: JSON.stringify(data),
+    body: JSON.stringify(body),
   });
+}
+
+/**
+ * The baseline a direct `updateChannel` needs for `changes`, read from the
+ * channel as the caller displayed it. `undefined` when `changes` does not set
+ * `channel_number`, so an edit that leaves the number alone sends none.
+ */
+export function numberBaselineFor(
+  shown: Pick<Channel, 'channel_number'>,
+  changes: object,
+): ChannelNumberBaseline | undefined {
+  return 'channel_number' in changes
+    ? { expectedNumber: shown.channel_number ?? null }
+    : undefined;
 }
 
 export async function addStreamToChannel(channelId: number, streamId: number): Promise<Channel> {
@@ -270,13 +313,26 @@ export async function reorderChannelStreams(channelId: number, streamIds: number
   });
 }
 
+/**
+ * Number `channelIds` in sequence from `startingNumber`.
+ *
+ * `expectedNumbers` is the number the caller last read for every channel in
+ * `channelIds` (`null` for none). The server refuses the whole range with 409,
+ * writing nothing, when any channel has moved since, and with 422 when a
+ * channel has no entry.
+ */
 export async function bulkAssignChannelNumbers(
   channelIds: number[],
-  startingNumber?: number
+  startingNumber: number | undefined,
+  expectedNumbers: Record<number, number | null>,
 ): Promise<void> {
   return fetchJson(`${API_BASE}/channels/assign-numbers`, {
     method: 'POST',
-    body: JSON.stringify({ channel_ids: channelIds, starting_number: startingNumber }),
+    body: JSON.stringify({
+      channel_ids: channelIds,
+      starting_number: startingNumber,
+      expected_numbers: expectedNumbers,
+    }),
   });
 }
 
@@ -432,10 +488,14 @@ export interface BulkCommitRequest {
   continueOnError?: boolean;
   /** If true, server consolidates redundant operations before executing */
   consolidate?: boolean;
+  /** Request a recovery receipt tied to the operator and actual create client. */
+  profileRecoveryOperator?: string;
+  profileRecoveryDestination?: string;
+  returnSettledOperationIndexes?: boolean;
 }
 
 export interface ValidationIssue {
-  type: 'missing_channel' | 'missing_stream' | 'invalid_operation';
+  type: ValidationIssueType;
   severity: 'error' | 'warning';
   message: string;
   operationIndex?: number;
@@ -443,12 +503,27 @@ export interface ValidationIssue {
   channelName?: string;
   streamId?: number;
   streamName?: string;
+  /** The contested or out-of-contract number (numbering issues only). */
+  channelNumber?: number;
+  /** Every channel on that number in the proposed final state. */
+  channelIds?: number[];
+  /** Every operation to change to resolve it; `operationIndex` is the first. */
+  operationIndexes?: number[];
+}
+
+/** One channel a numbering write was refused for: it moved after the caller's read. */
+export interface ConcurrentNumberChange {
+  channelId: number;
+  baselineNumber: number | null;
+  serverNumber: number | null;
 }
 
 export interface BulkCommitError {
   operationId: string;
   operationType?: string;
   error: string;
+  /** Present when the operation was refused because these channels moved. */
+  concurrentNumberChanges?: ConcurrentNumberChange[];
   channelId?: number;
   channelName?: string;
   streamId?: number;
@@ -460,8 +535,17 @@ export interface BulkCommitResponse {
   success: boolean;
   operationsApplied: number;
   operationsFailed: number;
+  /** Failed operations whose own upstream writes landed before they failed. */
+  operationsPartiallyApplied?: number;
   errors: BulkCommitError[];
   tempIdMap: Record<number, number>;
+  /** Real id of each created channel -> the number Dispatcharr created it on. */
+  createdChannelNumbers?: Record<number, number | null>;
+  profileRecoveryBinding?: string;
+  /** Submitted operation indexes whose complete effects are safe to retire. */
+  settledOperationIndexes?: number[];
+  /** Confirmed placements of the consolidated batch, excluding compensated numbering. */
+  settledChannelNumbers?: Record<number, number | null>;
   groupIdMap: Record<string, number>;
   /** Validation issues found during pre-validation */
   validationIssues?: ValidationIssue[];
@@ -474,6 +558,10 @@ export interface BulkCommitResponse {
    * duplicates. False for full success and for total failure (nothing applied).
    */
   partial?: boolean;
+  /** createChannel operations that asked for normalization and did not get it. */
+  normalizationFailures?: Record<string, unknown>[];
+  /** Journal rows for landed writes that ECM could not write. Non-zero: do not retry. */
+  journalRowsUnwritten?: number;
   /**
    * Channels a failed numbering plan left on the wrong number, which the
    * compensating write could not put back either (bead
@@ -488,8 +576,13 @@ export interface BulkCommitResponse {
   numberingRecovery?: {
     channelId: number;
     channelName: string;
-    currentNumber: number | null;
-    targetNumber: number | null;
+    /** Absent when the channel sits on a number Dispatcharr chose and ECM has not read back. */
+    currentNumber?: number | null;
+    /**
+     * Absent when ECM never read the channel's number before the batch
+     * changed it, so there is nothing known to restore (bead dbfeq).
+     */
+    targetNumber?: number | null;
     step: string;
     error: string;
   }[];
@@ -569,45 +662,6 @@ export async function bulkCommit(
     headers,
   });
   return pollBulkCommitJob(accepted.job_id);
-}
-
-// Stream-to-channel deduplication (ADR-008 / bd-1v4ht epic) ----------------
-// Re-exports the DedupCandidate shape from the modal so consumers don't pull
-// it from a component module. The modal owns the operator-facing fields;
-// this layer owns the wire contract.
-
-/** Single candidate returned by GET /api/channel-merges/candidates (BD-D). */
-export interface DedupCandidate {
-  channel_id: string;
-  channel_name: string;
-  /** Normalized confidence 0.0–1.0. Backend already enforces the ADR-008 §D2 floor. */
-  confidence: number;
-}
-
-/** Envelope for GET /api/channel-merges/candidates (BD-D). */
-export interface DedupCandidatesResponse {
-  stream_name: string;
-  candidates: DedupCandidate[];
-  total: number;
-  page: number;
-  page_size: number;
-  total_pages: number;
-}
-
-/**
- * Look up dedup candidates for an incoming stream name (BD-D).
- *
- * Synchronous top-1 candidate lookup. The backend returns an empty
- * `candidates` array when nothing clears the §D2 confidence floor — that is
- * the signal to proceed with normal channel creation. When a candidate is
- * present, callers should surface the StreamDedupModal for operator decision.
- */
-export async function getDedupCandidates(
-  streamName: string,
-  groupId?: number | null,
-): Promise<DedupCandidatesResponse> {
-  const query = buildQuery({ stream_name: streamName, group_id: groupId ?? undefined });
-  return fetchJson(`${API_BASE}/channel-merges/candidates${query}`);
 }
 
 // Channel Groups
@@ -1115,6 +1169,20 @@ export interface HealthResponse {
   git_commit: string;
 }
 
+/**
+ * Container persistence and interpreter classifications (bead 02w5y). Labels
+ * only, never paths. Served by an AUTHENTICATED route, not the public
+ * /api/health, because `memory`/`layer` marks instances that reset on restart.
+ */
+export interface ContainerHealth {
+  config_storage: 'volume' | 'memory' | 'layer' | 'unknown';
+  interpreter: 'image_venv' | 'other' | 'unknown';
+}
+
+export async function getContainerHealth(): Promise<ContainerHealth> {
+  return fetchJson(`${API_BASE}/health/container`);
+}
+
 export async function getHealth(): Promise<HealthResponse> {
   return fetchJson(`${API_BASE}/health`);
 }
@@ -1136,7 +1204,19 @@ export type SortCriterion = 'resolution' | 'bitrate' | 'framerate' | 'video_code
 export type SortEnabledMap = Record<SortCriterion, boolean>;
 
 // Deprioritized stream categories for ordering within the "failed" group
-export type FailedStreamCategory = 'failed' | 'black_screen' | 'low_fps';
+export type FailedStreamCategory = 'failed' | 'black_screen' | 'low_fps' | 'low_bitrate' | 'unstable' | 'stalled';
+
+export type StreamSortStrategy = 'priority' | 'points';
+// How Smart Sort orders streams that tie on every chosen criterion (GH #1065).
+export type StreamSortTieOrder = 'current_order' | 'stream_id';
+export type StreamSortPointCriterion = SortCriterion | FailedStreamCategory;
+export type StreamSortPointOperator = 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte';
+export interface StreamSortPointRule {
+  criterion: StreamSortPointCriterion;
+  operator: StreamSortPointOperator;
+  value: number | string | boolean;
+  points: number;
+}
 
 // M3U account priorities for sorting - maps account ID (as string) to priority value
 export type M3UAccountPriorities = Record<string, number>;
@@ -1146,6 +1226,7 @@ export type GracenoteConflictMode = 'ask' | 'skip' | 'overwrite';
 export type DispatcharrAuthMethod = 'password' | 'api_key';
 
 export interface SettingsResponse {
+  profile_recovery_destination?: string | null;
   url: string;
   auth_method: DispatcharrAuthMethod;
   username: string;
@@ -1196,10 +1277,12 @@ export interface SettingsResponse {
   vlc_open_behavior: string;  // VLC open behavior: "protocol_only", "m3u_fallback", "m3u_only"
   // Stream probe settings (scheduled probing is controlled by Task Engine)
   stream_probe_timeout: number;  // Timeout in seconds for each probe
+  use_resdet_for_resolution?: boolean;  // Use resdet's source-resolution estimate instead of ffprobe dimensions
   stream_probe_schedule_time: string;  // Time of day to run probes (HH:MM, 24h format)
   bitrate_sample_duration: number;  // Duration in seconds to sample stream for bitrate (10, 20, or 30)
   parallel_probing_enabled: boolean;  // Probe streams from different M3Us simultaneously
   max_concurrent_probes: number;  // Max simultaneous probes when parallel probing is enabled (1-16)
+  probe_capacity_wait_timeout?: number;  // Seconds to wait for capacity; older servers omit this (default 300)
   profile_distribution_strategy: string;  // How to distribute probes across M3U profiles: fill_first, round_robin, least_loaded
   skip_recently_probed_hours: number;  // Skip streams probed within last N hours (0 = always probe)
   refresh_m3us_before_probe: boolean;  // Refresh all M3U accounts before starting probe
@@ -1209,11 +1292,20 @@ export interface SettingsResponse {
   probe_retry_delay: number;   // Seconds between retries (1-30)
   stream_fetch_page_limit: number;  // Max pages when fetching streams (pages * 500 = max streams)
   stream_sort_priority: SortCriterion[];  // Priority order for Smart Sort (e.g., ['resolution', 'bitrate', 'framerate'])
+  stream_sort_strategy?: StreamSortStrategy;  // Omitted by older backends; resolves to Priority
+  stream_sort_tie_order?: StreamSortTieOrder;  // Omitted by older backends; resolves to 'current_order'
+  stream_sort_point_rules?: StreamSortPointRule[];  // Omitted by older backends; resolves to no Points rules
   stream_sort_enabled: SortEnabledMap;  // Which sort criteria are enabled (e.g., { resolution: true, bitrate: true, framerate: false })
   m3u_account_priorities: M3UAccountPriorities;  // M3U account priorities for sorting (account_id -> priority)
   black_screen_detection_enabled: boolean;  // Run ffmpeg blackdetect after successful probe
   black_screen_sample_duration: number;  // Seconds to sample for black screen detection (3-30)
   low_fps_threshold: number;  // FPS below this value is considered "low FPS"
+  low_bitrate_threshold?: number;
+  deprioritize_low_bitrate?: boolean;
+  playback_reconnect_threshold?: number;
+  playback_start_failure_threshold?: number;
+  deprioritize_unstable?: boolean;
+  deprioritize_stalled?: boolean;  // GH-1056: streams whose bitrate sample stalled
   deprioritize_failed_streams: boolean;  // When enabled, failed/timeout/pending streams sort to bottom
   deprioritize_black_screen: boolean;  // When disabled, black screen streams sort by quality stats
   deprioritize_low_fps: boolean;  // When disabled, low FPS streams sort by quality stats
@@ -1226,6 +1318,9 @@ export interface SettingsResponse {
   public_base_url: string;
   // Shared SMTP settings
   smtp_configured: boolean;  // Whether shared SMTP is configured
+  // Whether an SMTP password is stored, never the password (bead ivxuv).
+  // Optional so a bundle still works against a backend without the field.
+  smtp_password_configured?: boolean;
   smtp_host: string;
   smtp_port: number;
   smtp_user: string;
@@ -1233,15 +1328,14 @@ export interface SettingsResponse {
   smtp_from_name: string;
   smtp_use_tls: boolean;
   smtp_use_ssl: boolean;
-  // Shared Discord settings
-  discord_configured: boolean;  // Whether shared Discord webhook is configured
-  discord_webhook_url: string;
-  // Shared Telegram settings
-  telegram_configured: boolean;  // Whether shared Telegram bot is configured
-  telegram_bot_token: string;
-  telegram_chat_id: string;
+  // Whether an enabled Discord / Telegram alert method exists (GH #1026)
+  discord_configured: boolean;
+  telegram_configured: boolean;
+  // Whether an enabled generic webhook alert method exists (0m06f.7.2)
+  webhook_configured?: boolean;
   // Stream preview mode: "passthrough", "transcode", or "video_only"
   stream_preview_mode: StreamPreviewMode;
+  stream_user_agent?: StreamUserAgent;
   // Auto-creation pipeline exclusion settings
   auto_creation_excluded_terms: string[];
   auto_creation_excluded_groups: string[];
@@ -1251,6 +1345,10 @@ export interface SettingsResponse {
   max_auto_creation_log_entries: number;
   // MCP integration
   mcp_api_key_configured: boolean;
+  // Database Cleanup age windows in days, 1-3650 (bead zbnw7).
+  m3u_snapshot_days: number;
+  m3u_change_log_days: number;
+  unique_client_connection_days: number;
   // Frontend error telemetry toggle (ADR-006 §10, bd-i6a1m).
   // Default ON; operator can flip via /api/settings to disable reporting.
   telemetry_client_errors_enabled: boolean;
@@ -1312,6 +1410,7 @@ export async function saveSecurityMode(
 
 // Stream preview mode for browser playback
 export type StreamPreviewMode = 'passthrough' | 'transcode' | 'video_only';
+export type StreamUserAgent = 'dispatcharr' | 'chrome' | 'firefox' | 'safari' | 'vlc' | 'tivimate';
 
 export interface TestConnectionResult {
   success: boolean;
@@ -1321,6 +1420,16 @@ export interface TestConnectionResult {
   // API contract is recorded against" (ADR-014, bead ax0kf). Never a failure:
   // ``success`` stays true and the connection still saves.
   warning?: string;
+  // Non-blocking notice that Dispatcharr's live status page (/proxy/ts/status)
+  // is blocked, typically by an authentication proxy that redirects it to a
+  // login page. Live stats and stream probing cannot work until it is fixed;
+  // ``success`` stays true because the API itself answered (bead nz3y8).
+  live_status_warning?: string;
+  // Non-blocking notice that the Dispatcharr user ECM connects as is below
+  // admin, so Dispatcharr leaves stream URLs and M3U/EPG addresses and
+  // credentials out of its answers. Names the user and what is missing for the
+  // reported version; ``success`` stays true (bead lkckr).
+  user_level_warning?: string;
 }
 
 export async function getSettings(): Promise<SettingsResponse> {
@@ -1368,10 +1477,12 @@ export async function saveSettings(settings: {
   vlc_open_behavior?: string;  // Optional - VLC open behavior: "protocol_only", "m3u_fallback", "m3u_only"
   // Stream probe settings (scheduled probing is controlled by Task Engine)
   stream_probe_timeout?: number;  // Optional - timeout in seconds, defaults to 30
+  use_resdet_for_resolution?: boolean;  // Optional - use resdet for resolution only, defaults to false
   stream_probe_schedule_time?: string;  // Optional - time of day for probes (HH:MM), defaults to "03:00"
   bitrate_sample_duration?: number;  // Optional - duration in seconds to sample stream for bitrate (10, 20, or 30), defaults to 10
   parallel_probing_enabled?: boolean;  // Optional - probe streams from different M3Us simultaneously, defaults to true
   max_concurrent_probes?: number;  // Optional - max simultaneous probes when parallel probing is enabled (1-16), defaults to 8
+  probe_capacity_wait_timeout?: number;  // Capacity waiting, distinct from media timeout (0-3600, default 300)
   profile_distribution_strategy?: string;  // Optional - how to distribute probes across profiles: fill_first, round_robin, least_loaded
   skip_recently_probed_hours?: number;  // Optional - skip streams probed within last N hours, defaults to 0 (always probe)
   refresh_m3us_before_probe?: boolean;  // Optional - refresh all M3U accounts before starting probe, defaults to true
@@ -1381,11 +1492,20 @@ export async function saveSettings(settings: {
   probe_retry_delay?: number;   // Optional - seconds between retries (1-30), defaults to 2
   stream_fetch_page_limit?: number;  // Optional - max pages when fetching streams, defaults to 200 (100K streams)
   stream_sort_priority?: SortCriterion[];  // Optional - priority order for Smart Sort, defaults to ['resolution', 'bitrate', 'framerate']
+  stream_sort_strategy?: StreamSortStrategy;  // Optional - defaults to 'priority'
+  stream_sort_tie_order?: StreamSortTieOrder;  // Optional - omitted keeps the stored value
+  stream_sort_point_rules?: StreamSortPointRule[];  // Optional - defaults to []
   stream_sort_enabled?: SortEnabledMap;  // Optional - which sort criteria are enabled, defaults to all true
   m3u_account_priorities?: M3UAccountPriorities;  // Optional - M3U account priorities for sorting
   black_screen_detection_enabled?: boolean;  // Optional - run ffmpeg blackdetect after successful probe, defaults to false
   black_screen_sample_duration?: number;  // Optional - seconds to sample for black screen detection (3-30), defaults to 5
   low_fps_threshold?: number;  // Optional - FPS below this value is considered "low FPS", defaults to 20
+  low_bitrate_threshold?: number;
+  deprioritize_low_bitrate?: boolean;
+  playback_reconnect_threshold?: number;
+  playback_start_failure_threshold?: number;
+  deprioritize_unstable?: boolean;
+  deprioritize_stalled?: boolean;  // Optional - deprioritize streams whose bitrate sample stalled, defaults to false
   deprioritize_failed_streams?: boolean;  // Optional - deprioritize failed/timeout/pending streams in sort, defaults to true
   deprioritize_black_screen?: boolean;  // Optional - deprioritize black screen streams, defaults to true
   deprioritize_low_fps?: boolean;  // Optional - deprioritize low FPS streams, defaults to true
@@ -1402,12 +1522,8 @@ export async function saveSettings(settings: {
   smtp_from_name?: string;  // Optional - From display name, defaults to "ECM Alerts"
   smtp_use_tls?: boolean;  // Optional - Use TLS, defaults to true
   smtp_use_ssl?: boolean;  // Optional - Use SSL, defaults to false
-  // Shared Discord settings
-  discord_webhook_url?: string;  // Optional - Discord webhook URL
-  // Shared Telegram settings
-  telegram_bot_token?: string;  // Optional - Telegram bot token
-  telegram_chat_id?: string;  // Optional - Telegram chat ID
   stream_preview_mode?: StreamPreviewMode;  // Optional - Stream preview mode, defaults to "passthrough"
+  stream_user_agent?: StreamUserAgent;
   // Auto-creation pipeline exclusion settings
   auto_creation_excluded_terms?: string[];
   auto_creation_excluded_groups?: string[];
@@ -1437,6 +1553,11 @@ export async function saveSettings(settings: {
   jellyfin_api_key?: string;
   // bd-mlcla: trusted media/proxy networks (ranking hint only, never gates).
   trusted_media_networks?: string[];
+  // Database Cleanup age windows in days, 1-3650 (bead zbnw7). Omitted keeps
+  // the stored value; only the Database Cleanup task editor sends them.
+  m3u_snapshot_days?: number;
+  m3u_change_log_days?: number;
+  unique_client_connection_days?: number;
 }): Promise<{
   status: string;
   configured: boolean;
@@ -1552,8 +1673,16 @@ export async function generateMCPApiKey(): Promise<{ mcp_api_key: string }> {
   return fetchJson(`${API_BASE}/settings/mcp-api-key`, { method: 'POST' });
 }
 
-export async function revokeMCPApiKey(): Promise<{ status: string }> {
-  return fetchJson(`${API_BASE}/settings/mcp-api-key`, { method: 'DELETE' });
+/**
+ * Revoke the MCP API key. `confirm` must be the exact phrase
+ * `REVOKE_MCP_KEY_CONFIRMATION`; the server refuses the call with 400
+ * otherwise (bead enhancedchannelmanager-04c0u.12.1).
+ */
+export async function revokeMCPApiKey(confirm: string): Promise<{ status: string }> {
+  return fetchJson(`${API_BASE}/settings/mcp-api-key`, {
+    method: 'DELETE',
+    body: JSON.stringify({ confirm }),
+  });
 }
 
 export async function getMCPStatus(): Promise<{
@@ -1767,15 +1896,43 @@ export async function deleteLogo(id: number): Promise<void> {
   });
 }
 
-export async function uploadLogo(file: File): Promise<Logo> {
+/**
+ * Dispatcharr already holds a different logo file under this name (409 from
+ * Dispatcharr 0.30+). Resend with `overwrite: true` to replace it.
+ */
+export class LogoFileExistsError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'LogoFileExistsError';
+  }
+}
+
+export async function uploadLogo(
+  file: File,
+  options: { overwrite?: boolean } = {},
+): Promise<Logo> {
   const formData = new FormData();
   formData.append('file', file);
   formData.append('name', file.name);
+  if (options.overwrite) {
+    formData.append('overwrite', 'true');
+  }
 
   const response = await fetch(`${API_BASE}/channels/logos/upload`, {
     method: 'POST',
     body: formData,
   });
+
+  if (response.status === 409) {
+    let detail = `A logo file named '${file.name}' already exists in Dispatcharr.`;
+    try {
+      const body = await response.json();
+      if (typeof body?.detail === 'string' && body.detail) detail = body.detail;
+    } catch {
+      // Keep the default message when the body is not JSON.
+    }
+    throw new LogoFileExistsError(detail);
+  }
 
   if (!response.ok) {
     throw new Error(`API error: ${response.status} ${response.statusText}`);
@@ -2105,6 +2262,12 @@ export interface EPGMatchEntry {
   epg_source: number;
   confidence: number;
   match_type: string;
+  /**
+   * "name" for candidates found from the channel name; "stream_call_sign"
+   * for a lead seeded only by a call sign on the channel's streams (bead
+   * h2noa). Absent from older backends and from manual-search entries.
+   */
+  match_source?: 'name' | 'stream_call_sign';
 }
 
 export interface EPGMatchChannelResult {
@@ -2113,19 +2276,52 @@ export interface EPGMatchChannelResult {
   detected_country: string | null;
   status: 'exact' | 'multiple' | 'none';
   best_score: number;
+  /** Best candidate is a stream-call-sign lead: never auto-match it. */
+  requires_review?: boolean;
   matches: EPGMatchEntry[];
+}
+
+/** One EPG row linked from two or more of the matched channels. */
+export interface EPGSharedLinkGroup {
+  epg_data_id: number;
+  /** Null when the shared row is not among the fetched EPG rows. */
+  epg_name: string | null;
+  tvg_id: string | null;
+  epg_source_id: number | null;
+  count: number;
+  channels: { channel_id: number; channel_name: string }[];
+}
+
+/**
+ * Read-only audit over the matched channels, from
+ * `backend/epg_matching.py::find_shared_epg_links`. Grouped by epg_data_id;
+ * unlinked channels are excluded and only groups of two or more appear.
+ */
+export interface EPGSharedLinks {
+  shared_links: EPGSharedLinkGroup[];
+  summary: {
+    shared_link_groups: number;
+    affected_channels: number;
+    total_channels: number;
+  };
 }
 
 export interface EPGMatchResponse {
   exact: EPGMatchChannelResult[];
   multiple: EPGMatchChannelResult[];
   none: EPGMatchChannelResult[];
+  /**
+   * Optional so that a response from a backend older than the consumer
+   * (mid-deploy skew) still renders; the current backend always sends it.
+   */
+  shared_epg_links?: EPGSharedLinks;
   summary: {
     total_channels: number;
     exact_count: number;
     multiple_count: number;
     none_count: number;
     match_time_ms: number;
+    shared_link_groups?: number;
   };
 }
 
@@ -2149,6 +2345,22 @@ export async function getStreamProfiles(): Promise<StreamProfile[]> {
   return fetchJson(`${API_BASE}/stream-profiles`);
 }
 
+/**
+ * Locked stream profiles that are not Dispatcharr built-ins
+ * (enhancedchannelmanager-owwh7). Earlier ECM restores could create them and
+ * Dispatcharr refuses to delete them. `message` is null when there are none.
+ */
+export interface LockedStreamProfileReport {
+  profiles: { id: number; name: string; reason: 'not_built_in' | 'duplicate_built_in_name' }[];
+  basis: string;
+  guide: string;
+  message: string | null;
+}
+
+export async function getLockedStreamProfileReport(): Promise<LockedStreamProfileReport> {
+  return fetchJson(`${API_BASE}/stream-profiles/locked-report`);
+}
+
 export interface StreamProfileCreateRequest {
   name: string;
   command: string;
@@ -2165,12 +2377,25 @@ export async function createStreamProfile(data: StreamProfileCreateRequest): Pro
 }
 
 // Channel Profiles
-export async function getChannelProfiles(): Promise<ChannelProfile[]> {
-  return fetchJson(`${API_BASE}/channel-profiles`);
+function profileRequest(binding?: string) {
+  return binding === undefined
+    ? { path: `${API_BASE}/channel-profiles`, headers: undefined }
+    : { path: `${API_BASE}/created-channel-profiles`, headers: { 'X-ECM-Profile-Recovery': binding } };
 }
 
-export async function getChannelProfile(id: number): Promise<ChannelProfile> {
-  return fetchJson(`${API_BASE}/channel-profiles/${id}`);
+export async function getChannelProfiles(binding?: string, destination?: string): Promise<ChannelProfile[]> {
+  if (destination) {
+    return fetchJson(`${API_BASE}/created-channel-profiles/catalog`, {
+      cache: 'no-store', headers: { 'X-ECM-Profile-Destination': destination },
+    });
+  }
+  const { path, headers } = profileRequest(binding);
+  return fetchJson(path, { cache: 'no-store', headers });
+}
+
+export async function getChannelProfile(id: number, options?: { fresh?: boolean; binding?: string }): Promise<ChannelProfile> {
+  const { path, headers } = profileRequest(options?.binding);
+  return fetchJson(`${path}/${id}`, options?.fresh || headers ? { cache: 'no-store', headers } : undefined);
 }
 
 export async function createChannelProfile(data: { name: string }): Promise<ChannelProfile> {
@@ -2199,10 +2424,13 @@ export async function deleteChannelProfile(id: number): Promise<{ status: string
 export async function updateProfileChannel(
   profileId: number,
   channelId: number,
-  data: { enabled: boolean }
+  data: { enabled: boolean },
+  binding?: string,
 ): Promise<{ success: boolean }> {
-  return fetchJson(`${API_BASE}/channel-profiles/${profileId}/channels/${channelId}`, {
+  const { path, headers } = profileRequest(binding);
+  return fetchJson(`${path}/${profileId}/channels/${channelId}`, {
     method: 'PATCH',
+    headers,
     body: JSON.stringify(data),
   });
 }
@@ -2211,21 +2439,20 @@ export async function updateProfileChannel(
  * Bulk enable/disable a batch of channels for a profile in one call
  * (enhancedchannelmanager-hq3de.i).
  *
- * NOTE: per dispatcharr_client.bulk_update_profile_channels, the underlying
- * Dispatcharr bulk endpoint only UPDATES existing ChannelProfileMembership
- * rows — it does not create new ones for a channel the profile has never
- * tracked before. `updateProfileChannel` (individual PATCH, used by
- * ChannelProfilesListModal's "Save Changes") is the safe path when new
- * memberships may need to be created. Prefer this bulk call only for
- * channels already known to the profile.
+ * Older deployments may only update existing membership rows. Callers must
+ * confirm enabled IDs by fresh readback, not infer completion from the write
+ * response's counts/status. Missing rows may require individual PATCH fallback.
  */
 export async function bulkUpdateProfileChannels(
   profileId: number,
   channelIds: number[],
   enabled: boolean,
+  binding?: string,
 ): Promise<Record<string, unknown>> {
-  return fetchJson(`${API_BASE}/channel-profiles/${profileId}/channels/bulk-update`, {
+  const { path, headers } = profileRequest(binding);
+  return fetchJson(`${path}/${profileId}/channels/bulk-update`, {
     method: 'PATCH',
+    headers,
     body: JSON.stringify({ channel_ids: channelIds, enabled }),
   });
 }
@@ -2277,6 +2504,7 @@ export async function getJournalEntries(params?: JournalQueryParams): Promise<Jo
     search: params?.search,
     user_initiated: params?.user_initiated,
     mutation_source: params?.mutation_source,
+    batch_id: params?.batch_id,
   });
   return fetchJson(`${API_BASE}/journal${query}`);
 }
@@ -2603,8 +2831,11 @@ export async function getProvidersBitrate(options: {
 // ProviderStreamUsageResponse doc comment in types/index.ts for the
 // assigned_streams vs total_assignments distinction).
 
-export async function getProviderStreamUsage(): Promise<import('../types').ProviderStreamUsageResponse> {
-  return fetchJson(`${API_BASE}/stats/providers/stream-usage`);
+export async function getProviderStreamUsage(
+  signal?: AbortSignal,
+): Promise<import('../types').ProviderStreamUsageResponse> {
+  // 503 + Retry-After while the server computes a first result (bead 3s8xh.2).
+  return fetchJsonRetrying503(`${API_BASE}/stats/providers/stream-usage`, { signal });
 }
 
 // =============================================================================
@@ -2689,12 +2920,14 @@ export async function getProbeProgress(): Promise<{
   total: number;
   current: number;
   status: string;
+  deferred_reason?: string | null;
   current_stream: string;
   success_count: number;
   failed_count: number;
   skipped_count: number;
   black_screen_count: number;
   low_fps_count: number;
+  low_bitrate_count?: number;
   percentage: number;
   rate_limited?: boolean;
   rate_limited_hosts?: Array<{ host: string; backoff_remaining: number; consecutive_429s: number }>;
@@ -2707,12 +2940,14 @@ export async function getProbeProgress(): Promise<{
     total: number;
     current: number;
     status: string;
+    deferred_reason?: string | null;
     current_stream: string;
     success_count: number;
     failed_count: number;
     skipped_count: number;
     black_screen_count: number;
     low_fps_count: number;
+    low_bitrate_count?: number;
     percentage: number;
     rate_limited?: boolean;
     rate_limited_hosts?: Array<{ host: string; backoff_remaining: number; consecutive_429s: number }>;
@@ -2796,8 +3031,15 @@ export async function getStaleStreams(days = 7): Promise<StaleStreamsResponse> {
 // set (cached, cheap paged scan), used as the single source of truth for
 // stale-stream decoration in the Channels/Streams panes — not the richer
 // probe-staleness report that endpoint returns.
-export async function getStaleStreamIds(bypassCache = false): Promise<StaleStreamIdsResponse> {
-  return fetchJson(`${API_BASE}/streams/stale-ids${bypassCache ? '?bypass_cache=true' : ''}`);
+export async function getStaleStreamIds(
+  bypassCache = false,
+  signal?: AbortSignal,
+): Promise<StaleStreamIdsResponse> {
+  // 503 + Retry-After while the first scan runs (beads 3s8xh.1, 3s8xh.2).
+  return fetchJsonRetrying503(
+    `${API_BASE}/streams/stale-ids${bypassCache ? '?bypass_cache=true' : ''}`,
+    { signal },
+  );
 }
 
 export interface SortConfig {
@@ -2815,6 +3057,7 @@ export interface ProbeHistoryEntry {
   failed_count: number;
   skipped_count: number;
   status: string;
+  deferred_reason?: string | null;
   error?: string;
   success_streams: Array<{ id: number; name: string; url?: string }>;
   failed_streams: Array<{ id: number; name: string; url?: string; error?: string }>;
@@ -2822,6 +3065,8 @@ export interface ProbeHistoryEntry {
   black_screen_count: number;
   black_screen_streams: Array<{ id: number; name: string; url?: string }>;
   low_fps_count: number;
+  low_bitrate_count?: number;
+  low_bitrate_streams?: Array<{ id: number; name: string; url?: string }>;
   low_fps_streams: Array<{ id: number; name: string; url?: string }>;
   reordered_channels?: Array<{
     channel_id: number;
@@ -2910,6 +3155,8 @@ export interface TaskSchedule {
   description: string;
   created_at: string | null;
   updated_at: string | null;
+  /** Present when an exact stored scope is no longer runnable. */
+  selection_error?: string;
 }
 
 export interface TaskScheduleCreate {
@@ -2956,6 +3203,7 @@ export interface TaskParameterSchemaResponse {
 }
 
 export interface TaskProgress {
+  run_id?: string | null;
   total: number;
   current: number;
   percentage: number;
@@ -2996,6 +3244,7 @@ export interface TaskStatus {
   send_to_email?: boolean;  // Send alerts via email
   send_to_discord?: boolean;  // Send alerts via Discord
   send_to_telegram?: boolean;  // Send alerts via Telegram
+  send_to_webhook?: boolean;  // Send alerts to every generic webhook (missing = on)
   show_notifications?: boolean;  // Show in NotificationCenter (bell icon)
 }
 
@@ -3046,6 +3295,7 @@ export interface TaskConfigUpdate {
   send_to_email?: boolean;  // Send alerts via email
   send_to_discord?: boolean;  // Send alerts via Discord
   send_to_telegram?: boolean;  // Send alerts via Telegram
+  send_to_webhook?: boolean;  // Send alerts to every generic webhook
   show_notifications?: boolean;  // Show in NotificationCenter (bell icon)
 }
 
@@ -3094,6 +3344,8 @@ export async function runTask(taskId: string, scheduleId?: number, parameters?: 
   success_count: number;
   failed_count: number;
   skipped_count: number;
+  /** Task-specific detail; a sync preview of a moved target carries `pending_destination`. */
+  details?: Record<string, unknown>;
 }> {
   const body: Record<string, unknown> = {};
   if (scheduleId) body.schedule_id = scheduleId;
@@ -3549,6 +3801,40 @@ export async function testTags(groupId: number, text: string): Promise<TestTagsR
 // M3U Change Tracking API
 // =============================================================================
 
+export interface M3UChangeGroup {
+  m3u_account_id: number;
+  group_name: string;
+}
+
+export interface M3UChangeExclusionsUpdateRequest {
+  add?: M3UChangeGroup[];
+  remove?: M3UChangeGroup[];
+  clear?: boolean;
+}
+
+export async function getM3UChangeExclusions(): Promise<{ exclusions: M3UChangeGroup[] }> {
+  return fetchJson(`${API_BASE}/m3u/changes/exclusions`);
+}
+
+export async function updateM3UChangeExclusions(
+  delta: M3UChangeExclusionsUpdateRequest,
+): Promise<{ exclusions: M3UChangeGroup[] }> {
+  return fetchJson(`${API_BASE}/m3u/changes/exclusions`, {
+    method: 'PATCH', body: JSON.stringify(delta),
+  });
+}
+
+export async function getM3UChangeGroups(params?: {
+  page?: number; pageSize?: number; search?: string; m3uAccountId?: number;
+}): Promise<{
+  results: M3UChangeGroup[]; total: number; total_pages: number;
+}> {
+  return fetchJson(`${API_BASE}/m3u/changes/groups${buildQuery({
+    page: params?.page, page_size: params?.pageSize,
+    search: params?.search || undefined, m3u_account_id: params?.m3uAccountId,
+  })}`);
+}
+
 /**
  * Get paginated list of M3U change logs
  */
@@ -3562,6 +3848,7 @@ export async function getM3UChanges(params?: {
   sortOrder?: 'asc' | 'desc';
   dateFrom?: string;  // ISO timestamp
   dateTo?: string;    // ISO timestamp
+  includeExcluded?: boolean;
 }): Promise<M3UChangesResponse> {
   const query = buildQuery({
     page: params?.page,
@@ -3573,6 +3860,7 @@ export async function getM3UChanges(params?: {
     sort_order: params?.sortOrder,
     date_from: params?.dateFrom,
     date_to: params?.dateTo,
+    include_excluded: params?.includeExcluded,
   });
   return fetchJson(`${API_BASE}/m3u/changes${query}`);
 }
@@ -3828,7 +4116,9 @@ export async function getAuthSettings(): Promise<AuthSettingsPublic> {
 
 /**
  * Update auth settings (admin only).
- * Only provided fields are updated.
+ * Only provided fields are updated. Turning `require_auth` off needs
+ * `confirm: DISABLE_AUTH_CONFIRMATION` in the same request; the server
+ * refuses it with 400 otherwise (bead enhancedchannelmanager-04c0u.12.1).
  */
 export async function updateAuthSettings(settings: AuthSettingsUpdate): Promise<{ message: string }> {
   return fetchJson(`${API_BASE}/auth/admin/settings`, {
@@ -4223,6 +4513,20 @@ export interface RestoreResult {
   notices?: string[];
 }
 
+/**
+ * The operator-facing reason for a failed legacy restore (bead
+ * enhancedchannelmanager-lqfds.1). The backend's JSON `detail` when there is
+ * one; otherwise the status and where the reason is, never a bare
+ * "Restore failed".
+ */
+async function legacyRestoreErrorMessage(response: Response): Promise<string> {
+  const body = await response.json().catch(() => null);
+  if (body && typeof body.detail === 'string' && body.detail) {
+    return body.detail;
+  }
+  return `The backup could not be restored (HTTP ${response.status}). The ECM log gives the reason on the lines that start with [BACKUP].`;
+}
+
 export async function restoreBackup(file: File): Promise<RestoreResult> {
   const formData = new FormData();
   formData.append('file', file);
@@ -4233,8 +4537,7 @@ export async function restoreBackup(file: File): Promise<RestoreResult> {
   });
 
   if (!response.ok) {
-    const error = await response.json().catch(() => ({ detail: 'Restore failed' }));
-    throw new Error(error.detail || 'Restore failed');
+    throw new Error(await legacyRestoreErrorMessage(response));
   }
 
   return response.json();
@@ -4250,8 +4553,7 @@ export async function restoreBackupInitial(file: File): Promise<RestoreResult> {
   });
 
   if (!response.ok) {
-    const error = await response.json().catch(() => ({ detail: 'Restore failed' }));
-    throw new Error(error.detail || 'Restore failed');
+    throw new Error(await legacyRestoreErrorMessage(response));
   }
 
   return response.json();
@@ -4294,6 +4596,10 @@ export interface BackupRestoreResult {
 /** A restorable Dispatcharr/ECM entity type (one per distinct ID namespace). */
 export type RestoreEntityType =
   | 'm3u_account'
+  // An M3U account's profiles, restored through Dispatcharr's profile
+  // endpoints after each account (bead 56kbr). Report rows only: the rows come
+  // from each account's `profiles`, not from a category of their own.
+  | 'm3u_account_profile'
   | 'epg_source'
   | 'channel_group'
   | 'channel_profile'
@@ -4318,11 +4624,18 @@ export type RestoreEntityType =
   // ECM's OWN settings.json apply results (bead dfkbn) — a DIFFERENT namespace
   // from `settings` above, which is Dispatcharr's core-settings.
   | 'ecm_settings'
+  // ECM's OWN alert methods (Discord, Telegram, email, ntfy), #1027 review.
+  | 'alert_method'
   | 'user'
   | 'logo';
 
 /** Why an entity was (or would be) skipped. */
 export type RestoreSkipReason =
+  | 'existing_stream_reused'
+  /** An existing channel whose differing stream list could not be rewritten; not identical. */
+  | 'stream_attachment_rewrite_failed'
+  /** An existing channel whose archived streams could not all be resolved; nothing was written. */
+  | 'stream_attachment_incomplete'
   | 'already_exists_identical'
   /**
    * A destination row was ADOPTED because its NAME matched, with nothing beyond
@@ -4358,7 +4671,43 @@ export type RestoreSkipReason =
    * programme that already aired has lost nothing. Render it as an ordinary
    * no-op, never as a problem.
    */
-  | 'schedule_already_past';
+  | 'schedule_already_past'
+  /**
+   * A logo whose source url Dispatcharr cannot serve: neither an absolute
+   * http(s) address nor a `/data` path, typically a relative provider path
+   * copied from an EPG icon_url (bead v4bh6, GH #1061). The source instance's
+   * own cache endpoint 404s on it, so it is not re-created and it is NEVER a
+   * loss. Counted in `logos_source_unavailable`. Render it as an informational
+   * no-op, never as a problem.
+   */
+  | 'logo_source_unavailable'
+  /**
+   * The archived row carries a URL its Save refuses (bead nnvl1): an EPG
+   * source whose url is not http or https. It is not written, and a restore
+   * note names the source for the operator to add again.
+   */
+  | 'url_refused'
+  /**
+   * An alert method whose webhook URL or ntfy server this install's outbound
+   * address policy refuses, or whose host does not resolve (bead lbkez). It
+   * is skipped, not failed, so the rest of the restore stands; a restore note
+   * names the method, never the host or the address.
+   */
+  | 'destination_refused'
+  /**
+   * An M3U account profile whose URL patterns were not sent (bead 56kbr):
+   * they hold the account's login and the backup does not carry it, or the
+   * account already exists with a login the backup does not carry. A restore
+   * note names the account and the profile to set up again by hand.
+   */
+  | 'profile_patterns_withheld'
+  /**
+   * An ECM setting held back because the backup's server address for it was
+   * refused (bead 38uza): an Emby, Plex or Jellyfin base URL or SMTP host Save
+   * would refuse, and the secret and login that go with it. The current value
+   * is kept, and a restore note names the service and the reason.
+   */
+  | 'server_address_refused';
 
 /** Why an entity failed to apply. */
 export type RestoreFailureReason =
@@ -4388,6 +4737,12 @@ export interface RestoreSkipDetail {
   reason: RestoreSkipReason;
   label: string;
   source_export_id?: number | null;
+  /**
+   * The channels that used this logo (bead 260mc). Present on
+   * `logo_source_unavailable` rows only; empty or absent everywhere else and
+   * on older reports. A dry run never carries a channel id.
+   */
+  channels?: LogoMissChannel[];
 }
 
 /** One failed entity, with the reason and a sanitized operator-facing message. */
@@ -4468,6 +4823,12 @@ export interface CredentialReentryDetail {
   entity_type: RestoreEntityType;
   label: string;
   fields: string[];
+  /**
+   * The operator's names for `fields`, each once, in order (bead 5z0l7):
+   * "Dispatcharr API key", not `dispatcharr_api_key`. Absent on a report from
+   * a build before it existed; show `fields` then.
+   */
+  field_labels?: string[];
   source_export_id?: number | null;
   destination_id?: number | null;
 }
@@ -4486,6 +4847,21 @@ export interface RestoreReport {
    * May be absent on reports produced before this field existed.
    */
   logo_miss_details?: LogoMissDetail[];
+  /**
+   * Archived logos whose source url Dispatcharr cannot serve (bead v4bh6, GH
+   * #1061). INFORMATIONAL: not re-created, not a logo miss, never drives the red
+   * banner or the outcome. The logos named are the LOGO category's
+   * `logo_source_unavailable` skip rows. May be absent on older reports.
+   */
+  logos_source_unavailable?: number;
+  /**
+   * Archived logos not matched to an existing destination logo because several
+   * logos shared their name or filename (bead 5j4sd). INFORMATIONAL: each was
+   * treated as new (uploaded, re-created by URL or reported) instead of being
+   * bound to a guessed image; never drives the red banner or the outcome. May be
+   * absent on older reports.
+   */
+  logos_ambiguous_match?: number;
   /**
    * Count of entities restored WITHOUT their credential because the artifact was
    * redacted (bead 6pilh). A post-restore action item, not a failure — the
@@ -4601,6 +4977,10 @@ export interface RestoreReport {
   entities_blocked_by_dependency?: number;
   /** Which channels restored with no EPG link, and the tvg_id that missed. */
   epg_link_miss_details?: EpgLinkMissDetail[];
+  /** Channels moved from a guide entry in the wrong EPG source to their own. */
+  epg_links_corrected?: number;
+  /** Which channels were moved, and between which EPG sources. */
+  epg_link_correction_details?: EpgLinkCorrectionDetail[];
   /**
    * Channel/profile memberships corrected back to the ARCHIVED selection (bead
    * dfkbn). Dispatcharr enables every new channel in every profile, so a profile
@@ -4697,6 +5077,24 @@ export interface RestoreReport {
    * (status code + error class); never a URL, body or credential.
    */
   destination_unreadable?: string | null;
+  /**
+   * Every failed destination read, in order; the first is also
+   * `destination_unreadable` (bead 9bspb). Sanitized, never a credential.
+   */
+  destination_read_failures?: string[];
+  /** True when pre-flight refused the plan before any importer ran; the reasons are in `preflight_refusal_reasons`. */
+  preflight_refused?: boolean;
+  /**
+   * Each reason pre-flight refused the plan for (bead 9bspb). These used to be
+   * notes with a "pre-flight refused: " prefix that the UI matched on.
+   */
+  preflight_refusal_reasons?: string[];
+  /**
+   * Which cross-instance sync gate aborted the cycle before any plan or write
+   * (enhancedchannelmanager-xyfdv). Such a run's outcome is `aborted` in both
+   * preview and apply, matching its sync journal row.
+   */
+  aborted_by_gate?: 'freshness' | 'destination_read' | null;
   started_at?: string | null;
   completed_at?: string | null;
   notes: string[];
@@ -4729,6 +5127,17 @@ export interface ReattachPopulation {
   preserved_channels: number;
   existing_channels_named: string[];
   preserved_channels_named: string[];
+  /**
+   * Bead zyp63. Pre-existing channels that already held the archive's value, so
+   * nothing was written. Optional: reports recorded before it existed lack it.
+   */
+  unchanged_channels?: number;
+  /**
+   * Pre-existing channels left as found because their value changed on the
+   * destination after the restore read it (bead zyp63). Their change stands.
+   */
+  changed_since_read_channels?: number;
+  changed_since_read_channels_named?: string[];
 }
 
 /**
@@ -4769,6 +5178,18 @@ export interface EpgLinkMissDetail {
   channel_id?: number | null;
   name: string;
   tvg_id?: string;
+  /** EPG source the channel used on the source instance; empty when unrecorded. */
+  epg_source?: string;
+  /** Why the link could not be made, in operator terms. */
+  reason?: string;
+}
+
+/** One channel moved off a guide entry in the wrong EPG source, named by source. */
+export interface EpgLinkCorrectionDetail {
+  channel_id?: number | null;
+  name: string;
+  from_epg_source: string;
+  to_epg_source: string;
 }
 
 /**
@@ -4884,6 +5305,26 @@ export function getSavedBackupDownloadUrl(filename: string): string {
   return `${API_BASE}/backup/saved/${encodeURIComponent(filename)}`;
 }
 
+/**
+ * Ask the server whether a saved backup can be downloaded, before the browser
+ * navigates to it. A refusal (for example a 400 for a symbolic link) is a JSON
+ * body, which a plain download link would show as raw text in the browser.
+ *
+ * Only the response headers are read: the body is cancelled as soon as they
+ * arrive, so a multi-gigabyte backup is never pulled into memory (nor fetched
+ * twice). The route is GET-only, so there is no HEAD to use. Rejects with the
+ * server's own message.
+ */
+export async function checkSavedBackupDownload(filename: string): Promise<void> {
+  const response = await fetch(getSavedBackupDownloadUrl(filename), { credentials: 'include' });
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    const detail = typeof error?.detail === 'string' ? error.detail : '';
+    throw new Error(detail || `The backup could not be downloaded (HTTP ${response.status}).`);
+  }
+  await response.body?.cancel();
+}
+
 export async function deleteSavedBackup(filename: string): Promise<void> {
   const response = await fetch(`${API_BASE}/backup/saved/${encodeURIComponent(filename)}`, {
     method: 'DELETE',
@@ -4934,6 +5375,7 @@ export async function restoreBackupYaml(file: File, sections: string[]): Promise
 
 /** Response of the async DBAS restore-trigger endpoint (bead o8tbv). */
 export interface DbasRestoreStartResult {
+  run_id: string;
   status: string;
   /** Poll `/api/tasks/{task_id}` for per-stage progress + the terminal report. */
   task_id: string;
@@ -4984,9 +5426,10 @@ export async function startDbasRestore(
 }
 
 /**
- * Restore ECM configuration from an on-disk SAVED backup ZIP (legacy full-
- * archive format written by POST /backup/save or the scheduled YAML backup
- * task). Synchronous — the same shape as `restoreBackup` (upload path), just
+ * Restore ECM configuration from an on-disk SAVED backup ZIP in the legacy
+ * full-archive format, which only POST /backup/save writes to the saved
+ * directory (the YAML Backup task writes .yaml files; the DBAS Backup task
+ * writes the other .zip format). Synchronous — the same shape as `restoreBackup` (upload path), just
  * addressed by filename instead of a File. Human-admin only server-side
  * (enhancedchannelmanager-rzhid).
  *
@@ -5027,6 +5470,29 @@ export async function restoreDbasBackupSaved(
 
 // ── Alert Methods API ───────────────────────────────────────────────
 
+/** How an EPG-source / M3U-account category picks which entities alert. */
+export type AlertSourceFilterMode = 'all' | 'only_selected' | 'all_except';
+
+/**
+ * One category section of an alert method's `alert_sources` (GH #1026).
+ * A missing section, or a missing `enabled`, means enabled. `source_ids`
+ * belongs to `epg_refresh`, `account_ids` to `m3u_refresh` and
+ * `min_failures` to `probe_failures`.
+ */
+export interface AlertSourceSection {
+  enabled?: boolean;
+  filter_mode?: AlertSourceFilterMode;
+  source_ids?: number[];
+  account_ids?: number[];
+  min_failures?: number;
+}
+
+/** Per-method category filters, keyed by category. `null` = send everything. */
+export interface AlertSources {
+  version?: number;
+  [category: string]: AlertSourceSection | number | undefined;
+}
+
 export interface AlertMethod {
   id: number;
   name: string;
@@ -5037,6 +5503,7 @@ export interface AlertMethod {
   notify_success: boolean;
   notify_warning: boolean;
   notify_error: boolean;
+  alert_sources?: AlertSources | null;
 }
 
 export interface AlertMethodCreateRequest {
@@ -5048,18 +5515,23 @@ export interface AlertMethodCreateRequest {
   notify_success?: boolean;
   notify_warning?: boolean;
   notify_error?: boolean;
-  alert_sources?: Record<string, unknown> | null;
+  alert_sources?: AlertSources | null;
 }
 
 export interface AlertMethodUpdateRequest {
   name?: string;
+  /**
+   * Replaces the stored config. For Discord and Telegram a blank or masked
+   * webhook URL / bot token / chat id keeps the stored value; omit `config`
+   * entirely to change only the name, toggles or filters.
+   */
   config?: Record<string, unknown>;
   enabled?: boolean;
   notify_info?: boolean;
   notify_success?: boolean;
   notify_warning?: boolean;
   notify_error?: boolean;
-  alert_sources?: Record<string, unknown> | null;
+  alert_sources?: AlertSources | null;
 }
 
 export async function listAlertMethods(): Promise<AlertMethod[]> {
@@ -5149,7 +5621,7 @@ export interface PendingMergeRecord {
    * that ECM could not carry out. It deliberately stays in the queue, flagged,
    * so the reason is on the row rather than only in the Journal, and accepting
    * it again is an ordinary retry that clears the flag when it lands (bead
-   * enhancedchannelmanager-i5ic0, PO decision 2026-08-16).
+   * enhancedchannelmanager-i5ic0, policy decision of 2026-08-16).
    */
   unapplied_reason: string | null;
 }
@@ -5181,7 +5653,7 @@ export interface AcceptMergeOutcome {
    * The QUEUE ROW's state, which is no longer always terminal. `'merged'` when
    * the merge applied and the row left the queue; `'pending'` when ECM could
    * not apply it, in which case the row STAYS queued carrying its
-   * `unapplied_reason` and remains retryable (PO decision 2026-08-16). Never a
+   * `unapplied_reason` and remains retryable (policy decision of 2026-08-16). Never a
    * claim about Dispatcharr on its own — see `dispatcharr_updated`.
    */
   status: 'merged' | 'pending';
@@ -5329,6 +5801,17 @@ export async function rejectEventSyncReview(
   });
 }
 
+/** Discard exactly the selected pending review row IDs in one transaction. */
+export async function bulkDiscardEventSyncReviews(
+  reviewIds: number[],
+): Promise<BulkDiscardEventSyncReviewsOutcome> {
+  return fetchJson(`${API_BASE}/event-sync-reviews/bulk-discard`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ review_ids: reviewIds }),
+  });
+}
+
 // -------------------------------------------------------------------------
 // Effective-group profile conflict review queue.
 // -------------------------------------------------------------------------
@@ -5395,14 +5878,16 @@ export async function createEventSyncExclusion(
 /**
  * Remove a never-attach exclusion — the pairing becomes matchable again on
  * the next run/preview (nothing is re-attached immediately; the idempotent
- * run is the applier).
+ * run is the applier). Answers 200 with `journalRowsUnwritten` (bead
+ * hjtln.7; it was a body-free 204).
  */
 export async function deleteEventSyncExclusion(
   exclusionId: number,
-): Promise<void> {
-  await fetchJson(`${API_BASE}/event-sync-exclusions/${exclusionId}`, {
-    method: 'DELETE',
-  });
+): Promise<JournalRowsUnwrittenResponse> {
+  return fetchJson<JournalRowsUnwrittenResponse>(
+    `${API_BASE}/event-sync-exclusions/${exclusionId}`,
+    { method: 'DELETE' },
+  );
 }
 
 // -------------------------------------------------------------------------
@@ -5478,6 +5963,12 @@ export interface SyncTarget {
    * Schedules Direct EPG sources on every cycle so it is never typed twice.
    */
   has_schedules_direct_password: boolean;
+  /**
+   * Bead lpx5d: the base URL moved and no Apply has been confirmed for the new
+   * destination yet, so ECM sends it nothing until one is. Absent on older
+   * backends, which read as false.
+   */
+  destination_unconfirmed?: boolean;
   credential_version: number;
   token_revoked_at?: string | null;
   last_full_sync_at?: string | null;
@@ -5571,6 +6062,9 @@ export async function updateSyncTarget(
   });
 }
 
-export async function deleteSyncTarget(id: number): Promise<void> {
-  await fetchJson(`${API_BASE}/sync-targets/${id}`, { method: 'DELETE' });
+/** Answers 200 with `journalRowsUnwritten` (bead hjtln.7; it was a body-free 204). */
+export async function deleteSyncTarget(id: number): Promise<JournalRowsUnwrittenResponse> {
+  return fetchJson<JournalRowsUnwrittenResponse>(`${API_BASE}/sync-targets/${id}`, {
+    method: 'DELETE',
+  });
 }

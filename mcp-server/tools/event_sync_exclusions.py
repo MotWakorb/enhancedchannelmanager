@@ -24,6 +24,7 @@ from mcp.server.fastmcp import FastMCP
 
 from _endpoint_contracts import ENDPOINTS
 from ecm_client import get_ecm_client
+from tools._journal_residue import unwritten_note
 
 logger = logging.getLogger(__name__)
 
@@ -218,13 +219,15 @@ def register(mcp: FastMCP):
                     f"next run/preview. Re-invoke with confirm=True to "
                     f"remove."
                 )
-            await client.call_endpoint(
+            # Bead hjtln.7: 200 with journalRowsUnwritten (was a 204).
+            result = await client.call_endpoint(
                 ENDPOINTS["es_delete_exclusion"],
                 path_args={"exclusion_id": exclusion_id},
             )
             return (
                 f"Exclusion {exclusion_id} removed. The pairing becomes "
                 f"matchable again on the next pipeline run or preview."
+                + unwritten_note(result)
             )
         except Exception as e:
             logger.error("[MCP] delete_event_sync_exclusion failed: %s", e)

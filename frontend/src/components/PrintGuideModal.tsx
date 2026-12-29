@@ -560,7 +560,7 @@ export function generatePrintHtml(
       // sequence, which is meaningless for float numbering — the integer gaps
       // between 2.1 and 5.1 (3, 4, …) are not "missing channels", they are just
       // unused major numbers. So for float groups we skip gap-fill entirely and
-      // render only the real channels (bd-szsb2, PO decision).
+      // render only the real channels (bd-szsb2, policy decision).
       const groupUsesFloats = groupChannels.some(
         ch => ch.channel_number !== null && !Number.isInteger(ch.channel_number),
       );

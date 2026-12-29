@@ -44,7 +44,7 @@ Layered matching (in order):
 **Identity contract.** Master channels are identified by NAME / parsed
 identity only. This module never sees, caches, or returns channel IDs —
 master channels are Dispatcharr-owned and their IDs must be re-resolved by
-the caller on every run (PO decision: stateless recompute).
+the caller on every run (policy decision: stateless recompute).
 
 The frozen regression corpus
 (``tests/fixtures/event_sync/matcher_corpus.jsonl``) gates this module's
@@ -169,7 +169,7 @@ REJECT_BELOW_AMBIGUOUS_FLOOR = "below_ambiguous_floor"
 # positive team agreement but where BOTH titles carry unmatched identity
 # tokens ("... Adams County" vs "... at Shelby County") is demoted to the
 # AMBIGUOUS band (operator review) instead of auto-attaching — a true match
-# stays rescuable by an operator (PO decision), while a different-venue
+# stays rescuable by an operator (policy decision), while a different-venue
 # false positive never auto-attaches. Rides in ``PairScore.reject_reasons``
 # (the existing machine-readable reasons channel that already flows to
 # MasterCandidate → preview/journal), and the resolver surfaces it as the
@@ -1458,7 +1458,7 @@ def _score_parsed_pair(
         # ('adams' vs 'shelby') is a different-venue/different-event shape
         # token_set_ratio cannot see. DEMOTE to the review queue — never
         # auto-attach, never hard-reject (an operator can still rescue a
-        # true match; PO decision). Team-verdict AGREE bypasses entirely:
+        # true match; policy decision). Team-verdict AGREE bypasses entirely:
         # aligned teams at the same kickoff ARE the event identity. The
         # ``threshold >= EVENT_ATTACH_FLOOR`` guard mirrors the teamless-
         # raise carve-out in :func:`is_event_attachable` (bead krkm4-

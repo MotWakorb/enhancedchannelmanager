@@ -12,6 +12,7 @@ import re
 import json
 
 import safe_regex
+from channel_pipeline_action_shape import conflict_message, flatten_action
 from channel_number import CHANNEL_NUMBER_RULE_MESSAGE, is_valid_channel_number
 from regex_lint import lint_replacement_group_refs
 from date_placeholders import expand_date_placeholders
@@ -328,6 +329,8 @@ class ActionType(str, Enum):
     ASSIGN_EPG = "assign_epg"
     ASSIGN_PROFILE = "assign_profile"
     ASSIGN_CHANNEL_PROFILE = "assign_channel_profile"
+    UNASSIGN_PROFILE = "unassign_profile"
+    UNASSIGN_CHANNEL_PROFILE = "unassign_channel_profile"
     SET_CHANNEL_NUMBER = "set_channel_number"
 
     # Variables
@@ -371,6 +374,13 @@ class ChannelNumberStrategy(str, Enum):
     RANGE = "range"         # Use next available in range
 
 
+# GH #1005: accepted values for create_channel.tvg_id_mode. "inherit" is the
+# legacy behaviour (copy the stream's tvg_id onto the new channel); "none"
+# leaves the field empty so Dispatcharr's exact-match EPG pass cannot bind the
+# channel to the provider's guide before ECM's own EPG assignment lands.
+CREATE_CHANNEL_TVG_ID_MODES = ("inherit", "none")
+
+
 @dataclass
 class CreateChannelAction:
     """Action to create a new channel."""
@@ -378,6 +388,10 @@ class CreateChannelAction:
     channel_number: Union[str, int] = "auto"  # "auto", specific int, or "100-199" range
     group_id: Optional[int] = None  # Target group (overrides rule's target_group_id)
     if_exists: str = "skip"  # skip, merge, merge_only, update
+    # GH #1005: what to do with the matched stream's tvg_id on a NEW channel.
+    #   inherit — copy the stream's tvg_id onto the channel (legacy default)
+    #   none    — create the channel with an empty tvg_id and never back-fill it
+    tvg_id_mode: str = "inherit"
 
     def to_dict(self) -> dict:
         return {
@@ -386,6 +400,7 @@ class CreateChannelAction:
             "channel_number": self.channel_number,
             "group_id": self.group_id,
             "if_exists": self.if_exists,
+            "tvg_id_mode": self.tvg_id_mode,
         }
 
 
@@ -440,6 +455,16 @@ class Action:
             "name_template": "{stream_name}",
             "channel_number": "auto"
         })
+
+    ``params`` is the in-memory field only. On the wire and in storage an
+    action is FLAT: the parameters sit next to ``type``, as ``to_dict``
+    writes them::
+
+        {"type": "create_channel", "name_template": "{stream_name}", "channel_number": "auto"}
+
+    ``from_dict`` also accepts the nested ``{"type": ..., "params": {...}}``
+    form and flattens it (GH #1055); see ``channel_pipeline_action_shape``
+    for the conflict rule.
     """
     type: str
     params: dict = field(default_factory=dict)
@@ -452,12 +477,24 @@ class Action:
 
     @classmethod
     def from_dict(cls, data: dict) -> "Action":
-        """Create Action from dictionary."""
+        """Create Action from a flat (or legacy nested) action dictionary.
+
+        A dict ``params`` wrapper is merged into the parameters (GH #1055).
+        When a key appears both at the top level and inside ``params`` with
+        different values, the top-level value wins here; write paths reject
+        that case before it is stored (``validate_rule``).
+        """
         if isinstance(data, Action):
             return data
 
-        action_type = data.get("type", "skip")
-        params = {k: v for k, v in data.items() if k != "type"}
+        flat, conflicts = flatten_action(data)
+        if conflicts:
+            logger.debug(
+                "[AUTO-CREATE-SCHEMA] Action %s: kept top-level value for %s over nested 'params'",
+                flat.get("type"), conflicts,
+            )
+        action_type = flat.get("type", "skip")
+        params = {k: v for k, v in flat.items() if k != "type"}
 
         return cls(type=action_type, params=params)
 
@@ -482,6 +519,14 @@ class Action:
             if_exists = self.params.get("if_exists", "skip")
             if if_exists not in ("skip", "merge", "merge_only", "update"):
                 errors.append(f"create_channel.if_exists must be 'skip', 'merge', 'merge_only', or 'update'")
+            # GH #1005: tvg_id_mode defaults to "inherit" when absent or null
+            # so every stored rule keeps today's behaviour byte-for-byte.
+            tvg_id_mode = self.params.get("tvg_id_mode")
+            if tvg_id_mode is not None and tvg_id_mode not in CREATE_CHANNEL_TVG_ID_MODES:
+                errors.append(
+                    "create_channel.tvg_id_mode must be one of: "
+                    + ", ".join(f"'{m}'" for m in CREATE_CHANNEL_TVG_ID_MODES)
+                )
             # The channel_number spec defaults to "auto" when absent or null.
             if self.params.get("channel_number") is not None:
                 errors.extend(
@@ -664,6 +709,42 @@ class Action:
             elif not all(isinstance(pid, int) for pid in channel_profile_ids):
                 errors.append("assign_channel_profile 'channel_profile_ids' must all be integers")
 
+        elif action_type in (
+            ActionType.UNASSIGN_PROFILE,
+            ActionType.UNASSIGN_CHANNEL_PROFILE,
+        ):
+            target = self.params.get("target", "selected")
+            if "target" not in self.params:
+                self.params["target"] = "selected"
+            if target not in ("selected", "all"):
+                errors.append(
+                    f"{action_type.value}.target must be 'selected' or 'all'"
+                )
+            elif target == "selected":
+                if action_type == ActionType.UNASSIGN_PROFILE:
+                    profile_id = self.params.get("profile_id")
+                    if (not isinstance(profile_id, int)
+                            or isinstance(profile_id, bool)):
+                        errors.append(
+                            "unassign_profile with target='selected' requires "
+                            "a 'profile_id' (integer)"
+                        )
+                else:
+                    profile_ids = self.params.get("channel_profile_ids")
+                    if not isinstance(profile_ids, list) or not profile_ids:
+                        errors.append(
+                            "unassign_channel_profile with target='selected' "
+                            "requires 'channel_profile_ids' (non-empty list of integers)"
+                        )
+                    elif any(
+                        not isinstance(pid, int) or isinstance(pid, bool)
+                        for pid in profile_ids
+                    ):
+                        errors.append(
+                            "unassign_channel_profile 'channel_profile_ids' "
+                            "must all be integers"
+                        )
+
         # Validate set_channel_number
         elif action_type == ActionType.SET_CHANNEL_NUMBER:
             value = self.params.get("value")
@@ -826,6 +907,7 @@ class TemplateVariables:
     QUALITY_RAW = "quality_raw"          # Resolution as number (e.g., 1080, 720)
     PROVIDER = "provider"                # M3U account name
     PROVIDER_ID = "provider_id"          # M3U account ID
+    PROVIDER_CHANNEL_NUMBER = "provider_channel_number"  # tvg-chno from M3U source
     NORMALIZED_NAME = "normalized_name"  # Name after normalization rules
 
     @classmethod
@@ -840,6 +922,7 @@ class TemplateVariables:
             cls.QUALITY_RAW,
             cls.PROVIDER,
             cls.PROVIDER_ID,
+            cls.PROVIDER_CHANNEL_NUMBER,
             cls.NORMALIZED_NAME,
         ]
 
@@ -901,7 +984,12 @@ _EVENT_SYNC_ALLOWED_KEYS = frozenset({
     "include_master_group_streams",
     "assume_current_date",
     "demote_stale_dateless",
+    "detach_stale_streams",
     "parse_master_from_stream",
+    # Keep the auto-sync master stream first when the rule's stream sort
+    # runs (bead g73sm). NOT default-filled: absent derives from
+    # parse_master_from_stream (effective_pin_master_stream_first).
+    "pin_master_stream_first",
     # Unmatched-stream promotion (bead ti939.4.1) — the ONE sanctioned
     # exception to "ECM never creates channels". Opt-in; absent keys mean
     # the feature is invisible.
@@ -931,6 +1019,23 @@ _EVENT_SYNC_PATTERN_KEYS = frozenset({
 # dummy_epg_engine.extract_groups → safe_regex, so save-time validation
 # must route through the exact same compiler.
 _EVENT_SYNC_PATTERN_REGEX_FIELDS = ("title_pattern", "time_pattern", "date_pattern")
+
+
+def effective_pin_master_stream_first(config: Any) -> bool:
+    """Effective ``pin_master_stream_first`` for an event_sync config.
+
+    An explicit boolean always wins. When the key is absent it follows
+    ``parse_master_from_stream``: that flag reads the master identity from
+    the channel's FIRST stream, so letting a sort move a secondary there
+    would break the rule's own matching. Anything that is not a config dict
+    (a standard rule, a corrupt row) is off.
+    """
+    if not isinstance(config, dict):
+        return False
+    explicit = config.get("pin_master_stream_first")
+    if isinstance(explicit, bool):
+        return explicit
+    return config.get("parse_master_from_stream") is True
 
 
 def _event_sync_error(field: str, got: Any, expected: str) -> str:
@@ -1262,7 +1367,7 @@ def validate_event_sync_config(config: Any) -> list[str]:
     elif (isinstance(attach_threshold, bool)
             or not isinstance(attach_threshold, (int, float))
             or not (0.0 <= float(attach_threshold) <= 1.0)):
-        # bead krkm4-sibling (PO decision): EVENT_ATTACH_FLOOR (0.80) is the
+        # bead krkm4-sibling (policy decision): EVENT_ATTACH_FLOOR (0.80) is the
         # DEFAULT, not a hard clamp. attach_threshold is operator-authoritative
         # and may be any value in [0.0, 1.0] — a rule whose provider data needs
         # a lower auto-attach bar (e.g. teamless events whose master titles
@@ -1309,6 +1414,10 @@ def validate_event_sync_config(config: Any) -> list[str]:
     # every stored config that predates the key keeps manual-run-only
     # behavior unchanged. Filled in place like the other defaults so stored
     # configs are explicit.
+    if "detach_stale_streams" in config and type(config["detach_stale_streams"]) is not bool:
+        errors.append(_event_sync_error(
+            "detach_stale_streams", config["detach_stale_streams"], "a boolean (default false)",
+        ))
     auto_run = config.get("auto_run")
     if auto_run is None:
         config["auto_run"] = False
@@ -1411,6 +1520,22 @@ def validate_event_sync_config(config: Any) -> list[str]:
             "a boolean (default false) — true reads each master channel's "
             "event identity from its attached stream's name instead of the "
             "channel name, so master channels can be named freely",
+        ))
+
+    # Pin the auto-sync master stream at position 1 during the rule's stream
+    # sort (bead g73sm, GH #1156). Deliberately NOT default-filled: when the
+    # key is absent the effective value FOLLOWS parse_master_from_stream
+    # (see effective_pin_master_stream_first), so filling it here would
+    # freeze today's derived value and stop it tracking the parse flag. An
+    # explicit true/false always wins.
+    if "pin_master_stream_first" in config and type(
+            config["pin_master_stream_first"]) is not bool:
+        errors.append(_event_sync_error(
+            "pin_master_stream_first", config["pin_master_stream_first"],
+            "a boolean — true keeps each master channel's Dispatcharr "
+            "auto-sync stream at position 1 when the rule's stream sort "
+            "runs (only the attached secondaries are sorted); omit the key "
+            "to follow parse_master_from_stream (on when it is on)",
         ))
 
     # Dummy EPG auto-assignment (bead ti939.3.3). OPTIONAL — an absent key
@@ -1578,6 +1703,12 @@ def validate_rule(conditions: list, actions: list) -> dict:
         errors.append("Rule must have at least one action")
     else:
         for i, action_data in enumerate(actions):
+            # GH #1055: the same key given flat and inside a nested
+            # ``params`` wrapper with different values is ambiguous; reject
+            # it rather than guess which one the caller meant.
+            _, conflicts = flatten_action(action_data)
+            if conflicts:
+                errors.append(conflict_message(i, conflicts))
             action = Action.from_dict(action_data)
             action_errors = action.validate()
             errors.extend([f"actions[{i}]: {e}" for e in action_errors])

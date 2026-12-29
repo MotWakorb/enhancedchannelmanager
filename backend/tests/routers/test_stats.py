@@ -116,7 +116,7 @@ class TestChannelStatsStreamEnrichment:
         proxy-session UUID, which never resolved correctly.
         """
         mock_client = AsyncMock()
-        active_url = "https://infinity.gives/live/mot/16118141/85796.ts"
+        active_url = "https://provider.example.invalid/live/example-user/00000000/85796.ts"
         mock_client.get_channel_stats.return_value = {
             "channels": [
                 {
@@ -132,7 +132,7 @@ class TestChannelStatsStreamEnrichment:
         # configured M3U account.
         mock_client.get_streams_by_ids.return_value = []
         mock_client.get_m3u_accounts.return_value = [
-            {"id": 6, "name": "Infinity TV", "server_url": "https://infinity.gives/list.m3u"},
+            {"id": 6, "name": "Infinity TV", "server_url": "https://provider.example.invalid/list.m3u"},
         ]
 
         with patch("routers.stats.get_client", return_value=mock_client):
@@ -144,7 +144,7 @@ class TestChannelStatsStreamEnrichment:
         # bd-gy5nd: ``provider_name`` carries the M3U account name and
         # ``provider_hostname`` the URL hostname.
         assert ch["provider_name"] == "Infinity TV"
-        assert ch["provider_hostname"] == "infinity.gives"
+        assert ch["provider_hostname"] == "provider.example.invalid"
 
     @pytest.mark.asyncio
     async def test_enriches_multiple_channels_in_one_response(self, async_client):
@@ -156,7 +156,7 @@ class TestChannelStatsStreamEnrichment:
         channel-streams fallback).
         """
         mock_client = AsyncMock()
-        active_url_c3 = "https://infinity.gives/live/mot/16118141/85796.ts"
+        active_url_c3 = "https://provider.example.invalid/live/example-user/00000000/85796.ts"
         mock_client.get_channel_stats.return_value = {
             "channels": [
                 {
@@ -184,7 +184,7 @@ class TestChannelStatsStreamEnrichment:
         # Dispatcharr's stream table); the URL-hostname match attributes
         # via the configured M3U account.
         mock_client.get_m3u_accounts.return_value = [
-            {"id": 6, "name": "Infinity TV", "server_url": "https://infinity.gives/list.m3u"},
+            {"id": 6, "name": "Infinity TV", "server_url": "https://provider.example.invalid/list.m3u"},
         ]
 
         with patch("routers.stats.get_client", return_value=mock_client):
@@ -201,7 +201,7 @@ class TestChannelStatsStreamEnrichment:
         # stream_name stays None (no Dispatcharr stream row matched).
         assert by_uuid["uuid-3"]["m3u_account_id"] == 6
         assert by_uuid["uuid-3"]["provider_name"] == "Infinity TV"
-        assert by_uuid["uuid-3"]["provider_hostname"] == "infinity.gives"
+        assert by_uuid["uuid-3"]["provider_hostname"] == "provider.example.invalid"
 
     @pytest.mark.asyncio
     async def test_unresolvable_channel_writes_nulls(self, async_client):
@@ -406,14 +406,14 @@ class TestChannelStatsUrlProvider:
                 {
                     "channel_id": "uuid-1",
                     "channel_name": "494 | TSN 5",
-                    "url": "https://infinity.gives/live/mot/16118141/108495.ts",
+                    "url": "https://provider.example.invalid/live/example-user/00000000/108495.ts",
                     "clients": [],
                 },
             ],
         }
         mock_client.get_streams_by_ids.return_value = []
         mock_client.get_m3u_accounts.return_value = [
-            {"id": 6, "name": "Infinity TV", "server_url": "https://infinity.gives/list.m3u"},
+            {"id": 6, "name": "Infinity TV", "server_url": "https://provider.example.invalid/list.m3u"},
         ]
 
         with patch("routers.stats.get_client", return_value=mock_client):
@@ -423,7 +423,7 @@ class TestChannelStatsUrlProvider:
         ch = response.json()["channels"][0]
         assert ch["m3u_account_id"] == 6
         assert ch["provider_name"] == "Infinity TV"
-        assert ch["provider_hostname"] == "infinity.gives"
+        assert ch["provider_hostname"] == "provider.example.invalid"
         # bd-gy5nd: the broken endpoint is never called.
         mock_client.get_channel_streams.assert_not_called()
 
@@ -432,7 +432,7 @@ class TestChannelStatsUrlProvider:
         """URL parses to a hostname but no M3U account is configured for
         it (operator hasn't connected the upstream provider to ECM).
         bd-gy5nd contract: ``provider_name`` is the bare hostname so
-        the operator sees ``infinity.gives`` in the badge instead of
+        the operator sees ``provider.example.invalid`` in the badge instead of
         "Unknown". ``m3u_account_id`` stays NULL.
         """
         mock_client = AsyncMock()
@@ -441,13 +441,13 @@ class TestChannelStatsUrlProvider:
                 {
                     "channel_id": "uuid-1",
                     "channel_name": "494 | TSN 5",
-                    "url": "https://infinity.gives/live/mot/16118141/108495.ts",
+                    "url": "https://provider.example.invalid/live/example-user/00000000/108495.ts",
                     "clients": [],
                 },
             ],
         }
         mock_client.get_streams_by_ids.return_value = []
-        # No M3U account configured for ``infinity.gives``.
+        # No M3U account configured for ``provider.example.invalid``.
         mock_client.get_m3u_accounts.return_value = []
 
         with patch("routers.stats.get_client", return_value=mock_client):
@@ -456,8 +456,8 @@ class TestChannelStatsUrlProvider:
         assert response.status_code == 200
         ch = response.json()["channels"][0]
         assert ch["m3u_account_id"] is None
-        assert ch["provider_name"] == "infinity.gives"
-        assert ch["provider_hostname"] == "infinity.gives"
+        assert ch["provider_name"] == "provider.example.invalid"
+        assert ch["provider_hostname"] == "provider.example.invalid"
 
     @pytest.mark.asyncio
     async def test_stream_name_still_resolves_via_stream_id_direct_path(self, async_client):
@@ -473,7 +473,7 @@ class TestChannelStatsUrlProvider:
                 {
                     "channel_id": "uuid-1",
                     "stream_id": 12345,
-                    "url": "https://infinity.gives/live/mot/16118141/12345.ts",
+                    "url": "https://provider.example.invalid/live/example-user/00000000/12345.ts",
                     "clients": [],
                 },
             ],
@@ -482,7 +482,7 @@ class TestChannelStatsUrlProvider:
             {"id": 12345, "name": "TSN 5", "m3u_account": 6},
         ]
         mock_client.get_m3u_accounts.return_value = [
-            {"id": 6, "name": "Infinity TV", "server_url": "https://infinity.gives/list.m3u"},
+            {"id": 6, "name": "Infinity TV", "server_url": "https://provider.example.invalid/list.m3u"},
         ]
 
         with patch("routers.stats.get_client", return_value=mock_client):
@@ -496,7 +496,7 @@ class TestChannelStatsUrlProvider:
         assert ch["m3u_account_id"] == 6
         # bd-gy5nd: provider_name enriches from the m3u_accounts side-load.
         assert ch["provider_name"] == "Infinity TV"
-        assert ch["provider_hostname"] == "infinity.gives"
+        assert ch["provider_hostname"] == "provider.example.invalid"
 
     @pytest.mark.asyncio
     async def test_no_resolution_failed_warn_for_url_hostname_path(
@@ -516,7 +516,7 @@ class TestChannelStatsUrlProvider:
             "channels": [
                 {
                     "channel_id": "uuid-1",
-                    "url": "https://infinity.gives/live/mot/16118141/85796.ts",
+                    "url": "https://provider.example.invalid/live/example-user/00000000/85796.ts",
                     "clients": [],
                 },
             ],
@@ -772,6 +772,72 @@ class TestStopClient:
             response = await async_client.post("/api/stats/channels/42/stop-client")
 
         assert response.status_code == 200
+
+
+class TestStopIdentifiers:
+    """Stop IDs are literal tokens, never URL syntax (CodeQL #2045)."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "suffix,method", [("stop", "stop_channel"), ("stop-client", "stop_client")]
+    )
+    @pytest.mark.parametrize(
+        "channel_id",
+        ["42", "12345678-1234-1234-1234-123456789abc", "legacy_Channel-42", "A" * 1024],
+    )
+    async def test_preserves_safe_string_identifiers(
+        self, async_client, suffix, method, channel_id
+    ):
+        mock_client = AsyncMock()
+        getattr(mock_client, method).return_value = {"status": "stopped"}
+
+        with patch("routers.stats.get_client", return_value=mock_client):
+            response = await async_client.post(
+                f"/api/stats/channels/{channel_id}/{suffix}"
+            )
+
+        assert response.status_code == 200
+        assert response.json() == {"status": "stopped"}
+        getattr(mock_client, method).assert_awaited_once_with(channel_id)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "suffix,method", [("stop", "stop_channel"), ("stop-client", "stop_client")]
+    )
+    @pytest.mark.parametrize(
+        "encoded_id",
+        [
+            "..%3Fsynthetic%3D1",
+            "42%3Fsynthetic%3D1",
+            "42%23synthetic",
+            "%252f",
+            "%255c",
+            "42%5Cother",
+            "42.other",
+            "42%25other",
+            "42%00other",
+            "42%0Aother",
+            "42%0Dother",
+            "42%09other",
+            "42%7Fother",
+            "42%20other",
+            "%C3%A9",
+        ],
+    )
+    async def test_rejects_url_syntax_before_calling_stop(
+        self, async_client, suffix, method, encoded_id
+    ):
+        mock_client = AsyncMock()
+        getattr(mock_client, method).return_value = {"status": "stopped"}
+
+        with patch("routers.stats.get_client", return_value=mock_client):
+            response = await async_client.post(
+                f"/api/stats/channels/{encoded_id}/{suffix}"
+            )
+
+        assert response.status_code == 422, response.text
+        mock_client.stop_channel.assert_not_awaited()
+        mock_client.stop_client.assert_not_awaited()
 
 
 class TestBandwidthStats:

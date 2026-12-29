@@ -22,7 +22,7 @@
   padding: 0.5rem 0.625rem;
   background: var(--bg-tertiary, #2a2a4a);
   color: var(--text-primary, #fff);
-  border: 1px solid var(--border-color, #3a3a5a);
+  border: 1px solid var(--border-primary);
   border-radius: var(--radius-lg, 8px);
   font-size: var(--type-body-size);
 }

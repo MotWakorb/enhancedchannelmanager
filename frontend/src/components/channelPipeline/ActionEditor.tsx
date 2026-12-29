@@ -2,7 +2,7 @@
  * Component for editing individual actions in channel pipeline rules.
  */
 import { useState, useId, useEffect } from 'react';
-import type { Action, ActionType, IfExistsBehavior } from '../../types/channelPipeline';
+import type { Action, ActionType, IfExistsBehavior, TvgIdMode } from '../../types/channelPipeline';
 import { getChannelGroups, getEPGSources, getStreamProfiles, getChannelProfiles } from '../../services/api';
 import type { EPGSource, StreamProfile, ChannelProfile } from '../../types';
 import { CustomSelect } from '../CustomSelect';
@@ -29,6 +29,7 @@ const TEMPLATE_VARIABLES = [
   { name: '{quality_raw}', description: 'Raw quality number', example: '1080' },
   { name: '{provider}', description: 'M3U provider name', example: 'Provider A' },
   { name: '{provider_id}', description: 'M3U provider ID', example: '1' },
+  { name: '{provider_channel_number}', description: 'Channel number supplied by the M3U provider', example: '101' },
   { name: '{normalized_name}', description: 'Normalized name', example: 'ESPN' },
 ];
 
@@ -146,6 +147,7 @@ const ACTION_TYPES: {
   hasPriority?: boolean;
   hasProfileId?: boolean;
   hasChannelProfileId?: boolean;
+  hasProfileRemovalTarget?: boolean;
   hasSortGroupConfig?: boolean;
 }[] = [
   // Creation actions
@@ -158,6 +160,8 @@ const ACTION_TYPES: {
   { type: 'assign_epg', label: 'Assign EPG', description: 'Assign EPG data source', category: 'assignment', hasEpgId: true },
   { type: 'assign_profile', label: 'Assign Profile', description: 'Assign a stream profile', category: 'assignment', hasProfileId: true },
   { type: 'assign_channel_profile', label: 'Set Channel Profile', description: 'Enable the selected channel profiles and remove the channel from all others (exclusive membership)', category: 'assignment', hasChannelProfileId: true },
+  { type: 'unassign_profile', label: 'Remove Stream Profile', description: 'Remove a selected stream profile or explicitly clear any assigned profile', category: 'assignment', hasProfileId: true, hasProfileRemovalTarget: true },
+  { type: 'unassign_channel_profile', label: 'Remove Channel Profile', description: 'Remove the channel from selected profiles or explicitly from all profiles', category: 'assignment', hasChannelProfileId: true, hasProfileRemovalTarget: true },
   { type: 'set_channel_number', label: 'Set Channel Number', description: 'Set the channel number', category: 'assignment', hasValue: true },
   // Variables
   { type: 'set_variable', label: 'Set Variable', description: 'Define a reusable variable from stream data', category: 'variables', hasVariableConfig: true },
@@ -186,6 +190,12 @@ const IF_EXISTS_OPTIONS: { value: IfExistsBehavior; label: string }[] = [
   { value: 'merge_only', label: 'Merge Only (existing only)' },
   { value: 'update', label: 'Update' },
   { value: 'use_existing', label: 'Use Existing' },
+];
+
+// GH #1005: what Create Channel does with the stream's tvg_id on a NEW channel.
+const TVG_ID_MODE_OPTIONS: { value: TvgIdMode; label: string }[] = [
+  { value: 'inherit', label: 'Inherit from stream' },
+  { value: 'none', label: 'Leave empty' },
 ];
 
 const TARGET_OPTIONS = [
@@ -299,8 +309,10 @@ export function ActionEditor({
   const [streamProfiles, setStreamProfiles] = useState<StreamProfile[]>([]);
   const [channelProfiles, setChannelProfiles] = useState<ChannelProfile[]>([]);
   const [channelProfileDropdownOpen, setChannelProfileDropdownOpen] = useState(false);
-  const [channelNumberMode, setChannelNumberMode] = useState<'auto' | 'starting'>(
-    parseStartingNumber(action.channel_number) !== null ? 'starting' : 'auto'
+  const [channelNumberMode, setChannelNumberMode] = useState<'auto' | 'starting' | 'provider'>(
+    action.channel_number === '{provider_channel_number}'
+      ? 'provider'
+      : parseStartingNumber(action.channel_number) !== null ? 'starting' : 'auto'
   );
   const [nameTransformEnabled, setNameTransformEnabled] = useState(
     !!action.name_transform_pattern
@@ -344,14 +356,14 @@ export function ActionEditor({
 
   // Fetch stream profiles when assign_profile action is selected
   useEffect(() => {
-    if (action.type === 'assign_profile') {
+    if (action.type === 'assign_profile' || action.type === 'unassign_profile') {
       getStreamProfiles().then(setStreamProfiles).catch(() => setStreamProfiles([]));
     }
   }, [action.type]);
 
   // Fetch channel profiles when assign_channel_profile action is selected
   useEffect(() => {
-    if (action.type === 'assign_channel_profile') {
+    if (action.type === 'assign_channel_profile' || action.type === 'unassign_channel_profile') {
       getChannelProfiles().then(setChannelProfiles).catch(() => setChannelProfiles([]));
     }
   }, [action.type]);
@@ -384,7 +396,7 @@ export function ActionEditor({
 
   // Check for dependency warnings
   const getDependencyWarning = (): string | null => {
-    if (['assign_logo', 'assign_tvg_id', 'assign_epg', 'assign_profile', 'assign_channel_profile', 'set_channel_number'].includes(action.type)) {
+    if (['assign_logo', 'assign_tvg_id', 'assign_epg', 'assign_profile', 'assign_channel_profile', 'unassign_profile', 'unassign_channel_profile', 'set_channel_number'].includes(action.type)) {
       const hasChannelCreation = previousActions.some(a =>
         a.type === 'create_channel' || a.type === 'merge_streams'
       );
@@ -428,6 +440,15 @@ export function ActionEditor({
 
     if (action.type === 'sort_group' && action.starting_number !== undefined && action.starting_number < 1) {
       return 'Starting number must be at least 1';
+    }
+
+    if (action.type === 'unassign_profile' && (action.target ?? 'selected') === 'selected' && !action.profile_id) {
+      return 'Stream profile is required for selected removal';
+    }
+
+    if (action.type === 'unassign_channel_profile' && (action.target ?? 'selected') === 'selected'
+        && !action.channel_profile_ids?.length) {
+      return 'At least one channel profile is required for selected removal';
     }
 
     // Validate name transform regex
@@ -479,6 +500,9 @@ export function ActionEditor({
     }
     if (newType === 'merge_streams') {
       newAction.target = 'auto';
+    }
+    if (newType === 'unassign_profile' || newType === 'unassign_channel_profile') {
+      newAction.target = 'selected';
     }
     if (newType === 'set_variable') {
       newAction.variable_mode = 'regex_extract';
@@ -734,6 +758,35 @@ export function ActionEditor({
           </div>
         )}
 
+        {/* TVG-ID mode for create_channel (GH #1005) */}
+        {action.type === 'create_channel' && (
+          <div className="action-field">
+            <label htmlFor={`${id}-tvg-id-mode`}>TVG-ID for new channels</label>
+            <CustomSelect
+              id={`${id}-tvg-id-mode`}
+              value={action.tvg_id_mode || 'inherit'}
+              onChange={val => {
+                if (val === 'inherit') {
+                  const { tvg_id_mode: _dropped, ...rest } = action;
+                  onChange(rest);
+                } else {
+                  onChange({ ...action, tvg_id_mode: val as TvgIdMode });
+                }
+              }}
+              options={TVG_ID_MODE_OPTIONS.map(opt => ({
+                value: opt.value,
+                label: opt.label,
+              }))}
+              disabled={readonly}
+            />
+            <span className="field-hint">
+              {(action.tvg_id_mode || 'inherit') === 'none'
+                ? 'This action creates channels without copying the stream\'s TVG-ID and skips its own TVG-ID back-fill when If already exists is Update. Existing IDs and EPG assignments are unchanged, and other actions can still assign an ID. This prevents exact matching through the inherited provider ID; Dispatcharr may still match by channel name.'
+                : 'New channels copy the matched stream\'s TVG-ID.'}
+            </span>
+          </div>
+        )}
+
         {/* Channel Numbering for create_channel */}
         {actionDef?.hasChannelNumbering && (
           <div className="action-field">
@@ -741,19 +794,22 @@ export function ActionEditor({
             <CustomSelect
               value={channelNumberMode}
               onChange={val => {
-                const mode = val as 'auto' | 'starting';
+                const mode = val as 'auto' | 'starting' | 'provider';
                 setChannelNumberMode(mode);
                 if (mode === 'auto') {
                   const { channel_number: _, ...rest } = action;
                   onChange(rest);
-                } else {
+                } else if (mode === 'starting') {
                   setChannelNumberStartText('100');
                   onChange({ ...action, channel_number: '100-99999' });
+                } else {
+                  onChange({ ...action, channel_number: '{provider_channel_number}' });
                 }
               }}
               options={[
                 { value: 'auto', label: 'Auto (sequential from 1)' },
                 { value: 'starting', label: 'Starting from...' },
+                { value: 'provider', label: 'Provider Channel Number' },
               ]}
               disabled={readonly}
             />
@@ -1325,8 +1381,30 @@ export function ActionEditor({
           </div>
         )}
 
-        {/* Stream Profile Selector for assign_profile */}
-        {actionDef?.hasProfileId && (
+        {actionDef?.hasProfileRemovalTarget && (
+          <div className="action-field">
+            <label htmlFor={`${id}-profile-removal-target`}>Removal Target</label>
+            <CustomSelect
+              id={`${id}-profile-removal-target`}
+              value={action.target ?? 'selected'}
+              onChange={val => onChange({
+                ...action,
+                target: val as 'selected' | 'all',
+                ...(val === 'all'
+                  ? { profile_id: undefined, channel_profile_ids: undefined }
+                  : {}),
+              })}
+              options={[
+                { value: 'selected', label: 'Selected profile(s) only' },
+                { value: 'all', label: 'All assigned profiles' },
+              ]}
+              disabled={readonly}
+            />
+          </div>
+        )}
+
+        {/* Stream Profile Selector for assignment or selected removal */}
+        {actionDef?.hasProfileId && (!actionDef.hasProfileRemovalTarget || (action.target ?? 'selected') === 'selected') && (
           <div className="action-field">
             <label>Stream Profile</label>
             <CustomSelect
@@ -1351,8 +1429,8 @@ export function ActionEditor({
           </div>
         )}
 
-        {/* Channel Profile Multi-Select for assign_channel_profile */}
-        {actionDef?.hasChannelProfileId && (
+        {/* Channel Profile Multi-Select for assignment or selected removal */}
+        {actionDef?.hasChannelProfileId && (!actionDef.hasProfileRemovalTarget || (action.target ?? 'selected') === 'selected') && (
           <div className="action-field">
             <label>Channel Profiles</label>
             <div className="multi-select-dropdown">
@@ -1409,12 +1487,30 @@ export function ActionEditor({
             {/* y3m6o.2: assign_channel_profile is EXCLUSIVE (subtractive). Warn
                 the operator that unselected profiles are removed — the copy
                 previously read as additive ("assign to these profiles"). */}
-            <span className="field-hint" data-testid="channel-profile-exclusive-hint">
-              Exclusive membership: the channel is <strong>enabled</strong> in the selected profiles
-              and <strong>removed from all other</strong> channel profiles. Profiles you do not select
-              here will have this channel disabled.
-            </span>
+            {action.type === 'assign_channel_profile' && (
+              <span className="field-hint" data-testid="channel-profile-exclusive-hint">
+                Exclusive membership: the channel is <strong>enabled</strong> in the selected profiles
+                and <strong>removed from all other</strong> channel profiles. Profiles you do not select
+                here will have this channel disabled.
+              </span>
+            )}
           </div>
+        )}
+
+        {action.type === 'unassign_profile' && (
+          <span className="field-hint" data-testid="stream-profile-removal-hint">
+            {(action.target ?? 'selected') === 'all'
+              ? 'Clear any assigned stream profile from the channel.'
+              : 'Remove the selected stream profile only when it is currently assigned; any other profile is left unchanged.'}
+          </span>
+        )}
+
+        {action.type === 'unassign_channel_profile' && (
+          <span className="field-hint" data-testid="channel-profile-removal-hint">
+            {(action.target ?? 'selected') === 'all'
+              ? 'Remove the channel from every channel profile. This requires an explicit All target.'
+              : 'Remove the channel from only the selected channel profiles; all other memberships are left unchanged.'}
+          </span>
         )}
 
         {/* Sort Group Config for sort_group */}
@@ -1504,15 +1600,14 @@ export function ActionEditor({
             />
           </div>
         )}
+        {/* Dependency Warning */}
+        {dependencyWarning && !readonly && (
+          <div className="action-warning">
+            <span className="material-icons">warning</span>
+            {dependencyWarning}
+          </div>
+        )}
       </div>
-
-      {/* Dependency Warning */}
-      {dependencyWarning && !readonly && (
-        <div className="action-warning">
-          <span className="material-icons">warning</span>
-          {dependencyWarning}
-        </div>
-      )}
 
       {/* Validation Error */}
       {validationError && (

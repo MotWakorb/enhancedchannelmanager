@@ -4,31 +4,38 @@ Auto-creation router — auto-creation pipeline CRUD, execution, import/export, 
 Extracted from main.py (Phase 3 of v0.13.0 backend refactor).
 """
 import asyncio
+import gzip
 import io
 import json
 import logging
 import os
+import stat
 import tarfile
 import tempfile
 import time
 import uuid
+import zlib
 from datetime import date, datetime
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 import httpx
 
 import journal
-from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile
+import journal_residue
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StrictInt, field_validator, model_validator
 from starlette.responses import StreamingResponse
 from starlette.background import BackgroundTask
 
 from auth import RequireAdminIfEnabled, ResolveIsMcpServicePrincipalIfEnabled
 from auth.dependencies import require_authenticated_human_admin
+import upload_intake
+from channel_pipeline_action_shape import flatten_actions_json, normalize_actions
 from concurrency import run_cpu_bound
 from database import get_session
 from dispatcharr_client import get_client
+from log_utils import redact_exception, redact_exception_text, redact_log_diagnostic
 from services.dedup_matcher import (
     NameCleanMode,
     is_admissible,
@@ -40,6 +47,33 @@ from regex_lint import (
     lint_pattern,
     violations_to_http_detail,
 )
+from yaml_safety import (
+    IMPORT_MAX_CHARS,
+    IMPORT_MAX_NODES,
+    YamlSafetyError,
+    limit_message,
+    safe_load_bounded,
+    yaml_error_detail,
+)
+
+# Debug-bundle upload bounds for analyze/from-bundle. The generator caps logs at
+# 50 MiB and the rest of a bundle scales with the catalog (channels.json is about
+# 0.6 KiB per channel), so these admit any bundle ECM produces with headroom while
+# bounding what an upload can make the server inflate.
+_BUNDLE_MAX_UPLOAD_BYTES = 128 * 1024 * 1024
+_BUNDLE_MAX_TOTAL_BYTES = 512 * 1024 * 1024
+_BUNDLE_MAX_MEMBERS = 256
+_BUNDLE_MAX_RULES_BYTES = IMPORT_MAX_CHARS
+_BUNDLE_MAX_DIAGNOSTIC_BYTES = 16 * 1024 * 1024
+_UPLOAD_READ_CHUNK_BYTES = 1024 * 1024
+# tarfile reads a GNU long-name/long-link or PAX header's whole body inside
+# next(), and that body is not counted in any member's size. Real bundles need
+# none or a few short ones (long or non-ASCII names).
+_BUNDLE_EXTENDED_HEADER_MAX_BYTES = 64 * 1024
+_BUNDLE_MAX_EXTENDED_HEADERS = 64
+# Inflated bytes beyond the declared member sizes: headers, block padding and
+# the bounded extended headers above.
+_BUNDLE_INFLATE_ALLOWANCE_BYTES = 8 * 1024 * 1024
 
 # Strong references to in-flight background pipeline tasks (bd-enfsy). Without
 # this set, asyncio only weakly references created tasks and the GC could
@@ -49,6 +83,33 @@ _BACKGROUND_TASKS: set[asyncio.Task] = set()
 _MCP_PLANNED_RUN_LOCK = asyncio.Lock()
 
 logger = logging.getLogger(__name__)
+
+# Fixed 500 details for the read-only preview fetches
+# (enhancedchannelmanager-bvv0m). httpx text names the internal Dispatcharr URL
+# and the query, so it is logged scrubbed and never returned.
+_CHANNEL_FETCH_FAILED = "Failed to fetch channels from Dispatcharr."
+_STREAM_FETCH_FAILED = "Failed to fetch streams from Dispatcharr."
+
+# Scrub-on-read budget for an executions response (bvv0m). Measured on the
+# dev box: about 11 us per string plus about 65 ns per character (500 short
+# failed entries, 1,001 strings: 11 ms; 20 entries of 16,000-character HTML,
+# 320 kB: 20 ms; the 500-entry 16k HTML worst case, 8 MB: 0.5 s). Under both
+# limits the scrub costs at most about 35 ms and runs inline. A thread hop
+# lets other loop work run first: an execution poll that hopped returned
+# after a short pipeline evaluation had already finished
+# (test_pipeline_responsiveness). Over either limit it goes to the CPU pool.
+_INLINE_SCRUB_MAX_STRINGS = 2_000
+_INLINE_SCRUB_MAX_CHARS = 200_000
+
+
+async def _scrub_execution_payloads(payloads: list) -> list:
+    """Scrub executions-API payloads, inline when small, else off the loop."""
+    from models import execution_scrub_workload, scrub_execution_payloads
+
+    strings, chars = execution_scrub_workload(payloads)
+    if strings > _INLINE_SCRUB_MAX_STRINGS or chars > _INLINE_SCRUB_MAX_CHARS:
+        return await run_cpu_bound(scrub_execution_payloads, payloads)
+    return scrub_execution_payloads(payloads)
 
 # NOTE (enhancedchannelmanager-dl0kk): route handler function names in this
 # module (get_auto_creation_rules, create_auto_creation_rule,
@@ -62,9 +123,45 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Channel Pipeline"])
 
 
+async def _group_names_for_messages(client) -> dict:
+    """Channel group id -> name, for pre-flight messages (ly1ns).
+
+    Operator text names groups, never their ID numbers. Best effort: a failed
+    read is logged and the messages say the name could not be read.
+    """
+    try:
+        groups = await client.get_channel_groups()
+    except Exception as e:  # noqa: BLE001 - names never fail the pre-flight
+        logger.warning(
+            "[EVENT-SYNC] Could not read channel group names: %s",
+            redact_log_diagnostic(str(e)),
+        )
+        return {}
+    return {
+        g.get("id"): g.get("name")
+        for g in (groups if isinstance(groups, list) else [])
+        if isinstance(g, dict)
+    }
+
+
 # =============================================================================
 # Pydantic models
 # =============================================================================
+
+
+def _flatten_request_actions(actions):
+    """Pydantic hook: store and validate actions in the FLAT shape (GH #1055).
+
+    A nested ``{"type": ..., "params": {...}}`` action is accepted and
+    flattened here, before regex lint, schema validation and storage, so every
+    later step sees the values the executor will use. A key given both at the
+    top level and inside ``params`` with different values is rejected (422):
+    guessing which one the caller meant could silently store the wrong one.
+    """
+    flat, conflicts = normalize_actions(actions)
+    if conflicts:
+        raise ValueError("; ".join(conflicts))
+    return flat
 
 
 class CreateChannelPipelineRuleRequest(BaseModel):
@@ -89,7 +186,8 @@ class CreateChannelPipelineRuleRequest(BaseModel):
     stream_sort_order: str = "asc"
     quality_tie_break_order: str = "desc"
     quality_m3u_tie_break_enabled: bool = True
-    normalization_group_ids: list[int] = []
+    normalization_group_ids: list[int] = Field(default_factory=list)
+    required_provider_ids: list[StrictInt] = Field(default_factory=list)
     skip_struck_streams: bool = False
     orphan_action: str = "delete"
     # Default True for new rules (bd-p6ko9, GH #226) — see models.ChannelPipelineRule.
@@ -111,6 +209,8 @@ class CreateChannelPipelineRuleRequest(BaseModel):
     # by channel_pipeline_schema.validate_event_sync_config().
     event_sync_config: Optional[dict] = None
 
+    _flatten_actions = field_validator("actions")(_flatten_request_actions)
+
     @model_validator(mode="after")
     def validate_active_window(self):
         if (
@@ -119,6 +219,11 @@ class CreateChannelPipelineRuleRequest(BaseModel):
             and self.active_until < self.active_from
         ):
             raise ValueError("active_until must be on or after active_from")
+        self.required_provider_ids = sorted(set(self.required_provider_ids))
+        if any(provider_id <= 0 for provider_id in self.required_provider_ids):
+            raise ValueError("required_provider_ids must contain positive provider IDs")
+        if self.required_provider_ids and len(self.required_provider_ids) < 2:
+            raise ValueError("required_provider_ids must contain at least two distinct providers")
         return self
 
 
@@ -145,6 +250,7 @@ class UpdateChannelPipelineRuleRequest(BaseModel):
     quality_tie_break_order: Optional[str] = None
     quality_m3u_tie_break_enabled: Optional[bool] = None
     normalization_group_ids: Optional[list[int]] = None
+    required_provider_ids: Optional[list[StrictInt]] = None
     skip_struck_streams: Optional[bool] = None
     orphan_action: Optional[str] = None
     match_scope_target_group: Optional[bool] = None
@@ -163,6 +269,8 @@ class UpdateChannelPipelineRuleRequest(BaseModel):
     # convention as match_scope_group_id above.
     event_sync_config: Optional[dict] = None
 
+    _flatten_actions = field_validator("actions")(_flatten_request_actions)
+
     @model_validator(mode="after")
     def validate_submitted_active_window(self):
         if (
@@ -171,6 +279,12 @@ class UpdateChannelPipelineRuleRequest(BaseModel):
             and self.active_until < self.active_from
         ):
             raise ValueError("active_until must be on or after active_from")
+        if self.required_provider_ids is not None:
+            self.required_provider_ids = sorted(set(self.required_provider_ids))
+            if any(provider_id <= 0 for provider_id in self.required_provider_ids):
+                raise ValueError("required_provider_ids must contain positive provider IDs")
+            if self.required_provider_ids and len(self.required_provider_ids) < 2:
+                raise ValueError("required_provider_ids must contain at least two distinct providers")
         return self
 
 
@@ -232,6 +346,43 @@ class RunPipelineRequest(BaseModel):
     rule_ids: Optional[List[int]] = None
 
 
+# GH #1018: the one trigger a dry run may preview AS. Only the M3U-refresh
+# run defers creations behind the pending-merges queue (ADR-008 §D1), so it is
+# the only trigger whose preview differs from the plain API dry run.
+PreviewTrigger = Literal["m3u_refresh"]
+
+
+class _PreviewTriggerMixin(BaseModel):
+    """``preview_trigger``: run a DRY RUN under another trigger's semantics.
+
+    With ``preview_trigger="m3u_refresh"`` the dry run makes the same
+    create-versus-defer decision the unattended M3U-refresh run makes, so a
+    stream that run would defer behind a pending merge is predicted as a
+    deferral (with the blocking row id) instead of a create. Read-only:
+    the queue is never written. Refused for a live run — it would change
+    what a live API run does, which is not what it is for.
+    """
+
+    preview_trigger: Optional[PreviewTrigger] = None
+
+    @model_validator(mode="after")
+    def _preview_trigger_requires_dry_run(self):
+        if self.preview_trigger is not None and not self.dry_run:
+            raise ValueError("preview_trigger is only valid with dry_run=true")
+        return self
+
+
+class RunPipelinePreviewableRequest(_PreviewTriggerMixin, RunPipelineRequest):
+    """``POST /run`` body. Kept separate from :class:`RunPipelineRequest`,
+    whose dump is part of the MCP prepare/commit plan payload."""
+
+
+class RunSelectedRulesRequest(_PreviewTriggerMixin):
+    """Strict scope for an atomic selected-rule run."""
+    dry_run: bool = False
+    rule_ids: List[int] = Field(default_factory=list, max_length=500)
+
+
 class CommitPipelinePlanRequest(BaseModel):
     plan_id: str
     plan_hash: str
@@ -257,8 +408,15 @@ def _pipeline_plan_view(result: dict) -> dict:
 
 class ImportYAMLRequest(BaseModel):
     """Request to import rules from YAML."""
-    yaml_content: str
+    yaml_content: str = Field(max_length=IMPORT_MAX_CHARS)
     overwrite: bool = False
+
+
+class SavePipelineYAMLRequest(BaseModel):
+    model_config = {"extra": "forbid", "strict": True}
+    yaml_content: str
+    revision: str
+    confirm_deletions: bool = Field(default=False, strict=True)
 
 
 def _apply_merge_streams_remove_non_matching(actions: list, value: bool) -> list:
@@ -314,7 +472,8 @@ def _apply_rule_scalar_updates(
         _set("run_on_refresh", request.run_on_refresh)
     if request.stop_on_first_match is not None:
         _set("stop_on_first_match", request.stop_on_first_match)
-    if request.sort_field is not None:
+    # Explicit null means "No sorting"; an omitted field leaves sorting unchanged.
+    if "sort_field" in request.model_fields_set:
         _set("sort_field", request.sort_field or None)
     if request.sort_order is not None:
         _set("sort_order", request.sort_order)
@@ -340,6 +499,14 @@ def _apply_rule_scalar_updates(
             diff["normalization_group_ids"] = {
                 "before": before_norm,
                 "after": after_norm,
+            }
+    if request.required_provider_ids is not None:
+        before_required = rule.required_provider_ids
+        rule.set_required_provider_ids(request.required_provider_ids)
+        if before_required != rule.required_provider_ids:
+            diff["required_provider_ids"] = {
+                "before": before_required,
+                "after": rule.required_provider_ids,
             }
     if request.skip_struck_streams is not None:
         _set("skip_struck_streams", request.skip_struck_streams)
@@ -373,6 +540,16 @@ def _validate_persisted_active_window(rule) -> None:
             "message": "Invalid rule configuration",
             "errors": ["active_until must be on or after active_from"],
         })
+
+
+def _yaml_error_detail(error: Exception, prefix: str = "Invalid YAML") -> str:
+    """``"<prefix>: <problem> (line L, column C)"``, with no snippet.
+
+    The shared ``yaml_safety.yaml_error_detail`` (moved there by bead
+    enhancedchannelmanager-f88y3.5 so the dummy EPG import uses the same
+    rule); kept under this name for the pipeline's callers.
+    """
+    return yaml_error_detail(error, prefix=prefix)
 
 
 def _parse_yaml_active_date(value, field_name: str) -> Optional[date]:
@@ -464,9 +641,45 @@ def _validate_normalization_group_ids(
         )
 
 
+async def _validate_required_provider_ids(submitted_ids: Optional[list[int]]) -> None:
+    """Reject missing M3U account references; an unavailable lookup fails closed."""
+    if not submitted_ids:
+        return
+    try:
+        accounts = await get_client().get_m3u_accounts() or []
+    except Exception as exc:
+        logger.warning(
+            "[AUTO-CREATE] Required-provider validation unavailable: %s",
+            redact_log_diagnostic(str(exc)),
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="M3U providers are unavailable; required providers were not saved",
+        ) from exc
+    existing_ids = {account.get("id") for account in accounts}
+    invalid_ids = [provider_id for provider_id in submitted_ids if provider_id not in existing_ids]
+    if invalid_ids:
+        raise HTTPException(status_code=422, detail={
+            "message": "One or more required_provider_ids do not exist",
+            "invalid_required_provider_ids": invalid_ids,
+        })
+
+
 # =============================================================================
 # Rule CRUD Endpoints
 # =============================================================================
+
+
+@router.get("/rules/yaml")
+def get_pipeline_rules_yaml():
+    from pipeline_yaml_editor import read_collection
+    return read_collection()
+
+
+@router.put("/rules/yaml")
+async def save_pipeline_rules_yaml(request: SavePipelineYAMLRequest, _admin=RequireAdminIfEnabled):
+    from pipeline_yaml_editor import save_collection
+    return await save_collection(request.yaml_content, request.revision, request.confirm_deletions)
 
 
 @router.get("/rules")
@@ -485,11 +698,23 @@ async def get_auto_creation_rules():
                 actions = r.get_actions()
                 action_summary = ", ".join(f"{a.get('type', '?')}" for a in actions)
                 logger.debug("[AUTO-CREATE]   Rule id=%s '%s': actions=[%s], raw_actions=%s", r.id, r.name, action_summary, r.actions)
-            return {"rules": [r.to_dict() for r in rules]}
+            from operator_time import operator_today
+            from selected_pipeline_rules import selected_rule_issues
+            # One operator date for the whole list (bead oo2mx): each call
+            # would otherwise read settings and the clock again.
+            today = operator_today()
+            payload = []
+            for rule in rules:
+                item = rule.to_dict()
+                issues = selected_rule_issues(rule, today=today)
+                item["runnable"] = not issues
+                item["selection_issues"] = issues
+                payload.append(item)
+            return {"rules": payload}
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to get auto-creation rules: %s", e)
+        logger.error("[AUTO-CREATE] Failed to get auto-creation rules: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -548,19 +773,192 @@ async def analyze_auto_creation_rules():
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to analyze rules: %s", e)
+        logger.error("[AUTO-CREATE] Failed to analyze rules: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.post("/rules/analyze/from-bundle")
-async def analyze_auto_creation_rules_from_bundle(
-    file: UploadFile = File(...),
-):
+async def _read_upload_capped(file: UploadFile, limit: int) -> bytearray:
+    """Read an upload in chunks, refusing with 413 once it exceeds ``limit`` bytes."""
+    content = bytearray()
+    while True:
+        chunk = await file.read(_UPLOAD_READ_CHUNK_BYTES)
+        if not chunk:
+            return content
+        if len(content) + len(chunk) > limit:
+            logger.warning("[AUTO-CREATE] Bundle upload refused: more than %d bytes", limit)
+            raise HTTPException(
+                status_code=413,
+                detail="Upload exceeds %d MiB" % (limit // (1024 * 1024)),
+            )
+        content += chunk
+
+
+class _BundleRefused(Exception):
+    """A debug bundle refused before or while inflating it."""
+
+    def __init__(self, status_code: int, detail: str):
+        self.status_code = status_code
+        self.detail = detail
+        super().__init__(detail)
+
+
+class _CappedReader:
+    """Count inflated bytes and refuse once they pass ``limit``.
+
+    tarfile in stream mode pulls bounded chunks through this, so no tar
+    construction can make the server decompress more than ``limit`` bytes.
+    """
+
+    def __init__(self, raw, limit: int):
+        self._raw = raw
+        self.limit = limit
+        self.total = 0
+
+    def read(self, size: int = -1) -> bytes:
+        if size is None or size < 0:
+            size = self.limit - self.total + 1
+        data = self._raw.read(size)
+        self.total += len(data)
+        if self.total > self.limit:
+            raise _BundleRefused(
+                413,
+                "Bundle exceeds %d MiB uncompressed"
+                % (_BUNDLE_MAX_TOTAL_BYTES // (1024 * 1024)),
+            )
+        return data
+
+
+class _BundleTarInfo(tarfile.TarInfo):
+    """Refuse oversized extended headers and sparse entries before reading them.
+
+    ``_proc_member`` is the dispatch point tarfile documents for subclass
+    extension; checking ``self.size`` there happens before the header body is
+    read. The GNU sparse readers are private, so the tests assert they still
+    exist and that sparse bundles are refused, which fails loudly if a Python
+    upgrade renames them.
+    """
+
+    _EXTENDED_TYPES = (
+        tarfile.GNUTYPE_LONGNAME,
+        tarfile.GNUTYPE_LONGLINK,
+        tarfile.XHDTYPE,
+        tarfile.XGLTYPE,
+        tarfile.SOLARIS_XHDTYPE,
+    )
+
+    def _proc_member(self, tarfile_obj):
+        if self.type in self._EXTENDED_TYPES:
+            seen = getattr(tarfile_obj, "_ecm_extended_headers", 0) + 1
+            tarfile_obj._ecm_extended_headers = seen
+            if seen > _BUNDLE_MAX_EXTENDED_HEADERS:
+                raise _BundleRefused(
+                    413,
+                    "Bundle has more than %d tar extended headers"
+                    % _BUNDLE_MAX_EXTENDED_HEADERS,
+                )
+            if self.size > _BUNDLE_EXTENDED_HEADER_MAX_BYTES:
+                raise _BundleRefused(
+                    413,
+                    "Bundle tar extended header exceeds %d KiB"
+                    % (_BUNDLE_EXTENDED_HEADER_MAX_BYTES // 1024),
+                )
+        elif self.type == tarfile.GNUTYPE_SPARSE:
+            raise _BundleRefused(400, "Bundle contains an unsupported sparse tar entry")
+        return super()._proc_member(tarfile_obj)
+
+    def _refuse_sparse(self, *_args):
+        raise _BundleRefused(400, "Bundle contains an unsupported sparse tar entry")
+
+    _proc_gnusparse_00 = _refuse_sparse
+    _proc_gnusparse_01 = _refuse_sparse
+    _proc_gnusparse_10 = _refuse_sparse
+
+
+def _read_bundle_member(tf: tarfile.TarFile, member: tarfile.TarInfo, limit: int):
+    """Read one bundle member, refusing with 413 once it exceeds ``limit`` bytes."""
+    extracted = tf.extractfile(member)
+    if extracted is None:
+        return None
+    raw = extracted.read(limit + 1)
+    if len(raw) > limit:
+        raise _BundleRefused(
+            413, "%s exceeds %d bytes" % (member.name.rsplit("/", 1)[-1], limit)
+        )
+    return raw
+
+
+def _scan_debug_bundle(content) -> tuple[Optional[str], Optional[dict]]:
+    """Return ``(rules.yaml text, diagnostic)`` from a bundle, within the bounds.
+
+    The archive is read as a stream: one pass, members in order, every inflated
+    byte counted by :class:`_CappedReader`. A member's declared size bounds how
+    far skipping it inflates, so the running total refuses a bomb before it is
+    decompressed.
+
+    Raises:
+        _BundleRefused: A bound was exceeded or the archive uses sparse entries.
+        tarfile.TarError, OSError, EOFError: The archive is not a valid tar.gz.
+        UnicodeDecodeError: rules.yaml is not UTF-8.
+    """
+    reader = _CappedReader(
+        gzip.GzipFile(fileobj=io.BytesIO(content), mode="rb"),
+        _BUNDLE_MAX_TOTAL_BYTES + _BUNDLE_INFLATE_ALLOWANCE_BYTES,
+    )
+    rules_yaml_text: Optional[str] = None
+    diagnostic: Optional[dict] = None
+    with tarfile.open(fileobj=reader, mode="r|", tarinfo=_BundleTarInfo) as tf:
+        members = 0
+        declared_bytes = 0
+        for member in tf:
+            members += 1
+            if members > _BUNDLE_MAX_MEMBERS:
+                raise _BundleRefused(
+                    413, "Bundle has more than %d members" % _BUNDLE_MAX_MEMBERS
+                )
+            declared_bytes += max(member.size, 0)
+            if declared_bytes > _BUNDLE_MAX_TOTAL_BYTES:
+                raise _BundleRefused(
+                    413,
+                    "Bundle exceeds %d MiB uncompressed"
+                    % (_BUNDLE_MAX_TOTAL_BYTES // (1024 * 1024)),
+                )
+            if not member.isfile():
+                continue
+            # Match by basename so we tolerate bundles created with a leading
+            # directory (the production generator ships flat).
+            base = member.name.rsplit("/", 1)[-1]
+            if base == "rules.yaml":
+                raw = _read_bundle_member(tf, member, _BUNDLE_MAX_RULES_BYTES)
+                if raw is not None:
+                    rules_yaml_text = raw.decode("utf-8")
+            elif base == "channel_groups_diagnostic.json":
+                raw = _read_bundle_member(tf, member, _BUNDLE_MAX_DIAGNOSTIC_BYTES)
+                if raw is not None:
+                    try:
+                        diagnostic = json.loads(raw)
+                    except (json.JSONDecodeError, UnicodeDecodeError):
+                        # The diagnostic is optional, so a corrupt one is
+                        # dropped rather than failing the whole analysis.
+                        diagnostic = None
+    return rules_yaml_text, diagnostic
+
+
+@router.post(
+    "/rules/analyze/from-bundle",
+    openapi_extra=upload_intake.multipart_openapi({"file": True}, title="DebugBundleUpload"),
+)
+async def analyze_auto_creation_rules_from_bundle(request: Request, _admin=RequireAdminIfEnabled):
     """Analyze rules.yaml inside an uploaded debug-bundle tar.gz.
 
     The bundle is read entirely in-memory and never persisted. The
     endpoint never touches the DB — you can paste in any user's bundle
     without exposing this ECM's data.
+
+    Admin-only (bead w6nrx): the upload is spooled to the temp directory and
+    then inflated, up to the bounds above, so it costs the server real disk
+    and memory. No page calls it; the MCP ``analyze_channel_pipeline_rules``
+    tool does, and ``RequireAdminIfEnabled`` admits the MCP key. The gate
+    runs before the body is read (bead 73cht).
 
     Returns the same response shape as POST /rules/analyze. If the
     bundle includes ``channel_groups_diagnostic.json`` the
@@ -569,53 +967,43 @@ async def analyze_auto_creation_rules_from_bundle(
     import yaml
     from channel_pipeline_rule_analyzer import analyze_rules
 
-    logger.debug(
-        "[AUTO-CREATE] POST /rules/analyze/from-bundle filename=%s",
-        file.filename,
-    )
-
-    try:
-        content = await file.read()
-    except Exception as e:
-        raise HTTPException(
-            status_code=400, detail=f"Failed to read uploaded file: {e}"
+    # Bead 73cht: no File parameter, so the form is parsed here, not before
+    # the route's dependencies; one rule for every upload route.
+    async with upload_intake.upload_form(request, max_files=1) as form:
+        file = upload_intake.form_file(form, "file")
+        logger.debug(
+            "[AUTO-CREATE] POST /rules/analyze/from-bundle filename=%s",
+            file.filename,
         )
 
+        try:
+            content = await _read_upload_capped(file, _BUNDLE_MAX_UPLOAD_BYTES)
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.warning(
+                "[AUTO-CREATE] Bundle upload could not be read: %s",
+                redact_log_diagnostic(str(e)),
+            )
+            raise HTTPException(
+                status_code=400, detail="Failed to read the uploaded file."
+            )
+
     try:
-        buf = io.BytesIO(content)
-        tf = tarfile.open(fileobj=buf, mode="r:gz")
-    except (tarfile.TarError, OSError) as e:
+        rules_yaml_text, diagnostic = _scan_debug_bundle(content)
+    except _BundleRefused as e:
+        logger.warning("[AUTO-CREATE] Bundle refused: %s", e.detail)
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
+    except UnicodeDecodeError:
+        raise HTTPException(status_code=400, detail="rules.yaml is not UTF-8 text")
+    except (tarfile.TarError, EOFError, OSError, zlib.error) as e:
+        logger.warning(
+            "[AUTO-CREATE] Bundle is not a valid tar.gz archive: %s",
+            redact_log_diagnostic(str(e)),
+        )
         raise HTTPException(
             status_code=400,
-            detail=f"Uploaded file is not a valid tar.gz archive: {e}",
-        )
-
-    rules_yaml_text: str | None = None
-    diagnostic: dict | None = None
-    try:
-        with tf:
-            for member in tf.getmembers():
-                if not member.isfile():
-                    continue
-                # Match by basename so we tolerate bundles created with a
-                # leading directory (the production generator ships flat).
-                base = member.name.rsplit("/", 1)[-1]
-                if base == "rules.yaml":
-                    extracted = tf.extractfile(member)
-                    if extracted is not None:
-                        rules_yaml_text = extracted.read().decode("utf-8")
-                elif base == "channel_groups_diagnostic.json":
-                    extracted = tf.extractfile(member)
-                    if extracted is not None:
-                        try:
-                            diagnostic = json.loads(extracted.read())
-                        except (json.JSONDecodeError, UnicodeDecodeError):
-                            # Diagnostic is optional — corrupt one shouldn't
-                            # 400 the whole analysis. Just drop it.
-                            diagnostic = None
-    except tarfile.TarError as e:
-        raise HTTPException(
-            status_code=400, detail=f"Failed to read archive: {e}"
+            detail="Uploaded file is not a valid tar.gz archive.",
         )
 
     if rules_yaml_text is None:
@@ -625,10 +1013,23 @@ async def analyze_auto_creation_rules_from_bundle(
         )
 
     try:
-        data = yaml.safe_load(rules_yaml_text)
-    except yaml.YAMLError as e:
+        # Off the event loop (bead yx2pn): the bounded parser is pure Python.
+        data = await asyncio.to_thread(
+            safe_load_bounded, rules_yaml_text, max_nodes=IMPORT_MAX_NODES
+        )
+    except YamlSafetyError as e:
+        logger.warning(
+            "[AUTO-CREATE] Bundle rules.yaml refused: %s", redact_log_diagnostic(str(e))
+        )
         raise HTTPException(
-            status_code=400, detail=f"rules.yaml is not valid YAML: {e}"
+            status_code=400, detail=limit_message("rules.yaml", "import", e)
+        )
+    except yaml.YAMLError as e:
+        # The parser's problem and position only, never its quoted snippet
+        # (enhancedchannelmanager-f88y3.5; see ``_yaml_error_detail``).
+        raise HTTPException(
+            status_code=400,
+            detail=_yaml_error_detail(e, prefix="rules.yaml is not valid YAML"),
         )
 
     if isinstance(data, list):
@@ -718,7 +1119,7 @@ async def analyze_channel_pipeline_rule_body(request: AnalyzeRuleBodyRequest):
         except Exception as e:
             logger.warning(
                 "[AUTO-CREATE] analyze-body: normalization groups unavailable, "
-                "skipping disabled-group advisory: %s", e,
+                "skipping disabled-group advisory: %s", redact_log_diagnostic(str(e)),
             )
 
         # Only pay the Dispatcharr round-trip when the merge-empty-target check
@@ -748,7 +1149,8 @@ async def analyze_channel_pipeline_rule_body(request: AnalyzeRuleBodyRequest):
             except Exception as e:
                 logger.warning(
                     "[AUTO-CREATE] analyze-body: channel groups unavailable, "
-                    "skipping merge-empty-target advisory: %s", e,
+                    "skipping merge-empty-target advisory: %s",
+                    redact_log_diagnostic(str(e)),
                 )
 
         result = analyze_rules(
@@ -765,7 +1167,7 @@ async def analyze_channel_pipeline_rule_body(request: AnalyzeRuleBodyRequest):
         )
         return result
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to analyze rule body: %s", e)
+        logger.error("[AUTO-CREATE] Failed to analyze rule body: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -788,7 +1190,10 @@ async def get_auto_creation_rule(rule_id: int):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to get auto-creation rule %s: %s", rule_id, e)
+        logger.error(
+            "[AUTO-CREATE] Failed to get auto-creation rule %s: %s",
+            rule_id, redact_exception(e),
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -859,6 +1264,8 @@ async def create_auto_creation_rule(request: CreateChannelPipelineRuleRequest, _
                     "errors": es_errors
                 })
 
+        await _validate_required_provider_ids(request.required_provider_ids)
+
         session = get_session()
         try:
             # bd-j5p4k: write-time FK validation for normalization_group_ids.
@@ -898,6 +1305,7 @@ async def create_auto_creation_rule(request: CreateChannelPipelineRuleRequest, _
                 quality_tie_break_order=request.quality_tie_break_order,
                 quality_m3u_tie_break_enabled=request.quality_m3u_tie_break_enabled,
                 normalization_group_ids=json.dumps(request.normalization_group_ids) if request.normalization_group_ids else None,
+                required_provider_ids=json.dumps(request.required_provider_ids) if request.required_provider_ids else None,
                 skip_struck_streams=request.skip_struck_streams,
                 orphan_action=request.orphan_action,
                 match_scope_target_group=request.match_scope_target_group,
@@ -914,7 +1322,7 @@ async def create_auto_creation_rule(request: CreateChannelPipelineRuleRequest, _
             session.refresh(rule)
 
             # Log to journal
-            journal.log_entry(
+            journaled = journal.log_entry(
                 category="auto_creation",
                 action_type="create",
                 entity_id=rule.id,
@@ -923,13 +1331,16 @@ async def create_auto_creation_rule(request: CreateChannelPipelineRuleRequest, _
             )
 
             logger.info("[AUTO-CREATE] Created rule id=%s name='%s'", rule.id, rule.name)
-            return rule.to_dict()
+            return journal_residue.respond(
+                rule.to_dict(), [journaled],
+                context=f"create rule {rule.id}", log_tag="AUTO-CREATE",
+            )
         finally:
             session.close()
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to create auto-creation rule: %s", e)
+        logger.error("[AUTO-CREATE] Failed to create auto-creation rule: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -955,6 +1366,8 @@ async def update_auto_creation_rule(rule_id: int, request: UpdateChannelPipeline
             _validate_normalization_group_ids(
                 request.normalization_group_ids, session
             )
+            if "required_provider_ids" in request.model_fields_set:
+                await _validate_required_provider_ids(request.required_provider_ids)
 
             _apply_rule_scalar_updates(rule, request)
             _validate_persisted_active_window(rule)
@@ -1010,7 +1423,7 @@ async def update_auto_creation_rule(rule_id: int, request: UpdateChannelPipeline
             session.refresh(rule)
 
             # Log to journal
-            journal.log_entry(
+            journaled = journal.log_entry(
                 category="auto_creation",
                 action_type="update",
                 entity_id=rule.id,
@@ -1019,13 +1432,19 @@ async def update_auto_creation_rule(rule_id: int, request: UpdateChannelPipeline
             )
 
             logger.info("[AUTO-CREATE] Updated rule id=%s name='%s'", rule.id, rule.name)
-            return rule.to_dict()
+            return journal_residue.respond(
+                rule.to_dict(), [journaled],
+                context=f"update rule {rule.id}", log_tag="AUTO-CREATE",
+            )
         finally:
             session.close()
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to update auto-creation rule %s: %s", rule_id, e)
+        logger.error(
+            "[AUTO-CREATE] Failed to update auto-creation rule %s: %s",
+            rule_id, redact_exception(e),
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1084,6 +1503,10 @@ async def bulk_update_auto_creation_rules(request: BulkUpdateChannelPipelineRule
         _validate_normalization_group_ids(
             scalar_update.normalization_group_ids, session
         )
+        if "required_provider_ids" in scalar_update.model_fields_set:
+            await _validate_required_provider_ids(
+                scalar_update.required_provider_ids
+            )
 
         # Track per-rule diffs so we can emit per-entity journal entries with a
         # shared batch_id after a successful commit (bd-91mcq). Matches the
@@ -1135,6 +1558,7 @@ async def bulk_update_auto_creation_rules(request: BulkUpdateChannelPipelineRule
         # scalar column and no merge-streams action changed (bulk-toggle to
         # the existing value is a no-op).
         batch_id = str(uuid.uuid4())[:8]
+        journaled: list = []
         for rule, scalar_diff, merge_before, merge_after in rule_diffs:
             if not scalar_diff and merge_before is None:
                 continue
@@ -1162,7 +1586,7 @@ async def bulk_update_auto_creation_rules(request: BulkUpdateChannelPipelineRule
                 before_value["actions"] = merge_before
                 after_value["actions"] = merge_after
 
-            journal.log_entry(
+            journaled.append(journal.log_entry(
                 category="auto_creation",
                 action_type="bulk_update",
                 entity_id=rule.id,
@@ -1171,15 +1595,18 @@ async def bulk_update_auto_creation_rules(request: BulkUpdateChannelPipelineRule
                 before_value=before_value,
                 after_value=after_value,
                 batch_id=batch_id,
-            )
+            ))
 
-        return {"rules": [r.to_dict() for r in updated], "updated_count": len(updated)}
+        return journal_residue.respond(
+            {"rules": [r.to_dict() for r in updated], "updated_count": len(updated)},
+            journaled, context=f"bulk_update rules (batch={batch_id})", log_tag="AUTO-CREATE",
+        )
     except HTTPException:
         session.rollback()
         raise
     except Exception as e:
         session.rollback()
-        logger.exception("[AUTO-CREATE] Bulk update failed: %s", e)
+        logger.error("[AUTO-CREATE] Bulk update failed: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
     finally:
         session.close()
@@ -1204,7 +1631,7 @@ async def delete_auto_creation_rule(rule_id: int, _admin=RequireAdminIfEnabled):
             session.commit()
 
             # Log to journal
-            journal.log_entry(
+            journaled = journal.log_entry(
                 category="auto_creation",
                 action_type="delete",
                 entity_id=rule_id,
@@ -1213,13 +1640,19 @@ async def delete_auto_creation_rule(rule_id: int, _admin=RequireAdminIfEnabled):
             )
 
             logger.info("[AUTO-CREATE] Deleted rule id=%s name='%s'", rule_id, rule_name)
-            return {"status": "deleted", "id": rule_id}
+            return journal_residue.respond(
+                {"status": "deleted", "id": rule_id}, [journaled],
+                context=f"delete rule {rule_id}", log_tag="AUTO-CREATE",
+            )
         finally:
             session.close()
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to delete auto-creation rule %s: %s", rule_id, e)
+        logger.error(
+            "[AUTO-CREATE] Failed to delete auto-creation rule %s: %s",
+            rule_id, redact_exception(e),
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1242,7 +1675,7 @@ async def reorder_auto_creation_rules(rule_ids: List[int] = Body(...), _admin=Re
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to reorder auto-creation rules: %s", e)
+        logger.error("[AUTO-CREATE] Failed to reorder auto-creation rules: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1270,7 +1703,10 @@ async def toggle_auto_creation_rule(rule_id: int, _admin=RequireAdminIfEnabled):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to toggle auto-creation rule %s: %s", rule_id, e)
+        logger.error(
+            "[AUTO-CREATE] Failed to toggle auto-creation rule %s: %s",
+            rule_id, redact_exception(e),
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1299,7 +1735,8 @@ async def duplicate_auto_creation_rule(rule_id: int, _admin=RequireAdminIfEnable
                 m3u_account_id=rule.m3u_account_id,
                 target_group_id=rule.target_group_id,
                 conditions=rule.conditions,
-                actions=rule.actions,
+                # GH #1055: copy the flat actions, never a legacy nested shape.
+                actions=flatten_actions_json(rule.actions),
                 run_on_refresh=rule.run_on_refresh,
                 stop_on_first_match=rule.stop_on_first_match,
                 sort_field=rule.sort_field,
@@ -1309,6 +1746,7 @@ async def duplicate_auto_creation_rule(rule_id: int, _admin=RequireAdminIfEnable
                 quality_tie_break_order=rule.quality_tie_break_order,
                 quality_m3u_tie_break_enabled=rule.quality_m3u_tie_break_enabled,
                 normalization_group_ids=rule.normalization_group_ids,
+                required_provider_ids=rule.required_provider_ids,
                 skip_struck_streams=rule.skip_struck_streams,
                 probe_on_sort=rule.probe_on_sort,
                 sort_regex=rule.sort_regex,
@@ -1330,7 +1768,7 @@ async def duplicate_auto_creation_rule(rule_id: int, _admin=RequireAdminIfEnable
             # rule, so it journals a create entry like POST /rules does —
             # previously a duplicated-then-deleted rule left a delete-only
             # pair in the journal.
-            journal.log_entry(
+            journaled = journal.log_entry(
                 category="auto_creation",
                 action_type="create",
                 entity_id=new_rule.id,
@@ -1345,13 +1783,19 @@ async def duplicate_auto_creation_rule(rule_id: int, _admin=RequireAdminIfEnable
                 "[AUTO-CREATE] Duplicated rule id=%s into id=%s name='%s'",
                 rule_id, new_rule.id, new_rule.name,
             )
-            return new_rule.to_dict()
+            return journal_residue.respond(
+                new_rule.to_dict(), [journaled],
+                context=f"duplicate rule {rule_id} as {new_rule.id}", log_tag="AUTO-CREATE",
+            )
         finally:
             session.close()
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to duplicate auto-creation rule %s: %s", rule_id, e)
+        logger.error(
+            "[AUTO-CREATE] Failed to duplicate auto-creation rule %s: %s",
+            rule_id, redact_exception(e),
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1377,6 +1821,7 @@ def _create_pending_execution(
     triggered_by: str,
     rule_id: int | None = None,
     rule_name: str | None = None,
+    selected_rules: list | None = None,
 ) -> int:
     """Create a status='running' execution row up front (bd-enfsy 202+poll).
 
@@ -1396,12 +1841,43 @@ def _create_pending_execution(
             rule_id=rule_id,
             rule_name=rule_name,
         )
+        if selected_rules:
+            execution.set_selected_rule_outcomes([
+                {
+                    "rule_id": rule.id,
+                    "rule_name": rule.name,
+                    "rule_kind": (
+                        "event_sync" if rule.is_event_sync() else "standard"
+                    ),
+                    "status": "pending",
+                }
+                for rule in selected_rules
+            ])
         session.add(execution)
         session.commit()
         session.refresh(execution)
         return execution.id
     finally:
         session.close()
+
+
+def _safe_failure_message(error: BaseException) -> str:
+    """``"<ExceptionType>: <text>"`` for a failed run's ``error_message``,
+    built at write time without raw upstream text (bvv0m).
+
+    The text is the ``upstream_error_detail`` mapping when the exception
+    carries a Dispatcharr status, otherwise the exception text through
+    ``scrub_upstream_error_text`` (URLs dropped, credentials masked), so local
+    failures stay readable. A scrub failure gives a fixed message.
+    """
+    from dispatcharr_client import scrub_upstream_error_text, upstream_error_detail
+
+    try:
+        detail = upstream_error_detail(error) if isinstance(error, Exception) else None
+        text = detail or scrub_upstream_error_text(str(error))
+    except Exception:  # noqa: BLE001 - never fall back to the raw text
+        text = "see the server log for details."
+    return f"{type(error).__name__}: {text}"
 
 
 def _mark_execution_failed(
@@ -1421,41 +1897,161 @@ def _mark_execution_failed(
                 execution_id,
             )
             return
-        # Only finalize if still running (don't clobber a completed/rolled_back row)
-        if execution.status == "running":
-            now = datetime.utcnow()
-            execution.completed_at = now
-            execution.duration_seconds = (
-                (now - execution.started_at).total_seconds()
-                if execution.started_at else 0.0
-            )
-            execution.status = "failed"
-            execution.error_message = f"{type(error).__name__}: {error}"
-            if partial_replay is not None:
-                execution.set_execution_log([{
-                    "type": "partial_replay_failure",
-                    **partial_replay,
-                }])
-                from models import ChannelPipelineSnapshot
-                snapshot = session.query(ChannelPipelineSnapshot).filter(
-                    ChannelPipelineSnapshot.execution_id == execution_id
-                ).first()
-                if snapshot is not None:
-                    evidence = snapshot.get_channels_data()
-                    evidence["partial_replay"] = partial_replay
-                    snapshot.set_channels_data(evidence)
-            session.commit()
+        # Only finalize if still running (don't clobber a completed/rolled_back
+        # row). The guard is the conditional UPDATE (bead hjtln.25 DI25-1): it
+        # takes the write lock first, so no finalization can commit between
+        # the check and this transaction's commit. 0 rows means the run
+        # already reached a terminal status, and there is nothing to mark.
+        claimed = session.query(ChannelPipelineExecution).filter(
+            ChannelPipelineExecution.id == execution_id,
+            ChannelPipelineExecution.status == "running",
+        ).update({"status": "failed"}, synchronize_session=False)
+        if not claimed:
+            session.rollback()
+            return
+        now = datetime.utcnow()
+        execution.completed_at = now
+        execution.duration_seconds = (
+            (now - execution.started_at).total_seconds()
+            if execution.started_at else 0.0
+        )
+        execution.status = "failed"
+        execution.error_message = _safe_failure_message(error)
+        selected_state = execution.get_selected_rule_outcome_state()
+        if selected_state["integrity"] == "valid":
+            terminal = {
+                "completed", "completed_with_errors", "skipped", "capped",
+                "failed", "interrupted", "not_run", "abandoned",
+            }
+            execution.set_selected_rule_outcomes([
+                outcome if outcome["status"] in terminal else {
+                    **outcome,
+                    "status": (
+                        "interrupted"
+                        if outcome["status"] == "running"
+                        else "not_run"
+                    ),
+                }
+                for outcome in selected_state["outcomes"]
+            ])
+        if partial_replay is not None:
+            execution.set_execution_log([{
+                "type": "partial_replay_failure",
+                **partial_replay,
+            }])
+            from models import ChannelPipelineSnapshot
+            snapshot = session.query(ChannelPipelineSnapshot).filter(
+                ChannelPipelineSnapshot.execution_id == execution_id
+            ).first()
+            if snapshot is not None:
+                evidence = snapshot.get_channels_data()
+                evidence["partial_replay"] = partial_replay
+                snapshot.set_channels_data(evidence)
+        session.commit()
     finally:
         session.close()
 
 
-def _supervise_background_pipeline(coro, *, execution_id: int, label: str) -> asyncio.Task:
+#: How many times a run's failed-marking is tried, and the backoff before each
+#: retry (bead hjtln.25). The write fails mostly on SQLite's "database is
+#: locked" while another writer holds the database, which clears quickly.
+_MARK_FAILED_ATTEMPTS = 4
+_MARK_FAILED_RETRY_DELAYS = (0.25, 0.5, 1.0)
+
+
+async def _mark_execution_failed_with_retry(
+    execution_id: int, error: BaseException, *,
+    partial_replay: dict | None = None, attempts_done: int = 0,
+) -> bool:
+    """``_mark_execution_failed``, retried with a short backoff.
+
+    A run left ``running`` cannot be rolled back (bead hjtln.22) until the
+    next restart abandons it, so one failed write is not the end. After
+    ``_MARK_FAILED_ATTEMPTS`` the failure is logged at WARNING and False
+    returned; this never raises. The first attempt (``attempts_done=0``)
+    runs before any await, so a cancellation cannot skip it.
+    """
+    last_error: Exception | None = None
+    for attempt in range(attempts_done, _MARK_FAILED_ATTEMPTS):
+        if attempt:
+            await asyncio.sleep(_MARK_FAILED_RETRY_DELAYS[attempt - 1])
+        try:
+            _mark_execution_failed(execution_id, error, partial_replay=partial_replay)
+            return True
+        except Exception as mark_error:  # noqa: BLE001 - retried, then logged
+            last_error = mark_error
+    logger.warning(
+        "[AUTO-CREATE] Could not mark execution %s failed after %s attempts "
+        "(%s); it stays 'running', and cannot be rolled back, until the next "
+        "restart abandons it",
+        execution_id, _MARK_FAILED_ATTEMPTS, redact_exception(last_error),
+    )
+    return False
+
+
+def _mark_execution_failed_now_or_retry(
+    execution_id: int, error: BaseException, *, partial_replay: dict | None = None,
+) -> None:
+    """Mark the run failed now, synchronously; retry in the background if that fails.
+
+    For callers that must not await: a cancelled request handler (an await
+    there may be cancelled again) and a task done-callback.
+    """
+    try:
+        _mark_execution_failed(execution_id, error, partial_replay=partial_replay)
+        return
+    except Exception as mark_error:  # noqa: BLE001 - retried below
+        logger.warning(
+            "[AUTO-CREATE] Marking execution %s failed raised (%s); retrying",
+            execution_id, redact_exception(mark_error),
+        )
+    task = asyncio.get_running_loop().create_task(
+        _mark_execution_failed_with_retry(
+            execution_id, error, partial_replay=partial_replay, attempts_done=1,
+        ),
+        name=f"auto-creation-mark-failed-exec-{execution_id}",
+    )
+    _BACKGROUND_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_TASKS.discard)
+
+
+def _claim_run_or_409(route: str) -> int:
+    """Register a run about to start, or 409 while a revert is in flight.
+
+    The pipeline-wide revert/run mutex (bead hjtln.26). Synchronous: the
+    handler calls it before its first await, so no revert can claim between
+    the check and the registration. The caller owns the claim until it hands
+    it to :func:`_supervise_background_pipeline` (or releases it itself).
+    """
+    from channel_pipeline_engine import ROLLBACK_BLOCKS_RUN_DETAIL, claim_pipeline_run
+
+    claim = claim_pipeline_run(f"POST {route}")
+    if claim is None:
+        logger.warning("[AUTO-CREATE] POST %s refused: %s", route, ROLLBACK_BLOCKS_RUN_DETAIL)
+        raise HTTPException(status_code=409, detail=ROLLBACK_BLOCKS_RUN_DETAIL)
+    return claim
+
+
+def _release_run_claim(claim: int | None) -> None:
+    from channel_pipeline_engine import release_pipeline_run
+
+    release_pipeline_run(claim)
+
+
+def _supervise_background_pipeline(
+    coro, *, execution_id: int, label: str, run_claim: int | None = None,
+) -> asyncio.Task:
     """Schedule a coroutine as a supervised background task.
 
     Wraps the coroutine in a try/except so any failure is captured to the
     pre-created execution row (status='failed' + error_message) — no silent
     fire-and-forget. Holds a strong reference to the task so the GC cannot
     cancel it mid-run.
+
+    ``run_claim`` (bead hjtln.26) passes to the task once it is created: a
+    done-callback releases it however the task ends, including a task
+    cancelled before its first step, which never enters the runner. When
+    scheduling fails, it stays with the caller.
     """
     async def _runner():
         try:
@@ -1463,24 +2059,69 @@ def _supervise_background_pipeline(coro, *, execution_id: int, label: str) -> as
             logger.info("[AUTO-CREATE] Background %s execution=%s completed", label, execution_id)
         except asyncio.CancelledError:
             logger.warning("[AUTO-CREATE] Background %s execution=%s cancelled", label, execution_id)
-            _mark_execution_failed(execution_id, RuntimeError("Background task cancelled"))
+            await _mark_execution_failed_with_retry(
+                execution_id, RuntimeError("Background task cancelled"),
+            )
             raise
         except Exception as e:  # noqa: BLE001 — supervisor must catch broadly
-            logger.exception(
+            logger.error(
                 "[AUTO-CREATE] Background %s execution=%s failed: %s",
-                label, execution_id, e,
+                label, execution_id, redact_exception(e),
             )
-            _mark_execution_failed(execution_id, e)
+            await _mark_execution_failed_with_retry(execution_id, e)
 
-    task = asyncio.create_task(_runner(), name=f"auto-creation-{label}-exec-{execution_id}")
+    runner = _runner()
+    try:
+        task = asyncio.create_task(
+            runner, name=f"auto-creation-{label}-exec-{execution_id}"
+        )
+    except Exception as error:
+        # create_task failed synchronously: neither coroutine can ever be
+        # awaited. Close both before durable finalization so GC cannot emit a
+        # delayed "was never awaited" warning in an unrelated request/test.
+        runner.close()
+        if asyncio.iscoroutine(coro):
+            coro.close()
+        from cloud_storage.upload_security import redact_secrets
+        logger.error(
+            "[AUTO-CREATE] Background %s execution=%s scheduling failed "
+            "(%s: %s)",
+            label, execution_id, type(error).__name__, redact_secrets(str(error)),
+        )
+        safe_error = RuntimeError("Background task scheduling failed")
+        _mark_execution_failed(execution_id, safe_error)
+        raise safe_error from None
+    if run_claim is not None:
+        task.add_done_callback(lambda _task: _release_run_claim(run_claim))
     _BACKGROUND_TASKS.add(task)
     task.add_done_callback(_BACKGROUND_TASKS.discard)
     return task
 
 
+def _refuse_preview_trigger_on_live_run(request, route: str) -> None:
+    """Defence in depth for GH #1018: the request model already refuses it.
+
+    ``preview_trigger`` on a live run would change what a live API run does,
+    so the handlers re-check instead of trusting that validation ran (a
+    ``model_construct`` caller or a future model change skips it). Read with
+    ``getattr`` so a plain ``RunPipelineRequest`` (in-process callers, no
+    such field) keeps the API trigger.
+    """
+    preview_trigger = getattr(request, "preview_trigger", None)
+    if preview_trigger is not None and not request.dry_run:
+        logger.warning(
+            "[AUTO-CREATE] POST %s refused: preview_trigger=%s requires dry_run=true",
+            route, preview_trigger,
+        )
+        raise HTTPException(
+            status_code=422,
+            detail="preview_trigger is only valid with dry_run=true",
+        )
+
+
 @router.post("/run", status_code=202)
 async def run_auto_creation_pipeline(
-    request: RunPipelineRequest,
+    request: RunPipelinePreviewableRequest,
     _admin=RequireAdminIfEnabled,
     caller_is_mcp: bool = ResolveIsMcpServicePrincipalIfEnabled,
 ):
@@ -1496,37 +2137,199 @@ async def run_auto_creation_pipeline(
     """
     if caller_is_mcp and not request.dry_run:
         raise HTTPException(status_code=409, detail="MCP execution requires prepare and commit")
-    logger.debug("[AUTO-CREATE] POST /run - dry_run=%s", request.dry_run)
+    _refuse_preview_trigger_on_live_run(request, "/run")
+    # A plain RunPipelineRequest (in-process callers) carries no
+    # preview_trigger and keeps the API trigger unchanged.
+    preview_trigger = getattr(request, "preview_trigger", None)
+    logger.debug(
+        "[AUTO-CREATE] POST /run - dry_run=%s preview_trigger=%s",
+        request.dry_run, preview_trigger,
+    )
+    triggered_by = preview_trigger or "api"
+    rule_ids = request.rule_ids
+    m3u_account_ids = request.m3u_account_ids
+    scoped_to_refresh_rules = False
+    # `not rule_ids` is deliberate: [] means EVERY rule to the engine, so an
+    # empty list is scoped exactly like an omitted one.
+    if preview_trigger == "m3u_refresh" and not rule_ids:
+        # dpwds: the refresh only executes its eligible rules, so the preview
+        # must too, or it predicts deferrals the refresh would never perform.
+        # It also honours the refresh task's own gates and account scope,
+        # through the task's own functions so the two cannot drift.
+        from database import get_session
+        from task_registry import get_registry
+        from tasks.channel_pipeline import (
+            _run_on_refresh_suppressed,
+            select_refresh_eligible_rules,
+        )
+
+        task = get_registry().get_task_instance("auto_creation")
+        if task is not None and not task.is_enabled:
+            raise HTTPException(status_code=409, detail={
+                "code": "refresh_suppressed",
+                "message": (
+                    "The auto-creation task is disabled, so no rule runs after an "
+                    "M3U refresh. Enable the task to preview what a refresh would do."
+                ),
+            })
+        suppressed, why = _run_on_refresh_suppressed()
+        if suppressed:
+            reason = (
+                "the ECM_DISABLE_RUN_ON_REFRESH environment variable is set"
+                if why == "break_glass_env"
+                else "the circuit breaker is tripped (reset it on the Channel Pipeline page)"
+            )
+            raise HTTPException(status_code=409, detail={
+                "code": "refresh_suppressed",
+                "message": (
+                    f"Rules do not run after an M3U refresh right now: {reason}."
+                ),
+            })
+        if task is not None and not m3u_account_ids:
+            m3u_account_ids = list(getattr(task, "m3u_account_ids", None) or []) or None
+
+        session = get_session()
+        try:
+            rule_ids, _names = select_refresh_eligible_rules(session)
+        finally:
+            session.close()
+        if not rule_ids:
+            raise HTTPException(status_code=409, detail={
+                "code": "no_refresh_rules",
+                "message": (
+                    "No enabled rule would run on an M3U refresh (a rule needs "
+                    "Run on M3U refresh enabled, or Event Sync auto-run, and "
+                    "an active date window), so there is nothing to preview."
+                ),
+            })
+        scoped_to_refresh_rules = True
+    # 409 while a revert is in flight (bead hjtln.26); a dry run is a run too.
+    claim = _claim_run_or_409("/run")
+    handed_off = False
     try:
         engine = await _ensure_engine()
         execution_id = _create_pending_execution(
             mode="dry_run" if request.dry_run else "execute",
-            triggered_by="api",
+            triggered_by=triggered_by,
         )
         _supervise_background_pipeline(
             engine.run_pipeline(
                 dry_run=request.dry_run,
-                triggered_by="api",
-                m3u_account_ids=request.m3u_account_ids,
-                rule_ids=request.rule_ids,
+                triggered_by=triggered_by,
+                m3u_account_ids=m3u_account_ids,
+                rule_ids=rule_ids,
                 execution_id=execution_id,
             ),
             execution_id=execution_id,
             label="run_pipeline",
+            run_claim=claim,
         )
-        return JSONResponse(
-            status_code=202,
-            content={
-                "execution_id": execution_id,
-                "status": "running",
-                "message": "Pipeline started; poll /api/channel-pipeline/executions/{id} for status",
-            },
-        )
+        handed_off = True
+        content = {
+            "execution_id": execution_id,
+            "status": "running",
+            "message": "Pipeline started; poll /api/channel-pipeline/executions/{id} for status",
+        }
+        if scoped_to_refresh_rules:
+            content["rule_ids"] = rule_ids
+        return JSONResponse(status_code=202, content=content)
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to enqueue auto-creation pipeline: %s", e)
+        logger.error(
+            "[AUTO-CREATE] Failed to enqueue auto-creation pipeline: %s", redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
+    finally:
+        if not handed_off:
+            _release_run_claim(claim)
+
+
+@router.post("/run-selected", status_code=202)
+async def run_selected_auto_creation_rules(
+    request: RunSelectedRulesRequest,
+    _admin=RequireAdminIfEnabled,
+    caller_is_mcp: bool = ResolveIsMcpServicePrincipalIfEnabled,
+):
+    """Run exactly the selected runnable rules after atomic validation."""
+    from selected_pipeline_rules import (
+        SelectedRuleValidationError,
+        load_selected_rule_snapshots,
+    )
+
+    if caller_is_mcp and not request.dry_run:
+        raise HTTPException(
+            status_code=409,
+            detail="MCP execution requires prepare and commit",
+        )
+
+    _refuse_preview_trigger_on_live_run(request, "/run-selected")
+
+    if not request.rule_ids:
+        raise HTTPException(status_code=400, detail={
+            "code": "empty_rule_selection",
+            "message": "Select at least one rule",
+        })
+    if len(request.rule_ids) != len(set(request.rule_ids)):
+        raise HTTPException(status_code=400, detail={
+            "code": "duplicate_rule_ids",
+            "message": "rule_ids must be unique",
+        })
+
+    try:
+        rules = load_selected_rule_snapshots(request.rule_ids)
+    except SelectedRuleValidationError as error:
+        detail = {"code": error.code, "message": error.message}  # stored-exception-text: SelectedRuleValidationError messages are fixed text (selected_pipeline_rules.py)
+        if error.rule_ids:
+            detail["rule_ids"] = error.rule_ids
+        if error.issues:
+            detail["issues"] = error.issues
+        raise HTTPException(
+            status_code=404 if error.code == "unknown_rule_ids" else 409,
+            detail=detail,
+        )
+
+    triggered_by = request.preview_trigger or "api"
+    # 409 while a revert is in flight (bead hjtln.26).
+    claim = _claim_run_or_409("/run-selected")
+    handed_off = False
+    try:
+        engine = await _ensure_engine()
+        execution_id = _create_pending_execution(
+            mode="dry_run" if request.dry_run else "execute",
+            triggered_by=triggered_by,
+            selected_rules=rules,
+        )
+        canonical_rule_ids = [rule.id for rule in rules]
+        _supervise_background_pipeline(
+            engine.run_pipeline(
+                dry_run=request.dry_run,
+                triggered_by=triggered_by,
+                rule_ids=canonical_rule_ids,
+                execution_id=execution_id,
+                require_all_rule_ids=True,
+            ),
+            execution_id=execution_id,
+            label="run_selected_rules",
+            run_claim=claim,
+        )
+        handed_off = True
+        return JSONResponse(status_code=202, content={
+            "execution_id": execution_id,
+            "status": "running",
+            "rule_ids": canonical_rule_ids,
+            "message": "Selected rules started; poll execution status",
+        })
+    except HTTPException:
+        raise
+    except Exception as error:
+        logger.error(
+            "[AUTO-CREATE] Failed to enqueue selected rules: %s", redact_exception(error)
+        )
+        raise HTTPException(status_code=500, detail="Internal server error")
+    finally:
+        if not handed_off:
+            _release_run_claim(claim)
 
 
 def _plan_principal(principal) -> str:
@@ -1536,6 +2339,48 @@ def _plan_principal(principal) -> str:
         or getattr(principal, "role", None)
         or "api"
     )
+
+
+def _replay_skip_warnings(write_plan, outcome) -> list:
+    """Durable, operator-visible record of planned writes the replay skipped.
+
+    A skipped write is cosmetic degradation, not failure (PR #1014 review
+    item 3): the channel work completed, but a planned logo was not created
+    (``soft_failure``) or an update that only carried that logo was not sent
+    (``dependency_skipped``). Without this the execution reads as if every
+    planned operation executed.
+    """
+    warnings = []
+    for entry in getattr(outcome, "skipped", []) or []:
+        index = entry.get("index")
+        write = write_plan.writes[index] if index is not None and index < len(write_plan.writes) else None
+        method = entry.get("method")
+        if entry.get("reason") == "soft_failure":
+            message = (
+                f"Planned write {index} ({method}) failed upstream and was skipped; "
+                f"the rest of the plan completed. The affected channel has no logo "
+                f"from this run."
+            )
+        else:
+            message = (
+                f"Planned write {index} ({method}) was not sent: every field it carried "
+                f"depended on a skipped write. The channel's existing values were left unchanged."
+            )
+        warning = {
+            "type": "replay_write_skipped",
+            "index": index,
+            "method": method,
+            "reason": entry.get("reason"),
+            "message": message,
+        }
+        if entry.get("error_type"):
+            warning["error_type"] = entry["error_type"]
+        if write is not None and write.method == "update_channel" and write.args:
+            target = write.args[0]
+            if isinstance(target, int) and target >= 0:
+                warning["channel_id"] = target
+        warnings.append(warning)
+    return warnings
 
 
 def _planned_run_warnings(result: dict) -> list:
@@ -1691,15 +2536,144 @@ async def prepare_auto_creation_pipeline(request: RunPipelineRequest, _admin=Req
     return await _materialize_pipeline_plan(request, _plan_principal(_admin))
 
 
+class _CommitRun:
+    """What a ``/run/commit`` has created so far, for its failure handler."""
+
+    def __init__(self) -> None:
+        self.execution_id: int | None = None
+        self.replay_outcome = None
+
+
 @router.post("/run/commit", status_code=202)
 async def commit_auto_creation_pipeline(request: CommitPipelinePlanRequest, _admin=RequireAdminIfEnabled):
-    """Validate drift, consume once, then execute the prepared pipeline scope."""
+    """Validate drift, consume once, then execute the prepared pipeline scope.
+
+    Exempt from the request timeout (main.py ``_TIMEOUT_EXEMPT_ROUTES``, bead
+    hjtln.25). A run that ends any other way than the handled 409/424 paths,
+    including a cancelled handler (on this stack, event-loop teardown at
+    shutdown; a client disconnect does not cancel it), is marked ``failed``
+    here rather than left ``running``, which no rollback could touch until
+    the next restart (bead hjtln.22).
+
+    The execute phase is a pipeline run for the revert/run mutex (bead
+    hjtln.26): 409 while a revert is in flight, checked before the plan is
+    consumed so the same plan can be committed afterwards; and while it
+    runs, reverts are refused. The refresh phase writes no channel and does
+    not take part. A replay compensation that outlives this handler keeps
+    reverts refused on its own (``_COMPENSATION_TASKS``).
+    """
+    claim = _claim_run_or_409("/run/commit") if request.phase == "execute" else None
+    run = _CommitRun()
+    try:
+        return await _commit_planned_pipeline(request, _admin, run)
+    except HTTPException:
+        # Every HTTPException raised after the run row exists (409 drift, 424
+        # partial replay) has already marked the run failed with its evidence.
+        raise
+    except BaseException as error:
+        if run.execution_id is not None:
+            _fail_interrupted_commit(run, error)
+        raise
+    finally:
+        _release_run_claim(claim)
+
+
+def _fail_interrupted_commit(run: _CommitRun, error: BaseException) -> None:
+    """Mark a commit's run failed, after its replay compensation has finished.
+
+    Synchronous on purpose: an await in a cancelled handler can be cancelled
+    again. A row the handler already finalized (an error after its commit to
+    'completed') is left as it is; ``_mark_execution_failed`` touches only a
+    ``running`` row. When the replay's compensation task is still running
+    (the request was cancelled twice), the row stays ``running`` until it is
+    done, so a rollback (refused while running, bead hjtln.22) cannot overlap
+    the compensation's own Dispatcharr writes; a done-callback marks it then.
+    """
+    execution_id = run.execution_id
+    compensation = getattr(run.replay_outcome, "compensation", None)
+    cancelled = isinstance(error, asyncio.CancelledError)
+
+    def finalize(task) -> None:
+        # Built from the compensation's actual outcome, once it is done
+        # (review DI25-5), not guessed while it may still be running.
+        partial_replay = None
+        if task is None:
+            note = ""
+        elif task.cancelled():
+            note = "; its replay compensation was cancelled before it finished"
+        elif task.exception() is not None:
+            note = "; its replay compensation failed (see the server log)"
+            logger.error(
+                "[AUTO-CREATE] Commit execution=%s replay compensation raised: %s",
+                execution_id, redact_exception(task.exception()),
+            )
+        else:
+            note = "; its replay compensation ran"
+            partial_replay = _partial_replay_evidence(task.result())
+        cause = (
+            RuntimeError(
+                "The /run/commit request was cancelled before the run finished" + note
+            )
+            if cancelled else error
+        )
+        _mark_execution_failed_now_or_retry(
+            execution_id, cause, partial_replay=partial_replay,
+        )
+
+    if compensation is not None and not compensation.done():
+        logger.warning(
+            "[AUTO-CREATE] Commit execution=%s interrupted while its replay "
+            "compensation is still running; it is marked failed when that ends",
+            execution_id,
+        )
+        compensation.add_done_callback(finalize)
+        return
+    finalize(compensation)
+
+
+def _partial_replay_evidence(exc) -> dict:
+    """The durable record of how far a planned replay got (GH #1009)."""
+    return {
+        "failed_index": exc.failed_index,
+        "failed_write": exc.failed_write,
+        "failed_outcome": exc.failed_outcome,
+        "completed_targets": exc.completed,
+        "not_applied": exc.not_applied,
+        "pre_mutation": exc.pre_mutation,
+        "compensation_errors": exc.compensation_errors,
+    }
+
+
+_COMPENSATION_STILL_WRITING = (
+    "a previous commit's compensation is still writing; retry shortly"
+)
+
+
+def _refuse_while_compensation_runs() -> None:
+    """409 while an earlier commit's replay compensation is still running.
+
+    A cancelled commit releases ``_MCP_PLANNED_RUN_LOCK`` while its shielded
+    compensation may still be writing Dispatcharr (bead hjtln.25, review
+    DI25-2); a new replay must not run alongside it.
+    """
+    from services.pipeline_write_plan import _COMPENSATION_TASKS
+
+    if any(not task.done() for task in _COMPENSATION_TASKS):
+        logger.warning("[AUTO-CREATE] POST /run/commit refused: %s", _COMPENSATION_STILL_WRITING)
+        raise HTTPException(status_code=409, detail=_COMPENSATION_STILL_WRITING)
+
+
+async def _commit_planned_pipeline(request: CommitPipelinePlanRequest, _admin, run: _CommitRun):
     from services.mutation_plan_store import mutation_plan_store
     from services.pipeline_write_plan import (
-        PipelineWritePlan, PlannedWrite, PartialReplayError,
+        PipelineWritePlan, PlannedWrite, PartialReplayError, ReplayOutcome,
         replay_write_plan, validate_read_set,
         journal_entries_for_plan,
     )
+    if request.phase == "execute":
+        # Checked before the plan is consumed, so the caller can retry the
+        # same plan; checked again under the lock below.
+        _refuse_while_compensation_runs()
     try:
         operation = "channel_pipeline_refresh" if request.phase == "refresh" else "channel_pipeline"
         plan = mutation_plan_store.consume(
@@ -1707,7 +2681,7 @@ async def commit_auto_creation_pipeline(request: CommitPipelinePlanRequest, _adm
             principal=_plan_principal(_admin),
         )
     except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=409, detail=str(exc)) from exc  # local-exception-text: mutation_plan_store refusals are four fixed strings
     if request.phase == "refresh":
         accounting = plan.payload.get("accounting", {})
         if max(accounting.get("write_count", 500), accounting.get("unique_target_count", 500)) >= 500:
@@ -1735,6 +2709,10 @@ async def commit_auto_creation_pipeline(request: CommitPipelinePlanRequest, _adm
         profile_preconditions=raw.get("profile_preconditions", {}),
     )
     async with _MCP_PLANNED_RUN_LOCK:
+        # Only a lock holder starts a compensation, so once this commit holds
+        # the lock none can start before its own replay. The plan is already
+        # consumed here, like the drift 409s below.
+        _refuse_while_compensation_runs()
         engine = await _ensure_engine()
         from services.mutation_plan_store import canonical_hash
         original_decision_hash = canonical_hash(_canonical_pipeline_decision(plan.payload))
@@ -1761,8 +2739,11 @@ async def commit_auto_creation_pipeline(request: CommitPipelinePlanRequest, _adm
         try:
             await validate_read_set(engine.client, write_plan)
         except ValueError as exc:
-            raise HTTPException(status_code=409, detail=f"pipeline state drifted: {exc}") from exc
-        execution_id = _create_pending_execution(mode="execute", triggered_by="api")
+            raise HTTPException(status_code=409, detail=f"pipeline state drifted: {exc}") from exc  # local-exception-text: validate_read_set names only ECM ids
+        execution_id = run.execution_id = _create_pending_execution(
+            mode="execute", triggered_by="api",
+        )
+        replay_outcome = run.replay_outcome = ReplayOutcome()
         started = time.time()
         # Durable recovery evidence is committed immediately before the first
         # external write while the same planned-run lock is held.  Store both
@@ -1803,22 +2784,40 @@ async def commit_auto_creation_pipeline(request: CommitPipelinePlanRequest, _adm
         try:
             await validate_read_set(engine.client, write_plan)
         except ValueError as exc:
-            _mark_execution_failed(execution_id, exc)
-            raise HTTPException(status_code=409, detail=f"pipeline state drifted: {exc}") from exc
+            _mark_execution_failed_now_or_retry(execution_id, exc)
+            raise HTTPException(status_code=409, detail=f"pipeline state drifted: {exc}") from exc  # local-exception-text: validate_read_set names only ECM ids
         try:
-            _, remap = await replay_write_plan(engine.client, write_plan, read_set_validated=True)
+            replay_options = {"read_set_validated": True}
+            if any(write.event_sync for write in write_plan.writes):
+                replay_options["execution_id"] = execution_id
+            _, remap = await replay_write_plan(
+                engine.client, write_plan, outcome=replay_outcome, **replay_options
+            )
         except PartialReplayError as exc:
-            partial_replay = {
-                "failed_index": exc.failed_index,
-                "completed_targets": exc.completed,
-                "compensation_errors": exc.compensation_errors,
-            }
-            _mark_execution_failed(execution_id, exc, partial_replay=partial_replay)
+            _mark_execution_failed_now_or_retry(
+                execution_id, exc, partial_replay=_partial_replay_evidence(exc),
+            )
+            # 424 Failed Dependency, not 502 (GH #1009): the failure is ECM's
+            # own, recorded on the execution row, and the body says exactly
+            # what was and was not applied. A 502/504 is what proxies emit and
+            # would leave the caller unable to tell whether a retry is safe.
+            # ``pre_mutation`` is True only when nothing landed AND the first
+            # write was provably rejected (e.g. 429) before upstream mutated.
+            # ``failed_outcome`` distinguishes that rejection from a failure
+            # whose upstream effect is unknown (lost response, 5xx);
+            # ``not_applied`` lists only the writes that were never attempted.
+            # ``completed_writes`` is forward-call history, not current state.
             raise HTTPException(
-                status_code=502,
+                status_code=424,
                 detail={
                     "message": "pipeline replay partially failed",
+                    "execution_id": execution_id,
+                    "failed_index": exc.failed_index,
+                    "failed_write": exc.failed_write,
+                    "failed_outcome": exc.failed_outcome,
+                    "pre_mutation": exc.pre_mutation,
                     "completed_writes": exc.completed,
+                    "not_applied": exc.not_applied,
                     "compensation_errors": exc.compensation_errors,
                 },
             ) from exc
@@ -1833,10 +2832,25 @@ async def commit_auto_creation_pipeline(request: CommitPipelinePlanRequest, _adm
             return value
 
         from models import ChannelPipelineExecution
-        planned_journal = journal_entries_for_plan(write_plan, remap, execution_id)
-        if planned_journal:
-            journal.log_entries(entries=planned_journal)
+        planned_journal = journal_entries_for_plan(
+            write_plan, remap, execution_id, outcome=replay_outcome
+        )
+        # One transaction for the whole plan; ``False`` means none of it was
+        # written (bead ftidn). The count rides on the 202 below.
+        journal_unwritten = 0
+        if planned_journal and not journal_residue.note(
+            journal.log_entries(entries=planned_journal),
+            kind=journal_residue.MUTATION,
+            context=f"pipeline commit execution {execution_id} ({len(planned_journal)} rows)",
+            log_tag="AUTO-CREATE",
+        ):
+            journal_unwritten = len(planned_journal)
+        replay_skip_warnings = _replay_skip_warnings(write_plan, replay_outcome)
         result = remapped(plan.payload["result"])
+        for summary in result.get("event_sync", []):
+            for decision in summary.get("cleanup", {}).get("decisions", []):
+                if decision["decision"] == "would_detach":
+                    decision["decision"] = "detached"
         review_counts: dict[int, dict] = {}
         from services.event_sync_review_store import enqueue_review_candidates
         for review in result.get("planned_review_candidates", []):
@@ -1888,8 +2902,10 @@ async def commit_auto_creation_pipeline(request: CommitPipelinePlanRequest, _adm
             execution.streams_excluded = result.get("streams_excluded", 0)
             execution.set_created_entities(result.get("created_entities", []))
             execution.set_modified_entities(result.get("modified_entities", []))
-            execution.set_execution_log(result.get("execution_log", []))
-            execution.set_warnings(_planned_run_warnings(result))
+            execution_log = list(result.get("execution_log", []))
+            execution_log.extend(replay_skip_warnings)
+            execution.set_execution_log(execution_log)
+            execution.set_warnings(_planned_run_warnings(result) + replay_skip_warnings)
             event_summaries = [
                 {key: value for key, value in summary.items() if key != "review_candidates"}
                 for summary in result.get("event_sync", [])
@@ -1903,7 +2919,10 @@ async def commit_auto_creation_pipeline(request: CommitPipelinePlanRequest, _adm
         finally:
             session.close()
         await engine._update_rule_stats(scoped_rules, result)
-    return JSONResponse(status_code=202, content={"execution_id": execution_id, "status": "completed"})
+    return JSONResponse(status_code=202, content={
+        "execution_id": execution_id, "status": "completed",
+        "journalRowsUnwritten": journal_unwritten,
+    })
 
 
 @router.post("/rules/{rule_id}/run", status_code=202)
@@ -1913,6 +2932,9 @@ async def run_auto_creation_rule(rule_id: int, dry_run: bool = False, _admin=Req
     See ``run_auto_creation_pipeline`` for the 202 + poll contract.
     """
     logger.debug("[AUTO-CREATE] POST /rules/%s/run - dry_run=%s", rule_id, dry_run)
+    # 409 while a revert is in flight (bead hjtln.26).
+    claim = _claim_run_or_409("/rules/{rule_id}/run")
+    handed_off = False
     try:
         engine = await _ensure_engine()
         # Verify the rule exists before enqueuing — otherwise the pre-created
@@ -1947,7 +2969,9 @@ async def run_auto_creation_rule(rule_id: int, dry_run: bool = False, _admin=Req
             ),
             execution_id=execution_id,
             label="run_rule",
+            run_claim=claim,
         )
+        handed_off = True
         return JSONResponse(
             status_code=202,
             content={
@@ -1960,16 +2984,24 @@ async def run_auto_creation_rule(rule_id: int, dry_run: bool = False, _admin=Req
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to enqueue auto-creation rule %s: %s", rule_id, e)
+        logger.error(
+            "[AUTO-CREATE] Failed to enqueue auto-creation rule %s: %s",
+            rule_id, redact_exception(e),
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
+    finally:
+        if not handed_off:
+            _release_run_claim(claim)
 
 
 @router.get("/circuit-breaker")
 async def get_run_on_refresh_circuit_breaker():
     """Return the run-on-refresh circuit-breaker state (bd-exo4j / GH #473).
 
-    ``disabled`` True means a previous auto-creation run was abandoned (likely
-    an OOM crash) and the startup crash-sentinel tripped the breaker, so
+    ``disabled`` True means a previous auto-creation run was abandoned (ECM
+    stopped without a clean shutdown while it ran, likely an OOM crash; a
+    graceful stop records the run as interrupted instead, GH #1206) and the
+    startup crash-sentinel tripped the breaker, so
     auto-creation will NOT auto-fire after M3U refresh until an operator clears
     it via ``POST /reset-circuit-breaker``. Manual "Run Now" is never gated.
     Lets the frontend distinguish auto-disabled from user-disabled.
@@ -2003,7 +3035,7 @@ async def reset_run_on_refresh_circuit_breaker(_admin=RequireAdminIfEnabled):
             "auto-creation will auto-fire after M3U refresh again."
         )
         try:
-            journal.log_entry(
+            journaled = journal.log_entry(
                 category="auto_creation",
                 action_type="circuit_breaker_reset",
                 entity_name="Auto-Creation",
@@ -2011,14 +3043,22 @@ async def reset_run_on_refresh_circuit_breaker(_admin=RequireAdminIfEnabled):
                 user_initiated=True,
             )
         except Exception as e:  # pragma: no cover — journal best-effort
-            logger.warning("[AUTO-CREATE] Failed to journal breaker reset: %s", e)
-    return {"success": True, "was_disabled": was_disabled, "disabled": False}
+            logger.warning(
+                "[AUTO-CREATE] Failed to journal breaker reset: %s",
+                redact_log_diagnostic(str(e)),
+            )
+            journaled = None
+        return journal_residue.respond(
+            {"success": True, "was_disabled": was_disabled, "disabled": False},
+            [journaled], context="circuit_breaker_reset", log_tag="AUTO-CREATE",
+        )
+    return {"success": True, "was_disabled": was_disabled, "disabled": False, "journalRowsUnwritten": 0}
 
 
 @router.get("/executions")
 async def get_auto_creation_executions(
-    limit: int = 50,
-    offset: int = 0,
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     rule_id: Optional[int] = None,
     status: Optional[str] = None
 ):
@@ -2037,7 +3077,8 @@ async def get_auto_creation_executions(
 
             total = query.count()
             executions = query.order_by(
-                ChannelPipelineExecution.started_at.desc()
+                ChannelPipelineExecution.started_at.desc(),
+                ChannelPipelineExecution.id.desc(),
             ).offset(offset).limit(limit).all()
 
             # Derive has_snapshot (ADR-010 §D6) — a boolean from the existence
@@ -2060,9 +3101,11 @@ async def get_auto_creation_executions(
 
             execution_dicts = []
             for e in executions:
-                d = e.to_dict()
+                d = e.to_dict(scrub=False)
                 d["has_snapshot"] = e.id in snapshotted_ids
                 execution_dicts.append(d)
+            # Scrub on read (bvv0m): older rows can hold long raw upstream text.
+            execution_dicts = await _scrub_execution_payloads(execution_dicts)
 
             return {
                 "executions": execution_dicts,
@@ -2073,16 +3116,98 @@ async def get_auto_creation_executions(
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to get auto-creation executions: %s", e)
+        logger.error(
+            "[AUTO-CREATE] Failed to get auto-creation executions: %s", redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+_EXECUTION_LOG_CATEGORIES = frozenset({
+    "assigned",
+    "created",
+    "errors",
+    "excluded",
+    "merged",
+    "removed",
+    "skipped",
+    "updated",
+})
+
+
+def _execution_log_action_category(action: dict) -> Optional[str]:
+    """Return the UI filter category for one persisted execution-log action."""
+    action_type = action.get("type")
+    description = str(action.get("description") or "").casefold()
+    if action_type in {"create_channel", "create_group"}:
+        return "created"
+    if action_type in {"merge_streams", "merge_stream"}:
+        if "no existing channel found" in description or "stream skipped" in description:
+            return "skipped"
+        return "merged"
+    if action_type == "skip" or "skipped" in description:
+        return "skipped"
+    if action_type in {"update_channel", "set_stream_priority"}:
+        return "updated"
+    if action_type == "remove_from_channel":
+        return "removed"
+    if action.get("action") == "excluded" or "excluded:" in description:
+        return "excluded"
+    if action_type in {
+        "assign_logo",
+        "assign_tvg_id",
+        "assign_epg",
+        "assign_profile",
+        "set_channel_number",
+    }:
+        return "assigned"
+    return None
+
+
+def _execution_log_entry_categories(entry: object) -> set[str]:
+    """Return every exposed filter category matched by a stored log entry."""
+    if not isinstance(entry, dict):
+        return set()
+    categories = set()
+    actions = entry.get("actions_executed")
+    if not isinstance(actions, list):
+        return categories
+    for action in actions:
+        if not isinstance(action, dict):
+            continue
+        if not action.get("success"):
+            categories.add("errors")
+        category = _execution_log_action_category(action)
+        if category:
+            categories.add(category)
+    return categories
+
+
+def _parse_execution_log_categories(value: Optional[str]) -> set[str]:
+    """Validate the comma-separated execution-log categories accepted by the UI."""
+    if not value:
+        return set()
+    categories = value.split(",")
+    if any(not category or category not in _EXECUTION_LOG_CATEGORIES for category in categories):
+        raise HTTPException(status_code=422, detail="Invalid execution-log category")
+    if len(categories) != len(set(categories)):
+        raise HTTPException(status_code=422, detail="Duplicate execution-log category")
+    return set(categories)
+
+
 @router.get("/executions/{execution_id}")
-async def get_auto_creation_execution(execution_id: int, include_entities: bool = False, include_log: bool = False):
+async def get_auto_creation_execution(
+    execution_id: int,
+    include_entities: bool = False,
+    include_log: bool = False,
+    log_search: Optional[str] = Query(None, max_length=200),
+    log_categories: Optional[str] = Query(None, max_length=200),
+    log_limit: int = Query(500, ge=1, le=500),
+    log_offset: int = Query(0, ge=0),
+):
     """Get details of a specific execution."""
     logger.debug("[AUTO-CREATE] GET /executions/%s", execution_id)
     try:
-        from models import ChannelPipelineExecution, ChannelPipelineConflict
+        from models import ChannelPipelineConflict, ChannelPipelineExecution
         session = get_session()
         try:
             execution = session.query(ChannelPipelineExecution).filter(
@@ -2091,7 +3216,40 @@ async def get_auto_creation_execution(execution_id: int, include_entities: bool 
             if not execution:
                 raise HTTPException(status_code=404, detail="Execution not found")
 
-            result = execution.to_dict(include_entities=include_entities, include_log=include_log)
+            result = execution.to_dict(include_entities=include_entities, scrub=False)
+            if include_log:
+                execution_log = execution.get_execution_log()
+                categories = _parse_execution_log_categories(log_categories)
+                filter_counts = {category: 0 for category in _EXECUTION_LOG_CATEGORIES}
+                categorized_entries = []
+                for entry in execution_log:
+                    entry_categories = _execution_log_entry_categories(entry)
+                    categorized_entries.append((entry, entry_categories))
+                    for category in entry_categories:
+                        filter_counts[category] += 1
+
+                search_term = log_search.casefold() if log_search else None
+                filtered_log = [
+                    entry
+                    for entry, entry_categories in categorized_entries
+                    if (
+                        search_term is None
+                        or search_term in str(
+                            entry.get("stream_name", "")
+                            if isinstance(entry, dict)
+                            else ""
+                        ).casefold()
+                    )
+                    and (not categories or bool(entry_categories & categories))
+                ]
+                result["execution_log"] = filtered_log[
+                    log_offset:log_offset + log_limit
+                ]
+                result["execution_log_total"] = len(execution_log)
+                result["execution_log_filtered_total"] = len(filtered_log)
+                result["execution_log_filter_counts"] = filter_counts
+                result["execution_log_limit"] = log_limit
+                result["execution_log_offset"] = log_offset
 
             # Include conflicts
             conflicts = session.query(ChannelPipelineConflict).filter(
@@ -2099,13 +3257,19 @@ async def get_auto_creation_execution(execution_id: int, include_entities: bool 
             ).all()
             result["conflicts"] = [c.to_dict() for c in conflicts]
 
+            # Scrub on read (bvv0m), log page only: older rows hold raw
+            # upstream text, and the stored row is not rewritten.
+            (result,) = await _scrub_execution_payloads([result])
             return result
         finally:
             session.close()
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to get auto-creation execution %s: %s", execution_id, e)
+        logger.error(
+            "[AUTO-CREATE] Failed to get auto-creation execution %s: %s",
+            execution_id, redact_exception(e),
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -2142,11 +3306,114 @@ async def get_auto_creation_execution_snapshot(execution_id: int):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception(
+        logger.error(
             "[AUTO-CREATE] Failed to get snapshot for execution %s: %s",
-            execution_id, e,
+            execution_id, redact_exception(e),
         )
         raise HTTPException(status_code=500, detail="Internal server error")
+
+
+#: Engine result flags of a revert refused before it read or wrote anything.
+_REVERT_REFUSAL_FLAGS = (
+    "rollback_in_progress",        # bead hjtln.20: same execution
+    "other_revert_in_progress",    # bead hjtln.26: another execution's revert
+    "run_in_progress",             # bead hjtln.22: that run is still running
+    "pipeline_run_in_progress",    # bead hjtln.26: any run in flight
+    "compensation_in_progress",    # bead hjtln.26: replay compensation writing
+)
+
+
+def _revert_refused_before_start(result: dict) -> bool:
+    return any(result.get(flag) for flag in _REVERT_REFUSAL_FLAGS)
+
+
+#: Skipped channel ids a restore's journal line names; the rest are counted.
+_MAX_JOURNALED_SKIPPED_IDS = 20
+
+
+def _skipped_deleted_suffix(result: dict) -> str:
+    """The journal's note on snapshot channels a restore skipped because
+    Dispatcharr reports them as not found (bead hjtln.36), naming the first
+    :data:`_MAX_JOURNALED_SKIPPED_IDS` ids and counting the rest; empty when
+    there are none."""
+    skipped = [item for item in result.get("skipped_channels") or [] if isinstance(item, dict)]
+    if not skipped:
+        return ""
+    shown = ", ".join(str(item.get("id")) for item in skipped[:_MAX_JOURNALED_SKIPPED_IDS])
+    hidden = len(skipped) - _MAX_JOURNALED_SKIPPED_IDS
+    more = f" and {hidden} more" if hidden > 0 else ""
+    return f", skipped {len(skipped)} not found since the run (channels {shown}{more})"
+
+
+def _left_in_place_label(item: dict) -> str:
+    """``"<type> <id>: <why>"`` for one entity a snapshot restore left in
+    place: the recognised M3U-link refusal, else the HTTP status."""
+    if item.get("refusal") == "m3u_account_linked":
+        why = "linked to an M3U account"
+    else:
+        why = f"HTTP {item.get('statusCode')}"
+    return f"{item.get('entityType')} {item.get('entityId')}: {why}"
+
+
+def _left_in_place_suffix(result: dict) -> str:
+    """The journal's note on run-created channels and groups a snapshot
+    restore left in place because Dispatcharr refused their delete for good
+    (beads ew4p6 and 9bnrd), naming the first
+    :data:`_MAX_JOURNALED_SKIPPED_IDS` with the reason and counting the rest;
+    empty when there are none."""
+    left = [
+        item for item in result.get("entities_not_reverted") or []
+        if isinstance(item, dict)
+    ]
+    if not left:
+        return ""
+    shown = "; ".join(
+        _left_in_place_label(item) for item in left[:_MAX_JOURNALED_SKIPPED_IDS]
+    )
+    hidden = len(left) - _MAX_JOURNALED_SKIPPED_IDS
+    more = f"; and {hidden} more" if hidden > 0 else ""
+    return (
+        f", left {len(left)} created item(s) in place that Dispatcharr "
+        f"refused to delete ({shown}{more})"
+    )
+
+
+#: How the journal names each kind of reference a restore dropped.
+_DROPPED_REFERENCE_LABELS = {
+    "streams": "stream",
+    "channel_group_id": "group",
+    "epg_data_id": "EPG entry",
+}
+
+#: How the journal names what a restore did with each dropped reference.
+_DROPPED_REFERENCE_RESULTS = {
+    "removed": " removed",
+    "kept_current": " kept as current",
+    "set_to_none": " set to none",
+}
+
+
+def _dropped_references_suffix(result: dict) -> str:
+    """The journal's note on references a snapshot restore left out because
+    Dispatcharr no longer has them (bead hjtln.38), naming the first
+    :data:`_MAX_JOURNALED_SKIPPED_IDS` and counting the rest; empty when
+    there are none."""
+    dropped = [item for item in result.get("dropped_references") or [] if isinstance(item, dict)]
+    if not dropped:
+        return ""
+    shown = ", ".join(
+        f"channel {item.get('id')} "
+        f"{_DROPPED_REFERENCE_LABELS.get(item.get('field'), 'reference')} "
+        f"{item.get('referenceId')}"
+        f"{_DROPPED_REFERENCE_RESULTS.get(item.get('result'), '')}"
+        for item in dropped[:_MAX_JOURNALED_SKIPPED_IDS]
+    )
+    hidden = len(dropped) - _MAX_JOURNALED_SKIPPED_IDS
+    more = f" and {hidden} more" if hidden > 0 else ""
+    return (
+        f", dropped {len(dropped)} reference(s) no longer in Dispatcharr "
+        f"({shown}{more})"
+    )
 
 
 @router.post("/executions/{execution_id}/rollback")
@@ -2183,11 +3450,19 @@ async def rollback_auto_creation_execution(
       carries ``entities_removed`` / ``entities_restored``.
 
     Status codes:
-      * 409 — the execution has a snapshot and ``confirm`` was not set.
+      * 409 — the execution has a snapshot and ``confirm`` was not set, a
+        rollback or snapshot restore of this execution is already in
+        progress (bead hjtln.20), the run is still running (bead
+        hjtln.22), or another execution's revert, any pipeline run or a
+        replay compensation is in flight (bead hjtln.26). In all but the
+        first case nothing was changed or journaled.
       * 400 — other guard failures (already rolled back, dry-run, nothing to
         undo).
       * 200 — rollback performed (legacy or restore shape; on the restore path
-        ``success`` is False with ``failed_channels`` when any channel failed).
+        ``success`` is False with ``failed_channels`` when any channel failed;
+        on the journal-driven paths ``success`` is False with
+        ``retryable: true`` when a write failed, and the run stays open for a
+        retry; bead hjtln.17).
     """
     logger.debug(
         "[AUTO-CREATE] POST /executions/%s/rollback (confirm=%s)",
@@ -2207,6 +3482,13 @@ async def rollback_auto_creation_execution(
         )
 
         if not result["success"]:
+            # Another rollback or restore of this execution is in flight
+            # (bead hjtln.20), the run itself is still running (bead
+            # hjtln.22), or another execution's revert, any pipeline run or
+            # a replay compensation is in flight (bead hjtln.26): nothing was
+            # read or written; 409, no journal.
+            if _revert_refused_before_start(result):
+                raise HTTPException(status_code=409, detail=result.get("error"))
             # Snapshot present + no confirm → 409 (acknowledge the overwrite,
             # uc51o.5). The restore path still returns success=False WITH
             # restore counts on a partial failure; that is handled below as a
@@ -2214,9 +3496,11 @@ async def rollback_auto_creation_execution(
             if result.get("requires_confirm"):
                 raise HTTPException(status_code=409, detail=result.get("error"))
             # A restore that was ATTEMPTED returns counts even when success is
-            # False (partial failure) — let that fall through to 200. Only
-            # pre-attempt guard failures (no counts) become 400.
-            if "restored_channels" not in result:
+            # False (partial failure), and so does a journal-driven rollback
+            # left ``retryable`` (bead hjtln.17) — let those fall through to
+            # 200 so the caller sees what was not reverted. Only pre-attempt
+            # guard failures become 400.
+            if "restored_channels" not in result and not result.get("retryable"):
                 raise HTTPException(
                     status_code=400, detail=result.get("error", "Rollback failed"),
                 )
@@ -2236,17 +3520,62 @@ async def rollback_auto_creation_execution(
                     f"Rolled back '{rule_name}' via snapshot restore: "
                     f"removed {removed} created channel(s), "
                     f"restored {restored} channel(s)"
+                    + _skipped_deleted_suffix(result)
+                    + _dropped_references_suffix(result)
+                    + _left_in_place_suffix(result)
                     + (f", {failed} failed" if failed else "")
                 )
             else:
                 # Legacy delete-created-only path.
                 removed = result.get("entities_removed", 0)
                 restored = result.get("entities_restored", 0)
-                description = (
-                    f"Rolled back '{rule_name}': removed {removed} channel(s), "
-                    f"restored {restored} entit{'y' if restored == 1 else 'ies'}"
+                skipped_numbers = len(result.get("skipped_number_restores") or [])
+                skipped_fields = len(result.get("skipped_field_restores") or [])
+                overwritten_fields = len(result.get("overwritten_field_changes") or [])
+                replaced_lists = len(result.get("stream_list_changes") or [])
+                shared_numbers = len({
+                    item.get("channelId") for item in result.get("number_collisions") or []
+                })
+                not_reverted = result.get("streams_not_restored") or []
+                streams_not_removed = sum(
+                    1 for item in not_reverted
+                    if item.get("reason") in ("remove_failed", "remove_rejected")
                 )
-            journal.log_entry(
+                streams_not_restored = len(not_reverted) - streams_not_removed
+                entities_not_reverted = len(result.get("entities_not_reverted") or [])
+                # Bead hjtln.17: a rollback with failed writes is not marked
+                # rolled back, and the journal says it needs a retry.
+                verb = "Rolled back" if result.get("success") else "Partially rolled back"
+                description = (
+                    f"{verb} '{rule_name}': removed {removed} channel(s), "
+                    f"restored {restored} entit{'y' if restored == 1 else 'ies'}"
+                    # Bead wbqlf: a number left as found. The engine sends
+                    # none since beads 96wbv and rmjpm.
+                    + (f", left {skipped_numbers} channel number(s) as found"
+                       if skipped_numbers else "")
+                    # Bead hjtln.30: a field restored over a later change,
+                    # and a field that could not be restored.
+                    + (f", overwrote {overwritten_fields} later field change(s)"
+                       if overwritten_fields else "")
+                    + (f", could not restore {skipped_fields} field(s)"
+                       if skipped_fields else "")
+                    # Review M1 (round 1): recorded stream lists written
+                    # back over a list that had changed.
+                    + (f", replaced {replaced_lists} channel stream list(s) that had changed"
+                       if replaced_lists else "")
+                    # Bead 96wbv: a restored number another channel uses.
+                    + (f", restored {shared_numbers} channel number(s) another channel also uses"
+                       if shared_numbers else "")
+                    # Bead hjtln.9: a removed stream that could not be put back.
+                    + (f", could not put back {streams_not_restored} removed stream(s)"
+                       if streams_not_restored else "")
+                    + (f", could not take off {streams_not_removed} added stream(s)"
+                       if streams_not_removed else "")
+                    + (f", could not revert {entities_not_reverted} channel(s) or group(s)"
+                       if entities_not_reverted else "")
+                    + ("; retry the rollback" if not result.get("success") else "")
+                )
+            journaled = journal.log_entry(
                 category="auto_creation",
                 action_type="rollback",
                 entity_id=execution_id,
@@ -2256,11 +3585,73 @@ async def rollback_auto_creation_execution(
         finally:
             session.close()
 
+        return journal_residue.respond(
+            result, [journaled],
+            context=f"rollback execution {execution_id}", log_tag="AUTO-CREATE",
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            "[AUTO-CREATE] Failed to rollback auto-creation execution %s: %s",
+            execution_id, redact_exception(e),
+        )
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.get("/executions/{execution_id}/rollback-preview")
+async def preview_auto_creation_rollback(
+    execution_id: int,
+    _admin=RequireAdminIfEnabled,
+):
+    """What a rollback of this execution would do to channel fields, without
+    doing it (beads hjtln.30 and 96wbv). Admin only. Read-only: writes
+    nothing to Dispatcharr or ECM and journals nothing.
+
+    A no-snapshot run, whether or not it merged streams (bead rmjpm), puts
+    the channel number, logo, tvg_id, EPG and stream-profile values it wrote
+    back to their pre-run values, even over a change made after the run. The response lists, for
+    the confirmation:
+
+    * ``overwritten_field_changes`` — fields whose current value
+      (``replacedValue``) the rollback would replace with the pre-run value
+      (``restoredValue``); a channel number is ``field: "channel_number"``;
+    * ``skipped_field_restores`` — fields it cannot restore, with ``reason``;
+    * ``stream_list_changes`` — for a run that merged nothing, each channel
+      whose recorded stream list the rollback writes back over a list that
+      has changed: ``removedStreams`` (taken off), ``restoredStreams`` (put
+      back), ``orderOnly`` (only the order changes) or ``unread``;
+    * ``number_collisions`` — restored channel numbers another channel would
+      then also use (``number``, ``otherChannelId``, ``otherChannelName``).
+      Dispatcharr allows duplicate numbers, so they are restored anyway.
+      ``number_collisions_checked`` is False when the channel list could
+      not be read.
+
+    ``field_restores_checked`` is False (lists empty) for any other run. The
+    rollback result lists all three again, since the state can change before
+    the rollback runs.
+
+    Status codes: 200 — preview; 404 — unknown execution.
+    """
+    try:
+        from channel_pipeline_engine import get_channel_pipeline_engine, init_channel_pipeline_engine
+
+        engine = get_channel_pipeline_engine()
+        if not engine:
+            client = get_client()
+            engine = await init_channel_pipeline_engine(client)
+
+        result = await engine.preview_rollback(execution_id)
+        if not result.get("success"):
+            raise HTTPException(status_code=404, detail=result.get("error", "Execution not found"))
         return result
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to rollback auto-creation execution %s: %s", execution_id, e)
+        logger.error(
+            "[AUTO-CREATE] Failed to preview rollback of execution %s: %s",
+            execution_id, redact_exception(e),
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -2290,15 +3681,33 @@ async def restore_auto_creation_snapshot(
     cannot skip it.
 
     Returns a structured result — ``removed_channels`` / ``restored_channels``
-    counts plus a per-item ``failed_channels`` list. Partial failures are
-    SURFACED (a snapshot channel deleted since the run, a vanished stream id):
-    the operation does NOT abort on the first failure and does NOT report
-    blanket success if any item failed.
+    counts plus per-item ``skipped_channels``, ``dropped_references`` and
+    ``failed_channels`` lists. Partial failures are SURFACED (a failed write): the
+    operation does NOT abort on the first failure and does NOT report blanket
+    success if any item failed. A snapshot channel Dispatcharr reports as not
+    found (a 404 on its own resource, deleted since the run, with the
+    connection confirmed by a channel-list read) is listed in
+    ``skipped_channels`` with reason ``channel_deleted``; it is not a failure
+    and does not hold the run open (bead hjtln.36). A stream, channel group
+    or EPG entry a read confirms Dispatcharr no longer has is listed in
+    ``dropped_references`` with its ``result``: a stream is ``removed`` from
+    the list, the group is ``kept_current`` (left out of the write), the EPG
+    entry is ``set_to_none`` (bead hjtln.38). A channel or group the run
+    created whose delete Dispatcharr refused for good (a permanent 4xx, as
+    the no-snapshot rollback classifies it) is left in place and listed in
+    ``entities_not_reverted`` with its ``statusCode``, plus ``refusal``
+    ``m3u_account_linked`` for a group an M3U account links; it is not a
+    failure and does not hold the run open (beads ew4p6 and 9bnrd).
 
     Status codes:
       * 400 — ``confirm`` not set (warning unacknowledged), or the execution is
         a dry-run / already reverted.
       * 404 — no snapshot for this execution (use ``/rollback`` instead).
+      * 409 — a rollback or snapshot restore of this execution is already in
+        progress (bead hjtln.20), the run is still running (bead
+        hjtln.22), or another execution's revert, any pipeline run or a
+        replay compensation is in flight (bead hjtln.26); nothing was
+        changed, nothing journaled.
       * 200 — restore attempted. ``success`` is False (with the failures
         listed) when any channel failed; True when all succeeded.
     """
@@ -2330,6 +3739,11 @@ async def restore_auto_creation_snapshot(
 
         result = await engine.restore_snapshot(execution_id, restored_by="api")
 
+        # Refused before it started (beads hjtln.20, hjtln.22, hjtln.26):
+        # nothing was read or written; 409, no journal.
+        if _revert_refused_before_start(result):
+            raise HTTPException(status_code=409, detail=result.get("error"))
+
         # No snapshot → 404 with guidance to use /rollback (ADR-010 §D8 step 1).
         if result.get("no_snapshot"):
             raise HTTPException(status_code=404, detail=result.get("error"))
@@ -2349,7 +3763,7 @@ async def restore_auto_creation_snapshot(
         failed = len(result.get("failed_channels", []))
         session = get_session()
         try:
-            journal.log_entry(
+            journaled = journal.log_entry(
                 category="auto_creation",
                 action_type="restore_snapshot",
                 entity_id=execution_id,
@@ -2358,19 +3772,25 @@ async def restore_auto_creation_snapshot(
                     f"Restored snapshot for '{rule_name}': "
                     f"removed {removed} created channel(s), "
                     f"restored {restored} channel(s)"
+                    + _skipped_deleted_suffix(result)
+                    + _dropped_references_suffix(result)
+                    + _left_in_place_suffix(result)
                     + (f", {failed} failed" if failed else "")
                 ),
             )
         finally:
             session.close()
 
-        return result
+        return journal_residue.respond(
+            result, [journaled],
+            context=f"restore_snapshot execution {execution_id}", log_tag="AUTO-CREATE",
+        )
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception(
+        logger.error(
             "[AUTO-CREATE] Failed to restore snapshot for execution %s: %s",
-            execution_id, e,
+            execution_id, redact_exception(e),
         )
         raise HTTPException(status_code=500, detail="Internal server error")
 
@@ -2408,7 +3828,10 @@ async def export_auto_creation_rules_yaml():
                 logger.debug("[AUTO-CREATE-YAML] Fetched channel groups in %.1fms", elapsed_ms)
                 group_id_to_name = {g["id"]: g["name"] for g in groups}
             except Exception as e:
-                logger.warning("[AUTO-CREATE-YAML] Could not fetch channel groups for YAML export: %s", e)
+                logger.warning(
+                    "[AUTO-CREATE-YAML] Could not fetch channel groups for YAML export: %s",
+                    redact_log_diagnostic(str(e)),
+                )
             try:
                 start = time.time()
                 m3u_accounts = await client.get_m3u_accounts()
@@ -2416,7 +3839,10 @@ async def export_auto_creation_rules_yaml():
                 logger.debug("[AUTO-CREATE-YAML] Fetched M3U accounts in %.1fms", elapsed_ms)
                 m3u_id_to_name = {a["id"]: a["name"] for a in m3u_accounts}
             except Exception as e:
-                logger.warning("[AUTO-CREATE-YAML] Could not fetch M3U accounts for YAML export: %s", e)
+                logger.warning(
+                    "[AUTO-CREATE-YAML] Could not fetch M3U accounts for YAML export: %s",
+                    redact_log_diagnostic(str(e)),
+                )
 
             export_data = {
                 "version": 1,
@@ -2425,6 +3851,16 @@ async def export_auto_creation_rules_yaml():
             }
 
             for rule in rules:
+                required_provider_ids = rule.get_required_provider_ids()
+                required_provider_names = [
+                    m3u_id_to_name.get(provider_id)
+                    for provider_id in required_provider_ids
+                ]
+                if not all(
+                    isinstance(name, str) and name.strip()
+                    for name in required_provider_names
+                ):
+                    required_provider_names = []
                 _qto = getattr(rule, "quality_tie_break_order", None)
                 if isinstance(_qto, str) and _qto.strip():
                     yaml_quality_tie = _qto.strip().lower()
@@ -2467,6 +3903,12 @@ async def export_auto_creation_rules_yaml():
                     "quality_tie_break_order": yaml_quality_tie,
                     "quality_m3u_tie_break_enabled": yaml_quality_m3u_enabled,
                     "normalization_group_ids": rule.get_normalization_group_ids(),
+                    "required_provider_ids": (
+                        rule.required_provider_ids
+                        if isinstance(rule.get_required_provider_ids_error(), str)
+                        else required_provider_ids
+                    ),
+                    "required_provider_names": required_provider_names,
                     "skip_struck_streams": rule.skip_struck_streams or False,
                     "probe_on_sort": rule.probe_on_sort or False,
                     "orphan_action": rule.orphan_action or "delete",
@@ -2489,7 +3931,9 @@ async def export_auto_creation_rules_yaml():
 
                 export_data["rules"].append(rule_dict)
 
-            yaml_content = yaml.dump(export_data, default_flow_style=False, sort_keys=False)
+            # safe_dump: the import reads with the bounded safe loader, which
+            # refuses any !!python tag the full dumper could write (…-zmcuc).
+            yaml_content = yaml.safe_dump(export_data, default_flow_style=False, sort_keys=False)
 
             return PlainTextResponse(
                 content=yaml_content,
@@ -2501,7 +3945,9 @@ async def export_auto_creation_rules_yaml():
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to export auto-creation rules: %s", e)
+        logger.error(
+            "[AUTO-CREATE] Failed to export auto-creation rules: %s", redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -2509,9 +3955,9 @@ async def export_auto_creation_rules_yaml():
 async def import_auto_creation_rules_yaml(request: ImportYAMLRequest, _admin=RequireAdminIfEnabled):
     """Import auto-creation rules from YAML.
 
-    Supports portable name fields: if group_name/target_group_name/m3u_account_name
-    are present and corresponding IDs are missing, names are resolved to local IDs.
-    Explicit IDs always take priority over names.
+    Supports portable name fields. Complete exported required-provider names
+    resolve to local IDs so cross-installation imports ignore stale source IDs;
+    exports without a complete name map retain IDs for same-install recovery.
     """
     logger.debug("[AUTO-CREATE-YAML] POST /import/yaml - overwrite=%s", request.overwrite)
     try:
@@ -2521,22 +3967,43 @@ async def import_auto_creation_rules_yaml(request: ImportYAMLRequest, _admin=Req
 
         # Parse YAML
         try:
-            data = yaml.safe_load(request.yaml_content)
-            logger.debug("[AUTO-CREATE-YAML] Parsed YAML with %s rules", len(data.get('rules', data) if isinstance(data, dict) else data))
+            # Off the event loop (bead yx2pn): the bounded parser is pure Python.
+            data = await asyncio.to_thread(
+                safe_load_bounded, request.yaml_content, max_nodes=IMPORT_MAX_NODES
+            )
+        except YamlSafetyError as e:
+            logger.warning(
+                "[AUTO-CREATE-YAML] Import refused: %s", redact_log_diagnostic(str(e))
+            )
+            raise HTTPException(
+                status_code=400, detail=limit_message("Rule import", "import", e)
+            )
         except yaml.YAMLError as e:
-            raise HTTPException(status_code=400, detail=f"Invalid YAML: {e}")
+            # The operator's own parse error: the problem and its position are
+            # actionable. The quoted snippet is left out: PyYAML cuts it with
+            # " ... ", which splits a URL so the URL rules no longer match and
+            # an Xtream Codes user or password survives the scrub
+            # (enhancedchannelmanager-f88y3.2 review S1).
+            raise HTTPException(status_code=400, detail=_yaml_error_detail(e))
 
         # Accept both {"rules": [...]} and a bare list of rules
         if isinstance(data, list):
             data = {"rules": data}
 
-        if not data or "rules" not in data:
+        if not isinstance(data, dict) or "rules" not in data:
             raise HTTPException(status_code=400, detail="YAML must contain a 'rules' array or be a list of rules")
+        if not isinstance(data["rules"], list) or not all(
+            isinstance(rule, dict) for rule in data["rules"]
+        ):
+            raise HTTPException(status_code=400, detail="'rules' must be a list of rule mappings")
+        logger.debug("[AUTO-CREATE-YAML] Parsed YAML with %s rules", len(data["rules"]))
 
         # Build name→id lookup maps for portable import
         client = get_client()
         group_name_to_id = {}
         m3u_name_to_id = {}
+        m3u_ids = set()
+        m3u_lookup_available = False
         try:
             start = time.time()
             groups = await client.get_channel_groups()
@@ -2544,15 +4011,23 @@ async def import_auto_creation_rules_yaml(request: ImportYAMLRequest, _admin=Req
             logger.debug("[AUTO-CREATE-YAML] Fetched channel groups in %.1fms", elapsed_ms)
             group_name_to_id = {g["name"].lower(): g["id"] for g in groups}
         except Exception as e:
-            logger.warning("[AUTO-CREATE-YAML] Could not fetch channel groups for YAML import: %s", e)
+            logger.warning(
+                "[AUTO-CREATE-YAML] Could not fetch channel groups for YAML import: %s",
+                redact_log_diagnostic(str(e)),
+            )
         try:
             start = time.time()
             m3u_accounts = await client.get_m3u_accounts()
             elapsed_ms = (time.time() - start) * 1000
             logger.debug("[AUTO-CREATE-YAML] Fetched M3U accounts in %.1fms", elapsed_ms)
             m3u_name_to_id = {a["name"].lower(): a["id"] for a in m3u_accounts}
+            m3u_ids = {a["id"] for a in m3u_accounts}
+            m3u_lookup_available = True
         except Exception as e:
-            logger.warning("[AUTO-CREATE-YAML] Could not fetch M3U accounts for YAML import: %s", e)
+            logger.warning(
+                "[AUTO-CREATE-YAML] Could not fetch M3U accounts for YAML import: %s",
+                redact_log_diagnostic(str(e)),
+            )
 
         session = get_session()
         try:
@@ -2567,6 +4042,19 @@ async def import_auto_creation_rules_yaml(request: ImportYAMLRequest, _admin=Req
                     logger.debug("[AUTO-CREATE-YAML]   Action %s from YAML: type=%s, params={%s}", j, action.get('type'), ', '.join('%s=%s' % (k, v) for k, v in action.items() if k != 'type'))
                 for j, cond in enumerate(rule_data.get("conditions", [])):
                     logger.debug("[AUTO-CREATE-YAML]   Condition %s from YAML: type=%s, value=%s, connector=%s", j, cond.get('type'), cond.get('value'), cond.get('connector'))
+                # GH #1055: store actions flat. A nested ``params`` wrapper is
+                # flattened before group_name resolution and validation; a key
+                # given both ways with different values rejects the rule.
+                if "actions" in rule_data:
+                    flat_actions, action_conflicts = normalize_actions(rule_data["actions"])
+                    if action_conflicts:
+                        errors.append({
+                            "rule_index": i,
+                            "rule_name": rule_name,
+                            "errors": action_conflicts,
+                        })
+                        continue
+                    rule_data["actions"] = flat_actions
                 # Resolve portable name fields to local IDs
                 # target_group_name → target_group_id
                 if not rule_data.get("target_group_id") and rule_data.get("target_group_name"):
@@ -2598,9 +4086,78 @@ async def import_auto_creation_rules_yaml(request: ImportYAMLRequest, _admin=Req
                     # Strip transient name fields from stored data
                     action.pop("group_name", None)
 
+                required_ids_present = "required_provider_ids" in rule_data
+                required_names_present = "required_provider_names" in rule_data
+                required_ids = rule_data.get("required_provider_ids")
+                required_names = rule_data.get("required_provider_names")
+                if required_names_present and required_names not in (None, []):
+                    if not isinstance(required_names, list):
+                        errors.append({
+                            "rule_index": i,
+                            "rule_name": rule_name,
+                            "errors": ["required_provider_names must be a list"],
+                        })
+                        continue
+                    required_ids = []
+                    unresolved_names = []
+                    for name in required_names:
+                        resolved_id = m3u_name_to_id.get(str(name).lower())
+                        if resolved_id is None:
+                            unresolved_names.append(name)
+                        else:
+                            required_ids.append(resolved_id)
+                    if unresolved_names:
+                        errors.append({
+                            "rule_index": i,
+                            "rule_name": rule_name,
+                            "errors": [
+                                "Required provider name(s) not found locally: "
+                                + ", ".join(map(str, unresolved_names))
+                            ],
+                        })
+                        continue
+                    rule_data["required_provider_ids"] = required_ids
+                elif not required_ids_present:
+                    required_ids = []
+
+                if required_ids not in (None, []):
+                    valid_shape = (
+                        isinstance(required_ids, list)
+                        and all(
+                            isinstance(item, int) and not isinstance(item, bool) and item > 0
+                            for item in required_ids
+                        )
+                        and len(set(required_ids)) >= 2
+                    )
+                    invalid_ids = (
+                        [item for item in required_ids if item not in m3u_ids]
+                        if valid_shape and m3u_lookup_available else []
+                    )
+                    if not valid_shape or not m3u_lookup_available or invalid_ids:
+                        errors.append({
+                            "rule_index": i,
+                            "rule_name": rule_name,
+                            "errors": [
+                                "required_provider_ids must contain at least two distinct, existing providers"
+                                + (f"; missing IDs: {invalid_ids}" if invalid_ids else "")
+                            ],
+                        })
+                        continue
+                    rule_data["required_provider_ids"] = sorted(set(required_ids))
+                elif required_ids is None or required_ids == []:
+                    rule_data["required_provider_ids"] = []
+                else:
+                    errors.append({
+                        "rule_index": i,
+                        "rule_name": rule_name,
+                        "errors": ["required_provider_ids must be a list"],
+                    })
+                    continue
+
                 # Strip transient name fields from rule-level data
                 rule_data.pop("target_group_name", None)
                 rule_data.pop("m3u_account_name", None)
+                rule_data.pop("required_provider_names", None)
                 # Validate rule
                 conditions = rule_data.get("conditions", [])
                 actions = rule_data.get("actions", [])
@@ -2636,6 +4193,7 @@ async def import_auto_creation_rules_yaml(request: ImportYAMLRequest, _admin=Req
                         continue
 
                 try:
+                    required_provider_ids = rule_data.get("required_provider_ids") or []
                     active_from = _parse_yaml_active_date(
                         rule_data.get("active_from"), "active_from"
                     )
@@ -2654,7 +4212,7 @@ async def import_auto_creation_rules_yaml(request: ImportYAMLRequest, _admin=Req
                     errors.append({
                         "rule_index": i,
                         "rule_name": rule_data.get("name", f"Rule {i}"),
-                        "errors": [str(exc)],
+                        "errors": [str(exc)],  # stored-exception-text: fixed date-field messages raised just above and by _parse_yaml_active_date
                     })
                     continue
 
@@ -2688,6 +4246,7 @@ async def import_auto_creation_rules_yaml(request: ImportYAMLRequest, _admin=Req
                                 rule_data.get("quality_m3u_tie_break_enabled")
                             )
                         existing.normalization_group_ids = _resolve_normalization_group_ids(rule_data, session)
+                        existing.set_required_provider_ids(required_provider_ids)
                         existing.skip_struck_streams = rule_data.get("skip_struck_streams", False)
                         existing.probe_on_sort = rule_data.get("probe_on_sort", False)
                         existing.orphan_action = rule_data.get("orphan_action", "delete")
@@ -2732,6 +4291,8 @@ async def import_auto_creation_rules_yaml(request: ImportYAMLRequest, _admin=Req
                         quality_tie_break_order=rule_data.get("quality_tie_break_order", "desc"),
                         quality_m3u_tie_break_enabled=bool(rule_data.get("quality_m3u_tie_break_enabled", True)),
                         normalization_group_ids=_resolve_normalization_group_ids(rule_data, session),
+                        required_provider_ids=(json.dumps(required_provider_ids)
+                                               if required_provider_ids else None),
                         skip_struck_streams=rule_data.get("skip_struck_streams", False),
                         probe_on_sort=rule_data.get("probe_on_sort", False),
                         orphan_action=rule_data.get("orphan_action", "delete"),
@@ -2765,14 +4326,15 @@ async def import_auto_creation_rules_yaml(request: ImportYAMLRequest, _admin=Req
                 session.commit()
 
             # Log to journal
+            journaled: list = []
             if imported:
-                journal.log_entry(
+                journaled.append(journal.log_entry(
                     category="auto_creation",
                     action_type="import",
                     entity_id=None,
                     entity_name="YAML Import",
                     description=f"Imported {len(imported)} auto-creation rules from YAML"
-                )
+                ))
 
             result = {
                 "success": True,
@@ -2781,13 +4343,17 @@ async def import_auto_creation_rules_yaml(request: ImportYAMLRequest, _admin=Req
             }
             if warnings:
                 result["warnings"] = warnings
-            return result
+            return journal_residue.respond(
+                result, journaled, context="import rules yaml", log_tag="AUTO-CREATE-YAML",
+            )
         finally:
             session.close()
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to import auto-creation rules: %s", e)
+        logger.error(
+            "[AUTO-CREATE] Failed to import auto-creation rules: %s", redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -2920,8 +4486,10 @@ async def preview_fuzzy_matches(
             if truncated:
                 break
     except Exception as e:
-        logger.warning("[AUTO-CREATE] fuzzy-preview channel fetch failed: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning(
+            "[AUTO-CREATE] fuzzy-preview channel fetch failed: %s", redact_log_diagnostic(str(e))
+        )
+        raise HTTPException(status_code=500, detail=_CHANNEL_FETCH_FAILED)
 
     # --- Fetch streams in the scoped groups (capped) ---
     streams: list[dict] = []
@@ -2948,8 +4516,10 @@ async def preview_fuzzy_matches(
                     break
                 spage += 1
     except Exception as e:
-        logger.warning("[AUTO-CREATE] fuzzy-preview stream fetch failed: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning(
+            "[AUTO-CREATE] fuzzy-preview stream fetch failed: %s", redact_log_diagnostic(str(e))
+        )
+        raise HTTPException(status_code=500, detail=_STREAM_FETCH_FAILED)
 
     # Build the candidate (channel) list scoped to the allowed groups and the
     # per-candidate tvg_id map for the override rung.
@@ -3044,6 +4614,7 @@ class EventSyncPreviewRequest(BaseModel):
 
     rule_id: Optional[int] = None
     event_sync_config: Optional[dict] = None
+    cleanup_rule_id: Optional[int] = Field(default=None, strict=True, gt=0)
 
     @model_validator(mode="after")
     def _exactly_one_source(self):
@@ -3052,6 +4623,10 @@ class EventSyncPreviewRequest(BaseModel):
                 "provide exactly one of rule_id (preview a saved rule) or "
                 "event_sync_config (preview before saving)"
             )
+        if self.cleanup_rule_id is not None and (
+            self.rule_id is not None or not (self.event_sync_config or {}).get("detach_stale_streams")
+        ):
+            raise ValueError("cleanup_rule_id requires an inline cleanup-enabled config")
         return self
 
 
@@ -3158,8 +4733,10 @@ async def _fetch_and_resolve_event_sync(
                 break
             cpage += 1
     except Exception as e:
-        logger.warning("[EVENT-SYNC] master-channel fetch failed: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning(
+            "[EVENT-SYNC] master-channel fetch failed: %s", redact_log_diagnostic(str(e))
+        )
+        raise HTTPException(status_code=500, detail="Failed to fetch master channels from Dispatcharr.")
 
     # Identity name -> current channel id, re-resolved on THIS call (stateless
     # recompute; the matcher never sees ids). bead parse-from-stream: identity
@@ -3170,8 +4747,10 @@ async def _fetch_and_resolve_event_sync(
             bool(config.get("parse_master_from_stream")),
         )
     except Exception as e:
-        logger.warning("[EVENT-SYNC] master identity build failed: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning(
+            "[EVENT-SYNC] master identity build failed: %s", redact_log_diagnostic(str(e))
+        )
+        raise HTTPException(status_code=500, detail="Failed to resolve master channel identities.")
     master_names = sorted(name_to_id)
 
     # Master-group reality echo (bead at41p) — when master_group_id and the
@@ -3211,7 +4790,7 @@ async def _fetch_and_resolve_event_sync(
         except Exception as e:
             logger.warning(
                 "[EVENT-SYNC] staleness lookup failed (%s) — stream-name "
-                "freshness unknown for this preview", e,
+                "freshness unknown for this preview", redact_log_diagnostic(str(e)),
             )
         # bead jiscc: provider-scoped secondary scopes. m3u_account_id filters
         # the fetch to one provider; None = the whole group.
@@ -3315,8 +4894,8 @@ async def _fetch_and_resolve_event_sync(
     except HTTPException:
         raise
     except Exception as e:
-        logger.warning("[EVENT-SYNC] stream fetch failed: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning("[EVENT-SYNC] stream fetch failed: %s", redact_log_diagnostic(str(e)))
+        raise HTTPException(status_code=500, detail=_STREAM_FETCH_FAILED)
 
     # bead 6xxmp: stream ids already on a master channel — the resolver drops
     # the master group's own already-attached streams so preview's would-attach
@@ -3406,6 +4985,7 @@ async def preview_event_sync(
     )
 
     config = await _load_event_sync_preview_config(request)
+    preview_rule_id = request.rule_id if request.rule_id is not None else request.cleanup_rule_id
     master_group_id = config["master_group_id"]
     secondary_group_ids = config["secondary_group_ids"]
     client = get_client()
@@ -3419,21 +4999,21 @@ async def preview_event_sync(
     decisions = None
     pending_fps: frozenset = frozenset()
     exclusion_keys: frozenset = frozenset()
-    if request.rule_id is not None:
+    if preview_rule_id is not None:
         session = get_session()
         try:
-            decisions = load_review_decisions(session, request.rule_id)
-            pending_fps = load_pending_fingerprints(session, request.rule_id)
+            decisions = load_review_decisions(session, preview_rule_id)
+            pending_fps = load_pending_fingerprints(session, preview_rule_id)
             # ti939.3.5: operator never-attach exclusions feed the SAME
             # shared resolver, so the preview predicts exactly what a run
             # would suppress (excluded pairings report as
             # excluded_by_operator, never as would_attach).
-            exclusion_keys = load_exclusion_keys(session, request.rule_id)
+            exclusion_keys = load_exclusion_keys(session, preview_rule_id)
         except Exception as e:
             logger.warning(
                 "[EVENT-SYNC] preview: failed to load review-queue state "
                 "for rule %s (%s) — previewing without it",
-                request.rule_id, e,
+                request.rule_id, redact_log_diagnostic(str(e)),
             )
             decisions = None
             pending_fps = frozenset()
@@ -3464,7 +5044,7 @@ async def preview_event_sync(
         logger.warning(
             "[EVENT-SYNC] preview: failed to build cross-rule pre-flight "
             "context (%s) — pre-flight messages fall back to the generic "
-            "advice", e,
+            "advice", redact_log_diagnostic(str(e)),
         )
 
     # Fetch group settings ONCE and reuse for both the pre-flight and the
@@ -3474,10 +5054,11 @@ async def preview_event_sync(
         preflight = await check_event_sync_group_settings(
             client, config, all_settings=all_settings,
             other_master_rules=other_master_rules,
+            group_names=await _group_names_for_messages(client),
         )
     except Exception as e:
-        logger.warning("[EVENT-SYNC] preview pre-flight failed: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning("[EVENT-SYNC] preview pre-flight failed: %s", redact_log_diagnostic(str(e)))
+        raise HTTPException(status_code=500, detail="Event Sync pre-flight failed.")
 
     # Follow a Channel Group Override: when the master group is an auto-synced
     # SOURCE, Dispatcharr places its channels in the override TARGET group, so
@@ -3497,6 +5078,10 @@ async def preview_event_sync(
         config, client, effective_master_group_id, decisions=decisions,
         exclusions=exclusion_keys,
     )
+    if config.get("detach_stale_streams") is True:
+        from services.event_sync_cleanup import plan_cleanup
+        fetched["cleanup"] = await plan_cleanup(client, preview_rule_id, config)
+        fetched["cleanup"].pop("operations")
     resolution = fetched["resolution"]
     name_to_id = fetched["name_to_id"]
     group_names = fetched["group_names"]
@@ -3746,7 +5331,7 @@ async def preview_event_sync(
             logger.warning(
                 "[EVENT-SYNC] preview: promotion target-group fetch failed "
                 "(%s) — planning against an empty group (every unit shows "
-                "as create)", e,
+                "as create)", redact_log_diagnostic(str(e)),
             )
             target_channels = []
 
@@ -3845,6 +5430,7 @@ async def preview_event_sync(
         # in (promotion_out is None otherwise → the two ** expansions are
         # empty and the payload is byte-identical to the pre-feature shape).
         **({"promotion": promotion_out} if promotion_out is not None else {}),
+        **({"cleanup": fetched["cleanup"]} if "cleanup" in fetched else {}),
         "preflight": preflight,
         "summary": {
             "secondary_streams": len(resolution.resolved),
@@ -3900,7 +5486,9 @@ async def validate_auto_creation_rule(
         result = await run_cpu_bound(validate_rule, conditions, actions)
         return result
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to validate auto-creation rule: %s", e)
+        logger.error(
+            "[AUTO-CREATE] Failed to validate auto-creation rule: %s", redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -3965,8 +5553,34 @@ async def get_auto_creation_condition_schema():
 
 @router.get("/schema/actions")
 async def get_auto_creation_action_schema():
-    """Get the schema for available action types."""
+    """Get the schema for available action types.
+
+    Each entry's ``params`` map is a CATALOGUE of the parameters that action
+    type takes, not the shape to send. On the wire (create/update/import and
+    in every GET) an action is FLAT: the parameters sit next to ``type``, as
+    ``wire_format.example`` shows. A nested ``{"type": ..., "params": {...}}``
+    action is still accepted and flattened (GH #1055).
+    """
     from channel_pipeline_schema import ActionType
+
+    wire_format = {
+        "shape": "flat",
+        "description": (
+            "Send each action as one flat object: 'type' plus that type's "
+            "parameters as sibling keys. The 'params' map on each action type "
+            "below lists those parameters; it is not a wrapper to send. A "
+            "nested {'type': ..., 'params': {...}} action is accepted and "
+            "flattened, but a key given both at the top level and inside "
+            "'params' with different values is rejected."
+        ),
+        "example": {
+            "type": ActionType.CREATE_CHANNEL.value,
+            "name_template": "{stream_name}",
+            "channel_number": "1000-1299",
+            "group_id": 12,
+            "if_exists": "merge",
+        },
+    }
 
     actions = [
         {
@@ -3974,9 +5588,10 @@ async def get_auto_creation_action_schema():
             "description": "Create a new channel",
             "params": {
                 "name_template": {"type": "string", "default": "{stream_name}", "description": "Template for channel name"},
-                "channel_number": {"type": "string|integer", "default": "auto", "description": "'auto', specific number, or 'min-max' range"},
+                "channel_number": {"type": "string|integer", "default": "auto", "description": "'auto', '{provider_channel_number}', specific number, or 'min-max' range"},
                 "group_id": {"type": "integer", "optional": True, "description": "Target channel group ID"},
-                "if_exists": {"type": "string", "enum": ["skip", "merge", "update"], "default": "skip", "description": "Behavior if channel exists"}
+                "if_exists": {"type": "string", "enum": ["skip", "merge", "update"], "default": "skip", "description": "Behavior if channel exists"},
+                "tvg_id_mode": {"type": "string", "enum": ["inherit", "none"], "default": "inherit", "description": "Optional; omitted or JSON null uses 'inherit'. Use the string 'none' to suppress inheritance. 'inherit' copies the stream's tvg_id onto a NEW channel; 'none' creates the channel without it and skips THIS action's tvg_id back-fill when if_exists is 'update'. Existing tvg_ids and EPG assignments are never cleared, and other actions (assign_epg with set_tvg_id, assign_tvg_id) can still set one."}
             }
         },
         {
@@ -4029,10 +5644,26 @@ async def get_auto_creation_action_schema():
             }
         },
         {
+            "type": ActionType.UNASSIGN_PROFILE.value,
+            "description": "Remove a stream profile from the channel",
+            "params": {
+                "target": {"type": "string", "enum": ["selected", "all"], "default": "selected", "description": "Remove only the selected profile, or explicitly remove any assigned stream profile"},
+                "profile_id": {"type": "integer", "required_when": "target=selected", "description": "Stream profile ID to remove only when currently assigned"},
+            },
+        },
+        {
+            "type": ActionType.UNASSIGN_CHANNEL_PROFILE.value,
+            "description": "Remove the channel from selected or all channel profiles",
+            "params": {
+                "target": {"type": "string", "enum": ["selected", "all"], "default": "selected", "description": "Remove only selected memberships, or explicitly remove every membership"},
+                "channel_profile_ids": {"type": "array", "items": "integer", "required_when": "target=selected", "description": "Channel profile IDs to remove"},
+            },
+        },
+        {
             "type": ActionType.SET_CHANNEL_NUMBER.value,
             "description": "Set the channel number",
             "params": {
-                "value": {"type": "string|integer", "description": "'auto', specific number, or 'min-max' range"}
+                "value": {"type": "string|integer", "description": "'auto', '{provider_channel_number}', specific number, or 'min-max' range"}
             }
         },
         {
@@ -4052,7 +5683,7 @@ async def get_auto_creation_action_schema():
         }
     ]
 
-    return {"actions": actions}
+    return {"wire_format": wire_format, "actions": actions}
 
 
 @router.get("/schema/template-variables")
@@ -4070,6 +5701,7 @@ async def get_auto_creation_template_variables():
             {"name": "{quality_raw}", "description": "Resolution as number (e.g., 1080)"},
             {"name": "{provider}", "description": "M3U account name"},
             {"name": "{provider_id}", "description": "M3U account ID"},
+            {"name": "{provider_channel_number}", "description": "Channel number supplied by the M3U provider"},
             {"name": "{normalized_name}", "description": "Name after normalization rules"}
         ]
     }
@@ -4101,6 +5733,12 @@ _DEBUG_BUNDLE_PAGE_SIZE = 100
 _DEBUG_BUNDLE_FETCH_CONCURRENCY = 8
 _DEBUG_BUNDLE_JOB_TTL_SECONDS = 1800  # 30 minutes
 _DEBUG_BUNDLE_MAX_RETAINED_JOBS = 4
+# Finished bundles wait for download in the temp directory under these names.
+# One older than twice the TTL belongs to no job (see
+# sweep_orphaned_debug_bundles).
+_DEBUG_BUNDLE_ARTIFACT_PREFIX = "ecm-debug-bundle-"
+_DEBUG_BUNDLE_ARTIFACT_SUFFIX = ".tar.gz"
+_DEBUG_BUNDLE_ORPHAN_AGE_SECONDS = 2 * _DEBUG_BUNDLE_JOB_TTL_SECONDS
 # The accepted design sizes the default rotating set at 50 MiB. Keep bundle
 # ingestion at that bound even if an operator configures a larger on-disk set.
 _DEBUG_BUNDLE_LOG_BYTES_LIMIT = 50 * 1024 * 1024
@@ -4144,7 +5782,8 @@ async def _with_retry(coro_factory, *, what: str):
                 logger.warning(
                     "[AUTO-CREATE] Debug bundle: %s failed (attempt %d/%d), "
                     "retrying in %.1fs: %s",
-                    what, attempt + 1, _DEBUG_BUNDLE_FETCH_RETRIES, delay, e,
+                    what, attempt + 1, _DEBUG_BUNDLE_FETCH_RETRIES, delay,
+                    redact_log_diagnostic(str(e)),
                 )
                 await asyncio.sleep(delay)
     assert last_exc is not None  # loop ran >=1 time, so this is set on failure
@@ -4195,9 +5834,58 @@ def _remove_debug_bundle_job(job_id: str) -> None:
         job.artifact_path = None
 
 
-def _clear_debug_bundle_jobs_for_tests() -> None:
+def discard_debug_bundle_jobs() -> None:
+    """Drop every debug-bundle job and delete its artifact. Run at shutdown:
+    the jobs live only in this process, so nothing could download them later."""
     for job_id in list(_DEBUG_BUNDLE_JOBS):
         _remove_debug_bundle_job(job_id)
+
+
+def _clear_debug_bundle_jobs_for_tests() -> None:
+    discard_debug_bundle_jobs()
+
+
+def sweep_orphaned_debug_bundles() -> int:
+    """Delete debug-bundle artifacts no job can still own; return how many.
+
+    Run at startup and before each new bundle job (bead pdkke). A job's
+    artifact goes when it is downloaded, expires, or the job is discarded, but
+    a process killed before that leaves it in the temp directory. Only regular
+    files named like an artifact, owned by this user and older than
+    ``_DEBUG_BUNDLE_ORPHAN_AGE_SECONDS`` (twice the job TTL, so never a live
+    job's, even another ECM process's) are removed; a symlink is never
+    followed. Never raises.
+    """
+    directory = tempfile.gettempdir()
+    cutoff = time.time() - _DEBUG_BUNDLE_ORPHAN_AGE_SECONDS
+    uid = os.getuid()
+    removed = 0
+    try:
+        entries = list(os.scandir(directory))
+    except OSError as exc:
+        logger.debug("[AUTO-CREATE] Debug bundle sweep could not list the temp directory: %s",
+                     redact_exception_text(exc))
+        return 0
+    for entry in entries:
+        name = entry.name
+        if not (name.startswith(_DEBUG_BUNDLE_ARTIFACT_PREFIX)
+                and name.endswith(_DEBUG_BUNDLE_ARTIFACT_SUFFIX)):
+            continue
+        try:
+            info = entry.stat(follow_symlinks=False)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != uid
+                    or info.st_mtime >= cutoff):
+                continue
+            os.unlink(entry.path)
+            removed += 1
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            logger.debug("[AUTO-CREATE] Debug bundle sweep skipped one file: %s",
+                         redact_exception_text(exc))
+    if removed:
+        logger.info("[AUTO-CREATE] Removed %s orphaned debug bundle artifact(s)", removed)
+    return removed
 
 
 def _expire_debug_bundle_job(job_id: str, expected_job: _DebugBundleJob) -> None:
@@ -4247,10 +5935,23 @@ def _debug_bundle_principal_key(admin) -> str:
     return f"user:{admin.id}"
 
 
-def _persist_debug_bundle(payload: bytes) -> str:
-    descriptor, path = tempfile.mkstemp(
-        prefix="ecm-debug-bundle-", suffix=".tar.gz"
+def _allocate_debug_bundle_file() -> tuple[int, str]:
+    """Create an empty, private artifact file; return its descriptor and path."""
+    return tempfile.mkstemp(
+        prefix=_DEBUG_BUNDLE_ARTIFACT_PREFIX, suffix=_DEBUG_BUNDLE_ARTIFACT_SUFFIX
     )
+
+
+def _persist_debug_bundle(payload: bytes) -> str:
+    descriptor, path = _allocate_debug_bundle_file()
+    return _write_debug_bundle_file(descriptor, path, payload)
+
+
+def _write_debug_bundle_file(descriptor: int, path: str, payload: bytes) -> str:
+    """Write ``payload`` through ``descriptor``, fsync it and close it.
+
+    Closes the descriptor in every case and unlinks ``path`` on failure.
+    """
     try:
         os.fchmod(descriptor, 0o600)
         view = memoryview(payload)
@@ -4402,7 +6103,7 @@ async def _fetch_all_channels(client) -> tuple[list[dict], dict]:
                     logger.warning(
                         "[AUTO-CREATE] Debug bundle: channel page %d gave up after "
                         "%d attempts; skipping (bundle will be partial): %s",
-                        p, _DEBUG_BUNDLE_FETCH_RETRIES, page_results,
+                        p, _DEBUG_BUNDLE_FETCH_RETRIES, redact_exception_text(page_results),
                     )
                     continue
                 channels.extend(page_results)
@@ -4429,7 +6130,7 @@ async def _fetch_all_channels(client) -> tuple[list[dict], dict]:
             logger.warning(
                 "[AUTO-CREATE] Debug bundle: sequential channel page %d gave up "
                 "after %d attempts; stopping walk (bundle will be partial): %s",
-                page, _DEBUG_BUNDLE_FETCH_RETRIES, e,
+                page, _DEBUG_BUNDLE_FETCH_RETRIES, redact_log_diagnostic(str(e)),
             )
             break
         channels.extend(cursor.get("results", []) or [])
@@ -4469,7 +6170,7 @@ async def _fetch_stream_details(client, stream_ids: list[int], obfuscate_url) ->
                 logger.warning(
                     "[AUTO-CREATE] Debug bundle: stream batch gave up after %d "
                     "attempts; skipping (bundle will be partial): %s",
-                    _DEBUG_BUNDLE_FETCH_RETRIES, e,
+                    _DEBUG_BUNDLE_FETCH_RETRIES, redact_log_diagnostic(str(e)),
                 )
                 return []
 
@@ -4563,7 +6264,10 @@ async def _build_event_sync_matching_section(client) -> dict:
     isolated — one rule's fetch/resolve failure records an ``error`` on that
     rule's entry and never aborts the bundle.
     """
-    from channel_pipeline_schema import validate_event_sync_config
+    from channel_pipeline_schema import (
+        effective_pin_master_stream_first,
+        validate_event_sync_config,
+    )
     from models import ChannelPipelineRule
     from services.event_sync_preflight import (
         build_event_sync_master_rule_lookup,
@@ -4611,7 +6315,8 @@ async def _build_event_sync_matching_section(client) -> dict:
         all_settings = await client.get_all_m3u_group_settings()
     except Exception as e:
         logger.warning(
-            "[EVENT-SYNC] debug bundle: group-settings fetch failed: %s", e)
+            "[EVENT-SYNC] debug bundle: group-settings fetch failed: %s",
+            redact_log_diagnostic(str(e)))
         all_settings = {}
 
     for rule in event_sync_rules:
@@ -4651,13 +6356,14 @@ async def _build_event_sync_matching_section(client) -> dict:
                     other_master_rules=build_event_sync_master_rule_lookup(
                         event_sync_rules, exclude_rule_id=rule.id
                     ),
+                    group_names=await _group_names_for_messages(client),
                 )
             except Exception as e:  # noqa: BLE001 — never sink the bundle
                 logger.warning(
                     "[EVENT-SYNC] debug bundle: pre-flight failed for rule "
-                    "%s (%s): %s", rule.id, rule.name, e)
+                    "%s (%s): %s", rule.id, rule.name, redact_log_diagnostic(str(e)))
                 rule_entry["preflight"] = {
-                    "error": f"{type(e).__name__}: {e}",
+                    "error": _safe_failure_message(e),
                 }
 
             # Review-queue decisions feed the resolver so the bundle predicts
@@ -4673,7 +6379,8 @@ async def _build_event_sync_matching_section(client) -> dict:
             except Exception as e:
                 logger.warning(
                     "[EVENT-SYNC] debug bundle: review-queue load failed for "
-                    "rule %s (%s) — resolving without it", rule.id, e)
+                    "rule %s (%s) — resolving without it",
+                    rule.id, redact_log_diagnostic(str(e)))
                 decisions = None
                 exclusion_keys = frozenset()
             finally:
@@ -4740,6 +6447,12 @@ async def _build_event_sync_matching_section(client) -> dict:
                         "demote_stale_dateless", True),
                     "parse_master_from_stream": config.get(
                         "parse_master_from_stream", False),
+                    # bead g73sm: effective value (an absent key follows
+                    # parse_master_from_stream) and whether it was set.
+                    "pin_master_stream_first":
+                        effective_pin_master_stream_first(config),
+                    "pin_master_stream_first_explicit": isinstance(
+                        config.get("pin_master_stream_first"), bool),
                     "include_master_group_streams": config.get(
                         "include_master_group_streams", False),
                     # bead yjchp: the refresh-trigger opt-in — without it an
@@ -4771,8 +6484,8 @@ async def _build_event_sync_matching_section(client) -> dict:
         except Exception as e:  # noqa: BLE001 — one rule must not sink the bundle
             logger.warning(
                 "[EVENT-SYNC] debug bundle: rule %s (%s) diagnostics failed: "
-                "%s", rule.id, rule.name, e)
-            rule_entry["error"] = f"{type(e).__name__}: {e}"
+                "%s", rule.id, rule.name, redact_log_diagnostic(str(e)))
+            rule_entry["error"] = _safe_failure_message(e)
         section["rules"].append(rule_entry)
 
     section["rule_count"] = len(section["rules"])
@@ -4834,7 +6547,7 @@ async def _build_debug_bundle() -> tuple[str, bytes]:
         logger.warning(
             "[AUTO-CREATE] Debug bundle: could not fetch EPG sources (%s); EPG "
             "credential values are not known to the value-based rule",
-            epg_lookup_err,
+            redact_log_diagnostic(str(epg_lookup_err)),
         )
     settings_obj = get_config_settings()
     settings_dict = settings_obj.model_dump()
@@ -4889,9 +6602,9 @@ async def _build_debug_bundle() -> tuple[str, bytes]:
             logger.warning(
                 "[AUTO-CREATE] Debug bundle: could not derive collapsed M3U "
                 "group settings: %s",
-                e,
+                redact_log_diagnostic(str(e)),
             )
-            m3u_group_settings_data["error"] = f"{type(e).__name__}: {e}"
+            m3u_group_settings_data["error"] = _safe_failure_message(e)
     m3u_group_settings_str = json.dumps(
         m3u_group_settings_data, indent=2, default=str
     )
@@ -4905,9 +6618,10 @@ async def _build_debug_bundle() -> tuple[str, bytes]:
         ]
     except Exception as e:  # noqa: BLE001 — diagnostics must fail soft
         logger.warning(
-            "[AUTO-CREATE] Debug bundle: could not fetch channel profiles: %s", e
+            "[AUTO-CREATE] Debug bundle: could not fetch channel profiles: %s",
+            redact_log_diagnostic(str(e)),
         )
-        channel_profiles_data["error"] = f"{type(e).__name__}: {e}"
+        channel_profiles_data["error"] = _safe_failure_message(e)
     channel_profiles_str = json.dumps(channel_profiles_data, indent=2, default=str)
 
     # -- 1. Fetch channels and groups from Dispatcharr ----------------
@@ -4963,6 +6677,9 @@ async def _build_debug_bundle() -> tuple[str, bytes]:
                     "video_bitrate": stat.video_bitrate,
                     "is_black_screen": stat.is_black_screen or False,
                     "is_low_fps": stat.is_low_fps or False,
+                    "is_low_bitrate": stat.is_low_bitrate or False,
+                    "is_unstable": stat.is_unstable,
+                    "is_stalled": stat.is_stalled or False,
                     "consecutive_failures": stat.consecutive_failures or 0,
                     "last_probed": stat.last_probed.isoformat() + "Z" if stat.last_probed else None,
                 }
@@ -5058,7 +6775,9 @@ async def _build_debug_bundle() -> tuple[str, bytes]:
             export_rules["rules"].append(rule_dict)
 
         rule_count = len(rules)
-        yaml_content = yaml.dump(export_rules, default_flow_style=False, sort_keys=False)
+        # safe_dump: /rules/analyze/from-bundle reads this member back with the
+        # bounded safe loader (…-zmcuc).
+        yaml_content = yaml.safe_dump(export_rules, default_flow_style=False, sort_keys=False)
     finally:
         session.close()
 
@@ -5202,7 +6921,7 @@ async def _build_debug_bundle() -> tuple[str, bytes]:
         norm_rule_count = sum(len(v) for v in rules_by_group.values())
     finally:
         norm_session.close()
-    norm_yaml_content = yaml.dump(norm_export, default_flow_style=False, sort_keys=False, allow_unicode=True)
+    norm_yaml_content = yaml.safe_dump(norm_export, default_flow_style=False, sort_keys=False, allow_unicode=True)
 
     # -- 7. channel_groups_diagnostic.json — Channel Manager mismatch diagnosis
     # Run BEFORE logs.txt is captured so [GROUPS-DIAG] lines land in the log dump too.
@@ -5211,8 +6930,11 @@ async def _build_debug_bundle() -> tuple[str, bytes]:
         cg_diagnostic = build_channel_groups_diagnostic(groups, all_channels)
         cg_diagnostic_str = json.dumps(cg_diagnostic, indent=2, default=str)
     except Exception as e:
-        logger.warning("[AUTO-CREATE] Debug bundle: channel groups diagnostic failed: %s", e)
-        cg_diagnostic_str = json.dumps({"error": str(e)})
+        logger.warning(
+            "[AUTO-CREATE] Debug bundle: channel groups diagnostic failed: %s",
+            redact_log_diagnostic(str(e)),
+        )
+        cg_diagnostic_str = json.dumps({"error": _safe_failure_message(e)})
 
     # -- 7b. event_sync_matching.json — per-rule matching diagnostics (bead
     # 03nji). Runs the ZERO-WRITE resolver for every enabled event_sync rule so
@@ -5224,8 +6946,8 @@ async def _build_debug_bundle() -> tuple[str, bytes]:
     except Exception as e:  # noqa: BLE001 — never sink the whole bundle
         logger.warning(
             "[AUTO-CREATE] Debug bundle: event_sync matching section failed: %s",
-            e)
-        event_sync_matching = {"error": str(e), "rules": []}
+            redact_log_diagnostic(str(e)))
+        event_sync_matching = {"error": _safe_failure_message(e), "rules": []}
     event_sync_matching_str = json.dumps(event_sync_matching, indent=2, default=str)
     event_sync_rule_count = len(event_sync_matching.get("rules", []))
 
@@ -5392,6 +7114,9 @@ async def _build_debug_bundle() -> tuple[str, bytes]:
             "unprobed": total_streams - probed_success - probed_failed,
             "black_screen": black_screen_count,
             "low_fps": low_fps_count,
+            "low_bitrate": sum(1 for s in stream_stats_lookup.values() if s.is_low_bitrate),
+            "unstable": sum(1 for s in stream_stats_lookup.values() if s.is_unstable),
+            "stalled": sum(1 for s in stream_stats_lookup.values() if s.is_stalled),
         },
     }
     manifest_str = json.dumps(manifest, indent=2)
@@ -5451,7 +7176,23 @@ async def _run_debug_bundle_job(job_id: str) -> None:
         return
     try:
         filename, payload = await _build_debug_bundle()
-        artifact_path = await asyncio.to_thread(_persist_debug_bundle, payload)
+        # The path exists before the write starts (bead pdkke). A cancellation
+        # here does not stop the write, which is shielded so the worker thread
+        # always runs and closes the descriptor; the path is removed now.
+        # Otherwise the file was left in the temp directory with nothing
+        # holding its name.
+        descriptor, artifact_path = _allocate_debug_bundle_file()
+        try:
+            await asyncio.shield(asyncio.to_thread(
+                _write_debug_bundle_file, descriptor, artifact_path, payload,
+            ))
+        except (Exception, asyncio.CancelledError):
+            try:
+                os.unlink(artifact_path)
+            except FileNotFoundError:
+                # The failed write already removed it.
+                pass
+            raise
         payload_size = len(payload)
         del payload
         if _DEBUG_BUNDLE_JOBS.get(job_id) is not job:
@@ -5473,9 +7214,11 @@ async def _run_debug_bundle_job(job_id: str) -> None:
         raise
     except Exception as e:  # noqa: BLE001 — supervisor must catch broadly
         job.status = "failed"
-        job.error = f"{type(e).__name__}: {e}"
+        job.error = _safe_failure_message(e)
         job.completed_at = time.time()
-        logger.exception("[AUTO-CREATE] Debug bundle job %s failed: %s", job_id, e)
+        logger.error(
+            "[AUTO-CREATE] Debug bundle job %s failed: %s", job_id, redact_exception(e)
+        )
     finally:
         if job.completed_at is not None and _DEBUG_BUNDLE_JOBS.get(job_id) is job:
             _schedule_debug_bundle_expiry(job_id, job)
@@ -5494,6 +7237,7 @@ async def start_debug_bundle(
     available.
     """
     _prune_old_debug_bundle_jobs()
+    await asyncio.to_thread(sweep_orphaned_debug_bundles)
     owner_key = _debug_bundle_principal_key(admin)
     for existing_job_id, existing_job in _DEBUG_BUNDLE_JOBS.items():
         if existing_job.status == "running":
@@ -5590,5 +7334,5 @@ async def get_auto_creation_lint_findings():
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to get lint findings: %s", e)
+        logger.error("[AUTO-CREATE] Failed to get lint findings: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")

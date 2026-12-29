@@ -29,10 +29,26 @@ This article covers the banners. A message that vanished by itself was a toast.
 
 > **Channel pipeline suspended** — the previous run was abandoned (likely an OOM crash). Run-on-refresh is disabled until an operator resets the circuit breaker. Manual "Run Now" is unaffected.
 
-ECM's circuit breaker tripped. A previous pipeline run ended without completing,
-which is what an out-of-memory kill looks like from the outside, so automatic
-runs after an M3U refresh have been switched off to stop the same run being
-retried into the same wall.
+ECM's circuit breaker tripped. A pipeline run was still in progress when ECM
+stopped without a clean shutdown, which is what an out-of-memory kill, a crash
+or a power loss looks like from the outside, so automatic runs after an M3U
+refresh have been switched off to stop the same run being retried into the
+same wall.
+
+A normal stop does not trip it. When ECM is stopped cleanly (`docker stop`, or
+an image update by a tool such as Watchtower) while a run is in progress, the
+run is recorded as **Interrupted** in the execution history and the breaker
+stays clear.
+
+When the breaker trips, ECM raises one warning notification, titled
+**Auto-Creation: Circuit breaker tripped (run-on-refresh paused)**, and sends it
+to your configured alert methods. It names the abandoned run's start time, the
+rules that are now paused, and how to reset. While the breaker stays tripped,
+each M3U refresh that would have run your rules adds one **Auto-Creation:
+Skipped (circuit breaker tripped)** notification that repeats the reason and
+the reset action. That one appears in ECM only and is not sent to your alert
+methods. After you reset the breaker, the latest skipped refresh runs on the
+next check, within about a minute.
 
 Manual runs still work. (The banner says "Run Now"; the control on the page is
 labelled **Run**.)
@@ -137,6 +153,17 @@ The restore otherwise succeeded. The banner lists the affected channels, with a
 link to each in Dispatcharr when a Dispatcharr URL is configured. Not
 dismissible.
 
+### Locked stream profiles that are not built in
+
+> Dispatcharr has *N* locked stream profiles that are not one of its built-in profiles: ...
+
+Shown in the **Stream Profiles** dialog in M3U Manager. It names each locked
+profile, with its id, that is not one of Dispatcharr's five built-ins. ECM
+restores before 0.18.2-0284 could create such profiles, and Dispatcharr refuses
+to edit or delete them. Not dismissible: it clears once the profiles are gone.
+The MCP `list_stream_profiles` tool reports the same warning. See
+[A stream profile is locked and cannot be deleted](../backup-restore/troubleshoot-restore.md#a-stream-profile-is-locked-and-cannot-be-deleted).
+
 ## Health and connectivity
 
 ### The service status pill
@@ -235,9 +262,13 @@ On the M3U Digest and notification screens:
 
 > SMTP is not configured. Please configure your email server in Notification Settings before sending digests.
 
-> Discord webhook is not configured. Please configure your Discord webhook in Notification Settings before enabling Discord notifications.
+> No Discord destination is enabled. Add one under Alert Methods in Notification Settings before enabling Discord notifications.
 
-Both link straight to the settings they are asking for. See
+Both link straight to the settings page they are asking about. The M3U Digest
+posts to every enabled Discord destination in **Alert Methods** that takes
+**Info** alerts in the **M3U refreshes** category, so an enabled destination
+with Info off still receives nothing. See
+[M3U Digest](../settings/m3u-digest.md#post-the-digest-to-discord) and
 [Notifications & Alert Methods](../notifications/index.md).
 
 ## Banners that do not exist

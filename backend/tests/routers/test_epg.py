@@ -31,51 +31,68 @@ _TASK_HANDSHAKE_TIMEOUT = 10.0
 
 
 class _FakeEPGHTTPClient:
-    """Minimal async-context-manager stand-in for httpx.AsyncClient used by the
-    LCN lookup endpoints. Serves canned XMLTV bytes per URL so the parser runs on
-    real content. HEAD returns no content-length, so the endpoints take the
-    "small file, download fully" path (no streaming/gzip branches)."""
+    """Canned XMLTV bytes per URL, served at the socket layer.
 
-    def __init__(self, content_by_url: dict[str, bytes]):
+    ECM reads an XMLTV source through ``security.stream_outbound``'s pinned
+    transport (bead nhwb1), so the fake sits under it: every name resolves to
+    a public address (``security.ssrf._resolve``) and the socket-layer
+    transport answers from ``content_by_url``, keyed on the URL ECM asked for
+    (scheme, ``Host`` header, path and query). The parser runs on real
+    content. HEAD returns no content-length, so the LCN endpoints take the
+    "small file, download fully" path (no streaming/gzip branches). A URL
+    with no content answers 404.
+    """
+
+    PUBLIC_IP = "93.184.216.34"
+
+    def __init__(self, content_by_url: dict[str, bytes], redirects: dict[str, str] | None = None):
         self._content_by_url = content_by_url
+        self._redirects = redirects or {}
+        self.requests: list[httpx.Request] = []
 
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        return False
-
-    async def head(self, url, *args, **kwargs):
-        # No content-length header -> file_size == 0 -> small-file path.
-        return httpx.Response(200, headers={})
-
-    async def get(self, url, *args, **kwargs):
-        # request must be set so response.raise_for_status() can run.
-        return httpx.Response(
-            200, content=self._content_by_url[url], request=httpx.Request("GET", url)
-        )
-
-    def stream(self, method, url, *args, **kwargs):
+    def _answer(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        url = f"{request.url.scheme}://{request.headers['host']}{request.url.raw_path.decode()}"
+        if url in self._redirects:
+            return httpx.Response(302, headers={"location": self._redirects[url]}, request=request)
+        if url not in self._content_by_url:
+            return httpx.Response(404, request=request)
+        if request.method == "HEAD":
+            return httpx.Response(200, request=request)
         content = self._content_by_url[url]
 
-        class _Stream:
-            async def __aenter__(self):
-                self.response = httpx.Response(
-                    200,
-                    content=content,
-                    request=httpx.Request(method, url),
-                )
+        async def body():
+            # A stream, as a real socket gives: the migration header read
+            # iterates the raw stream.
+            yield content
 
-                async def _aiter_raw():
-                    yield content
+        return httpx.Response(200, content=body(), request=request)
 
-                self.response.aiter_raw = _aiter_raw
-                return self.response
+    def installed(self):
+        """Patch the resolver and the socket layer; a context manager."""
+        import contextlib
+        import ipaddress
 
-            async def __aexit__(self, *exc):
-                return False
+        fake = self
 
-        return _Stream()
+        class _Socket(httpx.AsyncBaseTransport):
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def handle_async_request(self, request):
+                return fake._answer(request)
+
+            async def aclose(self):
+                return None
+
+        stack = contextlib.ExitStack()
+        stack.enter_context(patch(
+            "security.ssrf._resolve",
+            lambda host, port: [ipaddress.ip_address(self.PUBLIC_IP)],
+        ))
+        stack.enter_context(patch("httpx.AsyncHTTPTransport", _Socket))
+        stack.enter_context(patch("httpx._client.AsyncHTTPTransport", _Socket))
+        return stack
 
 
 def _xmltv(channels_xml: str) -> bytes:
@@ -214,9 +231,7 @@ class TestGuideMigration:
         )
         fake_http = _FakeEPGHTTPClient({"https://epg.test/iptv.xml": xml})
 
-        with patch("routers.epg.get_client", return_value=mock_client), patch(
-            "routers.epg.httpx.AsyncClient", return_value=fake_http
-        ):
+        with patch("routers.epg.get_client", return_value=mock_client), fake_http.installed():
             response = await async_client.post(
                 "/api/epg/migration/preview",
                 json={"target_epg_source_id": 2},
@@ -299,9 +314,7 @@ class TestGuideMigration:
             '<channel id="iptv.sports"><gnid>10102</gnid></channel>'
         )
         fake_http = _FakeEPGHTTPClient({"https://epg.test/iptv.xml": xml})
-        with patch("routers.epg.get_client", return_value=mock_client), patch(
-            "routers.epg.httpx.AsyncClient", return_value=fake_http
-        ), patch("routers.epg.journal"):
+        with patch("routers.epg.get_client", return_value=mock_client), fake_http.installed(), patch("routers.epg.journal"):
             preview = await async_client.post(
                 "/api/epg/migration/preview",
                 json={"target_epg_source_id": 2},
@@ -374,8 +387,8 @@ class TestGuideMigration:
             return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port))]
 
         with patch("security.ssrf.socket.getaddrinfo", side_effect=resolve), patch(
-            "routers.epg.get_ssrf_mode", return_value=mode
-        ), patch("tasks.dbas_sync_client.get_ssrf_mode", return_value=mode):
+            "security.stream_outbound.get_ssrf_mode", return_value=mode
+        ):
             with pytest.raises(HTTPException) as exc:
                 await _load_xmltv_migration_index({"id": 1, "url": url})
         assert exc.value.status_code == 400
@@ -389,7 +402,7 @@ class TestGuideMigration:
             b"<tv><channel id='1'><lcn>&x;</lcn></channel><programme/></tv>"
         )
         fake_http = _FakeEPGHTTPClient({"https://epg.test/unsafe.xml": content})
-        with patch("routers.epg.httpx.AsyncClient", return_value=fake_http):
+        with fake_http.installed():
             with pytest.raises(HTTPException) as exc:
                 await _load_xmltv_migration_index(
                     {"id": 1, "url": "https://epg.test/unsafe.xml"}
@@ -400,46 +413,38 @@ class TestGuideMigration:
     async def test_xmltv_redirect_to_metadata_is_revalidated_and_blocked(self):
         from routers.epg import _load_xmltv_migration_index
 
-        class RedirectClient:
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *exc):
-                return False
-
-            def stream(self, method, url):
-                response = httpx.Response(
-                    302,
-                    headers={"location": "http://169.254.169.254/latest"},
-                    request=httpx.Request(method, url),
-                )
-
-                class Context:
-                    async def __aenter__(self):
-                        return response
-
-                    async def __aexit__(self, *exc):
-                        return False
-
-                return Context()
-
-        with patch("routers.epg.httpx.AsyncClient", return_value=RedirectClient()):
+        fake_http = _FakeEPGHTTPClient(
+            {"http://169.254.169.254/latest": b"<tv/>"},
+            redirects={"https://public.example/guide.xml": "http://169.254.169.254/latest"},
+        )
+        with fake_http.installed():
             with pytest.raises(HTTPException) as exc:
                 await _load_xmltv_migration_index(
                     {"id": 1, "url": "https://public.example/guide.xml"}
                 )
         assert exc.value.status_code == 400
+        # The redirect was answered; the hop to the metadata address never left.
+        assert [r.url.host for r in fake_http.requests] == [_FakeEPGHTTPClient.PUBLIC_IP]
 
-    def test_gzip_decompression_is_bounded_including_unconsumed_tail(self):
-        from routers import epg
+    @pytest.mark.asyncio
+    async def test_gzip_decompression_is_bounded_and_names_the_source(self):
+        from routers.epg import _load_xmltv_migration_index
 
-        payload = gzip.compress(b"A" * 4096)
-        output = bytearray()
-        decompressor = epg.zlib.decompressobj(epg.zlib.MAX_WBITS | 16)
-        with patch("routers.epg._XMLTV_HEADER_MAX_DECOMPRESSED", 64):
+        fake_http = _FakeEPGHTTPClient(
+            {"https://epg.test/big.xml.gz": gzip.compress(b"A" * (2 * 1024 * 1024))}
+        )
+        with fake_http.installed(), patch(
+            "routers.epg._XMLTV_HEADER_MAX_DECOMPRESSED", 1024 * 1024
+        ):
             with pytest.raises(HTTPException) as exc:
-                epg._append_gzip_bounded(decompressor, payload, output)
+                await _load_xmltv_migration_index(
+                    {"id": 1, "name": "Big", "url": "https://epg.test/big.xml.gz"}
+                )
         assert exc.value.status_code == 413
+        assert exc.value.detail == (
+            "The channel header of XMLTV source 'Big' inflates to more than 1 MB, "
+            "so ECM stopped reading it."
+        )
 
     @pytest.mark.asyncio
     async def test_large_xml_index_parse_does_not_block_event_loop(self):
@@ -486,7 +491,7 @@ class TestGuideMigration:
             )
             return build_xmltv_lcn_index([("x", "1")])
 
-        with patch("routers.epg.httpx.AsyncClient", return_value=fake_http), patch(
+        with fake_http.installed(), patch(
             "routers.epg._parse_bounded_xmltv_header", side_effect=slow_parse
         ):
             parse_task = asyncio.create_task(
@@ -1666,7 +1671,7 @@ class TestGetEPGLCN:
         ]
         fake_http = _FakeEPGHTTPClient({url: _xmltv(channels_xml)})
         with patch("routers.epg.get_client", return_value=mock_client), \
-                patch("routers.epg.httpx.AsyncClient", return_value=fake_http):
+                fake_http.installed():
             return await async_client.get("/api/epg/lcn", params={"tvg_id": tvg_id})
 
     @pytest.mark.asyncio
@@ -1741,7 +1746,7 @@ class TestBatchLCN:
         ]
         fake_http = _FakeEPGHTTPClient({url: _xmltv(channels_xml)})
         with patch("routers.epg.get_client", return_value=mock_client), \
-                patch("routers.epg.httpx.AsyncClient", return_value=fake_http):
+                fake_http.installed():
             return await async_client.post("/api/epg/lcn/batch", json={
                 "items": [{"tvg_id": t} for t in tvg_ids],
             })
@@ -2569,7 +2574,7 @@ class TestAuditEpgDuplicates:
 
 
 class TestMatchEmbedsSharedLinks:
-    """The /match preview embeds the shared-EPG-link audit (bead vznut.1 PO decision)."""
+    """The /match preview embeds the shared-EPG-link audit (bead vznut.1 policy decision)."""
 
     @pytest.mark.asyncio
     async def test_match_response_includes_shared_epg_links(self, async_client):
@@ -2600,3 +2605,145 @@ class TestMatchEmbedsSharedLinks:
         group = data["shared_epg_links"]["shared_links"][0]
         assert group["epg_data_id"] == 500
         assert [c["channel_id"] for c in group["channels"]] == [1, 2]
+
+
+class TestMatchNetworkCityChannels:
+    """Bead h2noa through the real /match route: a network + city channel
+    name finds its station via the call sign on its attached stream."""
+
+    @pytest.mark.asyncio
+    async def test_name_matches_are_not_flagged(self, async_client):
+        from cache import get_cache
+        get_cache().clear()
+        mock_client = AsyncMock()
+        mock_client.get_epg_sources.return_value = [{"id": 1, "name": "XMLTV", "priority": 0}]
+        mock_client.get_channels.return_value = {
+            "results": [{"id": 5, "name": "ESPN", "streams": [], "epg_data_id": None}],
+        }
+        mock_client.get_streams.return_value = {"results": [], "next": None}
+        mock_client.get_epg_data.return_value = [
+            {"id": 1, "name": "ESPN", "tvg_id": "ESPN.us", "epg_source": {"id": 1, "name": "XMLTV"}},
+        ]
+        with patch("routers.epg.get_client", return_value=mock_client):
+            response = await async_client.post("/api/epg/match", json={"channel_ids": [5]})
+        entry = response.json()["exact"][0]
+        assert entry["requires_review"] is False
+        assert entry["matches"][0]["match_source"] == "name"
+
+    @pytest.mark.asyncio
+    async def test_abc_new_york_needs_review_with_wabc(self, async_client):
+        from cache import get_cache
+        get_cache().clear()
+        mock_client = AsyncMock()
+        mock_client.get_epg_sources.return_value = [
+            {"id": 1, "name": "XMLTV", "priority": 0},
+        ]
+        mock_client.get_channels.return_value = {
+            "results": [
+                {"id": 100, "name": "ABC New York", "streams": [7], "epg_data_id": None},
+            ],
+        }
+        mock_client.get_streams.return_value = {
+            "results": [{"id": 7, "name": "NY | New York | ABC 7 WABC"}],
+            "next": None,
+        }
+        mock_client.get_epg_data.return_value = [
+            {"id": 1, "name": "WABC-DT (ABC)", "tvg_id": "WABC-DT.us",
+             "epg_source": {"id": 1, "name": "XMLTV"}},
+            {"id": 2, "name": "KABC-DT (ABC)", "tvg_id": "KABC-DT.us",
+             "epg_source": {"id": 1, "name": "XMLTV"}},
+        ]
+        with patch("routers.epg.get_client", return_value=mock_client):
+            response = await async_client.post(
+                "/api/epg/match", json={"channel_ids": [100]},
+            )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["summary"]["none_count"] == 0
+        # A stream-call-sign candidate is never "exact": it lands in the
+        # review bucket even as the only candidate, flagged for the frontend
+        # to keep out of auto-match whatever the configured threshold.
+        assert data["exact"] == []
+        entry = data["multiple"][0]
+        assert entry["channel_id"] == 100
+        assert entry["requires_review"] is True
+        assert [m["epg_name"] for m in entry["matches"]] == ["WABC-DT (ABC)"]
+        assert entry["matches"][0]["match_source"] == "stream_call_sign"
+
+
+def _real_dispatcharr_client():
+    """A real DispatcharrClient over an in-memory transport that accepts any
+    write, so the client's own post-write behaviour runs."""
+    from config import DispatcharrSettings
+    from dispatcharr_client import DispatcharrClient
+
+    client = DispatcharrClient(
+        DispatcharrSettings(url="http://dispatcharr", auth_method="api_key", api_key="k")
+    )
+    client._client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"id": 1}))
+    )
+    return client
+
+
+class TestMatchCacheFollowsChannelEpgWrites:
+    """Review of k9e4y: /epg/match caches its response, shared_epg_links
+    included, for 5 minutes. Committing a channel's EPG link must drop those
+    entries, or re-matching the same channels right after fixing a mis-link
+    still shows the warning."""
+
+    @pytest.mark.asyncio
+    async def test_epg_link_write_drops_cached_match_results(self):
+        from cache import get_cache
+        cache = get_cache()
+        cache.set("epg_match:1:2:3", {"stale": True})
+        client = _real_dispatcharr_client()
+        try:
+            await client.update_channel(55, {"epg_data_id": 501})
+        finally:
+            await client._client.aclose()
+        assert cache.get("epg_match:1:2:3") is None
+
+    @pytest.mark.asyncio
+    async def test_unrelated_channel_write_keeps_cached_match_results(self):
+        from cache import get_cache
+        cache = get_cache()
+        cache.set("epg_match:1:2:3", {"kept": True})
+        client = _real_dispatcharr_client()
+        try:
+            await client.update_channel(55, {"name": "Renamed"})
+        finally:
+            await client._client.aclose()
+        assert cache.get("epg_match:1:2:3") == {"kept": True}
+
+    @pytest.mark.asyncio
+    async def test_rematch_after_committed_link_change_returns_fresh_shared_links(self, async_client):
+        from cache import get_cache
+        get_cache().clear()
+        rows = [
+            {"id": 10, "name": "USA Network", "streams": [], "epg_data_id": 500},
+            {"id": 55, "name": "USA Network West", "streams": [], "epg_data_id": 500},
+        ]
+        mock_client = AsyncMock()
+        mock_client.get_epg_sources.return_value = [{"id": 1, "name": "Primary", "priority": 0}]
+        mock_client.get_channels.side_effect = lambda *a, **k: {"results": [dict(r) for r in rows]}
+        mock_client.get_streams.return_value = {"results": [], "next": None}
+        mock_client.get_epg_data.return_value = [
+            {"id": 500, "name": "USA Network East", "tvg_id": "USANetwork.us",
+             "epg_source": {"id": 1, "name": "Primary"}},
+        ]
+        with patch("routers.epg.get_client", return_value=mock_client):
+            first = await async_client.post("/api/epg/match", json={"channel_ids": [10, 55]})
+            assert first.json()["summary"]["shared_link_groups"] == 1
+
+            # The operator re-links the West channel; Apply commits it.
+            rows[1]["epg_data_id"] = 501
+            writer = _real_dispatcharr_client()
+            try:
+                await writer.update_channel(55, {"epg_data_id": 501})
+            finally:
+                await writer._client.aclose()
+
+            second = await async_client.post("/api/epg/match", json={"channel_ids": [10, 55]})
+        assert second.json()["summary"]["shared_link_groups"] == 0
+        assert second.json()["shared_epg_links"]["shared_links"] == []

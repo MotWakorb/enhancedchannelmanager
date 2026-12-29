@@ -51,6 +51,14 @@ export function GuideMigrationModal({
   const [applyResult, setApplyResult] = useState<Awaited<
     ReturnType<typeof api.applyGuideMigration>
   > | null>(null);
+  // Bumped together with setError when focus should move to the banner. The
+  // effect below runs after that same commit, so the banner exists by then;
+  // a requestAnimationFrame could fire first and find nothing to focus.
+  const [errorFocusRequest, setErrorFocusRequest] = useState(0);
+  // Same pattern for the expired-preview path: the "Preview migration" button
+  // is disabled while busy, so focus can only land once the commit that clears
+  // busy has happened. An effect keyed on this counter runs after that commit.
+  const [previewFocusRequest, setPreviewFocusRequest] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
   const targetRef = useRef<HTMLSelectElement>(null);
   const previewButtonRef = useRef<HTMLButtonElement>(null);
@@ -82,7 +90,8 @@ export function GuideMigrationModal({
   useEffect(() => {
     if (!isOpen) return;
     previousFocusRef.current = document.activeElement as HTMLElement | null;
-    const frame = window.requestAnimationFrame(() => targetRef.current?.focus());
+    // The dialog is already committed when this effect runs, so focus directly.
+    targetRef.current?.focus();
     const handleTab = (event: KeyboardEvent) => {
       if (event.key !== 'Tab' || !containerRef.current) return;
       const focusable = Array.from(
@@ -103,11 +112,18 @@ export function GuideMigrationModal({
     };
     document.addEventListener('keydown', handleTab);
     return () => {
-      window.cancelAnimationFrame(frame);
       document.removeEventListener('keydown', handleTab);
       previousFocusRef.current?.focus();
     };
   }, [isOpen]);
+
+  useEffect(() => {
+    if (errorFocusRequest > 0) errorRef.current?.focus();
+  }, [errorFocusRequest]);
+
+  useEffect(() => {
+    if (previewFocusRequest > 0) previewButtonRef.current?.focus();
+  }, [previewFocusRequest]);
 
   if (!isOpen) return null;
 
@@ -122,7 +138,7 @@ export function GuideMigrationModal({
       setPreview(await api.previewGuideMigration(Number(targetId)));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Guide migration preview failed');
-      window.requestAnimationFrame(() => errorRef.current?.focus());
+      setErrorFocusRequest((count) => count + 1);
     } finally {
       setBusy(false);
     }
@@ -151,9 +167,9 @@ export function GuideMigrationModal({
       if (/preview.*(expired|invalid|again)/i.test(message)) {
         setPreview(null);
         setConfirmed(false);
-        window.requestAnimationFrame(() => previewButtonRef.current?.focus());
+        setPreviewFocusRequest((count) => count + 1);
       } else {
-        window.requestAnimationFrame(() => errorRef.current?.focus());
+        setErrorFocusRequest((count) => count + 1);
       }
       setBusy(false);
     } finally {

@@ -2,7 +2,7 @@
 
 .norm-engine-section {
   padding: 1.5rem;
-  background: var(--card-bg);
+  background: var(--bg-secondary);
   border-radius: var(--radius-xl);
   border: 1px solid var(--border-primary);
   overflow: hidden;
@@ -41,7 +41,7 @@
 
 /* Section role. Card and panel titles across the product rendered at 14, 15,
    16, 18 and 20px. They are all the same thing — a heading inside a page — so
-   they all take the 15px section role now (PO decision, bead
+   they all take the 15px section role now (policy decision, bead
    enhancedchannelmanager-6z299). This one was 20px. */
 .norm-engine-title {
   margin: 0;
@@ -130,7 +130,7 @@
 }
 
 .norm-engine-group.dragging {
-  background: var(--card-bg);
+  background: var(--bg-secondary);
   border: 1px solid var(--accent-primary);
   box-shadow: var(--shadow-md);
 }
@@ -263,7 +263,7 @@
 /* Rules List */
 .norm-engine-rules {
   padding: 0.5rem;
-  background: var(--card-bg);
+  background: var(--bg-secondary);
   border-top: 1px solid var(--border-secondary);
 }
 
@@ -283,7 +283,7 @@
 }
 
 .norm-engine-rule.selected {
-  background: var(--accent-primary-transparent);
+  background: var(--bg-selected);
   border: 1px solid var(--accent-primary);
 }
 
@@ -363,7 +363,7 @@
 
 /* Dragging state */
 .norm-engine-rule.dragging {
-  background: var(--card-bg);
+  background: var(--bg-secondary);
   border: 1px solid var(--accent-primary);
   box-shadow: var(--shadow-md);
 }
@@ -388,7 +388,7 @@
 .norm-engine-add-rule:hover {
   border-color: var(--accent-primary);
   color: var(--accent-primary);
-  background: var(--accent-primary-transparent);
+  background: var(--bg-selected);
 }
 
 .norm-engine-add-rule .material-icons {
@@ -524,7 +524,8 @@
 }
 
 /* Icon-only row action (edit / delete) — the glyph IS the affordance, so
-   --icon-action, matching `.norm-engine-btn-icon.small` below. Only the
+   --icon-action. Covers the `.small` variant too: it used to carry its own
+   identical rule, redundant since 7bsxj and folded in here by 3vjk2. Only the
    `.small` variant had a rule; the default variant rendered at the base 24px
    (bead enhancedchannelmanager-7bsxj). */
 .norm-engine-btn-icon .material-icons {
@@ -540,13 +541,9 @@
   padding: 0.25rem;
 }
 
-.norm-engine-btn-icon.small .material-icons {
-  font-size: var(--icon-action);
-}
-
 .norm-engine-btn-icon.danger:hover {
-  background: var(--status-error-bg);
-  color: var(--status-error-text);
+  background: var(--danger-bg);
+  color: var(--danger-text);
 }
 
 /* Test Panel - Collapsible */
@@ -582,7 +579,7 @@
 
 /* Section role. Card and panel titles across the product rendered at 14,
    15, 16 and 18px. They are all the same thing — a heading inside a page
-   — so they all take the 15px section role now (PO decision, bead
+   — so they all take the 15px section role now (policy decision, bead
    enhancedchannelmanager-6z299).
    This one was 16px. */
 .norm-engine-test-header h4 {
@@ -623,7 +620,7 @@
   align-self: stretch;
   width: 100%;
   padding: 0.75rem;
-  background: var(--card-bg);
+  background: var(--input-bg);
   border: 1px solid var(--border-primary);
   border-radius: var(--radius-lg);
   color: var(--text-primary);
@@ -658,7 +655,7 @@
 .norm-engine-test-result {
   padding: 0.75rem;
   margin-bottom: 0.75rem;
-  background: var(--card-bg);
+  background: var(--bg-secondary);
   border: 1px solid var(--border-secondary);
   border-radius: var(--radius-lg);
 }
@@ -746,7 +743,7 @@
 }
 
 .norm-engine-modal {
-  background: var(--card-bg);
+  background: var(--bg-secondary);
   border: 1px solid var(--border-primary);
   border-radius: var(--radius-xl);
   width: 100%;
@@ -892,7 +889,7 @@
 }
 
 .norm-engine-preview-result.matched .material-icons {
-  color: var(--status-success-text);
+  color: var(--success);
 }
 
 .norm-engine-preview-result.no-match .material-icons {
@@ -973,7 +970,7 @@
 .norm-engine-mode-toggle {
   display: flex;
   gap: 0;
-  background: var(--card-bg);
+  background: var(--bg-secondary);
   border: 1px solid var(--border-primary);
   border-radius: var(--radius-lg);
   overflow: hidden;
@@ -1057,7 +1054,7 @@
   align-items: center;
   gap: 0.5rem;
   padding: 0.5rem;
-  background: var(--card-bg);
+  background: var(--bg-secondary);
   border: 1px solid var(--border-secondary);
   border-radius: var(--radius-md);
 }
@@ -1110,8 +1107,6 @@
 }
 
 .norm-engine-condition-checkbox input {
-  width: 12px;
-  height: 12px;
   accent-color: var(--accent-primary);
 }
 
@@ -1138,7 +1133,7 @@
 .norm-engine-add-condition:hover {
   border-color: var(--accent-primary);
   color: var(--accent-primary);
-  background: var(--accent-primary-transparent);
+  background: var(--bg-selected);
 }
 
 /* Status/panel glyph -> --icon-status. 16px -> 18px. */
@@ -1245,7 +1240,7 @@
 }
 
 .norm-engine-apply-ok {
-  color: var(--text-tertiary);
+  color: var(--text-muted);
 }
 
 .norm-engine-apply-table select {

@@ -61,11 +61,22 @@
    (ChannelPipelineTab.tsx:1011). It is the only ancestor these three tiles
    have, and it wraps every `.stat-value`/`.stat-label` in the Pipeline chunk.
    `:where()` keeps the selectors at (0,1,0) — identical to the bare rules —
-   so nothing in this chunk's cascade moves and the band's geometry is
-   unchanged, which is the point of this wave. */
+   so nothing in this chunk's cascade moves; that wave changed no geometry.
+   The metric-role rule below DOES change geometry: the tiles go 24px/normal to
+   20px/24px, so the stat band is 4px shorter (81.5 to 77.5px at both 1280x720
+   and 1920x1080, measured on the stubbed build; bead enhancedchannelmanager-gezpf).
+   Nothing pins the band's height; the frozen header-band constants are the top
+   bar's, not this row's. */
+/* Metric role (20px/600/1.2), the same role Normalization Engine's
+   `.norm-engine-stat-value` takes. This said a private 24px, so the app's two
+   headline-metric strips disagreed by 4px (bead enhancedchannelmanager-gezpf).
+   Consumers measured first: only the three tiles in `.channel-pipeline-stats`
+   use `.stat-value` in this chunk; Stats, Bandwidth, Watch History and Enhanced
+   Stats each scope their own. cssAudits/statStripMetricRole.audit.test.ts pins it. */
 :where(.channel-pipeline-stats) .stat-value {
-  font-size: 24px;
-  font-weight: 600;
+  font-size: var(--type-metric-size);
+  font-weight: var(--type-metric-weight);
+  line-height: var(--type-metric-line-height);
   color: var(--text-primary);
 }
 
@@ -103,7 +114,7 @@
 
 /* Section role. Card and panel titles across the product rendered at 14,
    15, 16 and 18px. They are all the same thing — a heading inside a page
-   — so they all take the 15px section role now (PO decision, bead
+   — so they all take the 15px section role now (policy decision, bead
    enhancedchannelmanager-6z299).
    This one was 16px. */
 .section-header h3 {
@@ -228,11 +239,34 @@
   cursor: pointer;
 }
 
-.rules-bulk-edit-btn {
+.rules-bulk-edit-btn,
+.rules-run-selected-btn {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
   white-space: nowrap;
+}
+
+.selected-run-rule-list {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+  padding-left: 24px;
+}
+
+.selected-run-rule-list li {
+  padding-left: 4px;
+}
+
+.selected-run-ineligible {
+  display: block;
+  color: var(--danger-text);
+  font-size: var(--type-meta-size);
+}
+
+.selected-run-blocked {
+  color: var(--danger-text);
+  font-weight: 600;
 }
 
 /* Rules List Table */
@@ -440,7 +474,7 @@
 }
 
 .execution-item.execution-running {
-  border-left: 3px solid var(--color-info, #3b82f6);
+  border-left: 3px solid var(--info-text);
   background: var(--bg-secondary);
 }
 
@@ -552,13 +586,13 @@
 }
 
 :where(.channel-pipeline-tab) .detail-row.error {
-  color: var(--error-color, #dc3545);
+  color: var(--danger-text);
 }
 
 /* Warning-styled counter row (e.g. Parse Failures > 0, Capped) in the
    event_sync execution summary (enhancedchannelmanager-7wuhd). */
 :where(.channel-pipeline-tab) .detail-row.warning {
-  color: var(--status-warning, #f59e0b);
+  color: var(--warning-text);
 }
 
 /* "Fully in sync" success line in the event_sync execution summary
@@ -583,7 +617,7 @@
 
 /* Status/panel glyph -> --icon-status. 20px -> 18px. */
 .event-sync-sync-icon {
-  color: var(--status-success, #22c55e);
+  color: var(--success);
   font-size: var(--icon-status);
   flex-shrink: 0;
 }
@@ -621,7 +655,7 @@
   background: rgba(220, 53, 69, 0.1);
   border: 1px solid rgba(220, 53, 69, 0.3);
   border-radius: var(--radius-lg);
-  color: var(--error-color, #dc3545);
+  color: var(--danger-text);
   font-size: var(--type-body-size);
   line-height: var(--type-body-line-height);
   font-weight: var(--type-body-weight);
@@ -670,7 +704,7 @@
   background: rgba(40, 167, 69, 0.1);
   border: 1px solid rgba(40, 167, 69, 0.3);
   border-radius: var(--radius-lg);
-  color: var(--success-color, #28a745);
+  color: var(--success);
   font-size: var(--type-body-size);
   line-height: var(--type-body-line-height);
   font-weight: var(--type-body-weight);
@@ -698,6 +732,10 @@
 
 .channel-pipeline-tab.mobile .search-input {
   min-width: 100%;
+}
+
+.channel-pipeline-tab.mobile .section-controls {
+  flex-wrap: wrap;
 }
 
 .channel-pipeline-tab.mobile .rules-list {
@@ -873,14 +911,17 @@
 }
 
 .log-filter-chip.active {
-  background: var(--button-primary);
-  border-color: var(--button-primary);
-  color: #fff;
+  background: var(--button-primary-bg);
+  border-color: var(--button-primary-bg);
+  color: var(--button-primary-text);
 }
 
 .log-filter-chip.chip-errors.active {
-  background: var(--error-color, #ef4444);
-  border-color: var(--error-color, #ef4444);
+  background: var(--error);
+  border-color: var(--error);
+  /* White, not --button-primary-text: that is black in high-contrast, which
+     is only 4.2:1 on the high-contrast --error fill. White is 5.0:1 there. */
+  color: #fff;
 }
 
 /* Meta role. 11px -> 11px. */
@@ -1002,7 +1043,7 @@
 }
 
 .log-action-count.has-errors {
-  color: var(--status-error, #ef4444);
+  color: var(--danger-text);
 }
 
 /* Expanded body */
@@ -1072,11 +1113,11 @@
 }
 
 .condition-pass {
-  color: var(--status-success, #22c55e);
+  color: var(--success);
 }
 
 .condition-fail {
-  color: var(--status-error, #ef4444);
+  color: var(--danger-text);
 }
 
 /* Meta role. 11px -> 11px. */
@@ -1158,11 +1199,11 @@
 }
 
 .action-icon.action-success {
-  color: var(--status-success, #22c55e);
+  color: var(--success);
 }
 
 .action-icon.action-error {
-  color: var(--status-error, #ef4444);
+  color: var(--danger-text);
 }
 
 .action-icon.action-skipped {
@@ -1170,7 +1211,7 @@
 }
 
 .action-icon.action-stop {
-  color: var(--status-warning, #f59e0b);
+  color: var(--warning-text);
 }
 
 .log-action-desc {
@@ -1180,7 +1221,7 @@
 /* Meta role. 11px -> 11px. */
 .log-action-error-msg {
   display: block;
-  color: var(--status-error, #ef4444);
+  color: var(--danger-text);
   font-size: var(--type-meta-size);
   line-height: var(--type-meta-line-height);
   font-weight: var(--type-meta-weight);
@@ -1208,7 +1249,7 @@
   display: flex;
   align-items: flex-start;
   gap: 4px;
-  color: var(--status-warning, #f59e0b);
+  color: var(--warning-text);
   font-style: normal;
   margin-top: 4px;
   padding: 4px 6px;
@@ -1234,7 +1275,7 @@
 /* Revert button variant — same size as .action-btn, amber tint on hover
    to signal the destructive nature before the confirm dialog. */
 .action-btn-revert:hover {
-  color: var(--status-warning, #f59e0b);
+  color: var(--warning-text);
 }
 
 /* Legacy-run indicator: shown when has_snapshot=false and mode=execute.
@@ -1290,11 +1331,101 @@
    Scoped through the banner: bare, it tied index.css's base `.material-icons`
    at 0-1-0 and lost on source order, so the glyph rendered at 24px
    (bead enhancedchannelmanager-7bsxj). */
-.revert-warning-banner .revert-warning-icon {
-  color: var(--status-warning, #f59e0b);
+.revert-warning-banner .revert-warning-icon,
+.revert-partial-failure .revert-warning-icon {
+  color: var(--warning-text);
   font-size: var(--icon-status);
   flex-shrink: 0;
   margin-top: 1px;
+}
+
+/* Bead hjtln.30: the rollback confirmation's and results dialog's field
+   lists. Each sits in the revert banner; "cannot be / not restored" takes
+   the danger tint so it reads as more severe than an overwrite. */
+.pipeline-rollback-confirm .revert-warning-banner {
+  margin-top: var(--space-6);
+  margin-bottom: 0;
+}
+
+.revert-warning-banner.rollback-field-danger {
+  background: var(--danger-bg);
+  border-color: var(--danger-text);
+}
+
+.revert-warning-banner.rollback-field-danger .revert-warning-icon {
+  color: var(--danger-text);
+}
+
+.rollback-field-section {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Item-title role: a heading inside a banner, below the modal title. */
+.revert-warning-banner .rollback-field-warning-heading {
+  margin: 0 0 var(--space-2);
+  font-size: var(--type-item-title-size);
+  font-weight: var(--type-item-title-weight);
+  line-height: var(--type-item-title-line-height);
+  color: var(--text-primary);
+}
+
+/* Body role, matching the banner paragraph above it. */
+.rollback-field-table {
+  width: 100%;
+  margin-top: var(--space-4);
+  border-collapse: collapse;
+  font-size: var(--type-body-size);
+  font-weight: var(--type-body-weight);
+  line-height: var(--type-body-line-height);
+  color: var(--text-primary);
+}
+
+.rollback-field-table th,
+.rollback-field-table td {
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--border-primary);
+  text-align: left;
+  vertical-align: top;
+}
+
+/* Values (a long TVG-ID, say) may break anywhere; headings never do. */
+.rollback-field-table td {
+  overflow-wrap: anywhere;
+}
+
+.rollback-field-table thead th {
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-weight: var(--type-label-weight);
+}
+
+.rollback-field-table tbody th {
+  font-weight: var(--type-label-weight);
+}
+
+/* Meta role: the note under a value the rollback could not fully check. */
+.rollback-field-note {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-line-height);
+  color: var(--text-secondary);
+}
+
+.rollback-preview-status:empty {
+  display: none;
+}
+
+.rollback-preview-retry {
+  margin-top: var(--space-4);
+}
+
+/* aria-disabled keeps the button focusable while the preview loads, so its
+   reason can be read; it still has to look unavailable. */
+.pipeline-rollback-confirm .btn-danger[aria-disabled='true'] {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 /* Body role. 13px -> 13px. */
@@ -1303,6 +1434,19 @@
   font-weight: var(--type-body-weight);
   color: var(--text-secondary);
   margin: 0;
+  line-height: var(--type-body-line-height);
+}
+
+.selected-outcomes li > small {
+  display: block;
+  margin-top: 0.25rem;
+}
+
+.selected-run-confirm .modal-body > p,
+.selected-run-confirm .selected-run-rule-list,
+.pipeline-confirm-prose {
+  font-size: var(--type-body-size);
+  font-weight: var(--type-body-weight);
   line-height: var(--type-body-line-height);
 }
 
@@ -1333,7 +1477,7 @@
 }
 
 .revert-failed-count {
-  color: var(--status-error, #ef4444);
+  color: var(--danger-text);
   font-weight: 600;
 }
 
@@ -1382,7 +1526,7 @@
 }
 
 .revert-failed-error {
-  color: var(--status-error, #ef4444);
+  color: var(--danger-text);
   font-style: italic;
 }
 
@@ -1402,7 +1546,7 @@
 
 /* Status/panel glyph -> --icon-status. 20px -> 18px. */
 .norm-warning-icon {
-  color: var(--status-warning, #f59e0b);
+  color: var(--warning-text);
   font-size: var(--icon-status);
   flex-shrink: 0;
   margin-top: 1px;

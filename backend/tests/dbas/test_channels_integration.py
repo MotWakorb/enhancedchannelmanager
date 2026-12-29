@@ -565,9 +565,15 @@ async def test_sync_fuzzy_opt_in_attaches_and_reports_low_confidence():
     synth.assert_not_awaited()
     dest_channel_id = remap.resolve(EntityType.CHANNEL, 5)
     client.update_channel.assert_awaited_once_with(dest_channel_id, {"streams": [9001]})
-    assert report.category(EntityType.STREAM).updated == 1
+    assert report.category(EntityType.STREAM).updated == 0
+    assert report.category(EntityType.STREAM).skipped == 1
+    assert report.category(EntityType.STREAM).skip_details[0].reason.value == "existing_stream_reused"
     # NOT silent: a low-confidence note was surfaced for the fuzzy attach.
-    assert any("low-confidence stream match (fuzzy)" in n for n in report.notes)
+    # Bead dyxdz: operator text naming the channel and the stream.
+    assert (
+        "Channel 'ESPN' was given the stream whose name is closest to the backup's "
+        "'ESPN HD East', not an exact match. Check that it is the right stream."
+    ) in report.notes
 
 
 @pytest.mark.asyncio
@@ -616,6 +622,7 @@ async def test_resolved_epg_key_survives_the_import_for_the_reattach_pass():
         # Predates the mode: no population information, so nothing
         # is preserved and the pass behaves as it always did.
         created_source_ids=None,
+        matched_existing_channels=None,
         client=client, report=report, remap=remap,
         archive_channels=archive_channels,
     )

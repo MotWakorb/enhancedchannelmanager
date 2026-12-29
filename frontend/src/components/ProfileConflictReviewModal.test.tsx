@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as api from '../services/api';
+import { actAsItAppears } from '../test/utils/dialogOpenRace';
 import {
   PROFILE_CONFLICT_REVIEW_EVENT,
   PROFILE_CONFLICT_REVIEW_STORAGE_KEY,
@@ -92,6 +93,24 @@ describe('ProfileConflictReviewModal', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
+  it('keeps a choice picked the moment the dialog appears (bead e5inp)', async () => {
+    // The dialog appears on its own when the reviews load; pick a choice in
+    // the window between its commit and its effects.
+    const stop = actAsItAppears<HTMLInputElement>(
+      'input[value="choice-sports"]',
+      (radio) => radio.click(),
+    );
+    try {
+      render(<ProfileConflictReviewModal />);
+      const radio = await screen.findByRole('radio', { name: /Sports \+ Family/ });
+      await waitFor(() => expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true));
+      expect(radio).toBeChecked();
+      expect(screen.getByRole('button', { name: 'Apply selected choice' })).toBeEnabled();
+    } finally {
+      stop();
+    }
+  });
+
   it('Decide later, close, and Escape dismiss only this fingerprint for the session', async () => {
     const user = userEvent.setup();
     const { unmount } = render(<ProfileConflictReviewModal />);
@@ -102,7 +121,15 @@ describe('ProfileConflictReviewModal', () => {
 
     sessionStorage.clear();
     render(<ProfileConflictReviewModal />);
-    await screen.findByRole('dialog');
+    const reopened = await screen.findByRole('dialog');
+    // The dialog is in the DOM one commit before its passive effects run, and
+    // the document-level Escape listener is attached by one of them. Pressing
+    // Escape as soon as findByRole resolves is therefore sometimes pressed
+    // before the listener exists (at least 5 of 900 repeated isolated runs, none of 1500 once focus is awaited). Focus
+    // moving into the dialog is set by an effect of that same commit plus a
+    // frame, so it proves the listener is attached
+    // (bead enhancedchannelmanager-3js2z).
+    await waitFor(() => expect(reopened.contains(document.activeElement)).toBe(true));
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });

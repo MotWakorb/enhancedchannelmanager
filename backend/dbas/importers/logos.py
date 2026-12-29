@@ -1,4 +1,4 @@
-"""The logos restore importer — streaming upload + 3-tier match + hardened validation.
+"""The logos restore importer — streaming upload + unambiguous match + hardened validation.
 
 Bead ``enhancedchannelmanager-0i2vt.15``. Logos are the LAST entity in the hard
 Phase-2 ordering (``M3U → EPG → Channels → Logos``; ADR-012) and carry both the
@@ -26,19 +26,21 @@ port (rejected by D8). The decode is isolated in :func:`_decode_logo_bytes` so a
 test can prove the read/upload interleave (one decode, one upload, repeat).
 
 ----------------------------------------------------------------------------
-3-TIER MATCH (the logoMap contract — pure resolver :func:`resolve_logo_match`)
+MATCH WITHOUT GUESSING (pure resolver :func:`plan_logo_matches`)
 ----------------------------------------------------------------------------
 
-An archived logo is reconciled against the destination instance's logos by THREE
-strategies, in strict priority order — the first that hits wins:
+An archived logo is reconciled against the destination instance's logos by
+ordered rules (bead …-5j4sd; the table is on the function): ``src`` id remap,
+identical http(s) ``url``, identical non-web ``path`` with a compatible name,
+``earlier_upload`` (same name on the ``/data/logos/<stem>-<tag>[-<n>].<ext>``
+file an earlier run uploaded; several copies bind the lowest id), ``name_file``, then ``name`` (or ``file`` where one side
+has no name). The first rule with any candidate decides; past the first two, a
+match must be unique on both sides.
 
-* **(1) src** — ``src:{source_id}``: the archived logo's source id resolves
-  through the :class:`IdRemapTable` ``LOGO`` namespace. Strongest signal.
-* **(2) name** — ``name:{lower(original_name)}``: case-insensitive name equality
-  against a destination logo. Tie-break = lowest destination id (deterministic).
-* **(3) file** — ``file:{sanitized_basename}``: the sanitized filename basename
-  equals a destination logo's basename (derived from its ``url``/``filename``).
-  Tie-break = lowest destination id.
+Anything with candidates but no unique one is AMBIGUOUS: never bound, counted
+in :attr:`RestoreReport.logos_ambiguous_match`, and handled as a miss. Until
+this bead the name, then the basename, matched with the LOWEST destination id
+winning, so an archived ``logo.png`` bound to an unrelated destination logo.
 
 A match means the logo already exists on the destination: it is NOT re-uploaded
 (``ALREADY_EXISTS_IDENTICAL``), its ``source->dest`` id is recorded in the remap
@@ -119,9 +121,13 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import logging
 import os
+import re
+import unicodedata
 from typing import Awaitable, Callable, Optional
+from urllib.parse import unquote, urlsplit
 
 from pydantic import BaseModel, Field
 
@@ -136,7 +142,8 @@ from dbas.restore_contracts import (
     SkipDetail,
     SkipReason,
 )
-from dispatcharr_client import DispatcharrClient
+from dispatcharr_client import DispatcharrClient, LogoFileExistsError, logo_was_reused
+from log_utils import redact_exception_text, redact_log_diagnostic, stored_exception_text
 
 logger = logging.getLogger(__name__)
 
@@ -182,6 +189,17 @@ _CONTROL_BYTES = frozenset(range(0x00, 0x20)) | {0x7F}
 # Markers that, if present in an upstream message, mean it may carry a url/path —
 # we replace the whole message rather than risk leaking it into the report.
 _PATH_LEAK_MARKERS = ("http", "://", "/", "\\", "url", "token", "passw")
+_UPLOAD_FAILURE_MESSAGE = "Upstream rejected the logo upload request."
+# The ``(HTTP <status>)`` every ``upstream_error_detail`` carries (bead
+# rd8k1): fixed text, so it is not a path leak.
+_UPSTREAM_STATUS_TOKEN_RE = re.compile(r"\(HTTP \d{3}\)")
+# Dispatcharr 0.30+ refused every name tried because those files already exist.
+_NAME_IN_USE_MESSAGE = (
+    "Dispatcharr already holds logo files under every name tried for this logo."
+)
+# Upload attempts per logo when Dispatcharr answers 409 (the first name plus
+# disambiguated retries). Bounded so one logo cannot loop.
+_MAX_NAME_IN_USE_ATTEMPTS = 4
 
 
 class LogoImportResult(BaseModel):
@@ -270,7 +288,13 @@ def _safe_basename(raw) -> str | None:
 
 
 def _basename_key(value) -> str | None:
-    """Lowercased basename of a destination logo's url/filename, for tier-3 match."""
+    """Lowercased LITERAL basename of a destination logo's url/filename.
+
+    Upload-name bookkeeping only (the names already taken on the destination,
+    and whether a row sits directly in its upload folder): those questions are
+    about the name Dispatcharr stored, character for character. Matching an
+    archived logo to a destination logo by filename uses :func:`logo_file_key`.
+    """
     if not isinstance(value, str) or not value:
         return None
     last = value.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
@@ -278,62 +302,534 @@ def _basename_key(value) -> str | None:
     return last or None
 
 
+def decode_logo_path_segment(segment: str) -> str:
+    """Percent-decode ONE url path segment for matching, or return it unchanged.
+
+    Bead …-8if3b L3. Only for the url shapes a WEB server decodes: an absolute
+    ``http(s)`` url and a relative provider path (see :func:`logo_file_key`).
+    NEVER for a Dispatcharr ``/data`` url or a literal filename: Dispatcharr
+    opens a ``/data`` url as a literal filesystem path (``os.path.exists`` /
+    ``open`` on the url text), so ``/data/logos/My%20Logo.png`` names a file
+    literally called ``My%20Logo.png``.
+
+    Decoding is a matching aid and nothing else, so it is applied ONLY when the
+    decoded text is still one plain path component. The raw segment is kept,
+    unchanged, when decoding would produce:
+
+    * a separator (``%2F`` / ``%5C``): one segment must never become two;
+    * a dot segment (``%2E%2E``, ``%2E``): a key must never climb a level;
+    * a control or format character, C0 and C1 controls and bidi overrides
+      alike (Unicode categories ``Cc`` / ``Cf``: ``%00``, ``%C2%85``,
+      ``%E2%80%AE``): never part of a key;
+    * invalid UTF-8.
+
+    Decoded exactly once (``%252F`` becomes the literal ``%2F``, not a slash),
+    and never trimmed afterwards: whitespace the decode produced is part of the
+    name. A kept raw segment can only ever equal the identical raw text, so no
+    path structure can be introduced by a crafted url.
+    """
+    if "%" not in segment:
+        return segment
+    try:
+        decoded = unquote(segment, errors="strict")
+    except UnicodeDecodeError:
+        return segment
+    if (
+        "/" in decoded
+        or "\\" in decoded
+        or decoded.strip() in (".", "..")
+        or any(unicodedata.category(ch) in ("Cc", "Cf") for ch in decoded)
+    ):
+        return segment
+    return decoded
+
+
+def _url_is_web_decoded(text: str) -> bool:
+    """Whether a (trimmed) logo url is a shape a web server percent-decodes.
+
+    An absolute ``http(s)`` url, or a relative provider path (no leading ``/``
+    or ``\\``, no scheme, no drive letter). NOT a Dispatcharr ``/data`` url,
+    nor any other absolute filesystem-style path, which Dispatcharr opens
+    literally (bead …-8if3b review M1).
+    """
+    lowered = text.lower()
+    if lowered.startswith(_REMOTE_URL_SCHEMES):
+        return True
+    if text.startswith(("/", "\\")) or "://" in text:
+        return False
+    if len(text) >= 2 and text[1] == ":" and text[0].isalpha():
+        return False
+    return True
+
+
+def logo_file_key(value, *, is_url: bool) -> str | None:
+    """The lowercased filename a logo url or filename names, for matching.
+
+    THE one "same file" key (bead …-8if3b L2). The backup producer's
+    uploads-folder correlation (``routers.backup._SourceLogoIndex``) and this
+    importer's filename match (:func:`plan_logo_matches`) both call it, so the
+    two cannot drift apart again.
+
+    Args:
+        value: A url, a url path, or a filename.
+        is_url: ``True`` for a url: the whole value is trimmed (as
+            :func:`logo_source_kind` trims it), its query string and fragment
+            are dropped, and, for an absolute ``http(s)`` url or a relative
+            provider path ONLY, the last segment is percent-decoded by
+            :func:`decode_logo_path_segment`. A ``/data`` url is a literal
+            filesystem path on Dispatcharr and is never decoded. ``False`` for
+            a LITERAL filename (an on-disk relative path, an archived filename):
+            no trimming, no query stripping, no decoding.
+
+    Then: the last ``/``- or ``\\``-separated segment, lowercased. ``None``
+    when nothing usable remains or the segment is a dot segment.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value
+    decode = False
+    if is_url:
+        text = value.strip()
+        decode = _url_is_web_decoded(text)
+        if "://" in text:
+            try:
+                text = urlsplit(text).path
+            except ValueError:
+                return None
+        else:
+            text = text.split("?", 1)[0].split("#", 1)[0]
+    last = text.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+    if decode:
+        last = decode_logo_path_segment(last)
+    last = last.lower()
+    if not last.strip() or last.strip() in (".", ".."):
+        return None
+    return last
+
+
+def _int_id(value) -> int | None:
+    """An entity id as an int, or ``None`` when it is absent or not integral."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _exact_url(value) -> str | None:
+    """A logo url trimmed for EXACT comparison; ``None`` when unusable."""
+    if not isinstance(value, str):
+        return None
+    trimmed = value.strip()
+    if not trimmed or any(ord(ch) in _CONTROL_BYTES for ch in trimmed):
+        return None
+    return trimmed
+
+
+# Where Dispatcharr writes every upload (flat, by the client's filename).
+_UPLOAD_DIR_PREFIX = "/data/logos/"
+# The prefix of the tag an id-less record's upload name carries (see _upload_tag).
+_UNLINKED_TAG_PREFIX = "r"
+_UNLINKED_TAG_DIGEST_LEN = 8
+_LEGACY_UNLINKED_TAG = "restored"
+_ARCHIVE_LOGO_MEMBER_PREFIX = "binary/logos/"
+_SYNC_LOGO_REL_KEY = "_ecm_logo_rel"
+
+
+def _upload_tag(archive_logo: dict) -> str:
+    """The tag that makes this logo's collision-free upload name its own.
+
+    The source logo id when there is one. A record with no id (an ECM-local
+    file the backup could link to no source logo, bead …-v74pe) gets ``r`` plus
+    a short digest of its path inside ECM's upload folder instead, read from the
+    archive member (restore) or the sync record (``_ecm_logo_rel``), so restore
+    and sync tag the same file alike and two files that share a filename get
+    different tags. ``restored`` when neither is known. Lowercase hex digits
+    only, so the name stays a safe basename. A digest, not the path, so no path
+    reaches the destination.
+    """
+    source_id = _int_id(archive_logo.get("id"))
+    if source_id is not None:
+        return str(source_id)
+    rel = None
+    member = archive_logo.get("archive_member")
+    if isinstance(member, str) and member.startswith(_ARCHIVE_LOGO_MEMBER_PREFIX):
+        rel = member[len(_ARCHIVE_LOGO_MEMBER_PREFIX):]
+    elif isinstance(archive_logo.get(_SYNC_LOGO_REL_KEY), str):
+        rel = archive_logo[_SYNC_LOGO_REL_KEY]
+    if rel:
+        digest = hashlib.sha256(rel.encode("utf-8")).hexdigest()
+        return _UNLINKED_TAG_PREFIX + digest[:_UNLINKED_TAG_DIGEST_LEN]
+    return _LEGACY_UNLINKED_TAG
+
+
+def _disambiguated_filename(basename: str, tag) -> str:
+    """``<stem>-<tag>.<ext>``: the upload name used on a filename collision.
+
+    ``tag`` is :func:`_upload_tag`'s (an int source id is accepted too).
+    Deterministic, so a later restore or sync cycle recognises the logo an
+    earlier one uploaded under it (see :func:`plan_logo_matches`). Built from an
+    already-safe basename plus digits or hex, so it is still a safe basename.
+    """
+    if isinstance(tag, str) and tag:
+        tag = tag.lower()
+    elif _int_id(tag) is not None:
+        tag = str(_int_id(tag))
+    else:
+        tag = _LEGACY_UNLINKED_TAG
+    stem, dot, ext = basename.rpartition(".")
+    if not dot or not stem:
+        return "%s-%s" % (basename, tag)
+    return "%s-%s.%s" % (stem, tag, ext)
+
+
+def _collision_free_upload_name(basename: str, tag, taken: set[str]) -> str:
+    """An upload filename the destination does not already hold (bead …-5j4sd).
+
+    Dispatcharr stores an upload under ``/data/logos/<filename>``. Uploading a
+    name the destination already holds could replace that unrelated logo's file
+    or be folded into its row, so a colliding name gets the logo's
+    :func:`_upload_tag` appended, then a counter if even that is taken.
+    ``taken`` holds lowercased names.
+    """
+    if basename.lower() not in taken:
+        return basename
+    first = _disambiguated_filename(basename, tag)
+    stem, dot, ext = first.rpartition(".")
+    candidate, counter = first, 1
+    while candidate.lower() in taken:
+        counter += 1
+        candidate = (
+            "%s-%d.%s" % (stem, counter, ext) if dot and stem else "%s-%d" % (first, counter)
+        )
+    return candidate
+
+
+async def _upload_under_free_name(
+    client, label, basename: str, upload_name: str, archive_logo: dict,
+    data: bytes, content_type: str, taken: set[str],
+):
+    """Upload, moving to the next free name when Dispatcharr answers 409.
+
+    Dispatcharr 0.30+ refuses a name whose file already exists on disk
+    (bead …-c69c5). The listed destination names are already avoided, so a
+    refusal means a file ECM cannot see. Replacing it could change another
+    logo's image and reusing it could bind channels to the wrong image, so
+    the upload moves to the next name :func:`_collision_free_upload_name`
+    gives. ``overwrite`` is never sent. Raises the last
+    :class:`LogoFileExistsError` after ``_MAX_NAME_IN_USE_ATTEMPTS``.
+    """
+    tag = _upload_tag(archive_logo)
+    for _ in range(_MAX_NAME_IN_USE_ATTEMPTS - 1):
+        try:
+            return await client.upload_logo_file(label, upload_name, data, content_type)
+        except LogoFileExistsError:
+            # ``taken`` already holds ``upload_name``; the next call skips it.
+            upload_name = _collision_free_upload_name(basename, tag, taken)
+            taken.add(upload_name.lower())
+            logger.info(
+                "[DBAS-LOGOS] Logo '%s': file name already in use upstream; "
+                "retrying under a disambiguated name.", label,
+            )
+    return await client.upload_logo_file(label, upload_name, data, content_type)
+
+
+def _dest_basename(row: dict) -> str | None:
+    """A destination logo's lowercased filename, from its url or filename."""
+    return _basename_key(row.get("url")) or _basename_key(row.get("filename"))
+
+
+class _DestLogo:
+    """One destination logo's match keys."""
+
+    __slots__ = ("id", "name", "base", "file", "url", "in_upload_dir")
+
+    def __init__(self, logo_id: int, row: dict):
+        self.id = logo_id
+        self.name = _norm_name(row.get("name"))
+        # Literal stored name: upload-folder and earlier-upload bookkeeping.
+        self.base = _dest_basename(row)
+        # Matching key, shared with the backup producer (bead …-8if3b).
+        self.file = (
+            logo_file_key(row.get("url"), is_url=True)
+            or logo_file_key(row.get("filename"), is_url=False)
+        )
+        self.url = _exact_url(row.get("url"))
+        # Directly in the folder Dispatcharr uploads to: the only place an
+        # earlier run's upload can be (rule 4 of plan_logo_matches).
+        self.in_upload_dir = (
+            self.url is not None and self.base is not None
+            and self.url.lower() == _UPLOAD_DIR_PREFIX + self.base
+        )
+
+
+def _archived_match_keys(archive_logo: dict) -> dict:
+    """An archived logo's match keys (see :func:`plan_logo_matches`)."""
+    remote = _remote_logo_url(archive_logo)
+    path = None if remote is not None else _exact_url(archive_logo.get("url"))
+    safe = _safe_basename(archive_logo.get("filename"))
+    return {
+        "remote": remote,
+        "path": path,
+        "name": _norm_name(archive_logo.get("name")),
+        "file": logo_file_key(archive_logo.get("filename"), is_url=False),
+        # (stem, ".ext" or "", tag) of the names an earlier run may have
+        # uploaded this logo under; None when it has no safe filename.
+        "upload": _upload_name_parts(safe, _upload_tag(archive_logo)),
+    }
+
+
+def _upload_name_parts(safe_basename: str | None, tag: str):
+    """Lowercased ``(stem, ext, tag)`` for :func:`_is_earlier_upload_name`."""
+    if safe_basename is None:
+        return None
+    stem, dot, ext = safe_basename.lower().rpartition(".")
+    if not dot or not stem:
+        return (safe_basename.lower(), "", tag.lower())
+    return (stem, "." + ext, tag.lower())
+
+
+def _is_earlier_upload_name(dest_base: str | None, parts) -> bool:
+    """True if ``dest_base`` is a name :func:`_collision_free_upload_name` gives.
+
+    That is ``<stem>-<tag><ext>`` or ``<stem>-<tag>-<n><ext>`` (``n`` digits),
+    compared lowercased, where the tag is :func:`_upload_tag`'s. Plain string
+    slicing: no regex on destination-supplied input.
+    """
+    if dest_base is None or parts is None:
+        return False
+    stem, ext, tag = parts
+    head = "%s-%s" % (stem, tag)
+    if not dest_base.startswith(head) or (ext and not dest_base.endswith(ext)):
+        return False
+    middle = dest_base[len(head):len(dest_base) - len(ext)]
+    counter = middle[1:]
+    return middle == "" or (
+        middle.startswith("-") and counter.isascii() and counter.isdigit()
+    )
+
+
+def plan_logo_matches(
+    archive_logos: list[dict],
+    *,
+    dest_logos: list[dict],
+    remap: IdRemapTable,
+) -> list[tuple[int | None, str]]:
+    """Resolve EVERY archived logo against the destination, without guessing.
+
+    Bead …-5j4sd, the restore-side twin of the backup's
+    ``routers.backup._SourceLogoIndex`` (bead …-v74pe). A match means "the
+    destination already has this image": the logo is not uploaded and its
+    channels are bound to the matched row. A wrong match therefore gives
+    channels the wrong picture, silently. Previously the name, then the
+    basename, matched with the LOWEST destination id winning, so an archived
+    ``logo.png`` bound to whichever unrelated destination logo also ended in
+    ``logo.png``.
+
+    Rules, strongest first. Each rule runs over the whole archive and only sees
+    destination logos no earlier rule bound. For each archived logo, the FIRST
+    rule that finds any candidate decides: one candidate binds (unless another
+    archived logo picked the same one under that rule, which makes both
+    ambiguous), several make it ambiguous. Only no candidate at all falls
+    through to the next rule, so a weaker rival can never cancel a stronger
+    match.
+
+    ==  ================  =====================================================
+    #   tier              candidate destination logos
+    ==  ================  =====================================================
+    1   ``src``           the archived id resolves through the ``LOGO`` remap
+                          (binds on its own)
+    2   ``url``           identical absolute http(s) url (binds on its own;
+                          several archived logos may share one address)
+    3   ``path``          identical non-web url (``/data/logos/...``) and a
+                          compatible name
+    4   ``earlier_upload`` same name, at exactly ``/data/logos/<stem>-<tag><ext>``
+                          or ``/data/logos/<stem>-<tag>-<n><ext>``: what
+                          :func:`_collision_free_upload_name` gave an earlier
+                          run's upload of this logo (tag: :func:`_upload_tag`).
+                          Several such rows are all copies of it, so the
+                          LOWEST id binds instead of a further upload
+    5   ``name_file``     same name AND same filename
+    6   ``name``/``file`` same name; or same filename where one side has no
+                          name. A filename shared by two logos with DIFFERENT
+                          names is not evidence at all.
+    ==  ================  =====================================================
+
+    "Compatible name": equal, or absent on either side. From rule 3 on, an
+    archived logo with an absolute http(s) url never matches a destination
+    logo that has a DIFFERENT http(s) url: it is re-created from its own
+    address instead, and rule 2 finds it on the next run.
+
+    Anything else is ``(None, "ambiguous")`` when a rule found several
+    candidates and ``(None, "miss")`` when none found any. Both take the normal
+    miss path in :func:`import_logos`; an ambiguous one is also counted
+    (:attr:`RestoreReport.logos_ambiguous_match`).
+
+    Returns:
+        One ``(destination_id, tier)`` per archived logo, in input order.
+    """
+    # Index the destination once by each key (a real instance holds thousands
+    # of logos; a scan per archived logo per level would be quadratic).
+    dests: dict[int, _DestLogo] = {}
+    by_url: dict[str, set[int]] = {}
+    by_name: dict[str, set[int]] = {}
+    by_base: dict[str, set[int]] = {}
+    for row in dest_logos:
+        if not isinstance(row, dict):
+            continue
+        logo_id = _int_id(row.get("id"))
+        if logo_id is None:
+            continue
+        dest = _DestLogo(logo_id, row)
+        dests[logo_id] = dest
+        for index, key in ((by_url, dest.url), (by_name, dest.name), (by_base, dest.file)):
+            if key is not None:
+                index.setdefault(key, set()).add(logo_id)
+    unnamed = {logo_id for logo_id, d in dests.items() if d.name is None}
+    remote_dests = {
+        logo_id for logo_id, d in dests.items()
+        if d.url is not None and d.url.lower().startswith(_REMOTE_URL_SCHEMES)
+    }
+
+    def lookup(index: dict[str, set[int]], key: str | None) -> set[int]:
+        return index.get(key, set()) if key is not None else set()
+
+    def compatible_name(k: dict) -> set[int] | None:
+        """Destination ids whose name agrees with k's; None = any (k unnamed)."""
+        if k["name"] is None:
+            return None
+        return lookup(by_name, k["name"]) | unnamed
+
+    def path_rule(k: dict) -> set[int]:
+        hits = lookup(by_url, k["path"])
+        names = compatible_name(k)
+        return hits if names is None else hits & names
+
+    def earlier_upload_rule(k: dict) -> set[int]:
+        return {
+            logo_id for logo_id in lookup(by_name, k["name"])
+            if dests[logo_id].in_upload_dir
+            and _is_earlier_upload_name(dests[logo_id].base, k["upload"])
+        }
+
+    def name_file_rule(k: dict) -> set[int]:
+        return lookup(by_name, k["name"]) & lookup(by_base, k["file"])
+
+    def single_key_rule(k: dict) -> set[int]:
+        same_file = lookup(by_base, k["file"])
+        if k["name"] is not None:
+            # A filename alone counts only where the destination logo has no
+            # name: two different names on one filename are two logos.
+            same_file = same_file & unnamed
+        return lookup(by_name, k["name"]) | same_file
+
+    keys = [_archived_match_keys(a) for a in archive_logos]
+    results: list[tuple[int | None, str] | None] = [None] * len(archive_logos)
+    claimed: set[int] = set()
+
+    # Rules 1 and 2 — strong: they bind on their own.
+    for i, archive_logo in enumerate(archive_logos):
+        source_id = _int_id(archive_logo.get("id"))
+        if source_id is not None:
+            mapped = remap.resolve(EntityType.LOGO, source_id)
+            if mapped is not None:
+                results[i] = (mapped, "src")
+                claimed.add(int(mapped))
+                continue
+        hits = lookup(by_url, keys[i]["remote"])
+        if len(hits) == 1:
+            dest_id = next(iter(hits))
+            results[i] = (dest_id, "url")
+            claimed.add(dest_id)
+        elif hits:
+            results[i] = (None, "ambiguous")
+
+    # Rules 3-6 — each binds only when unique on both sides.
+    for tier, rule in (
+        ("path", path_rule),
+        ("earlier_upload", earlier_upload_rule),
+        ("name_file", name_file_rule),
+        ("single", single_key_rule),
+    ):
+        proposals: dict[int, tuple[int, str]] = {}
+        for i in range(len(archive_logos)):
+            if results[i] is not None:
+                continue
+            k = keys[i]
+            hits = rule(k) - claimed
+            if k["remote"] is not None:
+                # Its own address is the evidence; another address is not it.
+                hits -= remote_dests
+            if tier == "earlier_upload" and len(hits) > 1:
+                # Every candidate has this logo's name, sits in the upload
+                # folder and carries this logo's own tag: all are copies of
+                # it, uploaded by earlier runs. Reuse the lowest id rather
+                # than upload yet another copy every cycle.
+                hits = {min(hits)}
+            if len(hits) == 1:
+                dest_id = next(iter(hits))
+                if tier == "single":
+                    named = dest_id in lookup(by_name, k["name"])
+                    proposals[i] = (dest_id, "name" if named else "file")
+                else:
+                    proposals[i] = (dest_id, tier)
+            elif hits:
+                results[i] = (None, "ambiguous")
+        claimed |= _settle(proposals, results)
+
+    return [r if r is not None else (None, "miss") for r in results]
+
+
+def _settle(
+    proposals: dict[int, tuple[int, str]],
+    results: list,
+) -> set[int]:
+    """Bind each proposal whose destination logo no other archived logo proposed.
+
+    Two archived logos picking the same destination logo at the same level is
+    the archive side of "unique on both sides": neither binds (both become
+    ambiguous). Returns the destination ids bound.
+    """
+    per_dest: dict[int, int] = {}
+    for dest_id, _tier in proposals.values():
+        per_dest[dest_id] = per_dest.get(dest_id, 0) + 1
+    bound: set[int] = set()
+    for i, (dest_id, tier) in proposals.items():
+        if per_dest[dest_id] == 1:
+            results[i] = (dest_id, tier)
+            bound.add(dest_id)
+        else:
+            results[i] = (None, "ambiguous")
+    return bound
+
+
 def resolve_logo_match(
     archive_logo: dict,
     *,
     dest_logos: list[dict],
     remap: IdRemapTable,
+    archive_logos: list[dict] | None = None,
 ) -> tuple[int | None, str]:
-    """Resolve an archived logo to a DESTINATION logo id via the 3-tier match.
+    """Resolve ONE archived logo to a destination logo id.
 
-    Strategies, in strict priority order — the first that hits wins:
-
-    (1) ``src``  — source id through the :class:`IdRemapTable` ``LOGO`` namespace.
-    (2) ``name`` — case-insensitive name equality; tie-break = lowest dest id.
-    (3) ``file`` — sanitized basename equals a destination logo's basename;
-        tie-break = lowest dest id.
-
-    Args:
-        archive_logo: The archived logo record (``id`` / ``name`` / ``filename``).
-        dest_logos: The destination instance's logos (``id`` / ``name`` / ``url``).
-        remap: The shared :class:`IdRemapTable` (read-only here).
+    A convenience over :func:`plan_logo_matches`, which holds the rules. The
+    archive side of "unique on both sides" needs the other archived logos:
+    pass them as ``archive_logos`` (which must contain ``archive_logo``); when
+    omitted, ``archive_logo`` is judged alone.
 
     Returns:
-        ``(destination_id, tier)`` where ``tier`` is one of ``"src"`` / ``"name"``
-        / ``"file"`` on a hit, or ``(None, "miss")`` when no strategy resolved it.
+        ``(destination_id, tier)``: tier ``src`` / ``url`` / ``path`` /
+        ``earlier_upload`` / ``name_file`` / ``name`` / ``file`` on a hit, ``(None, "ambiguous")``
+        when candidates existed but none was unambiguous, ``(None, "miss")``
+        when there were none.
     """
-    # (1) src — explicit source->dest mapping.
-    source_id = archive_logo.get("id")
-    if source_id is not None:
-        mapped = remap.resolve(EntityType.LOGO, int(source_id))
-        if mapped is not None:
-            return mapped, "src"
-
-    # (2) name — case-insensitive, trimmed; lowest dest id wins.
-    name_key = _norm_name(archive_logo.get("name"))
-    if name_key is not None:
-        matches = [
-            d.get("id")
-            for d in dest_logos
-            if _norm_name(d.get("name")) == name_key and d.get("id") is not None
-        ]
-        if matches:
-            return min(int(m) for m in matches), "name"
-
-    # (3) file — sanitized basename equality; lowest dest id wins.
-    file_key = _basename_key(archive_logo.get("filename"))
-    if file_key is not None:
-        matches = []
-        for d in dest_logos:
-            if d.get("id") is None:
-                continue
-            dest_basename = _basename_key(d.get("url")) or _basename_key(d.get("filename"))
-            if dest_basename == file_key:
-                matches.append(d.get("id"))
-        if matches:
-            return min(int(m) for m in matches), "file"
-
-    return None, "miss"
+    population = archive_logos if archive_logos is not None else [archive_logo]
+    plan = plan_logo_matches(population, dest_logos=dest_logos, remap=remap)
+    for record, outcome in zip(population, plan):
+        if record is archive_logo:
+            return outcome
+    raise ValueError("archive_logos must contain archive_logo")
 
 
 def _decode_logo_bytes(archive_logo: dict) -> bytes:
@@ -384,27 +880,34 @@ def _magic_ok(data: bytes) -> bool:
     return _bmp_ok(data)
 
 
-def _sanitize_failure(exc: Exception | str) -> str:
+def _sanitize_failure(exc: Exception) -> str:
     """Sanitized, operator-facing failure message — NO url/path/byte leak.
 
-    An upstream upload error body can echo the logo url/cache path. If the text
-    carries any path/url marker, replace it wholesale with a generic message
-    rather than risk leaking a path or token into the report.
+    The text lands in the restore REPORT (a ``FailureDetail``), which is
+    stored and shown in the UI. An upstream upload error body can echo the
+    logo url/cache path or a secret, and the old marker check passed any text
+    without a path marker through raw, registered secrets included
+    (enhancedchannelmanager-f88y3.14). So only two things are kept: the
+    ``upstream_error_detail`` mapping (status plus scrubbed body fields) and,
+    for anything else, a fixed message. A ``DestinationReadError`` is ECM's
+    own classified text; it is still swept for registered secrets.
     """
     from dbas.destination_read import DestinationReadError
 
     if isinstance(exc, DestinationReadError):
-        return str(exc)
-    text = (str(exc) or "").strip()
-    lowered = text.lower()
-    if not text or any(m in lowered for m in _PATH_LEAK_MARKERS):
-        return "Upstream rejected the logo upload request."
+        return redact_exception_text(exc)
+    text = stored_exception_text(exc, fallback=_UPLOAD_FAILURE_MESSAGE)
+    if not text:
+        return _UPLOAD_FAILURE_MESSAGE
+    checked = _UPSTREAM_STATUS_TOKEN_RE.sub("", text).lower()
+    if any(m in checked for m in _PATH_LEAK_MARKERS):
+        return _UPLOAD_FAILURE_MESSAGE
     return text
 
 
 def _upstream_reason_for(exc: Exception) -> FailureReason:
     """Classify an upload failure: timeout vs. generic upstream API error."""
-    text = str(exc).lower()
+    text = str(exc).lower()  # local-exception-text: classification only; the text is never stored
     if "timeout" in text or "timed out" in text:
         return FailureReason.UPSTREAM_TIMEOUT
     return FailureReason.UPSTREAM_API_ERROR
@@ -512,12 +1015,77 @@ def _remote_logo_url(archive_logo: dict) -> str | None:
     return trimmed
 
 
+# The three storage shapes a Dispatcharr logo ``url`` can take, from the point of
+# view of "can the SOURCE instance serve this image?" (bead …-v4bh6, GH #1061).
+LOGO_SOURCE_REMOTE = "remote"
+LOGO_SOURCE_HOSTED = "hosted"
+LOGO_SOURCE_UNSERVEABLE = "unserveable"
+
+# Dispatcharr's own predicate for "a file on my volume" in ``LogoViewSet.cache``
+# (``serve_local_or_remote_image`` on 0.33.0) is ``url.startswith("/data")``.
+_DISPATCHARR_HOSTED_PREFIX = "/data"
+
+
+def logo_source_kind(logo: dict) -> str:
+    """Classify a logo by whether, and how, the SOURCE Dispatcharr can serve it.
+
+    THE ONE RULE the backup producer (:mod:`routers.backup`), this importer and
+    the cross-instance sync gather (:mod:`tasks.dbas_sync_engine`) all consult,
+    so the three surfaces cannot disagree about the same logo.
+
+    Dispatcharr's logo cache endpoint serves exactly two URL shapes: a path
+    starting with ``/data`` (a file on its own volume) and an absolute
+    ``http(s)`` address (a remote it proxies). Anything else raises ``Http404``.
+    ``apply_logos_from_epg_icon_url`` copies an EPG ``icon_url`` verbatim, so a
+    real instance can hold hundreds of logos whose url is a RELATIVE provider
+    path (GH #1061: 298 of 298).
+
+    Returns:
+        * :data:`LOGO_SOURCE_REMOTE` — :func:`remote_logo_url` accepts it. The
+          artifact carries the address and a restore re-creates the row from it.
+        * :data:`LOGO_SOURCE_UNSERVEABLE` — a non-empty, control-character-free
+          url that is neither absolute ``http(s)`` nor ``/data``-prefixed: a
+          relative provider path, a bare basename, ``/media/...``, a
+          protocol-relative ``//host/...`` or a ``file:`` URI. The source cannot
+          serve it either, so there are no bytes to fetch and nothing a restore
+          could point at. Reported as "source unavailable": INFORMATIONAL, never
+          a logo miss, never re-created (policy decision of 2026-12-02).
+        * :data:`LOGO_SOURCE_HOSTED` — everything else: bytes only Dispatcharr can
+          supply, so a fetch is attempted and a failure is a COUNTED miss.
+
+    Deliberately biased toward HOSTED, because under-reporting a loss is the
+    defect class this subsystem keeps re-learning (beads ``…-posm1``,
+    ``…-v7d37``). The ``/data`` test is the prefix Dispatcharr itself uses (so
+    ``/datastore/x.png`` is hosted), is applied after trimming, and ignores case
+    (a ``/DATA/...`` url Dispatcharr would 404 is over-reported as a miss rather
+    than risk the reverse). A missing, blank or control-character url is NOT a
+    relative path and keeps the pre-existing hosted treatment: this rule
+    reclassifies only the one shape there is evidence about.
+    """
+    if _remote_logo_url(logo) is not None:
+        return LOGO_SOURCE_REMOTE
+    url = logo.get("url")
+    if not isinstance(url, str):
+        return LOGO_SOURCE_HOSTED
+    trimmed = url.strip()
+    if not trimmed or any(ord(ch) in _CONTROL_BYTES for ch in trimmed):
+        return LOGO_SOURCE_HOSTED
+    if trimmed.lower().startswith(_DISPATCHARR_HOSTED_PREFIX):
+        return LOGO_SOURCE_HOSTED
+    if trimmed.lower().startswith(_REMOTE_URL_SCHEMES):
+        # An http(s) url remote_logo_url refused (it cannot today, but this
+        # must never become "unserveable" if that function grows a new check).
+        return LOGO_SOURCE_HOSTED
+    return LOGO_SOURCE_UNSERVEABLE
+
+
 # Public aliases for the PRODUCER side (``routers.backup``). The backup builder
 # has to make the SAME two judgements this importer makes, and it must make them
 # identically or the artifact it writes is one the restore cannot consume:
 #
 #   * which logos are remotely hosted (those restore from their archived URL and
-#     their bytes are deliberately NOT archived), and
+#     their bytes are deliberately NOT archived), which are Dispatcharr-hosted
+#     and which the source cannot serve at all (:func:`logo_source_kind`), and
 #   * whether a filename is safe (a record whose ``filename`` this validator
 #     rejects is a guaranteed VALIDATION_ERROR on the way back in).
 #
@@ -580,6 +1148,29 @@ async def _create_logo_from_url(
         return
 
     new_id = created.get("id") if isinstance(created, dict) else None
+    if logo_was_reused(created):
+        # The destination already had a row with this URL (PR #1014 review
+        # item 1). Its id populates the FK remap so channel reattach resolves
+        # it, but this restore did NOT create it: no compensating-delete
+        # ownership in the ledger, no ``created`` count. Rolling back would
+        # otherwise delete a logo that pre-dates the restore.
+        cat.skipped += 1
+        cat.skip_details.append(
+            SkipDetail(
+                reason=SkipReason.ALREADY_EXISTS_IDENTICAL,
+                label=label,
+                source_export_id=source_id,
+            )
+        )
+        result.matched += 1
+        if new_id is not None and source_id is not None:
+            remap.add(EntityType.LOGO, int(source_id), int(new_id))
+        logger.info(
+            "[DBAS-LOGOS] Remotely-hosted logo '%s' already exists on the "
+            "destination (id=%s); reused without taking ownership.",
+            label, new_id,
+        )
+        return
     cat.created += 1
     result.uploaded += 1
     if new_id is not None:
@@ -732,7 +1323,7 @@ async def import_logos(
     archive_channels: list[dict] | None = None,
     content_provider: Optional[Callable[[dict], Awaitable[Optional[str]]]] = None,
 ) -> LogoImportResult:
-    """Restore the LOGO category: 3-tier match + streaming upload of the misses.
+    """Restore the LOGO category: unambiguous match + streaming upload of the misses.
 
     Args:
         archive_logos: The logo records from the export archive. Each carries the
@@ -807,12 +1398,19 @@ async def import_logos(
     # list its affected channels without rescanning the channel records.
     channels_by_logo = _channels_by_logo_id(archive_channels)
 
-    # Enumerate destination logos ONCE for the 3-tier match (safe: id/name/url).
+    # Enumerate destination logos ONCE for the match (safe: id/name/url).
     try:
         dest_logos = await client.get_all_logos_paginated()
     except Exception as exc:  # noqa: BLE001 - best-effort; match degrades to misses
         logger.warning("[DBAS-LOGOS] Could not list destination logos: %s", _safe_failure_log(exc))
         dest_logos = []
+
+    # Filenames the destination already holds (lowercased), so an upload never
+    # reuses one (bead …-5j4sd). Grows with each upload in this run.
+    taken_upload_names = {
+        key for key in (_dest_basename(d) for d in dest_logos if isinstance(d, dict))
+        if key is not None
+    }
 
     # DESTRUCTIVE bulk-delete pre-step — opt-in, never in dry-run.
     if clear_existing and not is_dry_run:
@@ -821,6 +1419,8 @@ async def import_logos(
             try:
                 await client.bulk_delete_logos(existing_ids)
                 result.deleted_existing = len(existing_ids)
+                # Their files went with them, so the names are free again.
+                taken_upload_names = set()
                 logger.info(
                     "[DBAS-LOGOS] Bulk-delete pre-step cleared %d existing logo(s).",
                     len(existing_ids),
@@ -833,16 +1433,27 @@ async def import_logos(
         # After a clear, nothing remains to match against.
         dest_logos = []
 
+    # Match every archived logo up front: "unique on both sides" needs the whole
+    # archive, not one record at a time (bead …-5j4sd; see plan_logo_matches).
+    match_plan = plan_logo_matches(archive_logos, dest_logos=dest_logos, remap=remap)
+
     # STREAMING loop — process ONE logo at a time: match, validate+decode, upload,
     # release. Never holds more than a single decoded payload in memory (D8).
-    for archive_logo in archive_logos:
+    for archive_logo, (dest_id, tier) in zip(archive_logos, match_plan):
         label = _logo_label(archive_logo)
         source_id = archive_logo.get("id")
 
-        # 3-tier match FIRST — a matched logo already exists; never re-uploaded.
-        dest_id, tier = resolve_logo_match(
-            archive_logo, dest_logos=dest_logos, remap=remap
-        )
+        # A matched logo already exists; never re-uploaded. An AMBIGUOUS one
+        # (several destination logos, or several archived ones, share its name
+        # or filename) is not bound to a guess: it is counted and takes the
+        # normal miss path below, the same in a dry run and an apply.
+        if tier == "ambiguous":
+            report.record_logo_ambiguous_match()
+            logger.warning(
+                "[DBAS-LOGOS] Logo '%s' (source id=%s) has no single unambiguous "
+                "match on the destination; treated as new rather than guessed.",
+                label, source_id,
+            )
         if dest_id is not None:
             _skip(cat, SkipReason.ALREADY_EXISTS_IDENTICAL, label, source_id, is_dry_run)
             if source_id is not None:
@@ -902,6 +1513,31 @@ async def import_logos(
                         result=result,
                         channels_by_logo=channels_by_logo,
                     )
+                continue
+
+            # SOURCE UNAVAILABLE (bead …-v4bh6, GH #1061; policy decision
+            # 2026-12-02). A byte-less record whose url is neither absolute
+            # http(s) nor a Dispatcharr ``/data`` path names an image the SOURCE
+            # instance could not serve either — its own cache endpoint 404s on
+            # it. Re-creating the row would hand the operator a logo that
+            # silently 404s, so it is not re-created; and the replica lacking an
+            # image the source never had is not a loss, so it is not a miss.
+            # Recorded as an informational skip, identically in dry-run and
+            # apply. A ``/data`` record without bytes does NOT come here: it
+            # falls through to the validate path below and is an honest miss.
+            if logo_source_kind(archive_logo) == LOGO_SOURCE_UNSERVEABLE:
+                report.record_logo_source_unavailable(
+                    label=label, source_export_id=source_id, is_dry_run=is_dry_run,
+                    channels=_affected_channels(
+                        source_id, channels_by_logo, remap, is_dry_run
+                    ),
+                )
+                logger.info(
+                    "[DBAS-LOGOS] Logo '%s' (source id=%s) has a source path "
+                    "Dispatcharr cannot serve; reported as source unavailable, "
+                    "not re-created.",
+                    label, source_id,
+                )
                 continue
 
         # MISS — this logo must be uploaded. Hydrate lazily when the record is
@@ -991,18 +1627,28 @@ async def import_logos(
             continue
 
         content_type = _safe_content_type(archive_logo, data)
+        upload_name = _collision_free_upload_name(
+            basename, _upload_tag(archive_logo), taken_upload_names
+        )
+        taken_upload_names.add(upload_name.lower())
         try:
-            created = await client.upload_logo_file(
-                label, basename, data, content_type
+            created = await _upload_under_free_name(
+                client, label, basename, upload_name, archive_logo, data,
+                content_type, taken_upload_names,
             )
         except Exception as exc:  # noqa: BLE001 - per-entity failure, never a crash
-            reason_enum = _upstream_reason_for(exc)
+            if isinstance(exc, LogoFileExistsError):
+                reason_enum = FailureReason.UPSTREAM_API_ERROR
+                message = _NAME_IN_USE_MESSAGE
+            else:
+                reason_enum = _upstream_reason_for(exc)
+                message = _sanitize_failure(exc)
             cat.failed += 1
             cat.failure_details.append(
                 FailureDetail(
                     reason=reason_enum,
                     label=label,
-                    message=_sanitize_failure(exc),
+                    message=message,
                     source_export_id=source_id,
                 )
             )
@@ -1092,8 +1738,19 @@ def _safe_content_type(archive_logo: dict, data: bytes = b"") -> str:
 
 
 def _safe_failure_log(exc: Exception) -> str:
-    """A path-free string for a best-effort WARN log (list/delete failures)."""
-    return _sanitize_failure(exc)
+    """A path-free, scrubbed string for a best-effort WARN log (list/delete failures).
+
+    ``_sanitize_failure`` only drops text that carries a path/url marker, and
+    returns a ``DestinationReadError`` as-is; neither sweeps registered secrets,
+    so an upstream body such as ``{"detail":"bad api key <key>"}`` reached the
+    log (enhancedchannelmanager-f88y3.13, review item S7-1). Never raises: an
+    exception whose ``__str__`` raises falls back to its type name.
+    """
+    try:
+        text = _sanitize_failure(exc)
+    except Exception:  # noqa: BLE001 - an unprintable exception must not abort the log line
+        return "%s (message unavailable)" % type(exc).__name__
+    return redact_log_diagnostic(text)
 
 
 def _skip(

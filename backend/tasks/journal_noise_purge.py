@@ -15,7 +15,7 @@ PO policy decision 2026-07-17 (uliyr): auto-purge journal entries older than
   (``automated_client`` NULL) age out; operator-initiated rows
   (``automated_client=False``) are KEPT.
 
-PO decision 2026-07-19 (gjb01): two further buckets on the same settings
+Policy decision of 2026-07-19 (gjb01): two further buckets on the same settings
 surface, defaulting to enabled at the same shared retention:
 
 - Run-on-refresh suppression notices (``category="auto_creation"``,
@@ -44,6 +44,7 @@ from datetime import datetime
 from typing import Optional
 
 import journal
+from log_utils import redact_exception, stored_exception_text
 from task_scheduler import TaskScheduler, TaskResult, ScheduleConfig, ScheduleType
 from task_registry import register_task
 
@@ -158,11 +159,11 @@ class JournalNoisePurgeTask(TaskScheduler):
                 purge_task_start_complete=self.purge_task_start_complete,
             )
         except Exception as e:
-            logger.exception("[%s] Noise purge failed: %s", self.task_id, e)
+            logger.error("[%s] Noise purge failed: %s", self.task_id, redact_exception(e))
             return TaskResult(
                 success=False,
-                message=f"Journal noise purge failed: {str(e)}",
-                error=str(e),
+                message=f"Journal noise purge failed: {stored_exception_text(e)}",
+                error=stored_exception_text(e),
                 started_at=started_at,
                 completed_at=datetime.utcnow(),
             )

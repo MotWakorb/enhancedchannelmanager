@@ -20,6 +20,11 @@ import '../components/ModalBase.css';
 
 interface ScheduledTasksSectionProps {
   userTimezone?: string;
+  /**
+   * False for a signed-in non-administrator. Every task write, run and
+   * cancel is admin-only (beads j15fw, vrjwg); the list stays readable.
+   */
+  isAdmin?: boolean;
 }
 
 function formatSchedule(task: TaskStatus): { summary: string; details: string[] } {
@@ -63,8 +68,10 @@ function formatSchedule(task: TaskStatus): { summary: string; details: string[] 
   return { summary: 'Not scheduled', details: [] };
 }
 
-function TaskCard({ task, onRunNow, onCancel, /* onToggleEnabled - reserved for future use */ onEdit, onFixWontRun, isFixing, isRunning }: {
+function TaskCard({ task, onRunNow, onCancel, /* onToggleEnabled - reserved for future use */ onEdit, onFixWontRun, isFixing, isRunning, readOnly = false }: {
   task: TaskStatus;
+  /** A non-admin may not run, cancel or fix a task (bead vrjwg). */
+  readOnly?: boolean;
   onRunNow: (taskId: string) => void;
   onCancel: (taskId: string) => void;
   onToggleEnabled: (taskId: string, enabled: boolean) => void;
@@ -77,17 +84,17 @@ function TaskCard({ task, onRunNow, onCancel, /* onToggleEnabled - reserved for 
 
   const statusIcon = () => {
     if (isRunning || task.status === 'running') {
-      return <span className="material-icons task-status-icon" style={{ color: '#3498db', animation: 'spin 1s linear infinite reverse' }}>sync</span>;
+      return <span className="material-icons task-status-icon task-status-icon--running">sync</span>;
     }
     if (!task.enabled) {
-      return <span className="material-icons task-status-icon" style={{ color: 'var(--text-muted)' }}>pause_circle</span>;
+      return <span className="material-icons task-status-icon task-status-icon--muted">pause_circle</span>;
     }
     // vkktd.4: keep the card icon coherent with the status pill — an
     // enabled-but-won't-run task must not show a reassuring green check.
     if (getTaskPillState(task) === 'wontRun') {
-      return <span className="material-icons task-status-icon" style={{ color: 'var(--warning)' }}>warning</span>;
+      return <span className="material-icons task-status-icon task-status-icon--warning">warning</span>;
     }
-    return <span className="material-icons task-status-icon" style={{ color: '#2ecc71' }}>check_circle</span>;
+    return <span className="material-icons task-status-icon task-status-icon--ok">check_circle</span>;
   };
 
   return (
@@ -107,7 +114,7 @@ function TaskCard({ task, onRunNow, onCancel, /* onToggleEnabled - reserved for 
       data-section-label={task.task_name}
       style={{
       backgroundColor: 'var(--bg-secondary)',
-      border: '1px solid var(--border-color)',
+      border: '1px solid var(--border-primary)',
       borderRadius: '8px',
       marginBottom: '1rem',
       overflow: 'visible',
@@ -123,7 +130,7 @@ function TaskCard({ task, onRunNow, onCancel, /* onToggleEnabled - reserved for 
         flexDirection: 'column',
         gap: '0.35rem',
         padding: '1rem',
-        borderBottom: showHistory ? '1px solid var(--border-color)' : 'none',
+        borderBottom: showHistory ? '1px solid var(--border-primary)' : 'none',
       }}>
         <div style={{
           display: 'flex',
@@ -150,7 +157,7 @@ function TaskCard({ task, onRunNow, onCancel, /* onToggleEnabled - reserved for 
           <TaskStatusPill
             task={task}
             running={isRunning}
-            onFixIt={onFixWontRun}
+            onFixIt={readOnly ? undefined : onFixWontRun}
             fixing={isFixing}
           />
           {/* Run Now / Cancel button - hidden for stream_probe */}
@@ -158,12 +165,14 @@ function TaskCard({ task, onRunNow, onCancel, /* onToggleEnabled - reserved for 
             (isRunning || task.status === 'running') ? (
               <button
                 onClick={() => onCancel(task.task_id)}
+                disabled={readOnly}
+                title={readOnly ? 'Only an administrator can cancel a task.' : undefined}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
                   gap: '0.25rem',
                   padding: '0.5rem 0.75rem',
-                  backgroundColor: '#e74c3c',
+                  backgroundColor: 'var(--error)',
                   color: 'white',
                   border: 'none',
                   borderRadius: '4px',
@@ -171,12 +180,14 @@ function TaskCard({ task, onRunNow, onCancel, /* onToggleEnabled - reserved for 
                   fontSize: 'var(--type-body-size)',
                 }}
               >
-                <span className="material-icons" style={{ fontSize: '16px' }}>stop</span>
+                <span className="material-icons task-action-icon">stop</span>
                 Cancel
               </button>
             ) : (
               <button
                 onClick={() => onRunNow(task.task_id)}
+                disabled={readOnly}
+                title={readOnly ? 'Only an administrator can run a task.' : undefined}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -190,7 +201,7 @@ function TaskCard({ task, onRunNow, onCancel, /* onToggleEnabled - reserved for 
                   fontSize: 'var(--type-body-size)',
                 }}
               >
-                <span className="material-icons" style={{ fontSize: '16px' }}>play_arrow</span>
+                <span className="material-icons task-action-icon">play_arrow</span>
                 Run Now
               </button>
             )
@@ -205,13 +216,13 @@ function TaskCard({ task, onRunNow, onCancel, /* onToggleEnabled - reserved for 
               padding: '0.5rem 0.75rem',
               backgroundColor: 'var(--bg-tertiary)',
               color: 'var(--text-primary)',
-              border: '1px solid var(--border-color)',
+              border: '1px solid var(--border-primary)',
               borderRadius: '4px',
               cursor: 'pointer',
               fontSize: 'var(--type-body-size)',
             }}
           >
-            <span className="material-icons" style={{ fontSize: '16px' }}>edit</span>
+            <span className="material-icons task-action-icon">edit</span>
             Edit
           </button>
           {/* History toggle */}
@@ -224,13 +235,13 @@ function TaskCard({ task, onRunNow, onCancel, /* onToggleEnabled - reserved for 
               padding: '0.5rem 0.75rem',
               backgroundColor: 'var(--bg-tertiary)',
               color: 'var(--text-primary)',
-              border: '1px solid var(--border-color)',
+              border: '1px solid var(--border-primary)',
               borderRadius: '4px',
               cursor: 'pointer',
               fontSize: 'var(--type-body-size)',
             }}
           >
-            <span className="material-icons" style={{ fontSize: '16px' }}>
+            <span className="material-icons task-action-icon">
               {showHistory ? 'expand_less' : 'expand_more'}
             </span>
             History
@@ -286,11 +297,11 @@ function TaskCard({ task, onRunNow, onCancel, /* onToggleEnabled - reserved for 
         </div>
         <div>
           <div style={{ color: 'var(--text-muted)', marginBottom: '0.25rem' }}>Status</div>
-          <div style={{
-            color: task.status === 'running' ? '#3498db' :
-                   task.status === 'failed' ? '#e74c3c' :
-                   task.enabled ? '#2ecc71' : 'var(--text-muted)',
-          }}>
+          <div className={`task-status-text ${
+            task.status === 'running' ? 'task-status-text--running' :
+            task.status === 'failed' ? 'task-status-text--failed' :
+            task.enabled ? 'task-status-text--ok' : 'task-status-text--muted'
+          }`}>
             {task.status.charAt(0).toUpperCase() + task.status.slice(1)}
           </div>
         </div>
@@ -385,7 +396,7 @@ function RunNowDialog({ task, onRun, onCancel }: {
                       type="checkbox"
                       checked={selectedGroups.includes(group.id)}
                       onChange={() => toggleGroup(group.id)}
-                      style={{ accentColor: 'var(--accent)' }}
+                      style={{ accentColor: 'var(--accent-primary)' }}
                     />
                     <span style={{ flex: 1, fontSize: 'var(--type-body-size)', color: 'var(--text-primary)' }}>{group.name}</span>
                     <span style={{ fontSize: 'var(--type-meta-size)', color: 'var(--text-secondary)' }}>{group.channel_count} ch</span>
@@ -415,7 +426,7 @@ function RunNowDialog({ task, onRun, onCancel }: {
 // Tasks that support the group picker for "Run Now"
 const TASKS_WITH_GROUP_PICKER = new Set(['black_screen_scan', 'stream_probe']);
 
-export function ScheduledTasksSection({ userTimezone: _userTimezone }: ScheduledTasksSectionProps) {
+export function ScheduledTasksSection({ userTimezone: _userTimezone, isAdmin = true }: ScheduledTasksSectionProps) {
   // userTimezone can be used in future for display formatting
   void _userTimezone;
   const [tasks, setTasks] = useState<TaskStatus[]>([]);
@@ -695,7 +706,7 @@ export function ScheduledTasksSection({ userTimezone: _userTimezone }: Scheduled
           className="btn-secondary"
           onClick={() => { loadTasks(); }}
         >
-          <span className="material-icons" style={{ fontSize: '16px' }}>refresh</span>
+          <span className="material-icons task-action-icon">refresh</span>
           Refresh
         </button>
       </RouteHeaderSlot>
@@ -708,7 +719,7 @@ export function ScheduledTasksSection({ userTimezone: _userTimezone }: Scheduled
           backgroundColor: 'var(--bg-secondary)',
           borderRadius: '8px',
         }}>
-          <span className="material-icons" style={{ fontSize: '48px', marginBottom: '1rem', display: 'block' }}>
+          <span className="material-icons task-empty-icon">
             schedule
           </span>
           No scheduled tasks available
@@ -725,6 +736,7 @@ export function ScheduledTasksSection({ userTimezone: _userTimezone }: Scheduled
             onFixWontRun={handleFixWontRun}
             isFixing={fixingTasks.has(task.task_id)}
             isRunning={runningTasks.has(task.task_id)}
+            readOnly={!isAdmin}
           />
         ))
       )}
@@ -736,6 +748,7 @@ export function ScheduledTasksSection({ userTimezone: _userTimezone }: Scheduled
           openAddSchedule={editorOpensAddSchedule}
           onClose={() => { setEditingTask(null); setEditorOpensAddSchedule(false); }}
           onSaved={loadTasks}
+          readOnly={!isAdmin}
         />
       )}
 

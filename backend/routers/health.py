@@ -30,13 +30,23 @@ from sqlalchemy import text
 
 from cache import get_cache
 from config import get_settings
+from container_diagnostics import container_metadata
 from database import get_session
 from dispatcharr_client import get_client
+from log_utils import redact_exception, redact_exception_text
+from security.ssrf import OutboundRefusedError
 from observability import get_metric
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Health"])
+
+# bead 5k016: ECM's response cache is shared by every user, so clearing it is
+# admin-only. This module does not import ``auth``; ``main`` mounts this router
+# behind ``auth.require_admin_for(CACHE_ADMIN_ACTION)`` through
+# ``routers.ADMIN_WRITE_ROUTERS``. No MCP tool calls it.
+cache_admin_router = APIRouter(tags=["Cache"])
+CACHE_ADMIN_ACTION = "clear ECM's cached data"
 
 
 # ============================================================================
@@ -73,7 +83,7 @@ async def _check_database() -> dict:
         # response is unauthenticated. Log the full exception for operators;
         # return only the class name so DB credentials, internal paths, or
         # connection strings embedded in DBAPIError messages cannot leak.
-        logger.exception("[HEALTH] Database readiness check failed")
+        logger.error("[HEALTH] Database readiness check failed: %s", redact_exception(e))
         return {"status": "fail", "detail": type(e).__name__}
 
 
@@ -85,8 +95,10 @@ async def _ping_dispatcharr() -> dict:
     as failed, and authenticating on every readiness poll would defeat the
     purpose of a cheap probe.
 
-    Uses the Dispatcharr client's underlying httpx client so we inherit the
-    configured connection limits. Returns a dict with ``status``, ``detail``,
+    Uses the Dispatcharr client's ``ping()`` so we inherit the configured
+    connection limits and its cancellation-safe request path: the
+    ``asyncio.wait_for`` bound below would otherwise be able to strand a pool
+    slot when it fires (xc5l9). Returns a dict with ``status``, ``detail``,
     and ``cached_until`` fields.
     """
     settings = get_settings()
@@ -98,7 +110,7 @@ async def _ping_dispatcharr() -> dict:
         # Hit the base URL — any response (including 4xx) means Dispatcharr
         # is up and responding, which is all readiness needs to confirm.
         response = await asyncio.wait_for(
-            client._client.get(client.base_url),
+            client.ping(),
             timeout=_DISPATCHARR_PING_TIMEOUT_SECONDS,
         )
         return {
@@ -110,11 +122,17 @@ async def _ping_dispatcharr() -> dict:
             "status": "fail",
             "detail": f"timeout after {_DISPATCHARR_PING_TIMEOUT_SECONDS}s",
         }
+    except OutboundRefusedError as e:
+        # Bead 8mpbh: ECM refused to connect (outbound policy or a failed
+        # lookup). A fixed label, like the timeout's: this endpoint is
+        # unauthenticated, and the reason is in the log.
+        logger.error("[HEALTH] Dispatcharr readiness ping refused: %s", redact_exception(e))
+        return {"status": "fail", "detail": "refused before connecting"}
     except Exception as e:
         # CodeQL py/stack-trace-exposure (#1414): /api/health/ready is
         # AUTH-EXEMPT — return only the exception class so Dispatcharr URL
         # connection error text does not echo back unauthenticated.
-        logger.exception("[HEALTH] Dispatcharr readiness ping failed")
+        logger.error("[HEALTH] Dispatcharr readiness ping failed: %s", redact_exception(e))
         return {"status": "fail", "detail": type(e).__name__}
 
 
@@ -196,7 +214,9 @@ def _observe_check(check_name: str, duration_seconds: float) -> None:
             check=check_name
         ).observe(duration_seconds)
     except Exception as exc:  # pragma: no cover — never let metrics break health
-        logger.warning("[HEALTH] Metric emit for %s failed: %s", check_name, exc)
+        logger.warning(
+            "[HEALTH] Metric emit for %s failed: %s", check_name, redact_exception_text(exc)
+        )
 
 
 # ============================================================================
@@ -221,6 +241,26 @@ async def health_check():
         "release_channel": release_channel,
         "git_commit": git_commit,
     }
+
+
+@router.get("/api/health/container")
+async def container_health() -> dict:
+    """Container persistence and interpreter classifications (bead 02w5y).
+
+    NOT public and deliberately absent from ``main.AUTH_EXEMPT_PATHS``: a
+    ``config_storage`` of ``memory`` or ``layer`` tells a scanner which
+    instances lose ``journal.db`` on restart and return to first-run. Any
+    signed-in user may read it (admin not required); with authentication
+    disabled the whole API is open, as everywhere else.
+
+    Labels only, never a path, mount source or environment value. Computed once
+    per process, so polling is free.
+    """
+    try:
+        return dict(container_metadata())
+    except Exception as exc:  # a diagnostic must never fail the request
+        logger.warning("[HEALTH] Container diagnostics failed: %s", type(exc).__name__)
+        return {"config_storage": "unknown", "interpreter": "unknown"}
 
 
 @router.get("/api/version")
@@ -306,7 +346,9 @@ async def readiness_check(response: Response) -> dict:
     try:
         get_metric("health_ready_ok").set(1 if is_ready else 0)
     except Exception as exc:  # pragma: no cover — never let metrics break health
-        logger.warning("[HEALTH] Metric emit for health_ready_ok failed: %s", exc)
+        logger.warning(
+            "[HEALTH] Metric emit for health_ready_ok failed: %s", redact_exception_text(exc)
+        )
 
     payload: dict[str, Any] = {
         "status": "ready" if is_ready else "not_ready",
@@ -351,8 +393,10 @@ async def schema_version() -> dict:
                 jm_row = conn.execute(text("PRAGMA journal_mode")).fetchone()
                 fk_enabled = bool(fk_row[0]) if fk_row else None
                 journal_mode = jm_row[0] if jm_row else None
-    except Exception:
-        logger.warning("[HEALTH] Could not query SQLite PRAGMA state", exc_info=True)
+    except Exception as pragma_err:
+        logger.warning(
+            "[HEALTH] Could not query SQLite PRAGMA state: %s", redact_exception(pragma_err)
+        )
 
     return {
         "current_revision": current_rev,
@@ -366,7 +410,7 @@ async def schema_version() -> dict:
 # ============================================================================
 # Cache management endpoints (unchanged)
 # ============================================================================
-@router.post("/api/cache/invalidate", tags=["Cache"])
+@cache_admin_router.post("/api/cache/invalidate")
 async def invalidate_cache(prefix: Optional[str] = None):
     """Invalidate cached data. If prefix is provided, only invalidate matching keys."""
     cache = get_cache()

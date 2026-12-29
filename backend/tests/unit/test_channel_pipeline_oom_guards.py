@@ -24,6 +24,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+# Imported now, with the real database.get_session: tests here patch
+# database.get_session and then construct ChannelPipelineTask, whose
+# ``from task_engine import ...`` would otherwise import task_engine for the
+# first time under that patch and keep the stand-in as its get_session for
+# the rest of the session (bead wf6dq.17).
+import task_engine  # noqa: F401
+
 from channel_pipeline_engine import ChannelPipelineEngine, BoundedExecutionLog
 
 
@@ -149,6 +156,14 @@ class TestRunOnRefreshBreaker:
         base.update(kw)
         return MagicMock(**base)
 
+    @staticmethod
+    def _rules():
+        # GH #1206: suppression is acted on only when a refresh is due AND a
+        # rule would otherwise run, so these tests present one eligible rule.
+        rule = MagicMock(id=1)
+        rule.name = "R1"
+        return [rule]
+
     @pytest.mark.asyncio
     async def test_skipped_when_flag_set(self):
         from tasks.channel_pipeline import ChannelPipelineTask
@@ -156,6 +171,9 @@ class TestRunOnRefreshBreaker:
         with patch.dict(os.environ, {}, clear=False), \
              patch("tasks.channel_pipeline.get_settings",
                    return_value=self._settings(auto_creation_run_on_refresh_disabled=True)), \
+             patch("database.get_session", return_value=MagicMock()), \
+             patch("tasks.channel_pipeline._query_refresh_rules",
+                   return_value=(self._rules(), [], [])), \
              patch("services.notification_service.create_notification_internal", new=AsyncMock()) as mock_notif, \
              patch("journal.log_entry") as mock_journal:
             os.environ.pop("ECM_DISABLE_RUN_ON_REFRESH", None)
@@ -176,6 +194,9 @@ class TestRunOnRefreshBreaker:
 
         with patch.dict(os.environ, {"ECM_DISABLE_RUN_ON_REFRESH": "1"}, clear=False), \
              patch("tasks.channel_pipeline.get_settings", return_value=self._settings()), \
+             patch("database.get_session", return_value=MagicMock()), \
+             patch("tasks.channel_pipeline._query_refresh_rules",
+                   return_value=(self._rules(), [], [])), \
              patch("services.notification_service.create_notification_internal", new=AsyncMock()), \
              patch("journal.log_entry"):
             task = ChannelPipelineTask()

@@ -4,7 +4,7 @@
 // lint gate blocks only new violations introduced here, not grandfathered
 // ones inherited from dev. Remove this directive once zjge5 lands.
 /* eslint-disable react-hooks/exhaustive-deps */
-import { useState, useEffect, useCallback, useRef, useMemo, Suspense, lazy } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, Suspense, lazy } from 'react';
 import {
   SettingsModal,
   EditModeExitDialog,
@@ -18,15 +18,17 @@ import {
 } from './components';
 import { ChannelManagerTab } from './components/tabs/ChannelManagerTab';
 import { OperatorDashboard } from './components/tabs/OperatorDashboard';
-import { useChangeHistory, useEditMode, useHashRoute, useDedupOnDrop, useServerDataInvalidation } from './hooks';
+import { useEditMode, useHashRoute, useDedupOnDrop, useServerDataInvalidation } from './hooks';
 import { useAuth } from './hooks/useAuth';
 import { operatorLedgerKey, planLedgerRestore } from './utils/stagedLedgerStorage';
 import type { DedupDropReport } from './hooks';
 import { StreamDedupModal } from './components/StreamDedupModal';
 import * as api from './services/api';
-import type { Channel, ChannelGroup, ChannelProfile, Stream, StreamGroupInfo, M3UAccount, M3UGroupSetting, Logo, ChangeInfo, EPGData, StreamProfile, EPGSource, ChannelListFilterSettings, CommitProgress, CommitFailure } from './types';
+import { HttpError } from './services/httpClient';
+import type { Channel, ChannelGroup, ChannelProfile, Stream, StreamGroupInfo, M3UAccount, M3UGroupSetting, Logo, EPGData, StreamProfile, EPGSource, ChannelListFilterSettings, CommitProgress, CommitFailure, StagedProfileIntent } from './types';
 import packageJson from '../package.json';
 import { logger } from './utils/logger';
+import { uploadLogoConfirmingReplace } from './utils/logoUpload';
 import { setDateFormatLocale } from './utils/formatting';
 import { OPEN_TASK_EDITOR_EVENT, OPEN_TASK_EDITOR_STORAGE_KEY } from './utils/openTaskEditor';
 import { computeAutoRename } from './utils/channelRename';
@@ -56,6 +58,9 @@ import {
 import type { RouteChangeGuardDetail } from './hooks/useHashRoute';
 import type { SettingsPage } from './hooks/useHashRoute';
 import { useAdminNavVisible } from './hooks/useAuth';
+import { useCreatedChannelProfiles } from './hooks/useCreatedChannelProfiles';
+import { useM3URefreshWatch } from './hooks/useM3URefreshWatch';
+import { CreatedChannelProfilesNotice } from './components/CreatedChannelProfilesNotice';
 import { settingsSectionHeading } from './components/settingsSections';
 import { RouteHeaderTargetProvider } from './components/RouteHeaderSlots';
 import { classifySourceLoadError, type SourceLoadState } from './components/sourceLoadState';
@@ -162,7 +167,6 @@ function App() {
   const [selectedChannel, setSelectedChannel] = useState<Channel | null>(null);
   const [selectedChannelIds, setSelectedChannelIds] = useState<Set<number>>(new Set());
   const [lastSelectedChannelId, setLastSelectedChannelId] = useState<number | null>(null);
-  const [channelToEditFromGuide, setChannelToEditFromGuide] = useState<Channel | null>(null);
 
   // Channel filters - grouped state
   const [channelFilters, setChannelFilters] = useState({
@@ -243,6 +247,9 @@ function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [autoRenameChannelNumber, setAutoRenameChannelNumber] = useState(false);
   const [dispatcharrUrl, setDispatcharrUrl] = useState('');
+  const [profileDestination, setProfileDestination] = useState<string>();
+  const [profileCatalogDestination, setProfileCatalogDestination] = useState<string>();
+  const profileDestinationRef = useRef<string | undefined>(undefined);
   const [showStreamUrls, setShowStreamUrls] = useState(true);
   const [strikeThreshold, setStrikeThreshold] = useState(3);
   const [hideUngroupedStreams, setHideUngroupedStreams] = useState(true);
@@ -261,6 +268,8 @@ function App() {
   // `settings.allow_multi_provider_auto_sync` (admin-only, default false).
   const [allowMultiProviderAutoSync, setAllowMultiProviderAutoSync] = useState(false);
   const [normalizeOnChannelCreate, setNormalizeOnChannelCreate] = useState(false);
+  // Settings `user_timezone`: rule active dates are days in this zone (oo2mx).
+  const [userTimezone, setUserTimezone] = useState('');
   const [showVLCHelperModal, setShowVLCHelperModal] = useState(false);
   const [vlcModalStreamUrl, setVlcModalStreamUrl] = useState('');
   const [vlcModalStreamName, setVlcModalStreamName] = useState('');
@@ -309,12 +318,7 @@ function App() {
   // Track newly created group IDs in this session
   const [newlyCreatedGroupIds, setNewlyCreatedGroupIds] = useState<Set<number>>(new Set());
 
-  // Pending profile assignments (to be applied after commit)
-  // Stores { startNumber, count, profileIds, increment } for each bulk create
-  const pendingProfileAssignmentsRef = useRef<Array<{ startNumber: number; count: number; profileIds: number[]; increment: number }>>([]);
-
-  // Track if baseline has been initialized
-  const baselineInitialized = useRef(false);
+  const editProfileScope = useRef<{ operator: string; destination?: string } | null>(null);
 
   // Track if channel group filter has been auto-initialized
   const channelGroupFilterInitialized = useRef(false);
@@ -454,6 +458,7 @@ function App() {
    * is offered or destroyed.
    */
   const operatorKey = useMemo(() => operatorLedgerKey(authenticatedUser), [authenticatedUser]);
+  const createdChannelProfiles = useCreatedChannelProfiles(operatorKey, setChannelProfiles, dispatcharrUrl, profileDestination);
 
   // Edit mode for staging changes
   const {
@@ -495,6 +500,11 @@ function App() {
     reconcileNumberingConflicts,
     localUndo,
     localRedo,
+    localSavePoints,
+    localHasChangesSinceSavePoint,
+    localCreateSavePoint,
+    localRevertToSavePoint,
+    localDeleteSavePoint,
     startBatch,
     endBatch,
   } = useEditMode({
@@ -519,76 +529,33 @@ function App() {
           return prev;
         });
       }
-
-      // Apply pending profile assignments
-      if (pendingProfileAssignmentsRef.current.length > 0) {
-        try {
-          // Get fresh channel list to find channels by number
-          const freshChannels = await api.getChannels({ page: 1, pageSize: 5000 });
-          const channelsByNumber = new Map<number, Channel>();
-          for (const ch of freshChannels.results) {
-            if (ch.channel_number !== null) {
-              channelsByNumber.set(ch.channel_number, ch);
-            }
-          }
-
-          // Get all profile IDs for disabling channels in non-selected profiles
-          const freshProfiles = await api.getChannelProfiles();
-          const allProfileIds = freshProfiles.map(p => p.id);
-
-          // Process each pending assignment
-          for (const assignment of pendingProfileAssignmentsRef.current) {
-            const { startNumber, count, profileIds, increment } = assignment;
-            const channelIds: number[] = [];
-
-            // Find channels by number range using the correct increment (integer or decimal)
-            for (let i = 0; i < count; i++) {
-              const rawNumber = startNumber + i * increment;
-              // Round to 1 decimal place to handle floating point precision
-              const channelNumber = increment < 1 ? Math.round(rawNumber * 10) / 10 : rawNumber;
-              const channel = channelsByNumber.get(channelNumber);
-              if (channel) {
-                channelIds.push(channel.id);
-              }
-            }
-
-            // Enable channels in selected profiles
-            for (const profileId of profileIds) {
-              for (const channelId of channelIds) {
-                try {
-                  await api.updateProfileChannel(profileId, channelId, { enabled: true });
-                } catch (err) {
-                  logger.warn(`Failed to enable channel ${channelId} in profile ${profileId}:`, err);
-                }
-              }
-            }
-
-            // Disable channels in non-selected profiles
-            // (Dispatcharr may auto-enable new channels in all profiles)
-            const nonSelectedProfileIds = allProfileIds.filter(id => !profileIds.includes(id));
-            for (const profileId of nonSelectedProfileIds) {
-              for (const channelId of channelIds) {
-                try {
-                  await api.updateProfileChannel(profileId, channelId, { enabled: false });
-                } catch (err) {
-                  logger.warn(`Failed to disable channel ${channelId} in profile ${profileId}:`, err);
-                }
-              }
-            }
-          }
-
-          // Clear pending assignments
-          pendingProfileAssignmentsRef.current = [];
-
-          // Refresh channel profiles to reflect changes
-          loadChannelProfiles();
-        } catch (err) {
-          logger.error('Failed to apply profile assignments:', err);
-        }
-      }
     },
     onError: setError,
+    // A reconcile or a part-applied Apply re-bases the session on the server,
+    // and a checkpoint from before that could overwrite somebody else's change,
+    // so they are dropped (bead 62ja6). Said with an alert for the reason
+    // `handleLocalRevertToSavePoint` gives.
+    onSavePointsDropped: (count) => alert(
+      `${count} checkpoint${count !== 1 ? 's were' : ' was'} removed because the staged changes were `
+      + 'checked against the server again. Your staged changes are kept. Create a new checkpoint to mark this point.',
+    ),
   });
+
+  useLayoutEffect(() => {
+    editProfileScope.current = isEditMode ? { operator: operatorKey, destination: profileDestination } : null;
+    // Pin the session, not a later settings refresh while a picker is open.
+  }, [isEditMode, editModeEnteredAt]);
+
+  // Staged identities are resolved only from the commit's authoritative map,
+  // so the intent travels on the staged create rather than beside it.
+  const profileIntentFor = useCallback((profileIds: number[], fromCatalog = false): StagedProfileIntent => {
+    const source = fromCatalog ? profileCatalogDestination : profileDestination;
+    const opened = editProfileScope.current;
+    return {
+      profileIds: [...profileIds], operator: operatorKey,
+      destination: opened?.operator === operatorKey && opened.destination === source ? source : undefined,
+    };
+  }, [operatorKey, profileDestination, profileCatalogDestination]);
 
   // Auto-add staged groups to the channel group filter so they're visible
   // Also clean up temp group IDs (negative) when edit mode ends
@@ -625,30 +592,6 @@ function App() {
     }
   }, [stagedOperationCount, rawExitEditMode]);
 
-  // Change history for undo/redo
-  const {
-    canUndo,
-    canRedo,
-    undoCount,
-    redoCount,
-    savePoints,
-    hasUnsavedChanges,
-    lastChange,
-    isOperationPending,
-    recordChange,
-    undo,
-    redo,
-    createSavePoint,
-    revertToSavePoint,
-    deleteSavePoint,
-    initializeBaseline,
-    clearHistory,
-  } = useChangeHistory({
-    channels,
-    onChannelsRestore: setChannels,
-    onError: setError,
-  });
-
   // Every "the operator chose to leave" path ends the same way: honour what
   // the exit dialog was holding back. Deliberately NOT a cancel path — none of
   // these abandon the request, so none of them may fire `onCancel`.
@@ -683,10 +626,23 @@ function App() {
 
   // Handle dialog actions
   const handleApplyChanges = useCallback(async () => {
+    // Capture the recovery queue's scope before waiting for the create job. A
+    // late result must not start recovery using another session's generation.
+    const enqueue = createdChannelProfiles.enqueue;
+    let startRecovery: (() => void) | undefined;
     setCommitProgress({ current: 0, total: 1, currentOperation: 'Starting...' });
     const result = await commit((progress) => {
       setCommitProgress(progress);
-    }, { continueOnError: true });
+    }, {
+      continueOnError: true,
+      currentProfileDestination: profileDestination,
+      onCreatesCommitted: (_tempIds, binding, profileAssignments) => {
+        startRecovery = enqueue(profileAssignments, binding, true);
+      },
+    });
+    // Do not race staged profile edits from later Apply batches. The intent is
+    // already saved; only the automatic attempt waits for the commit to settle.
+    startRecovery?.();
     setCommitProgress(null);
 
     // NOTHING WAS APPLIED, and this is a question rather than a failure: a
@@ -727,6 +683,8 @@ function App() {
         if (messages.length === 5) break;
       }
       setCommitFailure({
+        keepEditing: result.keepEditing,
+        outcomeUnknown: result.outcomeUnknown,
         applied: result.operationsApplied,
         failed: result.operationsFailed,
         messages,
@@ -737,11 +695,9 @@ function App() {
     setShowExitDialog(false);
     // Clear selection when exiting edit mode
     setSelectedChannelIds(new Set());
-    // Clear checkpoints when exiting edit mode
-    clearHistory();
     // Carry the operator wherever they were trying to go — or sign them out
     completeDeferredExit();
-  }, [commit, clearHistory, completeDeferredExit]);
+  }, [commit, completeDeferredExit, createdChannelProfiles.enqueue, profileDestination]);
 
   /**
    * Fold the operator's per-channel answers into the staged plan, then Apply
@@ -764,12 +720,15 @@ function App() {
     const outcome = reconcileNumberingConflicts(decisions, pending.serverChannels);
     setNumberingConflicts(null);
     if (outcome.removed.length > 0) {
-      // `setError` is the same channel Apply's own refusals use — `App`
-      // renders `NotificationProvider`, so it is outside its own provider and
-      // cannot raise a toast. A dropped renumbering has to be SAID: a change
+      // An alert, as `handleLocalRevertToSavePoint` and the bulk-create
+      // staging notice use, not `setError`: that one only reaches the header's
+      // service pill and turns it "Offline" for a message that is not an
+      // outage (bead enhancedchannelmanager-tmviz). `App` renders
+      // `NotificationProvider`, so it is outside its own provider and cannot
+      // raise a toast. A dropped renumbering has to be SAID: a change
       // disappearing from the count with no explanation is indistinguishable
       // from a bug.
-      setError(
+      alert(
         `${outcome.removed.length} staged change${outcome.removed.length !== 1 ? 's were' : ' was'} ` +
         `dropped so the server's channel numbers could be kept: ` +
         `${outcome.removed.map((entry) => entry.description).join('; ')}`,
@@ -789,20 +748,69 @@ function App() {
   const handleAcknowledgeCommitFailure = useCallback(() => {
     setCommitFailure(null);
     setShowExitDialog(false);
+    if (commitFailure?.keepEditing) {
+      replacePendingRouteChange(null);
+      pendingSignOutRef.current = null;
+      focusHeadingOnRouteChangeRef.current = false;
+      return;
+    }
     setSelectedChannelIds(new Set());
-    clearHistory();
     completeDeferredExit();
-  }, [clearHistory, completeDeferredExit]);
+  }, [completeDeferredExit, commitFailure, replacePendingRouteChange]);
 
   const handleDiscardChanges = useCallback(() => {
     discard();
     setSelectedChannelIds(new Set());
     setShowExitDialog(false);
-    // Clear checkpoints when exiting edit mode
-    clearHistory();
     // Carry the operator wherever they were trying to go — or sign them out
     completeDeferredExit();
-  }, [discard, clearHistory, completeDeferredExit]);
+  }, [discard, completeDeferredExit]);
+
+  // Revert to an Edit Mode checkpoint stages the difference and writes nothing
+  // (bead enhancedchannelmanager-62ja6). A captured channel that is no longer
+  // in the working copy cannot be brought back that way, and has to be said:
+  // a revert that quietly skips a channel looks like a revert that worked.
+  // An alert, as the bulk-create staging notice in this file uses, not `setError`:
+  // that one only reaches the header's service pill, and turns it "Offline".
+  const handleLocalRevertToSavePoint = useCallback((savePointId: string) => {
+    const outcome = localRevertToSavePoint(savePointId);
+    const missing = outcome?.missingChannelIds.length ?? 0;
+    const undoneCreates = outcome?.undoneCreateChannelIds.length ?? 0;
+    const undoneDeletes = outcome?.undoneDeleteChannelIds.length ?? 0;
+    const skippedGroups = outcome?.skippedGroupChannelIds.length ?? 0;
+    const lines: string[] = [];
+    // A deletion staged SINCE the checkpoint is still on the undo stack, so
+    // Undo is the way back; a create or a deletion staged BEFORE it and undone
+    // since is on the redo stack, so Redo is (bead 0m06f.3.5, L1).
+    if (missing > 0) {
+      lines.push(
+        `${missing} channel${missing !== 1 ? 's' : ''} in this checkpoint ${missing !== 1 ? 'are' : 'is'} `
+        + 'no longer in the staged lineup and could not be reverted: staged for deletion, or removed '
+        + 'on the server. To restore a staged deletion, Undo it and revert again.',
+      );
+    }
+    if (undoneCreates > 0) {
+      lines.push(
+        `${undoneCreates} new channel${undoneCreates !== 1 ? 's' : ''} in this checkpoint could not be `
+        + `brought back, because creating ${undoneCreates !== 1 ? 'them' : 'it'} was undone after the checkpoint. `
+        + 'Redo the creation and revert again, or create the channel again if Redo is no longer available.',
+      );
+    }
+    if (undoneDeletes > 0) {
+      lines.push(
+        `${undoneDeletes} channel${undoneDeletes !== 1 ? 's' : ''} staged for deletion in this checkpoint `
+        + `${undoneDeletes !== 1 ? 'are' : 'is'} still in the staged lineup, because the deletion was undone `
+        + 'after the checkpoint. Redo the deletion, or delete the channel again, if you still want it gone.',
+      );
+    }
+    if (skippedGroups > 0) {
+      lines.push(
+        `${skippedGroups} channel${skippedGroups !== 1 ? 's were' : ' was'} left in ${skippedGroups !== 1 ? 'their' : 'its'} `
+        + 'current group, because the group in the checkpoint is staged for deletion or no longer staged.',
+      );
+    }
+    if (lines.length > 0) alert(lines.join('\n\n'));
+  }, [localRevertToSavePoint]);
 
   // The ONE cancel path. The three handlers above all navigate through to the
   // pending route, so `onCancel` must not fire from any of them: this is the
@@ -979,6 +987,9 @@ function App() {
 
         setAutoRenameChannelNumber(settings.auto_rename_channel_number);
         setDispatcharrUrl(settings.url);
+        const destination = settings.profile_recovery_destination ?? undefined;
+        profileDestinationRef.current = destination;
+        setProfileDestination(destination);
         setShowStreamUrls(settings.show_stream_urls);
         setStrikeThreshold(settings.strike_threshold ?? 3);
         setHideUngroupedStreams(settings.hide_ungrouped_streams);
@@ -989,6 +1000,7 @@ function App() {
         setDedupM3uToastSuppressed(settings.dedup_m3u_toast_suppressed ?? false);
         setAllowMultiProviderAutoSync(settings.allow_multi_provider_auto_sync ?? false);
         setNormalizeOnChannelCreate(settings.normalize_on_channel_create ?? false);
+        setUserTimezone(settings.user_timezone ?? '');
         // Store VLC settings globally for vlc utility to access
         const vlcBehavior = (settings.vlc_open_behavior as 'protocol_only' | 'm3u_fallback' | 'm3u_only') || 'm3u_fallback';
         window.__vlcSettings = { behavior: vlcBehavior };
@@ -1071,7 +1083,7 @@ function App() {
         // This prevents loading 27,000+ streams on app startup which causes high CPU
         loadLogos();
         loadStreamProfiles();
-        loadChannelProfiles();
+        void loadChannelProfiles(destination);
         loadEpgSources();
         loadEpgData();
       } catch (err) {
@@ -1197,11 +1209,15 @@ function App() {
 
   const handleSettingsSaved = async () => {
     setError(null);
+    let destination = profileDestinationRef.current;
     // Reload settings to get updated values
     try {
       const settings = await api.getSettings();
       setAutoRenameChannelNumber(settings.auto_rename_channel_number);
       setDispatcharrUrl(settings.url);
+      destination = settings.profile_recovery_destination ?? undefined;
+      profileDestinationRef.current = destination;
+      setProfileDestination(destination);
       setShowStreamUrls(settings.show_stream_urls);
       setHideUngroupedStreams(settings.hide_ungrouped_streams);
       setHideEpgUrls(settings.hide_epg_urls ?? false);
@@ -1210,6 +1226,7 @@ function App() {
       setEpgAutoMatchThreshold(settings.epg_auto_match_threshold ?? 80);
       setDedupM3uToastSuppressed(settings.dedup_m3u_toast_suppressed ?? false);
       setAllowMultiProviderAutoSync(settings.allow_multi_provider_auto_sync ?? false);
+      setUserTimezone(settings.user_timezone ?? '');
       setChannelDefaults({
         includeChannelNumberInName: settings.include_channel_number_in_name,
         channelNumberSeparator: settings.channel_number_separator,
@@ -1261,7 +1278,7 @@ function App() {
     }
     loadLogos();
     loadStreamProfiles();
-    loadChannelProfiles();
+    void loadChannelProfiles(destination);
     loadEpgSources();
     loadEpgData();
   };
@@ -1342,7 +1359,16 @@ function App() {
     setNewlyCreatedGroupIds((prev) => new Set([...prev, groupId]));
   }, []);
 
+  // Every channel reload takes a ticket, and only the latest one may touch
+  // state (bead enhancedchannelmanager-1d7g0). The 409 reloads and the
+  // search reload share this function; without the ticket
+  // an older read that finished last painted over a newer one.
+  const channelsLoadTicketRef = useRef(0);
+
   const loadChannels = async (signal?: AbortSignal) => {
+    channelsLoadTicketRef.current += 1;
+    const ticket = channelsLoadTicketRef.current;
+    const isLatest = () => ticket === channelsLoadTicketRef.current;
     const isUnfilteredInventory = channelFilters.search === '';
     if (isUnfilteredInventory) {
       setChannelInventoryState((current) => ({ ...current, state: 'loading' }));
@@ -1372,6 +1398,7 @@ function App() {
         page++;
       }
 
+      if (!isLatest()) return;
       setChannels(allChannels);
       if (isUnfilteredInventory) {
         setChannelInventoryTotal(responseTotal);
@@ -1382,8 +1409,9 @@ function App() {
         channels: { state: 'success', hasSnapshot: true },
       }));
     } catch (err) {
-      // Don't log errors for aborted requests
-      if (err instanceof Error && err.name !== 'AbortError') {
+      // Don't log errors for aborted requests, nor let a superseded load
+      // report on the newer one's behalf.
+      if (err instanceof Error && err.name !== 'AbortError' && isLatest()) {
         logger.error('Failed to load channels:', err);
         setChannelSourceStates((current) => ({
           ...current,
@@ -1394,9 +1422,16 @@ function App() {
         }
       }
     } finally {
-      setLoadingStates(prev => ({ ...prev, channels: false }));
+      if (isLatest()) setLoadingStates(prev => ({ ...prev, channels: false }));
     }
   };
+
+  // For callbacks memoised once (the Guide edit) that must reload with the
+  // current filters rather than the ones of the render that created them.
+  const loadChannelsRef = useRef(loadChannels);
+  useEffect(() => {
+    loadChannelsRef.current = loadChannels;
+  });
 
   const loadChannelInventoryTotal = async () => {
     setChannelInventoryState((current) => ({ ...current, state: 'loading' }));
@@ -1453,14 +1488,14 @@ function App() {
     }
   };
 
-  const loadStreamGroups = async (m3uAccountId?: number | null) => {
-    streamRetryOperations.current.metadata = () => loadStreamGroups(m3uAccountId);
+  const loadStreamGroups = async (m3uAccountId?: number | null, bypassCache = false) => {
+    streamRetryOperations.current.metadata = () => loadStreamGroups(m3uAccountId, bypassCache);
     setStreamSourceStates((current) => ({
       ...current,
       metadata: { ...current.metadata, state: 'loading' },
     }));
     try {
-      const groups = await api.getStreamGroups(false, m3uAccountId);
+      const groups = await api.getStreamGroups(bypassCache, m3uAccountId);
       setStreamGroups(groups);
       setStreamSourceStates((current) => ({
         ...current,
@@ -1475,10 +1510,10 @@ function App() {
     }
   };
 
-  const loadStreamInventoryTotal = async () => {
+  const loadStreamInventoryTotal = async (bypassCache = false) => {
     setStreamInventoryState((current) => ({ ...current, state: 'loading' }));
     try {
-      const response = await api.getStreams({ page: 1, pageSize: 1 });
+      const response = await api.getStreams(bypassCache ? { page: 1, pageSize: 1, bypassCache } : { page: 1, pageSize: 1 });
       setStreamInventoryTotal(response.count);
       setStreamInventoryState({ state: 'success', hasSnapshot: true });
     } catch (err) {
@@ -1515,9 +1550,11 @@ function App() {
     }
   };
 
-  const loadChannelProfiles = async () => {
+  const loadChannelProfiles = async (destination = profileDestinationRef.current) => {
     try {
-      const profiles = await api.getChannelProfiles();
+      const profiles = await api.getChannelProfiles(undefined, destination);
+      if (destination !== profileDestinationRef.current) return;
+      setProfileCatalogDestination(destination);
       setChannelProfiles(profiles);
     } catch (err) {
       logger.error('Failed to load channel profiles:', err);
@@ -1569,7 +1606,7 @@ function App() {
 
   // Lightweight reset: clear streams and refresh group metadata.
   // Actual stream data loads per-group on demand via loadStreamGroup().
-  const resetStreams = async (_bypassCache: boolean = false) => {
+  const resetStreams = async (bypassCache: boolean = false) => {
     setLoadingStates(prev => ({ ...prev, streams: true }));
     setStreamSourceStates((current) => ({ metadata: current.metadata }));
     try {
@@ -1577,10 +1614,13 @@ function App() {
       // makes transient metadata failures explicitly stale instead of blank.
       loadedStreamGroupsRef.current.clear();
 
-      // Refresh stream group metadata (lightweight — just names + counts)
+      // Refresh stream group metadata (lightweight — just names + counts).
+      // The refresh button asks to bypass the server cache; that flag used to
+      // be dropped here, so the button could return the cached counts it was
+      // meant to replace (bead enhancedchannelmanager-3p7jg).
       const m3uAccountId = streamFilters.selectedProviders?.length === 1
         ? streamFilters.selectedProviders[0] : null;
-      await loadStreamGroups(m3uAccountId);
+      await loadStreamGroups(m3uAccountId, bypassCache);
     } catch (err) {
       if (err instanceof Error && err.name !== 'AbortError') {
         logger.error('Failed to reset streams:', err);
@@ -1672,6 +1712,7 @@ function App() {
     provider = streamFilters.selectedProviders.length === 1
       ? streamFilters.selectedProviders[0]
       : streamFilters.providerFilter,
+    bypassCache = false,
   ) => {
     // Skip if this group's streams are already loaded
     if (!force && loadedStreamGroupsRef.current.has(groupName)) {
@@ -1710,6 +1751,7 @@ function App() {
           channelGroup: groupName,
           search: query.search || undefined,
           m3uAccount: query.provider ?? undefined,
+          ...(bypassCache ? { bypassCache } : {}),
         });
         allGroupStreams.push(...response.results);
         hasMore = response.next !== null;
@@ -1750,14 +1792,60 @@ function App() {
     rememberSeenStreams,
   ]);
 
-  // Reload channels when search changes
+  // Watch an M3U refresh that M3U Manager started (a group-settings Save &
+  // Refresh, an account save or delete), show it as in flight in the Channel
+  // Manager, and reload stream data once it ends (bead
+  // enhancedchannelmanager-3p7jg). The reload bypasses the server cache: the
+  // backend's own completion poll, which drops those caches, can land a few
+  // seconds after this one.
+  const reloadStreamsAfterM3URefresh = () => {
+    void loadProviders();
+    // Channel groups and provider group settings drive which groups the
+    // create dialogs offer; both change with the refresh.
+    void loadChannelGroups();
+    void loadProviderGroupSettings();
+    void loadStreamInventoryTotal(true);
+    const m3uAccountId = streamFilters.selectedProviders?.length === 1
+      ? streamFilters.selectedProviders[0] : null;
+    void loadStreamGroups(m3uAccountId, true);
+    // Rows loaded before the refresh can include streams it removed, and the
+    // per-group loader only ever adds rows, so drop them and refetch what was
+    // open.
+    if (streamFilters.search?.trim()) {
+      void searchStreams();
+      return;
+    }
+    const previouslyLoaded = [...loadedStreamGroupsRef.current];
+    loadedStreamGroupsRef.current.clear();
+    streamsSnapshotRef.current = [];
+    setStreams([]);
+    previouslyLoaded.forEach((groupName) => {
+      void loadStreamGroup(groupName, true, undefined, undefined, true);
+    });
+  };
+  const m3uRefreshWatch = useM3URefreshWatch(api.getM3UAccounts, reloadStreamsAfterM3URefresh);
+
+  // Reload channels when the search changes.
+  //
+  // The mount load already fetched the initial term, so skip the term that was
+  // last loaded: loadChannels() flips loadingStates.channels, and ChannelsPane
+  // then unmounts the whole list, destroying any open menu. loadedSearchRef is
+  // null after a load we started is cancelled, so reverting to that term reloads.
+  const loadedSearchRef = useRef<string | null>(channelFilters.search);
   useEffect(() => {
+    const search = channelFilters.search;
+    if (search === loadedSearchRef.current) return;
     const abortController = new AbortController();
+    let started = false;
     const timer = setTimeout(() => {
+      started = true;
+      loadedSearchRef.current = search;
       loadChannels(abortController.signal);
     }, 500); // Debounce: 500ms for less frequent API requests
     return () => {
       clearTimeout(timer);
+      // Cannot tell a finished load from an aborted one, so forget either; the cost is one redundant reload on revert.
+      if (started) loadedSearchRef.current = null;
       abortController.abort(); // Cancel in-flight request when search changes
     };
   }, [channelFilters.search]);
@@ -1840,15 +1928,8 @@ function App() {
     };
   }, [streamFilters.search, streamFilters.providerFilter, streamFilters.groupFilter]);
 
-  // Initialize baseline when channels first load
-  useEffect(() => {
-    if (channels.length > 0 && !loadingStates.channels && !baselineInitialized.current) {
-      initializeBaseline(channels);
-      baselineInitialized.current = true;
-    }
-  }, [channels, loadingStates.channels, initializeBaseline]);
-
-  // Keyboard shortcuts for undo/redo
+  // Keyboard shortcuts for undo/redo. Only Edit Mode has a history; outside
+  // it the shortcuts do nothing.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // Don't trigger when typing in inputs
@@ -1859,34 +1940,24 @@ function App() {
       // Cmd/Ctrl+Z for undo
       if ((e.metaKey || e.ctrlKey) && e.key === 'z' && !e.shiftKey) {
         e.preventDefault();
-        // In edit mode, use local undo; otherwise global undo
-        if (isEditMode) {
-          if (canLocalUndo) localUndo();
-        } else {
-          if (canUndo && !isOperationPending) undo();
-        }
+        if (isEditMode && canLocalUndo) localUndo();
       }
 
       // Cmd/Ctrl+Shift+Z for redo
       if ((e.metaKey || e.ctrlKey) && e.key === 'z' && e.shiftKey) {
         e.preventDefault();
-        // In edit mode, use local redo; otherwise global redo
-        if (isEditMode) {
-          if (canLocalRedo) localRedo();
-        } else {
-          if (canRedo && !isOperationPending) redo();
-        }
+        if (isEditMode && canLocalRedo) localRedo();
       }
     };
 
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [canUndo, canRedo, isOperationPending, undo, redo, isEditMode, canLocalUndo, canLocalRedo, localUndo, localRedo]);
+  }, [isEditMode, canLocalUndo, canLocalRedo, localUndo, localRedo]);
 
-  // Warn before leaving with unsaved changes or staged edit mode changes
+  // Warn before leaving with staged Edit Mode changes
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (hasUnsavedChanges || (isEditMode && stagedOperationCount > 0)) {
+      if (isEditMode && stagedOperationCount > 0) {
         e.preventDefault();
         e.returnValue = 'You have unsaved changes. Are you sure you want to leave?';
         return e.returnValue;
@@ -1895,7 +1966,7 @@ function App() {
 
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [hasUnsavedChanges, isEditMode, stagedOperationCount]);
+  }, [isEditMode, stagedOperationCount]);
 
   const handleChannelSelect = (channel: Channel | null) => {
     setSelectedChannel(channel);
@@ -1912,8 +1983,11 @@ function App() {
     stream_profile_id?: number | null;
   }) => {
     try {
-      // Update the channel via API
-      const updatedChannel = await api.updateChannel(channel.id, changes);
+      // `channel` is the one the Guide showed, so its number is the baseline
+      // the server checks a number change against.
+      const updatedChannel = await api.updateChannel(
+        channel.id, changes, api.numberBaselineFor(channel, changes),
+      );
 
       // Update local state
       setChannels(prev => prev.map(ch =>
@@ -1921,13 +1995,15 @@ function App() {
       ));
     } catch (err) {
       logger.error('Failed to update channel from Guide:', err);
+      // A 409 is the server refusing because the channel moved since the Guide
+      // loaded it; its message names the channel and both numbers.
+      if (err instanceof HttpError && err.status === 409) {
+        setError(err.message);
+        // Show the number the server holds, which the refusal just named.
+        void loadChannelsRef.current();
+      }
       throw err;
     }
-  }, []);
-
-  // Clear the external channel edit trigger after it's been handled
-  const handleExternalChannelEditHandled = useCallback(() => {
-    setChannelToEditFromGuide(null);
   }, []);
 
   // Handle logo creation from URL (for Guide tab edit modal)
@@ -1938,7 +2014,7 @@ function App() {
 
   // Handle logo upload (for Guide tab edit modal)
   const handleLogoUpload = useCallback(async (file: File) => {
-    const logo = await api.uploadLogo(file);
+    const logo = await uploadLogoConfirmingReplace(file);
     return logo;
   }, []);
 
@@ -2005,47 +2081,6 @@ function App() {
     }
   }, []);
 
-  const handleChannelUpdate = useCallback(
-    (updatedChannel: Channel, changeInfo?: ChangeInfo) => {
-      const originalChannel = channels.find((ch) => ch.id === updatedChannel.id);
-
-      // Record change if change info provided and original channel exists
-      if (changeInfo && originalChannel) {
-        recordChange({
-          type: changeInfo.type,
-          description: changeInfo.description,
-          channelIds: [updatedChannel.id],
-          before: [
-            {
-              id: originalChannel.id,
-              channel_number: originalChannel.channel_number,
-              name: originalChannel.name,
-              channel_group_id: originalChannel.channel_group_id,
-              streams: [...originalChannel.streams],
-            },
-          ],
-          after: [
-            {
-              id: updatedChannel.id,
-              channel_number: updatedChannel.channel_number,
-              name: updatedChannel.name,
-              channel_group_id: updatedChannel.channel_group_id,
-              streams: [...updatedChannel.streams],
-            },
-          ],
-        });
-      }
-
-      setChannels((prev) =>
-        prev.map((ch) => (ch.id === updatedChannel.id ? updatedChannel : ch))
-      );
-      if (selectedChannel?.id === updatedChannel.id) {
-        setSelectedChannel(updatedChannel);
-      }
-    },
-    [selectedChannel, channels, recordChange]
-  );
-
   const handleStreamDropOnChannel = useCallback(
     async (channelId: number, streamId: number) => {
       // Require edit mode for stream operations
@@ -2074,84 +2109,6 @@ function App() {
       }
     },
     [displayChannels, isEditMode, stageAddStream]
-  );
-
-  const handleCreateChannel = useCallback(
-    async (name: string, channelNumber?: number, groupId?: number, logoId?: number, tvgId?: string, logoUrl?: string, profileIds?: number[]) => {
-      try {
-        if (isEditMode) {
-          // In edit mode, stage the creation without calling Dispatcharr API
-          // Pass logoId, logoUrl, and tvgId so the staged channel has the metadata
-          // logoUrl is used as fallback if logoId is not found - the commit will create/find the logo
-          const tempId = stageCreateChannel(name, channelNumber, groupId, undefined, logoId, logoUrl, tvgId);
-
-          // Track profile assignments for after commit
-          // Use passed profileIds if provided, otherwise fall back to default profiles
-          // ALWAYS add assignment even if profileIds is empty - this triggers disable on all profiles
-          const profilesToAssign = profileIds && profileIds.length > 0
-            ? profileIds
-            : defaultChannelProfileIds;
-
-          if (channelNumber !== undefined) {
-            pendingProfileAssignmentsRef.current.push({
-              startNumber: channelNumber,
-              count: 1,
-              profileIds: profilesToAssign,
-              increment: 1, // Single channel, increment doesn't matter but include for type consistency
-            });
-          }
-
-          // Create a temporary channel object to return (for compatibility)
-          const tempChannel: Channel = {
-            id: tempId,
-            channel_number: channelNumber ?? null,
-            name,
-            channel_group_id: groupId ?? null,
-            tvg_id: tvgId ?? null,
-            tvc_guide_stationid: null,
-            epg_data_id: null,
-            streams: [],
-            stream_profile_id: null,
-            uuid: `temp-${tempId}`,
-            logo_id: logoId ?? null,
-            auto_created: false,
-            auto_created_by: null,
-            auto_created_by_name: null,
-          };
-          return tempChannel;
-        } else {
-          // Normal mode - create immediately via API
-          const newChannel = await api.createChannel({
-            name,
-            channel_number: channelNumber,
-            channel_group_id: groupId,
-            logo_id: logoId,
-            tvg_id: tvgId,
-          });
-          setChannels((prev) => [...prev, newChannel]);
-
-          // Apply profile assignments - use passed profileIds if provided, otherwise fall back to defaults
-          const profilesToAssign = profileIds && profileIds.length > 0
-            ? profileIds
-            : defaultChannelProfileIds;
-
-          for (const profileId of profilesToAssign) {
-            try {
-              await api.updateProfileChannel(profileId, newChannel.id, { enabled: true });
-            } catch (err) {
-              logger.warn(`Failed to add channel ${newChannel.id} to profile ${profileId}:`, err);
-            }
-          }
-
-          return newChannel;
-        }
-      } catch (err) {
-        logger.error('Failed to create channel:', err);
-        setError('Failed to create channel');
-        throw err;
-      }
-    },
-    [isEditMode, stageCreateChannel, defaultChannelProfileIds]
   );
 
   /**
@@ -2215,6 +2172,7 @@ function App() {
       groupId?: number,
       newGroupName?: string,
       pushDownOnConflict?: boolean,
+      profileIds?: number[],
     ) => {
       try {
         if (!isEditMode && pushDownOnConflict) {
@@ -2224,7 +2182,9 @@ function App() {
           // that way, rather than creating the channel on top of the occupied
           // number and reporting success. Mirrors the edit-mode refusal
           // `handleBulkCreateFromGroup` already makes.
-          setError('Pushing existing channels down requires edit mode');
+          // An alert, not `setError`: the error state only surfaces in the
+          // service pill and turns it "Offline" (bead enhancedchannelmanager-f3sz2).
+          alert('Pushing existing channels down requires edit mode');
           return;
         }
         if (isEditMode) {
@@ -2249,6 +2209,12 @@ function App() {
             stagePushDownShifts(shifts);
           }
 
+          // Omitted with no configured defaults leaves membership to
+          // Dispatcharr. An explicit `[]` is an intent to disable every profile.
+          const profileIntent = profileIds !== undefined
+            ? profileIntentFor(profileIds, profileIds.length > 0)
+            : defaultChannelProfileIds.length > 0 ? profileIntentFor(defaultChannelProfileIds) : undefined;
+
           // In edit mode, stage the creation
           // stageCreateChannel handles newGroupName internally
           const tempId = stageCreateChannel(
@@ -2259,18 +2225,9 @@ function App() {
             undefined,     // logoId
             undefined,     // logoUrl
             undefined,     // tvgId
-            undefined      // tvcGuideStationId
+            undefined,     // tvcGuideStationId
+            profileIntent,
           );
-
-          // Track profile assignments (use default profiles for manual creation)
-          if (channelNumber !== undefined && defaultChannelProfileIds.length > 0) {
-            pendingProfileAssignmentsRef.current.push({
-              startNumber: channelNumber,
-              count: 1,
-              profileIds: defaultChannelProfileIds,
-              increment: 1,
-            });
-          }
 
           // Track the newly created group so it appears in the filter
           if (newGroupName) {
@@ -2316,6 +2273,7 @@ function App() {
       endBatch,
       displayChannels,
       defaultChannelProfileIds,
+      profileIntentFor,
       loadChannels,
       loadChannelGroups,
       trackNewlyCreatedGroup,
@@ -2384,7 +2342,9 @@ function App() {
       try {
         // Bulk creation requires edit mode
         if (!isEditMode) {
-          setError('Bulk channel creation requires edit mode');
+          // An alert, not `setError`, for the same reason as the push-down
+          // refusal above (bead enhancedchannelmanager-f3sz2).
+          alert('Bulk channel creation requires edit mode');
           return;
         }
 
@@ -2437,7 +2397,7 @@ function App() {
           // established that the resolution answers for every one of these.
           const normalizedName = nameResolution.nameFor(stream.name);
           // Strip quality suffixes for grouping (so HD/FHD/4K/SD variants merge together)
-          const groupingKey = api.stripQualitySuffixes(normalizedName);
+          const groupingKey = nameResolution.groupingKeyFor(stream.name);
           const existing = streamsByBaseName.get(groupingKey);
           if (existing) {
             existing.streams.push(stream);
@@ -2524,8 +2484,10 @@ function App() {
         // Use natural sort so "C-SPAN" comes before "C-SPAN 2" which comes before "C-SPAN 3"
         const sortedEntries = Array.from(streamsByBaseName.entries()).sort((a, b) => {
           // Natural sort comparison that handles trailing numbers properly
-          const nameA = a[0];
-          const nameB = b[0];
+          const nameA = nameResolution.isMapped(a[1].streams[0].name)
+            ? a[1].normalizedName : api.stripQualitySuffixes(a[1].normalizedName);
+          const nameB = nameResolution.isMapped(b[1].streams[0].name)
+            ? b[1].normalizedName : api.stripQualitySuffixes(b[1].normalizedName);
 
           // Extract base name and trailing number (if any)
           const matchA = nameA.match(/^(.+?)(\s*\d+)?$/);
@@ -2550,6 +2512,13 @@ function App() {
         const increment = hasDecimal ? 0.1 : 1;
 
         let channelIndex = 0;
+        // Same resolution as manual create: omitted means the defaults, and
+        // omitted with no configured defaults stages no intent, leaving
+        // membership to Dispatcharr. An explicit `[]` is an intent to disable
+        // every profile (bead enhancedchannelmanager-xvame).
+        const bulkProfileIntent = profileIds !== undefined
+          ? profileIntentFor(profileIds, profileIds.length > 0)
+          : defaultChannelProfileIds.length > 0 ? profileIntentFor(defaultChannelProfileIds) : undefined;
         for (const [_groupingKey, { normalizedName, streams: groupedStreams }] of sortedEntries) {
           // Calculate channel number with proper decimal handling
           const rawChannelNumber = startingNumber + channelIndex * increment;
@@ -2567,7 +2536,9 @@ function App() {
           };
 
           let channelName = normalizedName;
-          if (addChannelNumber && keepCountryPrefix) {
+          if (addChannelNumber && nameResolution.isMapped(groupedStreams[0].name)) {
+            channelName = `${channelNumber} ${numberSeparator} ${normalizedName}`;
+          } else if (addChannelNumber && keepCountryPrefix) {
             // Strip existing channel number before checking for country prefix
             const nameWithoutNumber = stripChannelNumber(normalizedName);
             const countryMatch = nameWithoutNumber.match(new RegExp(`^([A-Z]{2,6})\\s*[${countrySeparator ?? '|'}]\\s*(.+)$`));
@@ -2637,6 +2608,7 @@ function App() {
             logoUrl,
             tvgId,
             tvcGuideStationId,
+            profileIntent: bulkProfileIntent,
           });
         }
 
@@ -2663,20 +2635,6 @@ function App() {
           });
         }
 
-        // Store pending profile assignments to be applied after commit
-        // Use explicit profileIds if provided, otherwise fall back to default profiles
-        // ALWAYS add assignment even if profileIds is empty - this triggers disable on all profiles
-        const profileIdsToApply = (profileIds && profileIds.length > 0)
-          ? profileIds
-          : defaultChannelProfileIds;
-
-        pendingProfileAssignmentsRef.current.push({
-          startNumber: startingNumber,
-          count: streamsByBaseName.size,
-          profileIds: profileIdsToApply,
-          increment, // Use the same increment calculated for channel creation
-        });
-
         // The caller owns the operator-facing message: StreamsPane sits inside
         // the notification provider, App renders it (bead
         // enhancedchannelmanager-e9e5o).
@@ -2687,7 +2645,7 @@ function App() {
         throw err;
       }
     },
-    [isEditMode, stageCreateChannelWithStreams, stageUpdateChannel, stagePushDownShifts, startBatch, endBatch, displayChannels, defaultChannelProfileIds]
+    [isEditMode, stageCreateChannelWithStreams, stageUpdateChannel, stagePushDownShifts, startBatch, endBatch, displayChannels, defaultChannelProfileIds, profileIntentFor]
   );
 
   // Handle stream group drop on channels pane (triggers bulk create modal in streams pane)
@@ -2819,68 +2777,6 @@ function App() {
     [selectedChannel]
   );
 
-  const handleChannelReorder = useCallback(
-    async (channelIds: number[], startingNumber: number) => {
-      // Use displayChannels in edit mode, channels in normal mode
-      const channelSource = isEditMode ? displayChannels : channels;
-
-      // Capture before state for all affected channels
-      const beforeSnapshots = channelIds.map((id) => {
-        const ch = channelSource.find((c) => c.id === id)!;
-        return {
-          id: ch.id,
-          channel_number: ch.channel_number,
-          name: ch.name,
-          channel_group_id: ch.channel_group_id,
-          streams: [...ch.streams],
-        };
-      });
-
-      // Calculate after state
-      const afterSnapshots = channelIds.map((id, index) => {
-        const ch = channelSource.find((c) => c.id === id)!;
-        return {
-          id: ch.id,
-          channel_number: startingNumber + index,
-          name: ch.name,
-          channel_group_id: ch.channel_group_id,
-          streams: [...ch.streams],
-        };
-      });
-
-      const description = `Reordered ${channelIds.length} channel${channelIds.length > 1 ? 's' : ''} starting at ${startingNumber}`;
-
-      if (isEditMode) {
-        // Stage the bulk assign operation
-        stageBulkAssignNumbers(channelIds, startingNumber, description);
-      } else {
-        // Normal mode - call API directly
-        try {
-          await api.bulkAssignChannelNumbers(channelIds, startingNumber);
-
-          // Record the change
-          recordChange({
-            type: 'channel_reorder',
-            description,
-            channelIds,
-            before: beforeSnapshots,
-            after: afterSnapshots,
-          });
-
-          // Reload channels to get updated numbers from server
-          loadChannels();
-        } catch (err) {
-          logger.error('Failed to reorder channels:', err);
-          setError('Failed to reorder channels');
-          // Reload to revert optimistic update
-          loadChannels();
-        }
-      }
-    },
-    [channels, displayChannels, isEditMode, stageBulkAssignNumbers, recordChange]
-  );
-
-
   // Merge real channel groups with staged groups when in edit mode
   const displayChannelGroups = isEditMode && stagedGroups.length > 0
     ? [...channelGroups, ...stagedGroups]
@@ -2933,8 +2829,10 @@ function App() {
       channels,
       channelGroups,
       profileIds: channelProfiles.map((profile) => profile.id),
+      profileScope: { operator: operatorKey, destination: profileDestination },
     });
-  }, [pendingRestore, workspaceEditUnavailable, workspacePermissionDenied, channels, channelGroups, channelProfiles]);
+  }, [pendingRestore, workspaceEditUnavailable, workspacePermissionDenied, channels, channelGroups, channelProfiles,
+    operatorKey, profileDestination]);
 
   const channelManagerPageAction = activeTab === 'channel-manager'
     && !workspacePermissionDenied && (
@@ -3074,7 +2972,7 @@ function App() {
               <path d="M12 2C6.477 2 2 6.477 2 12c0 4.42 2.865 8.17 6.839 9.49.5.092.682-.217.682-.482 0-.237-.009-.866-.013-1.7-2.782.604-3.369-1.34-3.369-1.34-.454-1.156-1.11-1.463-1.11-1.463-.908-.62.069-.608.069-.608 1.003.07 1.531 1.03 1.531 1.03.892 1.529 2.341 1.087 2.91.831.092-.646.35-1.086.636-1.336-2.22-.253-4.555-1.11-4.555-4.943 0-1.091.39-1.984 1.029-2.683-.103-.253-.446-1.27.098-2.647 0 0 .84-.269 2.75 1.025A9.578 9.578 0 0112 6.836a9.59 9.59 0 012.504.337c1.909-1.294 2.747-1.025 2.747-1.025.546 1.377.203 2.394.1 2.647.64.699 1.028 1.592 1.028 2.683 0 3.842-2.339 4.687-4.566 4.935.359.309.678.919.678 1.852 0 1.336-.012 2.415-.012 2.743 0 .267.18.578.688.48C19.138 20.167 22 16.418 22 12c0-5.523-4.477-10-10-10z"/>
             </svg>
           </a>
-          <NotificationCenter dedupM3uToastSuppressed={dedupM3uToastSuppressed} />
+          <NotificationCenter dedupM3uToastSuppressed={dedupM3uToastSuppressed} isAdmin={adminNavVisible} />
           <UserMenu onRequestSignOut={requestSignOut} />
         </div>
       </header>
@@ -3100,6 +2998,7 @@ function App() {
         restorable={restorePlan?.restorable ?? []}
         dropped={restorePlan?.dropped ?? []}
         withdrawnAcknowledgements={restorePlan?.withdrawnAcknowledgements ?? []}
+        withdrawnProfileIntents={restorePlan?.withdrawnProfileIntents ?? []}
         onRestore={() => {
           if (pendingRestore === null || restorePlan === null) return;
           restoreStagedLedger({
@@ -3195,6 +3094,13 @@ function App() {
             },
           }))}
         />
+        <CreatedChannelProfilesNotice
+          {...createdChannelProfiles}
+          profiles={channelProfiles}
+          onRetry={() => { if (!isEditMode && !isCommitting) void createdChannelProfiles.retry(); }}
+          onDismiss={createdChannelProfiles.dismiss}
+          retryUnavailable={isEditMode || isCommitting}
+        />
         <Suspense fallback={<div className="tab-loading"><span className="material-icons spinning">sync</span><p>Loading...</p></div>}>
           {activeTab === 'dashboard' && (
             <OperatorDashboard
@@ -3234,11 +3140,8 @@ function App() {
               onCSVImportComplete={handleCSVImportComplete}
               selectedChannelId={selectedChannel?.id ?? null}
               onChannelSelect={handleChannelSelect}
-              onChannelUpdate={handleChannelUpdate}
               onChannelDrop={handleStreamDropOnChannel}
               onBulkStreamDrop={handleBulkStreamDropOnChannel}
-              onChannelReorder={handleChannelReorder}
-              onCreateChannel={handleCreateChannel}
               onDeleteChannel={handleDeleteChannel}
               channelsLoading={loadingStates.channels}
               channelSources={channelWorkspaceSources}
@@ -3280,20 +3183,19 @@ function App() {
               onStartBatch={startBatch}
               onEndBatch={endBatch}
 
-              // History
-              canUndo={isEditMode ? canLocalUndo : canUndo}
-              canRedo={isEditMode ? canLocalRedo : canRedo}
-              undoCount={isEditMode ? stagedOperationCount : undoCount}
-              redoCount={isEditMode ? 0 : redoCount}
-              lastChange={lastChange}
-              savePoints={savePoints}
-              hasUnsavedChanges={hasUnsavedChanges}
-              isOperationPending={isOperationPending}
-              onUndo={isEditMode ? localUndo : undo}
-              onRedo={isEditMode ? localRedo : redo}
-              onCreateSavePoint={createSavePoint}
-              onRevertToSavePoint={revertToSavePoint}
-              onDeleteSavePoint={deleteSavePoint}
+              // History. The toolbar only shows in Edit Mode, and acts on the
+              // staged working copy (bead 62ja6).
+              canUndo={canLocalUndo}
+              canRedo={canLocalRedo}
+              undoCount={stagedOperationCount}
+              redoCount={0}
+              savePoints={localSavePoints}
+              hasUnsavedChanges={localHasChangesSinceSavePoint}
+              onUndo={localUndo}
+              onRedo={localRedo}
+              onCreateSavePoint={localCreateSavePoint}
+              onRevertToSavePoint={handleLocalRevertToSavePoint}
+              onDeleteSavePoint={localDeleteSavePoint}
 
               // Logos
               logos={logos}
@@ -3307,7 +3209,9 @@ function App() {
 
               // Channel Profiles
               channelProfiles={channelProfiles}
-              onChannelProfilesChange={loadChannelProfiles}
+              onChannelProfilesChange={() => loadChannelProfiles()}
+              canChangeGroupsAndProfiles={adminNavVisible}
+              isAdmin={adminNavVisible}
 
               // Provider & Filter Settings
               providerGroupSettings={providerGroupSettings}
@@ -3327,6 +3231,7 @@ function App() {
               streamsLoading={loadingStates.streams}
               streamSources={streamWorkspaceSources}
               streamMatchingTotal={streamMatchingTotal}
+              pendingM3URefreshNames={m3uRefreshWatch.refreshingNames}
 
               // Stream Search & Filter (server-side search via useEffect debounce)
               streamSearch={streamFilters.search}
@@ -3384,8 +3289,6 @@ function App() {
               onChannelsChanged={loadChannels}
 
               // External trigger to open edit modal from Guide tab
-              externalChannelToEdit={channelToEditFromGuide}
-              onExternalChannelEditHandled={handleExternalChannelEditHandled}
 
               // Lazy loading - load only the expanded group's streams
               onStreamGroupExpand={loadStreamGroup}
@@ -3400,7 +3303,7 @@ function App() {
               channelProfiles={channelProfiles}
               streamProfiles={streamProfiles}
               onChannelGroupsChange={loadChannelGroups}
-              onAccountsChange={() => { loadProviders(); loadStreamGroups(); }}
+              onAccountsChange={() => { loadProviders(); loadStreamGroups(); m3uRefreshWatch.expectRefresh(); }}
               onStreamProfilesChange={loadStreamProfiles}
               hideM3uUrls={hideM3uUrls}
               allowMultiProviderAutoSync={allowMultiProviderAutoSync}
@@ -3409,7 +3312,7 @@ function App() {
           )}
           {activeTab === 'epg-manager' && (
             <ErrorBoundary key="tab-epg-manager" scopeLabel="EPG Manager tab" reloadMode="reset">
-              <EPGManagerTab onSourcesChange={loadEpgSources} hideEpgUrls={hideEpgUrls} />
+              <EPGManagerTab onSourcesChange={loadEpgSources} hideEpgUrls={hideEpgUrls} readOnly={!adminNavVisible} />
             </ErrorBoundary>
           )}
           {activeTab === 'guide' && (
@@ -3440,7 +3343,7 @@ function App() {
           )}
           {activeTab === 'channel-pipeline' && (
             <ErrorBoundary key="tab-channel-pipeline" scopeLabel="Channel Pipeline tab" reloadMode="reset">
-              <ChannelPipelineTab />
+              <ChannelPipelineTab userTimezone={userTimezone} />
             </ErrorBoundary>
           )}
           {activeTab === 'journal' && (
@@ -3450,7 +3353,7 @@ function App() {
           )}
           {activeTab === 'stats' && (
             <ErrorBoundary key="tab-stats" scopeLabel="Stats tab" reloadMode="reset">
-              <StatsTab />
+              <StatsTab canStopPlayback={adminNavVisible} />
             </ErrorBoundary>
           )}
           {activeTab === 'settings' && (

@@ -71,6 +71,8 @@ interface SelectionActionBarProps {
   onDelete: () => void;
   onProbe: () => void;
   probing?: boolean;
+  /** Disables Probe for a non-admin: the probe routes are admin-only (bead n9vo6). */
+  probeDisabled?: boolean;
   onFindDuplicates: () => void;
   onRenumber: () => void;
   onAssignEPG: () => void;
@@ -81,7 +83,8 @@ interface SelectionActionBarProps {
   // '⋮ More' menu — Move section
   groups: SelectionBarGroup[];
   onMoveToGroup: (groupId: number | null) => void;
-  onNewGroup: () => void;
+  /** Omitted for a non-admin, who cannot create channel groups (bead 5k016). */
+  onNewGroup?: () => void;
   // '⋮ More' menu — Selection section
   onNormalize: () => void;
   onSetLogoFromM3U: () => void;
@@ -102,6 +105,7 @@ export function SelectionActionBar({
   onDelete,
   onProbe,
   probing = false,
+  probeDisabled = false,
   onFindDuplicates,
   onRenumber,
   onAssignEPG,
@@ -445,8 +449,8 @@ export function SelectionActionBar({
         type="button"
         className="selection-bar-btn"
         onClick={onProbe}
-        disabled={probing}
-        title="Probe streams of selected channels"
+        disabled={probing || probeDisabled}
+        title={probeDisabled ? 'Only an administrator can probe streams.' : 'Probe streams of selected channels'}
       >
         <span className={`material-icons ${probing ? 'spinning' : ''}`} aria-hidden="true">
           {probing ? 'sync' : 'speed'}
@@ -591,15 +595,19 @@ export function SelectionActionBar({
                     No groups match &quot;{moveFilter}&quot;
                   </div>
                 )}
-                <div className="selection-bar-menu-divider" />
-                <button
-                  type="button"
-                  className="selection-bar-menu-item selection-bar-menu-item--sub"
-                  onClick={() => activate(onNewGroup)}
-                >
-                  <span className="material-icons" aria-hidden="true">create_new_folder</span>
-                  <span>New group…</span>
-                </button>
+                {onNewGroup && (
+                  <>
+                    <div className="selection-bar-menu-divider" />
+                    <button
+                      type="button"
+                      className="selection-bar-menu-item selection-bar-menu-item--sub"
+                      onClick={() => activate(onNewGroup)}
+                    >
+                      <span className="material-icons" aria-hidden="true">create_new_folder</span>
+                      <span>New group…</span>
+                    </button>
+                  </>
+                )}
               </div>
             )}
 

@@ -15,7 +15,10 @@ from channel_number_apply import (
     NumberingCompensator,
     NumberingWrite,
     _slot_key,
+    numbers_match_baseline,
     order_numbering_writes,
+    same_channel_number,
+    target_holder,
 )
 
 
@@ -372,6 +375,35 @@ class TestTheCycleBrokenIsTheCycleFound:
             assert_ordering_invariant(writes)
 
 
+class TestNumbersMatchBaseline:
+    """Bead enhancedchannelmanager-caulm: off-grid baselines compare exactly."""
+
+    @pytest.mark.parametrize(
+        ("current", "baseline"),
+        [(8.25, 8.25), (-0.05, -0.05), (7, 7.0), (0.7 + 0.1, 0.8), (None, None),
+         (1e300, 1e300), (-3, -3.0)],
+    )
+    def test_the_same_value_matches(self, current, baseline):
+        assert numbers_match_baseline(current, baseline) is True
+
+    @pytest.mark.parametrize(
+        ("current", "baseline"),
+        [
+            # The bead's case: a rounding neighbour of an off-grid baseline.
+            (8.2, 8.25), (8.3, 8.25),
+            # And the reverse: an off-grid server number over an on-grid baseline.
+            (8.25, 8.2), (8.25, 8.3),
+            (8.26, 8.25), (0.0, -0.05), (5, 6), (None, 5), (5, None), (None, 0),
+        ],
+    )
+    def test_a_different_value_does_not_match(self, current, baseline):
+        assert numbers_match_baseline(current, baseline) is False
+
+    def test_on_grid_semantics_are_same_channel_number(self):
+        for a, b in [(7, 7.0), (1.1, 1.1000000000000001), (5, 6), (12.3, 12.3)]:
+            assert numbers_match_baseline(a, b) is same_channel_number(a, b)
+
+
 class TestNumberingCompensator:
     """A half-applied plan can be walked back, and says so when it cannot."""
 
@@ -395,15 +427,55 @@ class TestNumberingCompensator:
         assert comp.half_applied is True
 
     def test_compensation_replays_the_inverse_in_reverse_order(self):
+        # Landed in the order the forward plan writes a chain: B leaves 6
+        # before A moves onto it. The other landing order is pinned by
+        # test_a_landing_order_the_planner_did_not_choose_replays_safely.
+        comp = NumberingCompensator()
+        comp.record_landed(channel_id=2, name="B", before=6, after=7)
+        comp.record_landed(channel_id=1, name="A", before=5, after=6)
+        comp.record_failed(channel_id=3, name="C", intended=8)
+        steps = comp.compensation_steps()
+        assert [(s.channel_id, s.before, s.after) for s in steps] == [
+            (1, 6, 5),
+            (2, 7, 6),
+        ]
+
+    def test_a_landing_order_the_planner_did_not_choose_replays_safely(self):
+        """The original input of the test above (hjtln.1 review S2). The router
+        reorders only an unbroken run of updateChannel number edits, so A can
+        land on 6 before B leaves it. Newest first would put B back on 6
+        while A still sits there; the dependency order moves A off 6 first."""
         comp = NumberingCompensator()
         comp.record_landed(channel_id=1, name="A", before=5, after=6)
         comp.record_landed(channel_id=2, name="B", before=6, after=7)
         comp.record_failed(channel_id=3, name="C", intended=8)
         steps = comp.compensation_steps()
         assert [(s.channel_id, s.before, s.after) for s in steps] == [
-            (2, 7, 6),
             (1, 6, 5),
+            (2, 7, 6),
         ]
+
+    @pytest.mark.parametrize(
+        ("failure_position", "expected"),
+        [(0, [2, 3]), (1, [3, 1]), (2, [1, 2])],
+    )
+    def test_a_failure_in_a_non_planner_chain_compensates_in_dependency_order(
+        self, failure_position, expected
+    ):
+        """The original input of the parametrized test below (hjtln.1 review
+        S2): the chain landed nearest end first. Where one step targets the
+        number another step vacates, the vacating step goes first; the
+        independent pair keeps newest first."""
+        comp = NumberingCompensator()
+        plan = [(1, 5, 6), (2, 6, 7), (3, 7, 8)]
+        for position, (channel_id, before, after) in enumerate(plan):
+            if position == failure_position:
+                comp.record_failed(channel_id=channel_id, name=f"C{channel_id}", intended=after)
+                continue
+            comp.record_landed(
+                channel_id=channel_id, name=f"C{channel_id}", before=before, after=after
+            )
+        assert [s.channel_id for s in comp.compensation_steps()] == expected
 
     def test_a_channel_written_twice_is_restored_to_its_earliest_value(self):
         comp = NumberingCompensator()
@@ -433,7 +505,10 @@ class TestNumberingCompensator:
         self, failure_position
     ):
         comp = NumberingCompensator()
-        plan = [(1, 5, 6), (2, 6, 7), (3, 7, 8)]
+        # A chain in the order the forward plan writes it, far end first. The
+        # nearest-end-first landing is pinned by
+        # test_a_failure_in_a_non_planner_chain_compensates_in_dependency_order.
+        plan = [(3, 7, 8), (2, 6, 7), (1, 5, 6)]
         for position, (channel_id, before, after) in enumerate(plan):
             if position == failure_position:
                 comp.record_failed(
@@ -477,6 +552,149 @@ class TestNumberingCompensator:
         entry = comp.recovery_steps([(step, "boom")])[0]
         assert entry["targetNumber"] is None
         assert "clear" in entry["step"].lower()
+
+    def test_a_number_ecm_never_read_gets_no_compensating_write(self):
+        """Bead enhancedchannelmanager-dbfeq.
+
+        ``before=None`` with ``before_known=False`` is "ECM does not know what
+        this channel held", not "it held no number". Writing ``None`` back
+        would clear a number the channel may well have had.
+        """
+        comp = NumberingCompensator()
+        comp.record_landed(
+            channel_id=1, name="A", before=None, after=6, before_known=False,
+        )
+        comp.record_landed(channel_id=2, name="B", before=7, after=8)
+        comp.record_failed(channel_id=3, name="C", intended=9)
+        assert [(s.channel_id, s.after) for s in comp.compensation_steps()] == [(2, 7)]
+        unrestorable = comp.unrestorable_steps()
+        assert [(s.channel_id, s.before, s.after_known) for s in unrestorable] == [
+            (1, 6, False),
+        ]
+
+    def test_an_unread_origin_is_unrestorable_even_after_a_later_known_write(self):
+        """The FIRST write's origin decides; a later write's ``before`` is this run's."""
+        comp = NumberingCompensator()
+        comp.record_landed(
+            channel_id=1, name="A", before=None, after=6, before_known=False,
+        )
+        comp.record_landed(channel_id=1, name="A", before=6, after=7)
+        comp.record_failed(channel_id=2, name="B", intended=9)
+        assert comp.compensation_steps() == []
+        assert [(s.channel_id, s.before) for s in comp.unrestorable_steps()] == [(1, 7)]
+
+    def test_nothing_is_unrestorable_unless_half_applied(self):
+        comp = NumberingCompensator()
+        comp.record_landed(
+            channel_id=1, name="A", before=None, after=6, before_known=False,
+        )
+        assert comp.unrestorable_steps() == []
+
+    def test_recovery_step_for_an_unread_origin_says_so_and_names_no_target(self):
+        comp = NumberingCompensator()
+        comp.record_landed(
+            channel_id=12, name="ESPN", before=None, after=6, before_known=False,
+        )
+        comp.record_failed(channel_id=13, name="TNT", intended=5)
+        step = comp.unrestorable_steps()[0]
+        entry = comp.recovery_steps([(step, "never read")])[0]
+        # Left out rather than null: null would say "it had no number".
+        assert "targetNumber" not in entry
+        assert entry["currentNumber"] == 6
+        assert entry["step"] == (
+            'ECM cannot put "ESPN" (channel 12) back: it never read the channel '
+            "number the channel held before this run, so it does not know what to "
+            "restore. This run left it on 6. Set it to the number it should have "
+            "by hand."
+        )
+        assert "had no number" not in entry["step"]
+        assert "clear" not in entry["step"].lower()
+
+    @staticmethod
+    def _reviewer_scenario():
+        """B read at 5 and moved to 6; A unread and moved onto 5; C fails."""
+        comp = NumberingCompensator()
+        comp.record_landed(channel_id=2, name="B", before=5, after=6)
+        comp.record_landed(
+            channel_id=1, name="A", before=None, after=5, before_known=False,
+        )
+        comp.record_failed(channel_id=3, name="C", intended=9)
+        return comp
+
+    def test_no_step_moves_a_channel_onto_a_number_an_unrestorable_one_holds(self):
+        """dbfeq review S1. Putting B back on 5 would leave it sharing 5 with A,
+        which cannot be moved back. B stays where it is instead."""
+        comp = self._reviewer_scenario()
+        assert comp.compensation_steps() == []
+        blocked = comp.blocked_steps()
+        assert [(s.channel_id, s.before, s.after) for s in blocked] == [(2, 6, 5)]
+        assert blocked[0].held_by.channel_id == 1
+        assert [s.channel_id for s in comp.unrestorable_steps()] == [1]
+
+    def test_a_blocked_channel_blocks_the_step_that_wanted_its_number(self):
+        """B staying on 6 means D cannot go back onto 6 either."""
+        comp = NumberingCompensator()
+        comp.record_landed(channel_id=4, name="D", before=6, after=7)
+        comp.record_landed(channel_id=2, name="B", before=5, after=6)
+        comp.record_landed(
+            channel_id=1, name="A", before=None, after=5, before_known=False,
+        )
+        comp.record_failed(channel_id=3, name="C", intended=9)
+        assert comp.compensation_steps() == []
+        held = {s.channel_id: s.held_by.channel_id for s in comp.blocked_steps()}
+        assert held == {2: 1, 4: 2}
+
+    def test_an_unrestorable_channel_elsewhere_blocks_nothing(self):
+        comp = NumberingCompensator()
+        comp.record_landed(channel_id=2, name="B", before=5, after=6)
+        comp.record_landed(
+            channel_id=1, name="A", before=None, after=9, before_known=False,
+        )
+        comp.record_failed(channel_id=3, name="C", intended=10)
+        assert [(s.channel_id, s.after) for s in comp.compensation_steps()] == [(2, 5)]
+        assert comp.blocked_steps() == []
+
+    def test_a_step_waits_for_the_channel_leaving_its_target(self):
+        """Bead enhancedchannelmanager-hjtln.1. A moved 1 -> 2, B moved onto 1,
+        then A moved again to 4. Newest first would put A back on 1 while B
+        still sits there; B's step, which vacates 1, has to go first, so that
+        if it fails the executor sees the failure before it reaches A."""
+        comp = NumberingCompensator()
+        comp.record_landed(channel_id=1, name="A", before=1, after=2)
+        comp.record_landed(channel_id=2, name="B", before=3, after=1)
+        comp.record_landed(channel_id=1, name="A", before=2, after=4)
+        comp.record_failed(channel_id=3, name="C", intended=9)
+        assert [(s.channel_id, s.before, s.after) for s in comp.compensation_steps()] == [
+            (2, 1, 3),
+            (1, 4, 1),
+        ]
+
+    def test_target_holder_finds_the_stuck_channel_on_the_target(self):
+        """The runtime re-check the executor makes before each compensating
+        write (hjtln.1), the same test ``blocked_steps`` makes up front."""
+        stuck = [w(2, 5, 6, "B")]  # B failed to leave 5
+        assert target_holder(w(1, 21, 5.0, "A"), stuck) is stuck[0]
+        assert target_holder(w(1, 21, 7, "A"), stuck) is None
+        # A channel never holds its own target, and None is not a number.
+        assert target_holder(w(2, 9, 5, "B"), stuck) is None
+        assert target_holder(w(1, 21, None, "A"), [w(2, None, 6, "B")]) is None
+
+    def test_recovery_names_the_other_channel_on_both_entries(self):
+        comp = self._reviewer_scenario()
+        unrepaired = [(step, "x") for step in comp.unrestorable_steps()]
+        unrepaired += [(step, "y") for step in comp.blocked_steps()]
+        entries = {e["channelId"]: e for e in comp.recovery_steps(unrepaired)}
+        assert sorted(entries) == [1, 2]
+        assert entries[2]["step"] == (
+            'Set "B" (channel 2) back to channel number 5 by hand once that number '
+            'is free; this run left it on 6. ECM did not move it back because "A" '
+            "(channel 1), whose earlier number ECM never read, is now on 5."
+        )
+        assert entries[2]["currentNumber"] == 6
+        assert entries[2]["targetNumber"] == 5
+        assert '"B" (channel 2) was left on 6 rather than moved back onto 5' in (
+            entries[1]["step"]
+        )
 
     def test_nothing_in_the_module_claims_a_guarantee_the_api_cannot_keep(self):
         """Invariant 4, pinned rather than trusted to review.

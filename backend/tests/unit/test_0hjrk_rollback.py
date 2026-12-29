@@ -21,7 +21,12 @@ Two behaviors are pinned here:
 import asyncio
 from unittest.mock import MagicMock, AsyncMock, patch
 
+import pytest
+
 from channel_pipeline_engine import ChannelPipelineEngine
+
+# These runs journaled no stream changes (bead hjtln.9 review F2).
+_NO_STREAM_JOURNAL = pytest.mark.usefixtures("empty_stream_journal")
 
 
 def _route_rollback_queries(mock_session, mock_execution):
@@ -52,6 +57,7 @@ def _route_rollback_queries(mock_session, mock_execution):
     mock_session.query.side_effect = _query
 
 
+@_NO_STREAM_JOURNAL
 class TestRollbackUnmergeMergeOnlyRun:
     """A merge-only run (0 created, modified present) un-merges on rollback."""
 
@@ -98,6 +104,7 @@ class TestRollbackUnmergeMergeOnlyRun:
         assert mock_execution.status == "rolled_back"
 
 
+@_NO_STREAM_JOURNAL
 class TestRollbackRefusesWhenNoRestoreData:
     """0 created + 0 modified → refuse, do not mark rolled_back."""
 

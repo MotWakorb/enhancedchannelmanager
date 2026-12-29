@@ -8,7 +8,7 @@
  * several streams, or could not establish an answer at all.
  *
  * The backend now answers `dispatcharr_updated: false` with an actionable
- * `unapplied_reason` — and, since the PO decision of 2026-08-16, it also LEAVES
+ * `unapplied_reason` — and, since the policy decision of 2026-08-16, it also LEAVES
  * THE ROW IN THE QUEUE, flagged, so the merge stays in front of the operator
  * and stays retryable. An earlier round of this fix removed the row and kept
  * only a page-level notice; the reason outlived the row, but only where an

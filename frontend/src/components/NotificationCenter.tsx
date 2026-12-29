@@ -38,6 +38,15 @@ interface NotificationCenterProps {
    * same event.
    */
   dedupM3uToastSuppressed?: boolean;
+  /**
+   * Whether the signed-in user is an administrator. The server refuses a
+   * non-admin for mark-read, delete, the probe controls (bead
+   * enhancedchannelmanager-5k016) and Restart Services (bead
+   * enhancedchannelmanager-ojsw3), so those controls are disabled for a
+   * non-admin rather than failing on click. Viewing is unaffected. Defaults
+   * to `true`, matching an auth-disabled install.
+   */
+  isAdmin?: boolean;
 }
 
 // Progress metadata structure for task notifications
@@ -49,7 +58,8 @@ interface ProbeProgress {
   skipped: number;
   black_screen: number;
   low_fps: number;
-  status: 'idle' | 'starting' | 'fetching' | 'refreshing' | 'probing' | 'paused' | 'cancelled' | 'completed' | 'reordering' | 'failed' | 'fetching_sources' | 'fetching_accounts' | 'building_digest' | 'sending_email' | 'sending_discord' | 'clearing';
+  low_bitrate?: number;
+  status: 'idle' | 'starting' | 'fetching' | 'refreshing' | 'probing' | 'paused' | 'cancelled' | 'completed' | 'deferred' | 'reordering' | 'failed' | 'fetching_sources' | 'fetching_accounts' | 'building_digest' | 'sending_email' | 'sending_discord' | 'clearing';
   current_stream: string;
 }
 
@@ -81,9 +91,12 @@ const isProbeActive = (status: ProbeProgress['status']): boolean => {
 // Sources that should auto-show toasts when new notifications arrive
 const TOAST_SOURCES = new Set(['auto_creation']);
 
+const ADMIN_ONLY_TITLE = 'Only an administrator can do this.';
+
 export function NotificationCenter({
   onNotificationClick,
   dedupM3uToastSuppressed = false,
+  isAdmin = true,
 }: NotificationCenterProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [notifications, setNotifications] = useState<Notification[]>([]);
@@ -273,6 +286,7 @@ export function NotificationCenter({
   };
 
   const handleMarkRead = async (notification: Notification) => {
+    if (!isAdmin) return;
     try {
       await api.markNotificationRead(notification.id, !notification.read);
       loadNotifications();
@@ -284,6 +298,7 @@ export function NotificationCenter({
   // Mark a display entry (possibly a collapsed pair) read/unread as one unit
   // so unread semantics stay sensible — a pair counts once (bd-ib2w3).
   const handleMarkEntryRead = async (entry: NotificationDisplayEntry) => {
+    if (!isAdmin) return;
     const target = !isEntryRead(entry);
     try {
       await api.markNotificationRead(entry.primary.id, target);
@@ -298,6 +313,7 @@ export function NotificationCenter({
 
   // Delete a display entry — both halves of a collapsed pair.
   const handleDeleteEntry = async (entry: NotificationDisplayEntry) => {
+    if (!isAdmin) return;
     try {
       await api.deleteNotification(entry.primary.id);
       if (entry.collapsed) {
@@ -310,6 +326,7 @@ export function NotificationCenter({
   };
 
   const handleMarkAllRead = async () => {
+    if (!isAdmin) return;
     try {
       await api.markAllNotificationsRead();
       loadNotifications();
@@ -319,6 +336,7 @@ export function NotificationCenter({
   };
 
   const handleClearAll = async () => {
+    if (!isAdmin) return;
     try {
       await api.clearNotifications(true); // Only clear read
       loadNotifications();
@@ -328,6 +346,7 @@ export function NotificationCenter({
   };
 
   const handleDeleteAll = async () => {
+    if (!isAdmin) return;
     try {
       await api.clearNotifications(false); // Delete ALL notifications
       loadNotifications();
@@ -338,6 +357,7 @@ export function NotificationCenter({
 
   const handleCancelProbe = async (e: React.MouseEvent) => {
     e.stopPropagation(); // Prevent notification click
+    if (!isAdmin) return;
     try {
       await api.cancelProbe();
       loadNotifications();
@@ -348,6 +368,7 @@ export function NotificationCenter({
 
   const handlePauseProbe = async (e: React.MouseEvent) => {
     e.stopPropagation(); // Prevent notification click
+    if (!isAdmin) return;
     try {
       await api.pauseProbe();
       loadNotifications();
@@ -358,6 +379,7 @@ export function NotificationCenter({
 
   const handleResumeProbe = async (e: React.MouseEvent) => {
     e.stopPropagation(); // Prevent notification click
+    if (!isAdmin) return;
     try {
       await api.resumeProbe();
       loadNotifications();
@@ -367,6 +389,7 @@ export function NotificationCenter({
   };
 
   const handleRestartServices = async (notification: Notification) => {
+    if (!isAdmin) return;
     setRestartingFromNotification(notification.id);
     try {
       const result = await api.restartServices();
@@ -503,6 +526,12 @@ export function NotificationCenter({
                 {progress.low_fps}
               </span>
             )}
+            {(progress.low_bitrate ?? 0) > 0 && (
+              <span className="probe-stat probe-stat-low-fps" title="Low bitrate streams">
+                <span className="material-icons">speed</span>
+                {progress.low_bitrate}
+              </span>
+            )}
             {progress.skipped > 0 && (
               <span className="probe-stat probe-stat-skipped">
                 <span className="material-icons">remove</span>
@@ -517,7 +546,8 @@ export function NotificationCenter({
                 <button
                   className="probe-control-btn probe-pause-btn"
                   onClick={handlePauseProbe}
-                  title="Pause probe"
+                  disabled={!isAdmin}
+                  title={isAdmin ? 'Pause probe' : ADMIN_ONLY_TITLE}
                   aria-label="Pause probe"
                 >
                   <span className="material-icons" aria-hidden="true">pause</span>
@@ -527,7 +557,8 @@ export function NotificationCenter({
                 <button
                   className="probe-control-btn probe-resume-btn"
                   onClick={handleResumeProbe}
-                  title="Resume probe"
+                  disabled={!isAdmin}
+                  title={isAdmin ? 'Resume probe' : ADMIN_ONLY_TITLE}
                   aria-label="Resume probe"
                 >
                   <span className="material-icons" aria-hidden="true">play_arrow</span>
@@ -536,7 +567,8 @@ export function NotificationCenter({
               <button
                 className="probe-control-btn probe-cancel-btn"
                 onClick={handleCancelProbe}
-                title="Cancel probe"
+                disabled={!isAdmin}
+                title={isAdmin ? 'Cancel probe' : ADMIN_ONLY_TITLE}
                 aria-label="Cancel probe"
               >
                 <span className="material-icons" aria-hidden="true">close</span>
@@ -581,7 +613,8 @@ export function NotificationCenter({
                 <button
                   className="notification-action-btn"
                   onClick={handleMarkAllRead}
-                  title="Mark all as read"
+                  disabled={!isAdmin}
+                  title={isAdmin ? 'Mark all as read' : ADMIN_ONLY_TITLE}
                   aria-label="Mark all as read"
                 >
                   <span className="material-icons" aria-hidden="true">done_all</span>
@@ -591,7 +624,8 @@ export function NotificationCenter({
                 <button
                   className="notification-action-btn"
                   onClick={handleClearAll}
-                  title="Clear read notifications"
+                  disabled={!isAdmin}
+                  title={isAdmin ? 'Clear read notifications' : ADMIN_ONLY_TITLE}
                   aria-label="Clear read notifications"
                 >
                   <span className="material-icons" aria-hidden="true">delete_sweep</span>
@@ -601,7 +635,8 @@ export function NotificationCenter({
                 <button
                   className="notification-action-btn delete-all"
                   onClick={handleDeleteAll}
-                  title="Delete all notifications"
+                  disabled={!isAdmin}
+                  title={isAdmin ? 'Delete all notifications' : ADMIN_ONLY_TITLE}
                   aria-label="Delete all notifications"
                 >
                   <span className="material-icons" aria-hidden="true">delete_forever</span>
@@ -609,6 +644,13 @@ export function NotificationCenter({
               )}
             </div>
           </div>
+
+          {!isAdmin && (
+            <p className="admin-only-notice" role="note" data-testid="notification-admin-only-notice">
+              Only an administrator can mark notifications read, delete them, control a
+              probe or restart services. Controls you can&apos;t use are disabled.
+            </p>
+          )}
 
           <div className="notification-list">
             {loading && notifications.length === 0 ? (
@@ -646,7 +688,8 @@ export function NotificationCenter({
                           e.stopPropagation();
                           handleRestartServices(notification);
                         }}
-                        disabled={restartingFromNotification === notification.id}
+                        disabled={!isAdmin || restartingFromNotification === notification.id}
+                        title={isAdmin ? undefined : ADMIN_ONLY_TITLE}
                       >
                         <span className={`material-icons ${restartingFromNotification === notification.id ? 'spinning' : ''}`}>
                           {restartingFromNotification === notification.id ? 'sync' : 'restart_alt'}
@@ -700,7 +743,8 @@ export function NotificationCenter({
                           e.stopPropagation();
                           handleMarkEntryRead(entry);
                         }}
-                        title={entryRead ? 'Mark as unread' : 'Mark as read'}
+                        disabled={!isAdmin}
+                        title={isAdmin ? (entryRead ? 'Mark as unread' : 'Mark as read') : ADMIN_ONLY_TITLE}
                         aria-label={entryRead ? 'Mark as unread' : 'Mark as read'}
                       >
                         <span className="material-icons" aria-hidden="true">
@@ -713,7 +757,8 @@ export function NotificationCenter({
                           e.stopPropagation();
                           handleDeleteEntry(entry);
                         }}
-                        title="Delete"
+                        disabled={!isAdmin}
+                        title={isAdmin ? 'Delete' : ADMIN_ONLY_TITLE}
                         aria-label="Delete notification"
                       >
                         <span className="material-icons" aria-hidden="true">close</span>

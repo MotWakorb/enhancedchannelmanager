@@ -19,6 +19,18 @@ interface Props {
   isAdmin: boolean;
 }
 
+/** The persistent inline error for a failed legacy restore (bead lqfds.1). */
+function RestoreFailureMessage({ failure }: { failure: { filename: string; message: string } }) {
+  return (
+    <div className="error-message restore-failure" role="alert">
+      <span className="material-icons" aria-hidden="true">error</span>
+      <div>
+        <strong>Restore of {failure.filename} failed.</strong> {failure.message}
+      </div>
+    </div>
+  );
+}
+
 export function BackupRestoreSection({ isAdmin }: Props) {
   const notifications = useNotifications();
   const [downloading, setDownloading] = useState(false);
@@ -28,6 +40,7 @@ export function BackupRestoreSection({ isAdmin }: Props) {
   const [showRestoreModal, setShowRestoreModal] = useState(false);
   const [showDbasRestoreModal, setShowDbasRestoreModal] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const downloadingSavedRef = useRef<string | null>(null);
 
   // Export section selection
   const [exportSections, setExportSections] = useState<{key: string; label: string}[]>([]);
@@ -52,6 +65,16 @@ export function BackupRestoreSection({ isAdmin }: Props) {
   const [restoringLegacySaved, setRestoringLegacySaved] = useState<string | null>(null);
   const [legacySavedBusy, setLegacySavedBusy] = useState(false);
   const [dbasSavedTarget, setDbasSavedTarget] = useState<string | null>(null);
+
+  // A failed legacy restore, kept on the card it was started from until the
+  // next attempt (bead enhancedchannelmanager-lqfds.1). The toast alone was
+  // gone a few seconds later, so an operator who looked away saw no error at
+  // all. `source` says which card shows it; `filename` names the artifact.
+  const [restoreFailure, setRestoreFailure] = useState<{
+    source: 'upload' | 'saved';
+    filename: string;
+    message: string;
+  } | null>(null);
 
   /**
    * Surface what the artifact could NOT carry (bead
@@ -144,6 +167,27 @@ export function BackupRestoreSection({ isAdmin }: Props) {
     }
   };
 
+  // Saved backups can be gigabytes, so the file is never fetched into memory
+  // here: the server is asked first (headers only), and only an accepted
+  // download is handed to the browser to stream to disk (bead iyl5r).
+  const handleDownloadSaved = async (filename: string) => {
+    if (downloadingSavedRef.current) return;
+    downloadingSavedRef.current = filename;
+    try {
+      await api.checkSavedBackupDownload(filename);
+      const a = document.createElement('a');
+      a.href = api.getSavedBackupDownloadUrl(filename);
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } catch (err) {
+      notifications.error(err instanceof Error ? err.message : 'The backup could not be downloaded.', 'Download Failed');
+    } finally {
+      downloadingSavedRef.current = null;
+    }
+  };
+
   const handleExportYaml = async () => {
     setExportingYaml(true);
     try {
@@ -190,6 +234,7 @@ export function BackupRestoreSection({ isAdmin }: Props) {
 
     setRestoring(true);
     setRestoreResult(null);
+    setRestoreFailure(null);
 
     try {
       const result = await api.restoreBackup(file);
@@ -201,7 +246,9 @@ export function BackupRestoreSection({ isAdmin }: Props) {
         window.location.reload();
       }, 3000);
     } catch (err) {
-      notifications.error(err instanceof Error ? err.message : 'Restore failed', 'Restore Failed');
+      const message = err instanceof Error ? err.message : 'Restore failed';
+      setRestoreFailure({ source: 'upload', filename: file.name, message });
+      notifications.error(message, 'Restore Failed');
     } finally {
       setRestoring(false);
       setConfirmFullRestore(null);
@@ -211,6 +258,7 @@ export function BackupRestoreSection({ isAdmin }: Props) {
   const handleConfirmLegacyRestore = async () => {
     if (!restoringLegacySaved) return;
     setLegacySavedBusy(true);
+    setRestoreFailure(null);
     try {
       const result = await api.restoreSavedBackup(restoringLegacySaved);
       notifications.success(`Restored ${result.restored_files.length} files from ${restoringLegacySaved}`);
@@ -220,7 +268,11 @@ export function BackupRestoreSection({ isAdmin }: Props) {
         window.location.reload();
       }, 3000);
     } catch (err) {
-      notifications.error(err instanceof Error ? err.message : 'Restore failed', 'Restore Failed');
+      const message = err instanceof Error ? err.message : 'Restore failed';
+      setRestoreFailure({ source: 'saved', filename: restoringLegacySaved, message });
+      // Close the dialog so the reason on the Saved Backups card is in view.
+      setRestoringLegacySaved(null);
+      notifications.error(message, 'Restore Failed');
     } finally {
       setLegacySavedBusy(false);
     }
@@ -259,7 +311,12 @@ export function BackupRestoreSection({ isAdmin }: Props) {
       {/* "Which mechanism do I need" guidance (bead 09x38.15 item 7). This
           page offers three overlapping-sounding restore paths; a first-time
           operator has no way to tell them apart before reading every card
-          below. Text + light markup only — no new tool, just orientation. */}
+          below. Text + light markup only — no new tool, just orientation.
+          Bead lqfds.2: the Full Backup item used to call that format
+          pre-v0.18.0 and only for older files. Download Full Backup still
+          writes it, a same-build one restores, and it is the only in-app
+          backup carrying ECM's rules and task schedules (a DBAS restore never
+          applies journal.db), so each item now says what it is for. */}
       <div className="backup-card backup-chooser-card">
         <div className="backup-card-header">
           <span className="material-icons">help_outline</span>
@@ -267,18 +324,24 @@ export function BackupRestoreSection({ isAdmin }: Props) {
         </div>
         <ul className="backup-chooser-list">
           <li>
-            <strong>YAML Export</strong> — a human-readable config file. Use it to version-control
+            <strong>YAML Export</strong>: a human-readable config file. Use it to version-control
             settings, diff changes, or selectively restore just one section (e.g. only
             Normalization Rules). Does not include logos or uploads.
           </li>
           <li>
-            <strong>DBAS Backup (.zip artifact)</strong> — the current (v0.18.0+) full-snapshot
-            format. Use it for disaster recovery: it's what scheduled backups produce, previews
-            changes before applying (dry run), and supports encryption and cloud upload.
+            <strong>DBAS Backup (.zip artifact)</strong>: use it for disaster recovery of your
+            Dispatcharr setup. It carries M3U accounts, EPG sources, channels and profiles, plus
+            ECM's settings, alert methods and logos. It's what scheduled backups produce, previews
+            changes before applying (dry run), and supports encryption and cloud upload. It does
+            not restore ECM's own rules or task schedules.
           </li>
           <li>
-            <strong>Full Backup (legacy .zip)</strong> — the pre-v0.18.0 whole-app format. Only
-            needed to restore an older backup file created before the DBAS format existed.
+            <strong>Full Backup (legacy .zip)</strong>: a copy of ECM's own settings and database,
+            including its rules and task schedules, plus uploaded logos. Download Full Backup makes
+            one today, and a Full Backup from this build restores on this build or a later one.
+            A restore replaces
+            ECM's settings and database in one step, with no preview, and does not change
+            Dispatcharr. Take one alongside a DBAS backup to keep your ECM rules and schedules.
           </li>
         </ul>
       </div>
@@ -356,7 +419,7 @@ export function BackupRestoreSection({ isAdmin }: Props) {
             onClick={handleExportYaml}
             disabled={selectedExportSections.size === 0}
           >
-            <span className="material-icons">download</span>
+            <span className="material-icons" aria-hidden="true">download</span>
             Export YAML
             {!allExportSelected && selectedExportSections.size > 0 && (
               <span className="export-count-badge">
@@ -378,7 +441,7 @@ export function BackupRestoreSection({ isAdmin }: Props) {
           Each section is restored independently — you can pick just what you need.
         </p>
         <button className="btn-primary" onClick={() => setShowRestoreModal(true)}>
-          <span className="material-icons">upload_file</span>
+          <span className="material-icons" aria-hidden="true">upload_file</span>
           Restore from YAML...
         </button>
       </div>
@@ -400,9 +463,12 @@ export function BackupRestoreSection({ isAdmin }: Props) {
         <p className="backup-card-description">
           Backups saved on the server, in /config/backups/ — YAML exports and .zip artifacts
           alike, however they were produced. A .zip here is either a DBAS artifact or a full
-          backup, and a full backup taken before v0.18.0 also carries TLS certificates and
+          backup, and a full backup taken before v0.18.1 also carries TLS certificates and
           uploaded files.
         </p>
+        {restoreFailure?.source === 'saved' && (
+          <RestoreFailureMessage failure={restoreFailure} />
+        )}
         {loadingSaved ? (
           <div className="backup-loading">
             <span className="material-icons spinning">sync</span>
@@ -432,15 +498,15 @@ export function BackupRestoreSection({ isAdmin }: Props) {
                       <button
                         className="btn-secondary saved-backup-btn"
                         onClick={() => setRestoringLegacySaved(backup.filename)}
-                        aria-label="Restore as legacy full backup"
-                        title="Restore as legacy full backup (pre-v0.18.0 format)"
+                        aria-label={`Restore as legacy full backup ${backup.filename}`}
+                        title="Restore as full backup (the Download Full Backup format, no preview)"
                       >
                         <span className="material-icons" aria-hidden="true">settings_backup_restore</span>
                       </button>
                       <button
                         className="btn-secondary saved-backup-btn"
                         onClick={() => setDbasSavedTarget(backup.filename)}
-                        aria-label="Restore as DBAS backup"
+                        aria-label={`Restore as DBAS backup ${backup.filename}`}
                         title="Restore as DBAS backup (v0.18.0+ format, dry-run first)"
                       >
                         <span className="material-icons" aria-hidden="true">restore</span>
@@ -451,14 +517,22 @@ export function BackupRestoreSection({ isAdmin }: Props) {
                     href={api.getSavedBackupDownloadUrl(backup.filename)}
                     className="btn-secondary saved-backup-btn"
                     download
+                    onClick={(e) => {
+                      // Ask the server first: a refused download is a JSON body
+                      // that the browser would show as raw text (bead iyl5r).
+                      e.preventDefault();
+                      void handleDownloadSaved(backup.filename);
+                    }}
+                    aria-label={`Download ${backup.filename}`}
+                    title="Download"
                   >
-                    <span className="material-icons">download</span>
+                    <span className="material-icons" aria-hidden="true">download</span>
                   </a>
                   <button
                     className="btn-secondary saved-backup-btn saved-backup-delete"
                     onClick={() => setDeleteTarget(backup.filename)}
                     disabled={deletingFile === backup.filename}
-                    aria-label={deletingFile === backup.filename ? 'Deleting backup…' : 'Delete backup'}
+                    aria-label={`${deletingFile === backup.filename ? 'Deleting backup…' : 'Delete backup'} ${backup.filename}`}
                     title={deletingFile === backup.filename ? 'Deleting backup…' : 'Delete backup'}
                   >
                     <span className="material-icons" aria-hidden="true">
@@ -484,9 +558,9 @@ export function BackupRestoreSection({ isAdmin }: Props) {
       {/* THE ORDER OF THESE THREE CARDS IS LOAD-BEARING (bead
           enhancedchannelmanager-pui76, review round 2). "Create Full Backup"
           used to render ABOVE both DBAS producers, so the first backup control
-          an operator met was the deprecated pre-v0.18.0 one — while this
-          page's own "Which one do I need?" helper recommends DBAS for disaster
-          recovery and reserves the full format for restoring older files. The
+          an operator met was the legacy full one, while this page's own
+          "Which one do I need?" helper recommends DBAS for disaster recovery
+          and the full format only for ECM's rules and schedules. The
           legacy artifact is also the riskier one to hold: unlike the DBAS
           artifact it carries TLS private keys and uploaded playlists, so the
           neighbouring DBAS card's redaction language must not be easy to read
@@ -532,7 +606,7 @@ export function BackupRestoreSection({ isAdmin }: Props) {
           </div>
         ) : (
           <button className="btn-primary backup-download-btn" onClick={handleDownloadBackup}>
-            <span className="material-icons">download</span>
+            <span className="material-icons" aria-hidden="true">download</span>
             Download Full Backup
           </button>
         )}
@@ -558,7 +632,7 @@ export function BackupRestoreSection({ isAdmin }: Props) {
           run), then apply. Encrypted artifacts prompt for the passphrase.
         </p>
         <button className="btn-primary" onClick={() => setShowDbasRestoreModal(true)}>
-          <span className="material-icons">upload_file</span>
+          <span className="material-icons" aria-hidden="true">upload_file</span>
           Restore from artifact...
         </button>
       </div>
@@ -606,6 +680,10 @@ export function BackupRestoreSection({ isAdmin }: Props) {
             </button>
           )}
         </div>
+
+        {restoreFailure?.source === 'upload' && (
+          <RestoreFailureMessage failure={restoreFailure} />
+        )}
 
         {restoreResult && (
           <div className="restore-result">

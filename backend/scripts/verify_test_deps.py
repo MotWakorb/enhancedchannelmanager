@@ -37,6 +37,9 @@ REQUIRED_TEST_DEPS = [
     "pytest",
     "pytest_asyncio",
     "httpx",
+    # tests/test_c0fmc_webdav_real_server.py skips without it. Test-only:
+    # pinned in backend/tests/requirements-test.txt, not requirements.txt.
+    "wsgidav",
 ]
 
 REQUIRED_TEST_BINARIES = [
@@ -62,7 +65,11 @@ def main() -> int:
             print("FATAL: required Python test packages missing:", file=sys.stderr)
             for dependency in missing_python:
                 print(f"  - {dependency}", file=sys.stderr)
-            print("Install backend/requirements.txt before pytest.", file=sys.stderr)
+            print(
+                "Install backend/requirements.txt and "
+                "backend/tests/requirements-test.txt before pytest.",
+                file=sys.stderr,
+            )
         if missing_binaries:
             print("FATAL: required OS test binaries missing:", file=sys.stderr)
             for binary in missing_binaries:

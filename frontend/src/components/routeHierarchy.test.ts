@@ -76,7 +76,7 @@ describe('primary route hierarchy', () => {
     expect(new Set(grouped).size).toBe(grouped.length);
   });
 
-  // The approved assignment, pinned literally. PO decision D1 on epic
+  // The approved assignment, pinned literally. Policy decision D1 on epic
   // enhancedchannelmanager-70u0r, including the amendment that moved Scheduled
   // Tasks out of Notifications & Reports into Upkeep: it is EPG refresh, M3U
   // refresh and database cleanup, which is upkeep rather than reporting.
@@ -84,7 +84,7 @@ describe('primary route hierarchy', () => {
   // Written out longhand rather than derived, so moving a destination between
   // groups has to argue with a named expectation instead of quietly passing.
   // Channel Processing is four destinations since bead
-  // enhancedchannelmanager-70u0r.1 retired Lookup Tables (PO decision D2).
+  // enhancedchannelmanager-70u0r.1 retired Lookup Tables (policy decision D2).
   it('renders the approved Settings groups, names and order for an administrator', () => {
     expect(settingsSectionGroups(true).map((group) => [group.label, group.sections.map((section) => section.label)])).toEqual([
       ['Connections', ['General', 'Integrations']],

@@ -73,7 +73,7 @@ the sync engine's config-only registry), but neither default registry carries
 one. PLUGINS are deliberately absent from both (ADR-012 D10).
 
 ----------------------------------------------------------------------------
-ABORT-ON-ANY-FAILED-KEY (PO decision 2026-08-03, enhancedchannelmanager-zt3kf)
+ABORT-ON-ANY-FAILED-KEY (policy decision of 2026-08-03, enhancedchannelmanager-zt3kf)
 ----------------------------------------------------------------------------
 
 The apply loop below aborts the WHOLE restore and rolls back on the FIRST
@@ -197,10 +197,17 @@ from dbas.restore_contracts import (
     RestoreOutcome,
     RestoreReport,
     RollbackLedger,
+    entity_type_name,
 )
 from dispatcharr_client import DispatcharrClient
+from operator_names import name_phrase
 
 logger = logging.getLogger(__name__)
+
+
+def _items(count: int) -> str:
+    """``"1 item"`` / ``"3 items"`` for a rollback note (bead dyxdz)."""
+    return "%d item%s" % (count, "" if count == 1 else "s")
 
 # Durable ledger lives under the same mounted volume as journal.db / settings.json
 # (CONFIG_DIR), so a mid-restore ECM crash leaves a recoverable record.
@@ -351,6 +358,29 @@ def _delete_dispatch(client: DispatcharrClient) -> dict[EntityType, Callable[[in
     }
 
 
+def _compensator_for(
+    entry: LedgerEntry,
+    dispatch: dict[EntityType, Callable[[int], Awaitable[None]]],
+    client: DispatcharrClient,
+) -> Callable[[int], Awaitable[None]] | None:
+    """The single-id delete for one ledger entry, or ``None`` when there is none.
+
+    An M3U account profile is deleted under its account's URL (bead 56kbr), so
+    its compensator is bound to the entry's ``parent_id``. An entry without one
+    has no safe delete and is left as residue rather than guessed at.
+    """
+    if entry.entity_type == EntityType.M3U_ACCOUNT_PROFILE:
+        if entry.parent_id is None:
+            return None
+        account_id = entry.parent_id
+
+        async def _delete_profile(profile_id: int) -> None:
+            await client.delete_m3u_profile(account_id, profile_id)
+
+        return _delete_profile
+    return dispatch.get(entry.entity_type)
+
+
 def _status_code_of(exc: Exception) -> int | None:
     """Best-effort HTTP status code for an upstream delete error.
 
@@ -467,7 +497,7 @@ async def run_rollback(
     with scope:
         dispatch = _delete_dispatch(client)
         for entry in ledger.compensation_order():
-            deleter = dispatch.get(entry.entity_type)
+            deleter = _compensator_for(entry, dispatch, client)
             if deleter is None:
                 logger.error(
                     "[DBAS-ROLLBACK] No compensator registered for entity_type=%s id=%s; "
@@ -875,8 +905,8 @@ async def run_restore(
     if not confirm_apply and not report.is_dry_run:
         report.is_dry_run = True
         report.notes.append(
-            "apply not confirmed (confirm_apply=False) — produced a counts-only "
-            "dry-run; no mutation performed."
+            "The restore was not confirmed, so it ran as a preview: nothing was "
+            "changed, and the counts show what it would do."
         )
         logger.info(
             "[DBAS-RESTORE] Apply NOT confirmed; forcing counts-only dry-run "
@@ -891,8 +921,10 @@ async def run_restore(
         preflight_kwargs["max_entities_per_category"] = max_entities_per_category
     preflight: PreflightResult = run_preflight(plan, **preflight_kwargs)
     if not preflight.passed:
-        for problem in preflight.problems:
-            report.notes.append(f"pre-flight refused: {problem.message}")
+        report.preflight_refusal_reasons.extend(
+            problem.message for problem in preflight.problems
+        )
+        report.preflight_refused = True
         report.outcome = None  # nothing was applied — a plan has no realized outcome
         report.completed_at = datetime.now(timezone.utc)
         logger.warning(
@@ -988,9 +1020,9 @@ async def run_restore(
                     cat.failed,
                 )
                 report.notes.append(
-                    f"{cat.failed} {step.entity_type.value} row(s) could not be "
-                    "restored; this category is non-fatal, so the rest of the "
-                    "restore was applied and nothing was rolled back."
+                    f"{cat.failed} {entity_type_name(step.entity_type, cat.failed)} "
+                    "could not be restored. The rest of the restore was applied "
+                    "and nothing was rolled back."
                 )
                 continue
             failure_occurred = True
@@ -1005,17 +1037,24 @@ async def run_restore(
     # --- 3a. Rollback on failure. ---
     rollback: RollbackResult | None = None
     if failure_occurred and not report.is_dry_run:
+        where = (
+            f" at {entity_type_name(failed_step)} because one" if failed_step else " because an item"
+        )
         report.notes.append(
-            f"restore failed at category {failed_step.value if failed_step else 'unknown'}; "
-            "compensating rollback ran."
+            f"The restore stopped{where} could not be restored, so ECM removed what "
+            "this restore had created."
         )
         rollback = await run_rollback(ledger=ledger, client=client, ledger_dir=ledger_dir)
         if rollback.complete:
-            report.notes.append(f"rollback completed: {len(rollback.compensated)} entity/entities removed.")
-        else:
+            removed = len(rollback.compensated)
             report.notes.append(
-                f"rollback INCOMPLETE: {len(rollback.residue)} entity/entities could not be removed — "
-                "manual cleanup required."
+                f"{_items(removed)} this restore created {'was' if removed == 1 else 'were'} removed."
+            )
+        else:
+            left = len(rollback.residue)
+            report.notes.append(
+                f"{_items(left)} this restore created could not be removed. Remove "
+                f"{'it' if left == 1 else 'them'} by hand in Dispatcharr."
             )
         # Settings are config, not created entities — they are never ledgered
         # and CANNOT be compensated (documented limitation, settings_agents.py).
@@ -1025,11 +1064,28 @@ async def run_restore(
             (c for c in report.categories if c.entity_type == EntityType.SETTINGS), None
         )
         if settings_cat is not None and settings_cat.updated > 0:
+            changed = settings_cat.updated
             report.notes.append(
-                f"NOTE: {settings_cat.updated} applied setting(s) were NOT rolled back — "
-                "settings changes are not compensatable and remain applied."
+                f"{changed} {entity_type_name(EntityType.SETTINGS, changed)} this restore "
+                f"changed {'was' if changed == 1 else 'were'} not undone: a settings change "
+                f"cannot be rolled back, so {'it stays' if changed == 1 else 'they stay'} "
+                "as restored."
             )
-        # zt3kf (PO decision 2026-08-03, rollback policy — see the module
+        # Bead 56kbr: a profile the restore CREATED is ledgered and removed
+        # above; one it PATCHED on an existing account is not, the same way a
+        # settings change is not.
+        profiles_cat = next(
+            (c for c in report.categories if c.entity_type == EntityType.M3U_ACCOUNT_PROFILE),
+            None,
+        )
+        if profiles_cat is not None and profiles_cat.updated > 0:
+            changed = profiles_cat.updated
+            report.notes.append(
+                f"{changed} existing {entity_type_name(EntityType.M3U_ACCOUNT_PROFILE, changed)} "
+                f"this restore changed {'was' if changed == 1 else 'were'} not undone, so "
+                f"{'it keeps' if changed == 1 else 'they keep'} the backup's settings."
+            )
+        # zt3kf (policy decision of 2026-08-03, rollback policy — see the module
         # docstring's ABORT-ON-ANY-FAILED-KEY section): when the category that
         # aborted the restore is SETTINGS and its failure is
         # DEPENDENCY_UNRESOLVED, the archive references a settings key the
@@ -1041,12 +1097,11 @@ async def run_restore(
             for fd in settings_cat.failure_details
         ):
             report.notes.append(
-                "NOTE: this restore failed because one or more settings keys "
-                "in the archive do not exist on this destination "
-                "(DEPENDENCY_UNRESOLVED) — retrying the same restore will "
-                "fail the same way. Edit the category selection to exclude "
-                "Settings, or restore against a destination whose "
-                "Dispatcharr version has those keys."
+                "This restore failed because the backup has Dispatcharr settings "
+                "this destination does not have, so retrying the same restore will "
+                "fail the same way. Leave Dispatcharr settings out of the restore, "
+                "or restore to a destination whose Dispatcharr version has those "
+                "settings."
             )
 
     # --- 3b. Deferred phase (clean run only) — applied LAST. ---
@@ -1070,13 +1125,18 @@ async def run_restore(
             # restore-path note is unchanged.
             if applied:
                 report.notes.append(
-                    f"deferred auto-sync applied for {len(applied)} account(s)."
+                    "The group and auto channel sync settings were applied to "
+                    f"{len(applied)} {entity_type_name(EntityType.M3U_ACCOUNT, len(applied))}."
                 )
         except Exception:  # noqa: BLE001 - deferred apply is best-effort, post-create
             logger.warning(
                 "[DBAS-RESTORE] Deferred auto-sync phase hit an error; created entities are intact."
             )
-            report.notes.append("deferred auto-sync phase reported an error; entities intact.")
+            report.notes.append(
+                "Applying the M3U accounts' group and auto channel sync settings "
+                "failed; the restored items are intact. Check each restored M3U "
+                "account's group settings."
+            )
 
     # --- 3c. Post-refresh placeholder rebind (bead …-2o0cz, P0). ------------
     # THE step that makes a restored lineup play. At channel-import time the
@@ -1185,8 +1245,8 @@ async def _rebind_placeholders(
             "placeholder streams."
         )
         report.notes.append(
-            "the post-refresh stream rebind reported an error; verify that each "
-            "restored channel has a playable stream attached."
+            "Matching the restored channels to their provider streams failed. "
+            "Check that each restored channel has a playable stream."
         )
 
 
@@ -1275,22 +1335,24 @@ def _epg_step_with_download_wait(epg_importer: ImporterCallable) -> ImporterCall
         result = await epg_importer(ctx)
         if ctx.is_dry_run:
             return result
-        created_ids = [
-            entry.destination_id
+        created = {
+            entry.destination_id: entry.label
             for entry in ctx.ledger.entries
             if entry.entity_type == EntityType.EPG_SOURCE
-        ]
-        if not created_ids:
+        }
+        if not created:
             return result
         summaries = await wait_for_epg_downloads(
-            source_ids=created_ids, client=ctx.client
+            source_ids=list(created), client=ctx.client
         )
         for summary in summaries:
             if not summary.get("completed"):
+                # Bead kuul9: the summary shows every note, so name the source.
+                label = created.get(summary.get("epg_source_id"))
+                source = name_phrase(None if label is None else {"name": label}, "EPG source")
                 ctx.report.notes.append(
-                    "EPG source id=%s: EPG data download did not finish within the "
-                    "bounded wait; channel EPG matching may be incomplete."
-                    % summary.get("epg_source_id")
+                    "%s: EPG data download did not finish within the bounded wait; "
+                    "channel EPG matching may be incomplete." % source
                 )
         return result
 
@@ -1383,6 +1445,7 @@ def default_importer_steps() -> list[ImporterStep]:
         # the Dispatcharr core settings above. Config before entities, same as
         # its sibling.
         ImporterStep(EntityType.ECM_SETTINGS, s["ecm_settings"]),
+        ImporterStep(EntityType.ALERT_METHOD, s["alert_methods"]),
         ImporterStep(EntityType.USER, s["users"]),
         ImporterStep(EntityType.CHANNEL, s["channels"]),
         ImporterStep(EntityType.DVR_RULE, s["dvr_rules"]),
@@ -1448,6 +1511,9 @@ def _importer_step_builders() -> dict[str, ImporterCallable]:
             ledger=ctx.ledger,
             remap=ctx.remap,
             is_dry_run=ctx.is_dry_run,
+            # Bead 56kbr: an archive restore brings each account's profiles back.
+            # The sync engine builds its own M3U step and does not pass this.
+            restore_profiles=True,
         )
         return result.deferred_auto_sync_settings or None
 
@@ -1603,6 +1669,10 @@ def _importer_step_builders() -> dict[str, ImporterCallable]:
             remap=ctx.remap,
             is_dry_run=ctx.is_dry_run,
             persist_ledger=ctx.flush_ledger,
+            # …-v24bg: a user's allowed_m3u_profile_ids are remapped through the
+            # M3U_ACCOUNT_PROFILE namespace the M3U step fills; the archived
+            # accounts only name a profile that does not match.
+            archive_m3u_accounts=_entities(ctx, EntityType.M3U_ACCOUNT),
         )
         return None
 
@@ -1698,6 +1768,9 @@ def _importer_step_builders() -> dict[str, ImporterCallable]:
                 mode=ctx.channel_reattach_mode,
                 created_source_ids=ctx.created_channel_source_ids,
                 is_dry_run=ctx.is_dry_run,
+                # The plan read an OVERWRITE relink is baseline-checked
+                # against (…-zyp63).
+                matched_existing_channels=ctx.matched_existing_channels,
             )
             # Dispatcharr adds every new channel to EVERY profile enabled, so a
             # profile seeded to EXCLUDE channels silently widens to all of them
@@ -1741,7 +1814,21 @@ def _importer_step_builders() -> dict[str, ImporterCallable]:
                 selected=selected,
                 report=ctx.report,
                 is_dry_run=ctx.is_dry_run,
+                archive_has_alert_methods=record.get("alert_methods_in_artifact", True),
             )
+        return None
+
+    async def _alert_methods(ctx: ApplyContext) -> list[dict] | None:
+        # ECM's OWN alert methods (#1027 review finding 3). ECM-local like
+        # ECM settings: written to journal.db, never ledgered.
+        from dbas.importers.alert_methods import import_alert_methods
+
+        await import_alert_methods(
+            archive_rows=_entities(ctx, EntityType.ALERT_METHOD),
+            selected=_selected(ctx, EntityType.ALERT_METHOD),
+            report=ctx.report,
+            is_dry_run=ctx.is_dry_run,
+        )
         return None
 
     async def _logos(ctx: ApplyContext) -> list[dict] | None:
@@ -1782,7 +1869,14 @@ def _importer_step_builders() -> dict[str, ImporterCallable]:
         # target nothing matches, so that set is the entire population and
         # without it the preview reported 0 channels for an apply that reattached
         # 11. No destination id is invented for them. See reattach_channel_logos.
-        if _selected(ctx, EntityType.LOGO):
+        #
+        # Gated on CHANNEL as well as LOGO (bead …-lngo5), like the EPG pass and
+        # the sync path's copy of this one. The pass operates on channels: with
+        # CHANNEL deselected the importer fills neither the remap nor the
+        # created-id set, and every archived channel would be classified against
+        # an empty remap, so PRESERVE would name them as "existing channels left
+        # untouched" on a destination that may have none of them.
+        if _selected(ctx, EntityType.LOGO) and _selected(ctx, EntityType.CHANNEL):
             from dbas.channel_reattach import reattach_channel_logos
 
             await reattach_channel_logos(
@@ -1796,12 +1890,16 @@ def _importer_step_builders() -> dict[str, ImporterCallable]:
                 # Coerced defensively: the importer is stubbed in several suites,
                 # and a stub's return value is not a LogoImportResult.
                 would_create_logo_source_ids=_would_create_logo_ids(logo_result),
+                # The plan read an OVERWRITE logo write is baseline-checked
+                # against (…-zyp63).
+                matched_existing_channels=ctx.matched_existing_channels,
             )
         return None
 
     return {
         "m3u": _m3u,
         "ecm_settings": _ecm_settings,
+        "alert_methods": _alert_methods,
         "epg": _epg,
         "server_groups": _server_groups,
         "channel_groups": _channel_groups,
@@ -1858,6 +1956,7 @@ def dry_run_importer_steps() -> list[ImporterStep]:
         # the Dispatcharr core settings above. Config before entities, same as
         # its sibling.
         ImporterStep(EntityType.ECM_SETTINGS, s["ecm_settings"]),
+        ImporterStep(EntityType.ALERT_METHOD, s["alert_methods"]),
         ImporterStep(EntityType.USER, s["users"]),
         ImporterStep(EntityType.CHANNEL, s["channels"]),
         ImporterStep(EntityType.DVR_RULE, s["dvr_rules"]),

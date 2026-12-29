@@ -25,13 +25,17 @@ it outright.
 
 !!! info "The MCP key is a limited service credential, not an administrator"
     Authenticating with the MCP key does not grant administrator authority.
-    Backend capabilities are deny-by-default: routes the sidecar has no explicit
-    verdict for are refused, and a defined set is reserved to a signed-in human
-    administrator and answers the MCP key with `403`:
+    The sidecar's backend credential is default-deny: it reaches only the
+    backend routes the MCP tools call, and every other route refuses it with
+    `403`, in every authentication mode. A route added to ECM later is refused
+    until it is deliberately allowed. Among the refused routes, these are
+    reserved to a signed-in human administrator, including some that an MCP
+    tool calls so it can explain the refusal:
 
     - taking, listing, downloading, deleting or restoring backups;
     - TLS certificate and private-key lifecycle, and the security settings blob;
-    - user, identity and authorization administration, including password change;
+    - user, identity and authorization administration, including reading or
+      editing your own profile (`/api/auth/me`) and password change;
     - generating or revoking the MCP API key itself;
     - creating, changing, deleting or **testing** outbound destinations
       (cloud-storage targets, sync targets, alert methods), and changing M3U or
@@ -43,57 +47,60 @@ it outright.
       MCP reaches pipeline execution only through the mutation-free
       prepare/commit pair described below.
 
-    The list above is enforced by `MCP_HUMAN_ONLY_ROUTES` in
-    `backend/auth/mcp_capabilities.py`.
+    The list above names what matters most; it is not the whole refusal.
+    The sidecar has a fixed allow-list of routes it may call, and anything not
+    on that list is refused.
 
 !!! warning "This list holds while ECM requires authentication"
-    The capability matrix is applied inside the backend's
-    `require_auth and setup_complete` branch, and the gates behind most of the
-    list (`RequireAdminIfEnabled`, `RequireHumanAdminIfEnabled`) allow the call
-    through when authentication is off. **With Settings → Authentication →
-    Require Authentication disabled (a supported mode), most of the list above
-    is reachable by anyone who can open a socket to ECM**, with or without a key.
-    `docs/auth_middleware.md` → "What `require_auth: false` permits" is the
-    authority on that mode and enumerates it; read it before turning
-    authentication off.
+    The sidecar is refused on every route above in every mode, but the gates
+    behind most of the list (the administrator checks that apply only while
+    authentication is on) let an anonymous call through when
+    authentication is off. **With Settings → Authentication → Require
+    Authentication disabled (a supported mode), most of the list above is
+    reachable by anyone who can open a socket to ECM**, with no key at all.
+    The [authentication middleware reference](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/docs/auth_middleware.md)
+    (in the repository, not part of this guide) is the authority on that mode
+    and enumerates what it permits; read it before turning authentication off.
 
     Four things hold in **every** mode, auth-disabled included:
 
     - **The operator-facing `mcp_api_key` is never a backend credential.** ECM
       refuses it with `403` before any route runs, so a stolen key cannot be
       replayed straight at `/api/*` in any mode. This one has no preconditions:
-      the refusal happens before the `require_auth` branch is even consulted.
+      the refusal happens before ECM even checks whether authentication is
+      required.
     - **MCP-key rotation/revocation and the TLS certificate and private-key
-      lifecycle stay human-admin-only.** Those two gates carry
-      `enforce_when_auth_disabled=True`, so they keep enforcing once the
-      instance has an operator identity.
+      lifecycle stay human-admin-only.** Those two checks keep enforcing even
+      with authentication disabled, once the instance has an operator
+      identity.
     - **Outbound connection tests stay human-admin-only.** *Testing* a
-      cloud-storage target, sync target or alert method is gated by
-      `RequireHumanAdminForOutboundTest`, which also carries
-      `enforce_when_auth_disabled=True`, again once the instance has an
-      operator identity. These are the verbs that make ECM spend a stored
+      cloud-storage target, sync target or alert method needs a human
+      administrator, and that check also keeps enforcing with authentication
+      disabled once the instance has an operator identity. These are the verbs that make ECM spend a stored
       credential against a host the caller names and report the upstream
       verdict back. Note that *creating, changing and deleting* those same
       destinations is **not** in this group; see below.
-    - **Anonymous administrator administration stays blocked.**
-      `/api/auth/admin/*` chains `get_current_user`, which rejects a request
-      carrying no token in every mode, so a caller off the network cannot create
-      an administrator. This is narrower than it may read: `require_admin`
-      checks `is_admin` alone, and with authentication disabled the capability
-      matrix that normally keeps the sidecar's *private* backend key out of
-      these routes is not applied. The guarantee is against the
-      operator-facing `mcp_api_key` (refused outright, first bullet) and against
-      anonymous callers. It is not a guarantee against every credential ECM
-      issues.
+    - **Administrator administration stays human-admin-only.**
+      User, identity and authentication-settings administration
+      (`/api/auth/admin/*`, `/api/auth/identities*` and the older
+      `/api/admin/users*`) always requires a signed-in user: a request
+      carrying no token is rejected in every mode, so a caller off the network cannot create
+      an administrator or turn authentication off. The sidecar's *private*
+      backend key is refused on every route the MCP tools do not use, in every
+      mode, by the backend's middleware and again by that signed-in-user
+      requirement. So
+      neither the operator-facing
+      `mcp_api_key` (refused outright, first bullet) nor the sidecar can
+      administer accounts.
 
     A stolen MCP key is serious in every mode: it can read and modify your
     channel, stream, EPG and pipeline configuration, and it can read your
-    household's viewing history (below). While authentication is required it
-    additionally cannot exfiltrate a backup, and it cannot create or change an
-    outbound destination. With authentication disabled, those two limits stop
-    applying to anyone on your network. The credential-oracle limit does not
-    follow them: running a connection test against a stored credential stays
-    administrator-only in both modes.
+    household's viewing history (below). In every mode it cannot exfiltrate a
+    backup, and it cannot create or change an outbound destination, because the
+    sidecar is refused there. With authentication disabled, though, anyone on
+    your network can do both directly, key or not. The credential-oracle limit
+    does not follow them: running a connection test against a stored credential
+    stays administrator-only in both modes.
 
 !!! danger "What a leaked MCP key exposes, and what to do about it"
     **The viewing history is the most sensitive thing the key reaches.** The MCP
@@ -118,14 +125,15 @@ it outright.
     **If you believe the key leaked**, rotation is the first step, not the last:
 
     1. Rotate the key (below) and re-enter it in every configured client.
-    2. Read `GET /api/journal` for the exposure window to see what was changed.
+    2. Read the [Journal](../journal/index.md) for the exposure window to see what was changed.
     3. List your saved backups and delete any the attacker may have created.
        An artifact taken with **Include credentials** is a credential file.
     4. Re-verify channel, stream, EPG and Channel Pipeline configuration against
        what you expect; a modification made with the key looks like your own.
-    5. If authentication was disabled during the window, treat everything in
-       `docs/auth_middleware.md` → "What `require_auth: false` permits" as
-       reachable too, not just the MCP surface.
+    5. If authentication was disabled during the window, treat everything the
+       [authentication middleware reference](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/docs/auth_middleware.md)
+       lists as permitted in that mode as reachable too, not just the MCP
+       surface.
 
 Destructive MCP tools additionally require two calls. The first is
 mutation-free: it resolves and shows you exactly what would be affected and
@@ -427,6 +435,12 @@ Rotation is a **human administrator** action in the ECM UI. `POST`/`DELETE` on
 `/api/settings/mcp-api-key` are reserved routes: a caller presenting the MCP key
 gets `403`, so a compromised key cannot rotate or revoke itself, and neither can
 an agent acting through MCP.
+
+Revoking also needs a typed confirmation. **Revoke Key** asks you to type
+`REVOKE MCP KEY`, and the server requires the same phrase: a direct
+`DELETE /api/settings/mcp-api-key` must send the JSON body
+`{"confirm": "REVOKE MCP KEY"}`, or it is refused with `400` and the key stays
+active. Regenerating needs no phrase in the request.
 
 Rotating `mcp_api_key` replaces only the client-facing credential. The sidecar's
 private backend and confirmation keys are separate, are never exposed to a
@@ -740,7 +754,33 @@ the planned-run lock before the first write. Any difference in its canonical
 decision or exact write payload requires a new preview. ECM persists the exact
 execution program and target-scoped rollback snapshot immediately before replay,
 then compensates reversible writes in reverse order if a later write fails. A
-failure response lists target-specific completed writes and any compensation
-failures. Deletes and channel-profile membership changes cannot always be
-restored with the same upstream identifiers; inspect the execution record and
-rollback snapshot before retrying a partially failed commit.
+partial failure returns `424 Failed Dependency` (not a proxy-style 502) whose
+body carries the execution id to inspect and sorts every planned write into
+one of three classes:
+
+* `completed_writes` — writes whose Dispatcharr call returned successfully,
+  in order. This is forward-call history, not current upstream state: the
+  compensation pass may since have undone some of them, and an empty
+  `compensation_errors` means only that compensation raised nothing.
+* `failed_write` with `failed_outcome` — the write at `failed_index`.
+  `"rejected"` means Dispatcharr provably refused it before mutating anything
+  (a 4xx answer such as a rate limit, or a refused connection). `"unknown"`
+  means its effect cannot be established (a timeout, a dropped connection, a
+  5xx): the write **may have landed**, so inspect Dispatcharr before repeating
+  it.
+* `not_applied` — the writes after the failed one. They were never attempted.
+
+`pre_mutation` is `true` only when nothing completed, compensation was clean
+and the failed write was rejected; that is the one case in which a fresh
+prepare and commit is known to be safe. Write descriptors name the resolved
+Dispatcharr id where one is known (`update_channel:101`, even when the plan
+recorded it as a temporary id), show a not-yet-created target as
+`pending(-1)`, and identify creates by plan position (`create_logo#0`); they
+never include payload contents such as logo URLs. Deletes and channel-profile
+membership changes cannot always be restored with the same upstream
+identifiers; inspect the execution record and rollback snapshot before
+retrying a partially failed commit. Transient `429 Too Many Requests` answers
+from Dispatcharr are retried with bounded exponential backoff (at most three
+retries, honouring a `Retry-After` given as seconds or as an HTTP date, and
+never more than 30 seconds of total waiting per call); a `Retry-After` beyond
+that budget is surfaced as a rate-limit failure rather than waited on.

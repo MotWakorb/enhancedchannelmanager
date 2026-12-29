@@ -13,6 +13,7 @@ import time
 from unittest.mock import MagicMock
 
 from stream_prober import StreamProber
+from tests._safe_regex_spy import HANG_GUARD_SECONDS, recording_safe_regex
 
 
 def _make_prober() -> StreamProber:
@@ -90,7 +91,8 @@ class TestAdversarialPatterns:
     # empirically exercise the timeout plumbing (see test_safe_regex.py
     # TestTimeoutBehavior.REAL_REDOS_PATTERN).
     REAL_REDOS_PATTERN = r"(a|aa)+b"
-    WALL_CLOCK_BUDGET_MS = 500  # 5x the 100ms timeout_ms default
+    # Bead eskiw: the timeout firing is counted (tests/_safe_regex_spy.py)
+    # rather than inferred from a 500 ms wall-clock budget.
 
     def test_redos_pattern_returns_original_url_within_budget(self, caplog):
         """Catastrophic-backtracking pattern → original URL, no stall, WARN logged."""
@@ -99,18 +101,16 @@ class TestAdversarialPatterns:
         # backtracking territory.
         url = "http://example.com/" + "a" * 30 + "!"
 
-        with caplog.at_level(logging.WARNING, logger="safe_regex"):
+        with caplog.at_level(logging.WARNING, logger="safe_regex"), recording_safe_regex() as record:
             start = time.monotonic()
             result = prober._rewrite_url_for_profile(
                 url, _profile(self.REAL_REDOS_PATTERN, "X"),
             )
-            elapsed_ms = (time.monotonic() - start) * 1000
+            elapsed = time.monotonic() - start
 
         assert result == url, "on ReDoS timeout, URL must be returned unchanged"
-        assert elapsed_ms < self.WALL_CLOCK_BUDGET_MS, (
-            f"rewrite elapsed {elapsed_ms:.1f}ms exceeded "
-            f"budget {self.WALL_CLOCK_BUDGET_MS}ms"
-        )
+        assert record.timeouts, record
+        assert elapsed < HANG_GUARD_SECONDS
         # safe_regex emits [SAFE_REGEX] WARN on timeout.
         assert any(
             "[SAFE_REGEX]" in rec.getMessage() and rec.levelno == logging.WARNING

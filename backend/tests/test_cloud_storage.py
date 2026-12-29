@@ -2,14 +2,20 @@
 Tests for cloud storage framework: adapters, crypto, and cloud target API.
 """
 import json
-import pytest
+import socket
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
+import pytest
+from tests._fake_google_drive import service_account
+from tests._outbound_pin_harness import socket_guard  # noqa: F401 -- fixture
+from cloud_storage import ConnectionTestResult, get_adapter
+from cloud_storage.crypto import (
+    decrypt_credentials,
+    encrypt_credentials,
+    reset_key_cache,
+)
 from cryptography.fernet import Fernet
-
-from cloud_storage import get_adapter, ConnectionTestResult
-from cloud_storage.crypto import encrypt_credentials, decrypt_credentials, reset_key_cache
-
 
 # =============================================================================
 # Adapter factory
@@ -57,7 +63,7 @@ class TestS3Adapter:
         assert result.success is True
         assert result.file_size > 0
         assert "my-bucket" in result.remote_url
-        mock_client.upload_file.assert_called_once()
+        mock_client.upload_fileobj.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_upload_failure(self, tmp_path):
@@ -66,12 +72,13 @@ class TestS3Adapter:
         test_file.write_text("#EXTM3U\n")
 
         mock_client = MagicMock()
-        mock_client.upload_file.side_effect = Exception("Access denied")
+        mock_client.upload_fileobj.side_effect = Exception("Access denied")
         with patch.object(adapter, "_get_client", return_value=mock_client):
             result = await adapter.upload(test_file, "exports/test.m3u")
 
         assert result.success is False
-        assert "Access denied" in result.error
+        # Bead 313r6: fixed text, never the exception's own message.
+        assert result.error == "S3 request failed; see the server log for details"
 
     @pytest.mark.asyncio
     async def test_test_connection_success(self):
@@ -122,12 +129,12 @@ class TestS3Adapter:
         adapter = self._make_adapter()
         mock_client = MagicMock()
         page1 = {
-            "Contents": [{"Key": "k%04d" % i} for i in range(1000)],
+            "Contents": [{"Key": f"k{i:04d}"} for i in range(1000)],
             "IsTruncated": True,
             "NextContinuationToken": "TOKEN-1",
         }
         page2 = {
-            "Contents": [{"Key": "k%04d" % i} for i in range(1000, 1500)],
+            "Contents": [{"Key": f"k{i:04d}"} for i in range(1000, 1500)],
             "IsTruncated": False,
         }
         mock_client.list_objects_v2.side_effect = [page1, page2]
@@ -156,6 +163,7 @@ class TestOneDriveAdapter:
     def _make_adapter(self):
         return get_adapter("onedrive", {
             "client_id": "cid", "client_secret": "csec", "tenant_id": "tid",
+            "drive_id": "b!drive",
         })
 
     @pytest.mark.asyncio
@@ -190,63 +198,84 @@ class TestOneDriveAdapter:
 
 
 class TestGDriveTokenUriSSRF:
-    """The service-account ``token_uri`` is operator-supplied and is hit by
-    google-auth during the token exchange. It MUST be routed through the .5 SSRF
-    chokepoint in ``_validate_endpoint``, BEFORE any service/socket is built —
-    otherwise a malicious SA JSON with token_uri pointing at the cloud-metadata
-    endpoint triggers an unvalidated outbound request (SEC-1)."""
+    """The service-account ``token_uri`` is operator-supplied. The SDK-based
+    adapter sent the token exchange there, so it had to be pre-validated
+    (SEC-1). Since bead 9buo8 the token host is fixed
+    (``oauth2.googleapis.com``) and ``token_uri`` is never read; every request
+    still goes through ``SSRFPinnedTransport``."""
+
+    @pytest.fixture(autouse=True)
+    def controlled_google_dns(self, monkeypatch, socket_guard):
+        """Keep the actual SSRF validator; control only its DNS boundary.
+
+        Only the two fixed Google names may be looked up. The socket layer
+        answers 401 with no network, so a request that passes the address
+        check fails cleanly after it.
+        """
+        lookups = []
+
+        def resolve(host, port, *, proto):
+            assert host in {"www.googleapis.com", "oauth2.googleapis.com"}, host
+            assert port == 443 and proto == socket.IPPROTO_TCP
+            lookups.append(host)
+            return [(socket.AF_INET, socket.SOCK_STREAM, proto, "", ("8.8.8.8", port))]
+
+        class Refusing(httpx.AsyncBaseTransport):
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def handle_async_request(self, request):
+                return httpx.Response(401, json={"error": "invalid_client"}, request=request)
+
+        monkeypatch.setattr("security.ssrf.socket.getaddrinfo", resolve)
+        monkeypatch.setattr(httpx, "AsyncHTTPTransport", Refusing)
+        return lookups
 
     def _adapter(self, token_uri):
-        sa_info = {
-            "type": "service_account",
-            "client_email": "svc@example.iam.gserviceaccount.com",
-            "private_key": "-----BEGIN PRIVATE KEY-----\\nx\\n-----END PRIVATE KEY-----\\n",
-        }
-        if token_uri is not None:
+        sa_info = service_account()
+        if token_uri is None:
+            sa_info.pop("token_uri")
+        else:
             sa_info["token_uri"] = token_uri
         return get_adapter("gdrive", {
             "service_account_json": json.dumps(sa_info),
             "folder_id": "folder123",
         })
 
-    def test_validate_endpoint_rejects_imds_token_uri(self):
-        """A token_uri pointing at the cloud-metadata IP (169.254.169.254) is
-        denied by the chokepoint before any service is built."""
-        from cloud_storage.upload_security import SSRFError
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("token_uri", [
+        "http://169.254.169.254/computeMetadata/v1/token",
+        "https://oauth2.googleapis.com/token",
+        None,
+    ])
+    async def test_the_token_request_goes_only_to_the_fixed_google_host(
+        self, controlled_google_dns, token_uri,
+    ):
+        result = await self._adapter(token_uri).test_connection()
 
-        adapter = self._adapter("http://169.254.169.254/computeMetadata/v1/token")
-        with pytest.raises(SSRFError):
-            adapter._validate_endpoint()
-
-    def test_validate_endpoint_rejects_imds_token_uri_no_service_built(self):
-        """The SSRF refusal happens BEFORE _get_service — no Google client is
-        ever constructed for a malicious token_uri."""
-        from cloud_storage.upload_security import SSRFError
-
-        adapter = self._adapter("http://169.254.169.254/token")
-        with patch.object(adapter, "_get_service") as mock_get_service:
-            with pytest.raises(SSRFError):
-                adapter._validate_endpoint()
-        mock_get_service.assert_not_called()
+        assert result.success is False  # the stub socket layer refuses the key
+        assert controlled_google_dns == ["oauth2.googleapis.com"]
 
     @pytest.mark.asyncio
-    async def test_upload_refuses_malicious_token_uri(self):
-        """End-to-end: upload() surfaces a masked failure (never raises) and
-        never builds the service for a metadata-pointing token_uri."""
-        adapter = self._adapter("http://169.254.169.254/token")
-        with patch.object(adapter, "_get_service") as mock_get_service:
-            from pathlib import Path
-            result = await adapter.upload(Path("/nonexistent"), "exports/x.zip")
-        assert result.success is False
-        mock_get_service.assert_not_called()
+    @pytest.mark.parametrize("poisoned_host", ["www.googleapis.com", "oauth2.googleapis.com"])
+    async def test_legitimate_google_names_still_reject_poisoned_dns(
+        self, monkeypatch, poisoned_host,
+    ):
+        def resolve(host, port, *, proto):
+            addresses = ["8.8.8.8", "169.254.169.254"] if host == poisoned_host else ["8.8.8.8"]
+            return [(socket.AF_INET, socket.SOCK_STREAM, proto, "", (ip, port)) for ip in addresses]
 
-    def test_validate_endpoint_allows_default_google_token_uri(self):
-        """A normal SA JSON (well-known Google token_uri, or none) passes the
-        chokepoint — the legitimate path is not broken."""
-        # Explicit well-known token_uri.
-        self._adapter("https://oauth2.googleapis.com/token")._validate_endpoint()
-        # Omitted token_uri -> falls back to the well-known default.
-        self._adapter(None)._validate_endpoint()
+        monkeypatch.setattr("security.ssrf.socket.getaddrinfo", resolve)
+        adapter = self._adapter(None)
+        # Past the token step, so the Drive host is reached too.
+        adapter._token, adapter._token_expires = "synthetic", float("inf")
+        if poisoned_host == "oauth2.googleapis.com":
+            adapter._token = None
+
+        result = await adapter.test_connection()
+
+        assert result.success is False
+        assert result.message.startswith("The Google Drive endpoint is refused")
 
 
 # =============================================================================
@@ -255,22 +284,26 @@ class TestGDriveTokenUriSSRF:
 
 
 class TestDeferredProviderGate:
-    """OneDrive/Dropbox adapters are DEFERRED (not routed through the SSRF
-    chokepoint). The config-UI Test-Connection surface must not exercise them."""
+    """A provider left out of SUPPORTED_PROVIDERS is DEFERRED (not routed
+    through the SSRF chokepoint), and the config-UI Test-Connection surface
+    must not exercise it. No provider is deferred today: OneDrive joined with
+    bead td9iy and Dropbox with bead nponj, so the gate test defers one
+    itself."""
 
-    def test_supported_providers_excludes_deferred(self):
+    def test_every_provider_is_supported(self):
         from cloud_storage import SUPPORTED_PROVIDERS
 
-        assert "s3" in SUPPORTED_PROVIDERS
-        assert "gdrive" in SUPPORTED_PROVIDERS
-        assert "webdav" in SUPPORTED_PROVIDERS
-        assert "dropbox" not in SUPPORTED_PROVIDERS
-        assert "onedrive" not in SUPPORTED_PROVIDERS
+        assert set(SUPPORTED_PROVIDERS) == {"s3", "gdrive", "webdav", "onedrive", "dropbox"}
 
     @pytest.mark.asyncio
-    async def test_inline_test_refuses_deferred_dropbox(self, async_client):
+    async def test_inline_test_refuses_a_deferred_provider(self, async_client, monkeypatch):
         """A 'Test Connection' for a deferred provider returns a non-silent
-        'not supported' result without building/exercising the adapter."""
+        'not supported' result without building/exercising the adapter.
+
+        Dropbox is supported since bead nponj; the gate is checked by
+        deferring it here, so the test does not depend on which providers a
+        release defers."""
+        monkeypatch.setattr("routers.cloud_targets.SUPPORTED_PROVIDERS", ("s3", "gdrive", "webdav"))
         with patch("routers.cloud_targets.get_adapter") as mock_get_adapter:
             response = await async_client.post("/api/cloud-targets/test", json={
                 "provider_type": "dropbox",
@@ -291,29 +324,33 @@ class TestDeferredProviderGate:
 class TestCrypto:
     def test_round_trip(self, tmp_path):
         reset_key_cache()
-        with patch("cloud_storage.crypto.KEY_FILE", tmp_path / ".test_key"):
-            with patch("cloud_storage.crypto.CONFIG_DIR", tmp_path):
-                original = {"access_key": "AKID123", "secret": "supersecret"}
-                encrypted = encrypt_credentials(original)
-                assert encrypted != json.dumps(original)  # Not plaintext
-                decrypted = decrypt_credentials(encrypted)
-                assert decrypted == original
-                reset_key_cache()
+        with (
+            patch("cloud_storage.crypto.KEY_FILE", tmp_path / ".test_key"),
+            patch("cloud_storage.crypto.CONFIG_DIR", tmp_path),
+        ):
+            original = {"access_key": "AKID123", "secret": "supersecret"}
+            encrypted = encrypt_credentials(original)
+            assert encrypted != json.dumps(original)  # Not plaintext
+            decrypted = decrypt_credentials(encrypted)
+            assert decrypted == original
+            reset_key_cache()
 
     def test_key_persists(self, tmp_path):
         reset_key_cache()
         key_file = tmp_path / ".test_key"
-        with patch("cloud_storage.crypto.KEY_FILE", key_file):
-            with patch("cloud_storage.crypto.CONFIG_DIR", tmp_path):
-                data = {"key": "value"}
-                encrypted = encrypt_credentials(data)
-                assert key_file.exists()
+        with (
+            patch("cloud_storage.crypto.KEY_FILE", key_file),
+            patch("cloud_storage.crypto.CONFIG_DIR", tmp_path),
+        ):
+            data = {"key": "value"}
+            encrypted = encrypt_credentials(data)
+            assert key_file.exists()
 
-                # Reset and decrypt with persisted key
-                reset_key_cache()
-                decrypted = decrypt_credentials(encrypted)
-                assert decrypted == data
-                reset_key_cache()
+            # Reset and decrypt with persisted key
+            reset_key_cache()
+            decrypted = decrypt_credentials(encrypted)
+            assert decrypted == data
+            reset_key_cache()
 
 
 # =============================================================================
@@ -329,7 +366,6 @@ def _fake_owner_stat(target_path, fake_uid):
     for the target path — every other Path.stat() call delegates to the real
     implementation so chmod/replace/tempfile internals are unaffected.
     """
-    import os
     import pathlib
 
     real_stat = pathlib.Path.stat
@@ -373,6 +409,7 @@ class TestKeyIntegrity:
     def test_existing_key_mode_repaired_to_0600(self, tmp_path):
         import os
         import stat as stat_mod
+
         from cloud_storage import crypto
 
         reset_key_cache()
@@ -382,9 +419,11 @@ class TestKeyIntegrity:
         key_file.chmod(0o644)
         assert stat_mod.S_IMODE(os.stat(key_file).st_mode) == 0o644
 
-        with patch("cloud_storage.crypto.KEY_FILE", key_file):
-            with patch("cloud_storage.crypto.CONFIG_DIR", tmp_path):
-                crypto._load_or_generate_key()
+        with (
+            patch("cloud_storage.crypto.KEY_FILE", key_file),
+            patch("cloud_storage.crypto.CONFIG_DIR", tmp_path),
+        ):
+            crypto._load_or_generate_key()
 
         assert stat_mod.S_IMODE(os.stat(key_file).st_mode) == 0o600
         reset_key_cache()
@@ -393,24 +432,26 @@ class TestKeyIntegrity:
         """The key MUST NOT be regenerated — existing ciphertext must still decrypt."""
         import os
         import stat as stat_mod
-        from cloud_storage import crypto
+
 
         reset_key_cache()
         key_file = tmp_path / ".export_key"
 
-        with patch("cloud_storage.crypto.KEY_FILE", key_file):
-            with patch("cloud_storage.crypto.CONFIG_DIR", tmp_path):
-                # First boot: generate a key and encrypt live credentials.
-                original = {"access_key": "AKID123", "secret": "supersecret"}
-                encrypted = encrypt_credentials(original)
-                key_bytes_before = key_file.read_bytes()
+        with (
+            patch("cloud_storage.crypto.KEY_FILE", key_file),
+            patch("cloud_storage.crypto.CONFIG_DIR", tmp_path),
+        ):
+            # First boot: generate a key and encrypt live credentials.
+            original = {"access_key": "AKID123", "secret": "supersecret"}
+            encrypted = encrypt_credentials(original)
+            key_bytes_before = key_file.read_bytes()
 
-                # Simulate a filesystem permission regression.
-                key_file.chmod(0o644)
-                reset_key_cache()
+            # Simulate a filesystem permission regression.
+            key_file.chmod(0o644)
+            reset_key_cache()
 
-                # Reload: mode must be repaired, key must NOT change.
-                decrypted = decrypt_credentials(encrypted)
+            # Reload: mode must be repaired, key must NOT change.
+            decrypted = decrypt_credentials(encrypted)
 
         assert stat_mod.S_IMODE(os.stat(key_file).st_mode) == 0o600
         assert key_file.read_bytes() == key_bytes_before, "key was regenerated — data loss!"
@@ -420,6 +461,7 @@ class TestKeyIntegrity:
     def test_wrong_owner_unfixable_non_root_fails_closed(self, tmp_path):
         """Non-root process + key owned by another uid -> fail-closed, no regen."""
         import os
+
         from cloud_storage import crypto
 
         reset_key_cache()
@@ -431,13 +473,15 @@ class TestKeyIntegrity:
         fake_uid = os.stat(key_file).st_uid + 4242  # an owner that is not us
         fake_stat = _fake_owner_stat(key_file, fake_uid)
 
-        with patch("cloud_storage.crypto.KEY_FILE", key_file):
-            with patch("cloud_storage.crypto.CONFIG_DIR", tmp_path):
-                # Force a non-root process context and a foreign owner.
-                with patch("cloud_storage.crypto.os.getuid", return_value=1000):
-                    with fake_stat:
-                        with pytest.raises(RuntimeError, match="ownership"):
-                            crypto._load_or_generate_key()
+        # Force a non-root process context and a foreign owner.
+        with (
+            patch("cloud_storage.crypto.KEY_FILE", key_file),
+            patch("cloud_storage.crypto.CONFIG_DIR", tmp_path),
+            patch("cloud_storage.crypto.os.getuid", return_value=1000),
+            fake_stat,
+            pytest.raises(RuntimeError, match="ownership"),
+        ):
+            crypto._load_or_generate_key()
 
         # Must NOT have regenerated / thrashed the key.
         assert key_file.read_bytes() == key_bytes_before
@@ -446,6 +490,7 @@ class TestKeyIntegrity:
     def test_wrong_owner_root_context_does_not_thrash(self, tmp_path):
         """Root process + key owned by another uid -> proceed (ownership advisory)."""
         import os
+
         from cloud_storage import crypto
 
         reset_key_cache()
@@ -457,12 +502,14 @@ class TestKeyIntegrity:
         fake_uid = os.stat(key_file).st_uid + 4242
         fake_stat = _fake_owner_stat(key_file, fake_uid)
 
-        with patch("cloud_storage.crypto.KEY_FILE", key_file):
-            with patch("cloud_storage.crypto.CONFIG_DIR", tmp_path):
-                with patch("cloud_storage.crypto.os.getuid", return_value=0):
-                    with fake_stat:
-                        # Should NOT raise and should NOT regenerate.
-                        key = crypto._load_or_generate_key()
+        with (
+            patch("cloud_storage.crypto.KEY_FILE", key_file),
+            patch("cloud_storage.crypto.CONFIG_DIR", tmp_path),
+            patch("cloud_storage.crypto.os.getuid", return_value=0),
+            fake_stat,
+        ):
+            # Should NOT raise and should NOT regenerate.
+            key = crypto._load_or_generate_key()
 
         assert key == key_bytes_before.strip()
         assert key_file.read_bytes() == key_bytes_before
@@ -472,6 +519,7 @@ class TestKeyIntegrity:
         """No key present -> generate with 0600 and never a world-readable window."""
         import os
         import stat as stat_mod
+
         from cloud_storage import crypto
 
         reset_key_cache()
@@ -487,10 +535,12 @@ class TestKeyIntegrity:
             observed_modes.append(stat_mod.S_IMODE(os.stat(src).st_mode))
             return real_replace(src, dst)
 
-        with patch("cloud_storage.crypto.KEY_FILE", key_file):
-            with patch("cloud_storage.crypto.CONFIG_DIR", tmp_path):
-                with patch("cloud_storage.crypto.os.replace", side_effect=_spy_replace):
-                    crypto._load_or_generate_key()
+        with (
+            patch("cloud_storage.crypto.KEY_FILE", key_file),
+            patch("cloud_storage.crypto.CONFIG_DIR", tmp_path),
+            patch("cloud_storage.crypto.os.replace", side_effect=_spy_replace),
+        ):
+            crypto._load_or_generate_key()
 
         assert key_file.exists()
         assert stat_mod.S_IMODE(os.stat(key_file).st_mode) == 0o600
@@ -505,18 +555,20 @@ class TestKeyIntegrity:
         reset_key_cache()
         key_file = tmp_path / ".export_key"
 
-        with patch("cloud_storage.crypto.KEY_FILE", key_file):
-            with patch("cloud_storage.crypto.CONFIG_DIR", tmp_path):
-                # Encrypt with a real key first.
-                encrypted = encrypt_credentials({"a": "b"})
-                reset_key_cache()
+        with (
+            patch("cloud_storage.crypto.KEY_FILE", key_file),
+            patch("cloud_storage.crypto.CONFIG_DIR", tmp_path),
+        ):
+            # Encrypt with a real key first.
+            encrypted = encrypt_credentials({"a": "b"})
+            reset_key_cache()
 
-                # Corrupt the key file in place (garbled key).
-                key_file.write_bytes(b"not-a-valid-fernet-key")
-                key_file.chmod(0o600)
+            # Corrupt the key file in place (garbled key).
+            key_file.write_bytes(b"not-a-valid-fernet-key")
+            key_file.chmod(0o600)
 
-                # Decrypt must fail-soft -> None, not raise.
-                result = decrypt_credentials(encrypted)
+            # Decrypt must fail-soft -> None, not raise.
+            result = decrypt_credentials(encrypted)
 
         assert result is None
         reset_key_cache()
@@ -526,10 +578,12 @@ class TestKeyIntegrity:
         reset_key_cache()
         key_file = tmp_path / ".export_key"
 
-        with patch("cloud_storage.crypto.KEY_FILE", key_file):
-            with patch("cloud_storage.crypto.CONFIG_DIR", tmp_path):
-                # Valid key, but feed garbage ciphertext.
-                result = decrypt_credentials("this-is-not-a-valid-token")
+        with (
+            patch("cloud_storage.crypto.KEY_FILE", key_file),
+            patch("cloud_storage.crypto.CONFIG_DIR", tmp_path),
+        ):
+            # Valid key, but feed garbage ciphertext.
+            result = decrypt_credentials("this-is-not-a-valid-token")
 
         assert result is None
         reset_key_cache()
@@ -551,6 +605,7 @@ class TestStartupKeyIntegrityProbe:
     def test_happy_path_returns_true_and_is_silent(self, tmp_path, caplog):
         """Valid existing key, correct mode/owner -> True, no ERROR logged."""
         import logging
+
         from cloud_storage import crypto
 
         reset_key_cache()
@@ -558,10 +613,12 @@ class TestStartupKeyIntegrityProbe:
         key_file.write_bytes(Fernet.generate_key())
         key_file.chmod(0o600)
 
-        with patch("cloud_storage.crypto.KEY_FILE", key_file):
-            with patch("cloud_storage.crypto.CONFIG_DIR", tmp_path):
-                with caplog.at_level(logging.ERROR, logger="cloud_storage.crypto"):
-                    result = crypto.verify_key_integrity_at_startup()
+        with (
+            patch("cloud_storage.crypto.KEY_FILE", key_file),
+            patch("cloud_storage.crypto.CONFIG_DIR", tmp_path),
+            caplog.at_level(logging.ERROR, logger="cloud_storage.crypto"),
+        ):
+            result = crypto.verify_key_integrity_at_startup()
 
         assert result is True
         assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
@@ -571,15 +628,18 @@ class TestStartupKeyIntegrityProbe:
         """No key file yet -> probe generates one (same path as first crypto use)."""
         import os
         import stat as stat_mod
+
         from cloud_storage import crypto
 
         reset_key_cache()
         key_file = tmp_path / ".export_key"
         assert not key_file.exists()
 
-        with patch("cloud_storage.crypto.KEY_FILE", key_file):
-            with patch("cloud_storage.crypto.CONFIG_DIR", tmp_path):
-                result = crypto.verify_key_integrity_at_startup()
+        with (
+            patch("cloud_storage.crypto.KEY_FILE", key_file),
+            patch("cloud_storage.crypto.CONFIG_DIR", tmp_path),
+        ):
+            result = crypto.verify_key_integrity_at_startup()
 
         assert result is True
         assert key_file.exists()
@@ -590,6 +650,7 @@ class TestStartupKeyIntegrityProbe:
         """World-readable key at boot -> probe repairs to 0600 and returns True."""
         import os
         import stat as stat_mod
+
         from cloud_storage import crypto
 
         reset_key_cache()
@@ -597,9 +658,11 @@ class TestStartupKeyIntegrityProbe:
         key_file.write_bytes(Fernet.generate_key())
         key_file.chmod(0o644)
 
-        with patch("cloud_storage.crypto.KEY_FILE", key_file):
-            with patch("cloud_storage.crypto.CONFIG_DIR", tmp_path):
-                result = crypto.verify_key_integrity_at_startup()
+        with (
+            patch("cloud_storage.crypto.KEY_FILE", key_file),
+            patch("cloud_storage.crypto.CONFIG_DIR", tmp_path),
+        ):
+            result = crypto.verify_key_integrity_at_startup()
 
         assert result is True
         assert stat_mod.S_IMODE(os.stat(key_file).st_mode) == 0o600
@@ -610,6 +673,7 @@ class TestStartupKeyIntegrityProbe:
         and the lazy path STILL fails closed on actual crypto use."""
         import logging
         import os
+
         from cloud_storage import crypto
 
         reset_key_cache()
@@ -620,19 +684,21 @@ class TestStartupKeyIntegrityProbe:
         fake_uid = os.stat(key_file).st_uid + 4242
         fake_stat = _fake_owner_stat(key_file, fake_uid)
 
-        with patch("cloud_storage.crypto.KEY_FILE", key_file):
-            with patch("cloud_storage.crypto.CONFIG_DIR", tmp_path):
-                with patch("cloud_storage.crypto.os.getuid", return_value=1000):
-                    with fake_stat:
-                        with caplog.at_level(
-                            logging.ERROR, logger="cloud_storage.crypto"
-                        ):
-                            # Probe must NOT raise — boot continues.
-                            result = crypto.verify_key_integrity_at_startup()
+        with (
+            patch("cloud_storage.crypto.KEY_FILE", key_file),
+            patch("cloud_storage.crypto.CONFIG_DIR", tmp_path),
+            patch("cloud_storage.crypto.os.getuid", return_value=1000),
+            fake_stat,
+        ):
+            with caplog.at_level(
+                logging.ERROR, logger="cloud_storage.crypto"
+            ):
+                # Probe must NOT raise — boot continues.
+                result = crypto.verify_key_integrity_at_startup()
 
-                        # Lazy path must remain fail-closed for real crypto use.
-                        with pytest.raises(RuntimeError, match="ownership"):
-                            encrypt_credentials({"a": "b"})
+            # Lazy path must remain fail-closed for real crypto use.
+            with pytest.raises(RuntimeError, match="ownership"):
+                encrypt_credentials({"a": "b"})
 
         assert result is False
         error_msgs = [
@@ -693,7 +759,31 @@ class TestCloudTargetCRUD:
             })
         target_id = create_resp.json()["id"]
         response = await async_client.delete(f"/api/cloud-targets/{target_id}")
-        assert response.status_code == 204
+        # Bead hjtln.7 (policy decision of 2026-11-29): 200 with journalRowsUnwritten,
+        # replacing the body-free 204.
+        assert response.status_code == 200
+        assert response.json() == {"journalRowsUnwritten": 0}
+
+    @pytest.mark.asyncio
+    async def test_delete_target_reports_a_lost_journal_row(self, async_client, caplog):
+        """Bead hjtln.7: a journal row the delete could not write is counted in
+        the body, and still logged at ERROR by identifier."""
+        with patch("routers.cloud_targets.encrypt_credentials", return_value="enc"), \
+             patch("routers.cloud_targets.journal"):
+            create_resp = await async_client.post("/api/cloud-targets", json={
+                "name": "Lose Row", "provider_type": "s3",
+                "credentials": {"bucket_name": "b", "access_key_id": "a", "secret_access_key": "s"},
+            })
+        target_id = create_resp.json()["id"]
+        with patch("routers.cloud_targets.journal") as mock_journal:
+            mock_journal.log_entry.return_value = None
+            response = await async_client.delete(f"/api/cloud-targets/{target_id}")
+        assert response.status_code == 200
+        assert response.json() == {"journalRowsUnwritten": 1}
+        assert any(
+            r.levelname == "ERROR" and f"delete cloud target {target_id}" in r.getMessage()
+            for r in caplog.records
+        )
 
     @pytest.mark.asyncio
     async def test_delete_not_found(self, async_client):
@@ -710,11 +800,13 @@ class TestCloudTargetCRUD:
             })
         target_id = create_resp.json()["id"]
 
-        with patch("routers.cloud_targets.encrypt_credentials", return_value="enc2"):
-            with patch("routers.cloud_targets.decrypt_credentials", return_value={"bucket_name": "new-bucket"}):
-                response = await async_client.patch(f"/api/cloud-targets/{target_id}", json={
-                    "name": "Updated",
-                })
+        with (
+            patch("routers.cloud_targets.encrypt_credentials", return_value="enc2"),
+            patch("routers.cloud_targets.decrypt_credentials", return_value={"bucket_name": "new-bucket"}),
+        ):
+            response = await async_client.patch(f"/api/cloud-targets/{target_id}", json={
+                "name": "Updated",
+            })
         assert response.status_code == 200
         assert response.json()["name"] == "Updated"
 
@@ -984,7 +1076,8 @@ class TestOneDriveDriveIdValidator:
         assert adapter.drive_id == ""
 
     def test_missing_drive_id_allowed(self):
-        # Omitting the field entirely should also be fine (default drive).
+        # A target saved without one still builds an adapter, which then
+        # refuses every operation (bead hqn9c).
         adapter = get_adapter("onedrive", {
             "client_id": "cid", "client_secret": "csec",
             "tenant_id": "contoso.onmicrosoft.com",

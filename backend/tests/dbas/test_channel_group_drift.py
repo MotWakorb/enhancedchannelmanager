@@ -819,7 +819,7 @@ async def test_the_one_liner_reports_drift_as_before_when_the_check_ran():
 
     suffix = _summarized(report)
     assert CHANNEL_GROUPS_NOT_CHECKED_NOTE not in suffix
-    assert "7 channel(s) are in a different group than the backup" in suffix
+    assert "7 channels are in a different group than the backup" in suffix
 
 
 def test_the_preview_one_liner_carries_the_note_unchanged():

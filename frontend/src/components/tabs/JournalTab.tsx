@@ -9,6 +9,7 @@ import { formatTimestamp, formatRelativeTime } from '../../utils/formatting';
 import { RouteHeaderSlot } from '../RouteHeaderSlots';
 import { DenseToolbar } from '../DenseToolbar';
 import { HttpError } from '../../services/httpClient';
+import { useAdminNavVisible } from '../../hooks/useAuth';
 
 // Get icon for category
 function getCategoryIcon(category: JournalCategory): string {
@@ -187,6 +188,7 @@ export function JournalTab() {
   const [category, setCategory] = useState<JournalCategory | ''>('');
   const [actionType, setActionType] = useState<JournalActionType | ''>('');
   const [mutationSource, setMutationSource] = useState<MutationSource | ''>('');
+  const [batchFilter, setBatchFilter] = useState('');
   const [search, setSearch] = useState('');
   const [searchInput, setSearchInput] = useState('');
 
@@ -197,6 +199,10 @@ export function JournalTab() {
   // DELETE /api/journal/purge default of 90 days.
   const [purgeDays, setPurgeDays] = useState(90);
   const [purging, setPurging] = useState(false);
+  // The purge route is admin-only (enhancedchannelmanager-f88y3.19); the
+  // control follows the same visibility rule as the admin nav, which is
+  // permissive when auth is off, like the backend gate.
+  const canPurge = useAdminNavVisible();
 
   // Load entries
   const loadEntries = useCallback(async () => {
@@ -213,6 +219,7 @@ export function JournalTab() {
       if (actionType) params.action_type = actionType;
       if (mutationSource) params.mutation_source = mutationSource;
       if (search) params.search = search;
+      if (batchFilter) params.batch_id = batchFilter;
 
       const result = await api.getJournalEntries(params);
       if (requestGeneration !== entriesRequestGenerationRef.current) return;
@@ -235,7 +242,7 @@ export function JournalTab() {
     } finally {
       if (requestGeneration === entriesRequestGenerationRef.current) setLoading(false);
     }
-  }, [page, pageSize, category, actionType, mutationSource, search, notifications]);
+  }, [page, pageSize, category, actionType, mutationSource, search, batchFilter, notifications]);
 
   // Load stats
   const loadStats = useCallback(async () => {
@@ -271,7 +278,7 @@ export function JournalTab() {
   // Reset page when filters or page size change
   useEffect(() => {
     setPage(1);
-  }, [category, actionType, mutationSource, pageSize]);
+  }, [category, actionType, mutationSource, batchFilter, pageSize]);
 
   const handlePageSizeChange = (newSize: number) => {
     setPageSize(newSize);
@@ -438,7 +445,7 @@ export function JournalTab() {
             { value: 'auto_creation', label: 'Channel Pipeline' },
           ]}
         />
-      </>} secondaryActions={requestState !== 'permission' ? <div className="journal-purge-control">
+      </>} secondaryActions={requestState !== 'permission' && canPurge ? <div className="journal-purge-control">
         <input
           type="number"
           className="journal-purge-days-input"
@@ -461,6 +468,24 @@ export function JournalTab() {
       </div> : undefined} />
       </RouteHeaderSlot>
 
+      {batchFilter && (
+        <div className="journal-batch-filter">
+          <span className="badge journal-batch-chip">
+            <span className="material-icons" aria-hidden="true">layers</span>
+            <span>Batch {batchFilter}</span>
+            <button
+              type="button"
+              className="journal-batch-chip-clear"
+              aria-label={`Clear batch filter ${batchFilter}`}
+              title="Clear batch filter"
+              onClick={() => setBatchFilter('')}
+            >
+              <span className="material-icons" aria-hidden="true">close</span>
+            </button>
+          </span>
+        </div>
+      )}
+
       {requestState === 'loading' && entries.length === 0 && <div className="tab-loading">Loading journal entries…</div>}
       {requestState === 'error' && <div className="tab-load-unavailable" role="alert">
         <p>{entries.length > 0
@@ -476,8 +501,16 @@ export function JournalTab() {
       {requestState === 'success' && entries.length === 0 ? (
         <div className="empty-state">
           <span className="material-icons">history</span>
-          <h3>No journal entries</h3>
-          <p>Changes to channels, EPG sources, and M3U accounts will appear here.</p>
+          {batchFilter ? (
+            <h3>No entries in this batch.</h3>
+          ) : category || actionType || mutationSource || search ? (
+            <h3>No entries match these filters.</h3>
+          ) : (
+            <>
+              <h3>No journal entries</h3>
+              <p>Changes to channels, EPG sources, and M3U accounts will appear here.</p>
+            </>
+          )}
         </div>
       ) : requestState === 'success' || entries.length > 0 ? (
         <>
@@ -589,7 +622,16 @@ export function JournalTab() {
                       {entry.batch_id && (
                         <span>
                           <span className="material-icons">layers</span>
-                          Batch: {entry.batch_id}
+                          Batch:{' '}
+                          <button
+                            type="button"
+                            className="batch-id-link"
+                            aria-label={`Filter journal to batch ${entry.batch_id}`}
+                            title="Show only the entries in this batch"
+                            onClick={() => setBatchFilter(entry.batch_id ?? '')}
+                          >
+                            {entry.batch_id}
+                          </button>
                         </span>
                       )}
                     </div>

@@ -34,6 +34,7 @@
 import { useState } from 'react';
 import type {
   EntityCategoryReport,
+  LogoMissChannel,
   RestoreEntityType,
   RestoreFailureReason,
   RestoreReport,
@@ -42,6 +43,7 @@ import type {
 import { CredentialReentryNotice } from './CredentialReentryNotice';
 import { ExistingChannelReattachNotice } from './ExistingChannelReattachNotice';
 import { StreamReattachNotice } from './StreamReattachNotice';
+import { preflightRefusalReasons } from '../utils/restorePreview';
 import './RestoreCompleteSummary.css';
 
 /** Which framing the summary renders. `dry-run` reads would_* counts. */
@@ -64,6 +66,7 @@ interface RestoreCompleteSummaryProps {
 
 const ENTITY_LABELS: Record<RestoreEntityType, string> = {
   m3u_account: 'M3U accounts',
+  m3u_account_profile: 'M3U account profiles',
   epg_source: 'EPG sources',
   channel_group: 'Channel groups',
   channel_profile: 'Channel profiles',
@@ -76,11 +79,15 @@ const ENTITY_LABELS: Record<RestoreEntityType, string> = {
   upcoming_recording: 'Upcoming recordings',
   settings: 'Dispatcharr settings',
   ecm_settings: 'ECM settings',
+  alert_method: 'Alert methods',
   user: 'Users',
   logo: 'Logos',
 };
 
 const SKIP_REASON_LABELS: Record<RestoreSkipReason, string> = {
+  existing_stream_reused: 'Reused existing stream (not updated)',
+  stream_attachment_rewrite_failed: 'Exists; stream list rewrite failed',
+  stream_attachment_incomplete: 'Exists; stream list not fully restorable',
   already_exists_identical: 'Already exists (identical)',
   // Deliberately NOT "identical" (bead 3t74w): a channel group is adopted on its
   // NAME with nothing else compared, and the label has to stop short of the
@@ -100,6 +107,21 @@ const SKIP_REASON_LABELS: Record<RestoreSkipReason, string> = {
   // disk, and the destination would refuse to schedule it either. Sits beside
   // the two no-op reasons above, not beside the shortfall.
   schedule_already_past: 'Scheduled time has passed',
+  // Bead v4bh6 (GH #1061). Says WHY nothing is missing: the source Dispatcharr
+  // could not serve this logo's image either, so there was nothing to bring
+  // back. A no-op beside the two above, never a logo miss.
+  logo_source_unavailable: 'Source logo unavailable (not served by Dispatcharr)',
+  // Bead nnvl1. The row was left out on purpose: its URL is one Save refuses.
+  url_refused: 'URL refused (not http or https)',
+  // Bead lbkez. This install's outbound address policy refuses the alert
+  // method's destination; a note names the method.
+  destination_refused: 'Destination refused (outbound address policy)',
+  // Bead 56kbr. The profile's URL patterns were left out on purpose; a note
+  // names the account and the profile.
+  profile_patterns_withheld: 'URL patterns not restored (set them up again)',
+  // Bead 38uza. The backup's server address for this setting was refused, so
+  // the current value was kept; a note names the service and the reason.
+  server_address_refused: 'Server address refused (current setting kept)',
 };
 
 const FAILURE_REASON_LABELS: Record<RestoreFailureReason, string> = {
@@ -173,7 +195,66 @@ function CountCell({ kind, value, label }: { kind: string; value: number; label:
   );
 }
 
-function CategoryRow({ category, mode }: { category: EntityCategoryReport; mode: RestoreSummaryMode }) {
+/**
+ * The LOGO row's ambiguity note (bead 5j4sd): logos the restore treated as new
+ * instead of binding to a guessed existing logo. Informational, so it reads like
+ * a caveat, not a failure. `null` when there is nothing to say.
+ */
+function logoAmbiguityNote(report: RestoreReport, mode: RestoreSummaryMode): string | null {
+  const count = report.logos_ambiguous_match ?? 0;
+  if (count <= 0) return null;
+  return mode === 'dry-run'
+    ? `${count} logo(s) would not be matched to an existing logo: several share their name or filename, so they would be treated as new.`
+    : `${count} logo(s) were not matched to an existing logo: several share their name or filename, so they were treated as new.`;
+}
+
+/**
+ * Every failed destination read, first one first. Older reports carry only
+ * `destination_unreadable` (bead 9bspb).
+ */
+function destinationReadFailures(report: RestoreReport): string[] {
+  if (report.destination_read_failures && report.destination_read_failures.length > 0) {
+    return report.destination_read_failures;
+  }
+  return report.destination_unreadable ? [report.destination_unreadable] : [];
+}
+
+/**
+ * The notes the summary lists. Pre-flight refusal reasons and failed
+ * destination reads are their own report fields (bead 9bspb), shown in the
+ * banners above, so nothing here is filtered by its wording. The read-failure
+ * banner is hidden when pre-flight refused, so those reads are listed here then.
+ */
+function summaryNotes(report: RestoreReport): string[] {
+  if (!report.preflight_refused) return report.notes;
+  return [
+    ...report.notes,
+    ...destinationReadFailures(report).map((reason) => `The destination could not be read: ${reason}`),
+  ];
+}
+
+/** How many channel names a skip row lists before summarising the rest. */
+const SKIP_CHANNEL_NAME_LIMIT = 5;
+
+/**
+ * "Used by: A, B and 3 more" for a skip row that names its channels (bead
+ * 260mc: a source-unavailable logo). Names only; ids are never shown here.
+ */
+function skipChannelsText(channels: LogoMissChannel[]): string {
+  const names = channels.slice(0, SKIP_CHANNEL_NAME_LIMIT).map((c) => c.name);
+  const rest = channels.length - names.length;
+  return rest > 0 ? `Used by: ${names.join(', ')} and ${rest} more` : `Used by: ${names.join(', ')}`;
+}
+
+function CategoryRow({
+  category,
+  mode,
+  note,
+}: {
+  category: EntityCategoryReport;
+  mode: RestoreSummaryMode;
+  note?: { testId: string; text: string } | null;
+}) {
   const [skipOpen, setSkipOpen] = useState(false);
   const [failureOpen, setFailureOpen] = useState(false);
 
@@ -217,6 +298,12 @@ function CategoryRow({ category, mode }: { category: EntityCategoryReport; mode:
         </p>
       )}
 
+      {note && (
+        <p className="rcs-category-caveat" data-testid={note.testId}>
+          {note.text}
+        </p>
+      )}
+
       {hasSkipDetails && (
         <div className="rcs-detail-block">
           <button
@@ -235,6 +322,11 @@ function CategoryRow({ category, mode }: { category: EntityCategoryReport; mode:
                 <li key={`${d.label}-${i}`} className="rcs-detail-item">
                   <span className="badge badge-warning badge-sm">{SKIP_REASON_LABELS[d.reason]}</span>
                   <span className="rcs-detail-label">{d.label}</span>
+                  {d.channels && d.channels.length > 0 && (
+                    <span className="rcs-detail-message" data-testid="rcs-skip-channels">
+                      {skipChannelsText(d.channels)}
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>
@@ -278,6 +370,9 @@ export function RestoreCompleteSummary({ report, mode, bannerSlot }: RestoreComp
   // realized outcome (report.outcome is null), so no banner.
   const presentation = report.outcome ? OUTCOME_PRESENTATION[report.outcome] : null;
   const isResidueIncomplete = report.outcome === 'failed_rollback_incomplete';
+  const refusalReasons = preflightRefusalReasons(report);
+  const logoNote = logoAmbiguityNote(report, effectiveMode);
+  const notes = summaryNotes(report);
 
   return (
     <div
@@ -332,11 +427,86 @@ export function RestoreCompleteSummary({ report, mode, bannerSlot }: RestoreComp
         </div>
       )}
 
-      {isResidueIncomplete && report.notes.length > 0 && (
+      {/*
+        Pre-flight refused the plan, so nothing ran and there is no outcome to
+        bannerize. Without this the empty report read as a run that found
+        nothing to do (bead lfv4g).
+      */}
+      {report.preflight_refused && (
+        <div
+          className="rcs-outcome-banner rcs-tone-error"
+          data-testid="rcs-preflight-refused"
+          role="alert"
+        >
+          <span className="material-icons rcs-outcome-icon">block</span>
+          <div className="rcs-outcome-text">
+            <span className="rcs-outcome-title">
+              {effectiveMode === 'dry-run' ? 'Preview not run' : 'Restore not run'}: pre-flight
+              refused this backup
+            </span>
+            <span className="rcs-outcome-detail">
+              Nothing was checked against your instance and nothing was changed.
+            </span>
+            <ul className="rcs-residue-list">
+              {refusalReasons.map((reason, i) => (
+                <li key={i}>{reason}</li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
+
+      {/*
+        The destination could not be read safely, so the predicted counts
+        describe the archive, not the instance, and Apply is withheld (bead
+        lfv4g; see canApplyRestorePreview). Say so instead of leaving Apply
+        silently missing. Wording mirrors the backend summary message.
+      */}
+      {!report.preflight_refused && report.destination_unreadable && (
+        <div
+          className="rcs-outcome-banner rcs-tone-error"
+          data-testid="rcs-destination-unreadable"
+          role="alert"
+        >
+          <span className="material-icons rcs-outcome-icon">block</span>
+          <div className="rcs-outcome-text">
+            <span className="rcs-outcome-title">
+              {effectiveMode === 'dry-run' ? 'Preview' : 'Restore'} incomplete: the destination
+              could not be read safely
+            </span>
+            <span className="rcs-outcome-detail">
+              The predicted counts can&apos;t be trusted, so Apply is unavailable. Try again when
+              the destination is reachable.
+            </span>
+            <ul className="rcs-residue-list">
+              {destinationReadFailures(report).map((reason, i) => (
+                <li key={i}>{reason}</li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
+
+      {isResidueIncomplete && notes.length > 0 && (
         <div className="rcs-residue-note" data-testid="rcs-residue-note" role="alert">
           <span className="rcs-residue-title">Manual cleanup required</span>
           <ul className="rcs-residue-list">
-            {report.notes.map((note, i) => (
+            {notes.map((note, i) => (
+              <li key={i}>{note}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/*
+        Every other restore's notes (bead kuul9): the timezone, pre-#1026 and
+        cleared-secret notes said what the restore did and were never shown.
+      */}
+      {!isResidueIncomplete && notes.length > 0 && (
+        <div className="rcs-notes" data-testid="rcs-notes">
+          <span className="rcs-notes-title">Notes</span>
+          <ul className="rcs-residue-list">
+            {notes.map((note, i) => (
               <li key={i}>{note}</li>
             ))}
           </ul>
@@ -344,13 +514,22 @@ export function RestoreCompleteSummary({ report, mode, bannerSlot }: RestoreComp
       )}
 
       <div className="rcs-categories">
-        {report.categories.length === 0 ? (
+        {report.preflight_refused || report.destination_unreadable ? null : report.categories.length === 0 ? (
           <div className="rcs-empty" data-testid="rcs-empty">
             No entity categories were included in this {effectiveMode === 'dry-run' ? 'preview' : 'restore'}.
           </div>
         ) : (
           report.categories.map((cat) => (
-            <CategoryRow key={cat.entity_type} category={cat} mode={effectiveMode} />
+            <CategoryRow
+              key={cat.entity_type}
+              category={cat}
+              mode={effectiveMode}
+              note={
+                cat.entity_type === 'logo' && logoNote
+                  ? { testId: 'rcs-logo-ambiguous-note', text: logoNote }
+                  : null
+              }
+            />
           ))
         )}
       </div>

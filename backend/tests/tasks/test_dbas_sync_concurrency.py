@@ -608,17 +608,15 @@ async def test_concurrent_runs_attribute_metrics_per_result(
 # ---------------------------------------------------------------------------
 
 
-def test_per_target_sync_ids_are_privileged():
-    """Every per-target sync id must stay admin-gated exactly like the ids in
-    PRIVILEGED_TASK_IDS — the outbound-write surface did not stop being
-    privileged because the id grew a suffix."""
+def test_per_target_sync_ids_and_destructive_cleanup_are_privileged():
+    """Per-target sync ids and destructive cleanup must stay admin-gated."""
     from routers.tasks import PRIVILEGED_TASK_IDS, is_privileged_task_id
 
     for legacy_id in PRIVILEGED_TASK_IDS:
         assert is_privileged_task_id(legacy_id)
     assert is_privileged_task_id("dbas_sync_1")
     assert is_privileged_task_id("dbas_sync_12345")
-    assert not is_privileged_task_id("cleanup")
+    assert is_privileged_task_id("cleanup")
     assert not is_privileged_task_id("stream_probe")
 
 
@@ -1235,6 +1233,54 @@ async def test_schedule_apply_confirmation_cannot_authorize_manual_run_now(
 
 
 @pytest.mark.asyncio
+async def test_manual_run_now_of_an_unconfirmed_stored_schedule_still_previews(
+    _wire_db, _clean_registry, _fresh_semaphore
+):
+    """A stored row without confirm_apply is not re-validated on Run Now.
+
+    Manual schedule-replay validation is opt-in per task (bead iuf0f opts in
+    dbas_restore only). Sync keeps its existing behaviour: Run Now of any
+    stored row is a preview, never a refusal.
+    """
+    from task_engine import TaskEngine
+
+    assert dbas_sync.DbasSyncTask.validate_manual_schedule_replay is False
+    registry = _clean_registry
+    session = _wire_db()
+    target = _make_target(session, name="replica-1")
+    task_id = dbas_sync.sync_task_id_for(target.id)
+    schedule = TaskSchedule(
+        task_id=task_id,
+        name="legacy unconfirmed row",
+        enabled=True,
+        schedule_type="interval",
+        interval_seconds=3600,
+        parameters=json.dumps(
+            {"cloud_credential_version": target.credential_version}
+        ),
+    )
+    session.add(schedule)
+    session.commit()
+    schedule_id = schedule.id
+    session.close()
+    _startup(registry)
+
+    confirmations = []
+
+    async def _fake_run_sync(_target, *, confirm_apply=False, **_kwargs):
+        confirmations.append(confirm_apply)
+        return RestoreReport(is_dry_run=not confirm_apply)
+
+    engine = TaskEngine()
+    with patch.object(dbas_sync, "run_sync", side_effect=_fake_run_sync):
+        result = await engine.run_task(task_id, schedule_id=schedule_id)
+
+    assert result.success is True
+    assert result.details["is_dry_run"] is True
+    assert confirmations == [False]
+
+
+@pytest.mark.asyncio
 async def test_explicit_manual_apply_confirmation_still_authorizes_current_run(
     _wire_db, _clean_registry, _fresh_semaphore
 ):
@@ -1316,7 +1362,9 @@ async def test_partially_applied_invalid_schedule_parameters_abort_before_sync(
     assert mock_run.await_count == 0
     assert execution is not None
     assert execution.success is False
-    assert "invalid literal" in execution.error
+    # The stored error is the safe mapping, never the raw exception text
+    # (enhancedchannelmanager-f88y3.14); the conversion error is in the log.
+    assert execution.error == "ValueError (see the server log for details)"
 
 
 @pytest.mark.asyncio

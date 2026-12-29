@@ -93,6 +93,8 @@ BLOB_RULINGS: dict[str, str] = {
     "proxy_settings": "sync",
     "backup_settings": "sync",
     "network_access": "never",
+    # Dispatcharr 0.35 (bead …-saalv): an auth setting, never replicated.
+    "reverse_proxy_auth": "never",
 }
 
 
@@ -143,6 +145,9 @@ def test_the_settings_step_runs_after_the_categories_its_fks_resolve_through():
 # ---------------------------------------------------------------------------
 # 4-5. The register is a chokepoint, and the one exclusion is code-enforced.
 # ---------------------------------------------------------------------------
+
+
+assert SYNC_CORE_SETTINGS_BLOBS, "sync core-settings registry derived no blob cases"
 
 
 @pytest.mark.parametrize("blob", sorted(SYNC_CORE_SETTINGS_BLOBS))
@@ -318,6 +323,7 @@ def test_the_never_sync_credential_columns_are_the_three_the_code_ships():
     assert "insecure" not in SYNC_NEVER_CREDENTIAL_COLUMNS
 
 
+@pytest.mark.docs_content
 def test_the_adr_and_the_code_now_agree_about_that_column():
     """The other half of the reconciliation, asserted against the ADR text.
 

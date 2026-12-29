@@ -1,0 +1,9 @@
+HTTP/2.0 403 Forbidden
+Content-Type: application/json; charset=utf-8
+X-Ratelimit-Limit: 5000
+X-Ratelimit-Remaining: 4185
+X-Ratelimit-Reset: 1794108583
+X-Ratelimit-Resource: core
+X-Ratelimit-Used: 815
+
+{"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again.","documentation_url":"https://docs.github.com/rest/overview/rate-limits-for-the-rest-api#about-secondary-rate-limits","status":"403"}

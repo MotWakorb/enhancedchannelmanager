@@ -51,7 +51,7 @@ describe('ProviderScopedGroupPicker', () => {
         onChange={vi.fn()} showAll={false} />,
     );
     // NBA is single-provider → a flat checkbox that selects the whole group
-    // (m3u_account_id null), per the PO decision.
+    // (m3u_account_id null), per the policy decision.
     expect(screen.getByTestId('psg-secondary-20-any')).toBeInTheDocument();
   });
 

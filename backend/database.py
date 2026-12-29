@@ -4,7 +4,10 @@ Uses SQLAlchemy with async support via aiosqlite.
 """
 import ast
 import logging
+import os
 import re
+import shutil
+import tempfile
 from pathlib import Path
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
@@ -17,6 +20,7 @@ from config import CONFIG_DIR
 # so existing ``from database import Base`` call sites keep working. See
 # bead wlvxh.
 from db_base import Base
+from log_utils import redact_exception, redact_exception_text
 
 logger = logging.getLogger(__name__)
 
@@ -185,25 +189,80 @@ _BOOTSTRAP_CANARIES = (
 )
 
 
+_ASCII_UPPER_TO_LOWER = str.maketrans(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz",
+)
+
+
+def _sqlite_fold_name(name: str) -> str:
+    """Fold a table, column or index name the way SQLite compares it.
+
+    SQLite matches these names case-insensitively, but folds only the ASCII
+    letters A-Z (bead enhancedchannelmanager-lqfds.3). ``str.lower`` folds more
+    than that: it turns the Kelvin sign (U+212A) into a plain ``k``, so a table
+    SQLite treats as distinct would match a model table. Every schema check
+    compares names through this helper so it agrees with SQLite both ways.
+    """
+    return name.translate(_ASCII_UPPER_TO_LOWER)
+
+
+def _sqlite_column_names(conn, table: str) -> set[str]:
+    """Column names of ``table``, folded with :func:`_sqlite_fold_name`.
+
+    Compare a lower-case ASCII name against the result. ``PRAGMA table_info``
+    itself resolves ``table`` the way SQLite does (bead lqfds.6).
+    """
+    return {
+        _sqlite_fold_name(row[1])
+        for row in conn.execute(text(f'PRAGMA table_info("{table}")')).fetchall()
+    }
+
+
 def _missing_canaries(engine) -> list[dict]:
-    """Return canaries from ``_BOOTSTRAP_CANARIES`` not present in ``engine``."""
+    """Return canaries from ``_BOOTSTRAP_CANARIES`` not present in ``engine``.
+
+    A canary whose TABLE is absent is not missing (bead
+    enhancedchannelmanager-lqfds.1). The canary detects one state: a table that
+    exists at the baseline shape under a version row claiming head. An absent
+    table cannot be in that state, and ``Base.metadata.create_all`` in
+    ``init_db`` creates it whole, at the model shape, right after this bootstrap.
+    ``_assert_schema_matches_models`` then checks the result.
+
+    The absent case is real: the standard backup artifact drops
+    ``journal_entries`` (audit history is not configuration) and keeps
+    ``alembic_version`` at head. Counting the absent table as a missing index
+    reset the version to the baseline and replayed every migration over a
+    head-shaped schema. Migration 0002's ``batch_alter_table`` then failed with
+    a ``CircularDependencyError``, so a same-build legacy restore returned 500.
+    """
     missing: list[dict] = []
     with engine.connect() as conn:
+        # Folded: SQLite table names are case-insensitive, so a table named
+        # JOURNAL_ENTRIES is journal_entries and must still be checked. Column
+        # and index names below fold the same way.
+        present_tables = {
+            _sqlite_fold_name(row[0])
+            for row in conn.execute(text(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )).fetchall()
+        }
         for canary in _BOOTSTRAP_CANARIES:
+            if _sqlite_fold_name(canary["table"]) not in present_tables:
+                continue
             if canary["kind"] == "column":
                 rows = conn.execute(text(
                     f"PRAGMA table_info({canary['table']})"
                 )).fetchall()
-                names = {row[1] for row in rows}
-                if canary["name"] not in names:
+                names = {_sqlite_fold_name(row[1]) for row in rows}
+                if _sqlite_fold_name(canary["name"]) not in names:
                     missing.append(canary)
             elif canary["kind"] == "index":
                 rows = conn.execute(text(
                     f"PRAGMA index_list({canary['table']})"
                 )).fetchall()
                 # PRAGMA index_list returns (seq, name, unique, origin, partial).
-                names = {row[1] for row in rows}
-                if canary["name"] not in names:
+                names = {_sqlite_fold_name(row[1]) for row in rows}
+                if _sqlite_fold_name(canary["name"]) not in names:
                     missing.append(canary)
     return missing
 
@@ -274,7 +333,7 @@ def _wal_checkpoint_truncate(engine) -> None:
         # Non-fatal: bootstrap still runs against the bloated WAL. Matches
         # the backup.py pattern's WARN-and-continue posture.
         logger.warning(
-            "[DATABASE] WAL checkpoint failed (non-fatal): %s", e
+            "[DATABASE] WAL checkpoint failed (non-fatal): %s", redact_exception_text(e)
         )
 
 
@@ -348,7 +407,8 @@ def _wal_checkpoint_passive(engine) -> None:
         )
     except Exception as e:
         logger.warning(
-            "[DATABASE] Periodic WAL checkpoint (PASSIVE) failed (non-fatal): %s", e
+            "[DATABASE] Periodic WAL checkpoint (PASSIVE) failed (non-fatal): %s",
+            redact_exception_text(e),
         )
 
 
@@ -387,6 +447,162 @@ def maybe_periodic_wal_checkpoint(
         return False
 
     _wal_checkpoint_passive(eng)
+    return True
+
+
+# --- Free-space-guarded VACUUM (bead ykq87 / GH #1254) ---------------------
+# In WAL mode a VACUUM builds a compacted copy of the database in SQLite's temp
+# directory and then writes every page of it into the WAL beside the database.
+# With too little room on that volume it fails with "database or disk is full"
+# partway through and leaves the WAL at nearly the database's size: /config
+# stays full, every later checkpoint and write fails, and persistent logging
+# turns itself off. Every VACUUM against the live journal therefore goes
+# through ``vacuum_if_space_allows``, which skips (with a warning) when the
+# volume lacks room and, if a VACUUM fails anyway, truncates the WAL it left.
+#
+# ``_disk_usage`` is module-level so tests inject free space without filling a
+# disk. The headroom covers ordinary WAL traffic from other writers while the
+# VACUUM runs; it reuses the WAL retention cap, which bounds that traffic.
+_disk_usage = shutil.disk_usage
+VACUUM_FREE_SPACE_HEADROOM_BYTES = WAL_JOURNAL_SIZE_LIMIT_BYTES
+
+
+def volume_free_bytes(path) -> int:
+    """Free bytes on the volume holding ``path``, read through ``_disk_usage``.
+
+    The one free-space read for every guard that must not fill a volume (the
+    VACUUM here, the backup builders in ``routers/backup.py``), so tests inject
+    free space in one place. Raises ``OSError`` when the volume cannot be read.
+    """
+    return _disk_usage(path).free
+
+
+# SQLite's own fallbacks after SQLITE_TMPDIR and TMPDIR, in its order
+# (azTempDirs in os_unix.c). Python's tempfile tries /tmp FIRST, so the two
+# differ on any host where /var/tmp exists, which is most of them.
+_SQLITE_FALLBACK_TEMP_DIRS = ("/var/tmp", "/usr/tmp", "/tmp", ".")
+
+
+def sqlite_temp_dir() -> Path:
+    """The directory SQLite puts its temporary files in, a VACUUM's included.
+
+    Mirrors ``unixTempFileDir`` in SQLite's ``os_unix.c``: the first of
+    ``SQLITE_TMPDIR``, ``TMPDIR``, ``/var/tmp``, ``/usr/tmp``, ``/tmp`` and
+    ``.`` that is set, is a directory (symlinks followed) and is writable and
+    searchable by this process. With none usable SQLite cannot make a temp
+    file at all; ``.`` is answered then. SQLite reads the two variables once,
+    when the library initialises, so this assumes they have not changed since
+    the process started (bead 5wbii). The image sets neither, so a VACUUM's
+    temporary database goes to ``/var/tmp``, not to the ``/tmp`` that
+    ``tempfile.gettempdir`` names.
+    """
+    candidates = (
+        os.environ.get("SQLITE_TMPDIR"),
+        os.environ.get("TMPDIR"),
+        *_SQLITE_FALLBACK_TEMP_DIRS,
+    )
+    for candidate in candidates:
+        if candidate and os.path.isdir(candidate) and os.access(candidate, os.W_OK | os.X_OK):
+            return Path(candidate)
+    return Path(".")
+
+
+def _temp_dir_shares_volume(db_dir: Path) -> bool:
+    """Whether SQLite's temp directory is on the same filesystem as ``db_dir``.
+
+    Unknown counts as shared, which only makes the free-space need larger.
+    """
+    temp_dir = sqlite_temp_dir()
+    try:
+        return os.stat(temp_dir).st_dev == os.stat(db_dir).st_dev
+    except OSError:
+        return True
+
+
+def vacuum_space_needed(conn, db_path) -> int:
+    """Bytes a VACUUM of ``db_path`` needs free on the database's volume.
+
+    The compacted database is the live pages (all pages minus the freelist).
+    That many bytes go into the WAL, the same again for the temp copy when the
+    temp directory shares the volume, plus fixed headroom.
+    """
+    page_size = conn.execute(text("PRAGMA page_size")).scalar() or 0
+    page_count = conn.execute(text("PRAGMA page_count")).scalar() or 0
+    freelist = conn.execute(text("PRAGMA freelist_count")).scalar() or 0
+    live_bytes = max(page_count - freelist, 0) * page_size
+    copies = 2 if _temp_dir_shares_volume(Path(db_path).parent) else 1
+    return copies * live_bytes + VACUUM_FREE_SPACE_HEADROOM_BYTES
+
+
+def _recover_wal_after_failed_vacuum(engine, db_path, log_prefix: str) -> None:
+    """Truncate the WAL a failed VACUUM left behind.
+
+    The failed VACUUM's frames were never committed, so a TRUNCATE checkpoint
+    has nothing to copy into the database and only releases the space. If it
+    cannot (a reader holds the WAL, or the volume is too full even for that),
+    say so plainly: the next startup's TRUNCATE checkpoint retries it.
+    """
+    wal_path = Path(f"{db_path}-wal")
+    try:
+        with engine.connect() as conn:
+            row = conn.execute(text("PRAGMA wal_checkpoint(TRUNCATE)")).fetchone()
+            conn.commit()
+        wal_bytes = wal_path.stat().st_size if wal_path.exists() else 0
+        if row and row[0]:
+            logger.error(
+                "%s WAL not truncated after the failed VACUUM (busy); it is "
+                "%.1f MB and will be truncated at the next restart",
+                log_prefix, wal_bytes / (1024 * 1024),
+            )
+        else:
+            logger.warning(
+                "%s WAL truncated after the failed VACUUM (now %.1f MB)",
+                log_prefix, wal_bytes / (1024 * 1024),
+            )
+    except Exception as e:
+        logger.error(
+            "%s WAL could not be truncated after the failed VACUUM: %s. Free "
+            "space on the database volume and restart ECM to truncate it.",
+            log_prefix, redact_exception_text(e),
+        )
+
+
+def vacuum_if_space_allows(engine, log_prefix: str = "[DATABASE]") -> bool:
+    """VACUUM the database when its volume has room; return whether it ran.
+
+    Returns ``False`` after a warning when free space on the volume holding
+    the database file is below ``vacuum_space_needed``. When the VACUUM itself
+    fails, logs the error, truncates the WAL it left behind, and re-raises so
+    the caller records the failure. In-memory databases skip the check.
+    """
+    db_path = engine.url.database
+    in_memory = not db_path or db_path == ":memory:" or db_path.startswith("file::memory:")
+    with engine.connect() as conn:
+        if not in_memory:
+            needed = vacuum_space_needed(conn, db_path)
+            free = volume_free_bytes(Path(db_path).parent)
+            if free < needed:
+                logger.warning(
+                    "%s VACUUM skipped: it needs about %.1f MB free on the "
+                    "database volume and %.1f MB is free. Free space or lower "
+                    "the retention settings, then run Database Cleanup again.",
+                    log_prefix, needed / (1024 * 1024), free / (1024 * 1024),
+                )
+                return False
+        # VACUUM must run outside a transaction; the setup reads above opened
+        # an implicit one.
+        conn.commit()
+        try:
+            conn.execute(text("VACUUM"))
+        except Exception as e:
+            logger.error("%s VACUUM failed: %s", log_prefix, redact_exception_text(e))
+            failure = e
+        else:
+            failure = None
+    if failure is not None:
+        if not in_memory:
+            _recover_wal_after_failed_vacuum(engine, db_path, log_prefix)
+        raise failure
     return True
 
 
@@ -465,7 +681,7 @@ def _integrity_check(engine) -> None:
             "a known-good backup, or attempt `sqlite3 journal.db \".recover\"` "
             "into a fresh file. Run `PRAGMA integrity_check` for a full report.",
             JOURNAL_DB_FILE,
-            e,
+            redact_exception_text(e),
             JOURNAL_DB_FILE,
         )
         raise RuntimeError(
@@ -612,7 +828,7 @@ def _revision_is_destructive(script) -> bool:
             "[DATABASE] Could not inspect revision %s at %s (%s) — treating it "
             "as destructive so the smart-bootstrap fast path will not stamp "
             "over it",
-            revision, path, exc,
+            revision, path, redact_exception_text(exc),
         )
         return True
 
@@ -670,7 +886,7 @@ def _pending_revisions(script_dir, head_revision: str, current_rev: str) -> list
         logger.warning(
             "[DATABASE] Could not enumerate revisions between %s and %s (%s) — "
             "assuming no destructive migrations are pending",
-            current_rev, head_revision, exc,
+            current_rev, head_revision, redact_exception_text(exc),
         )
         return []
 
@@ -793,9 +1009,14 @@ def _heal_stamped_past_drops(
     from sqlalchemy import inspect as sa_inspect
 
     try:
-        live_tables = set(sa_inspect(engine).get_table_names())
+        # Folded like SQLite: a stamped-past LOOKUP_TABLES is lookup_tables.
+        live_tables = {
+            _sqlite_fold_name(name) for name in sa_inspect(engine).get_table_names()
+        }
     except Exception as exc:  # pragma: no cover - defensive
-        logger.warning("[DATABASE] Could not inspect tables for drop heal: %s", exc)
+        logger.warning(
+            "[DATABASE] Could not inspect tables for drop heal: %s", redact_exception_text(exc)
+        )
         return
 
     candidates = {
@@ -815,7 +1036,7 @@ def _heal_stamped_past_drops(
         logger.warning(
             "[DATABASE] Could not enumerate applied revisions from %s (%s) — "
             "skipping the stamped-past-drop heal",
-            current_rev, exc,
+            current_rev, redact_exception_text(exc),
         )
         return
 
@@ -837,7 +1058,7 @@ def _heal_stamped_past_drops(
                     ).scalar()
                     counts.append(f"{table}={total}")
         except Exception as exc:  # pragma: no cover - defensive
-            counts = [f"<row counts unavailable: {exc}>"]
+            counts = [f"<row counts unavailable: {redact_exception_text(exc)}>"]
 
         script = script_dir.get_revision(revision)
         predecessor = script.down_revision
@@ -867,7 +1088,9 @@ def _heal_stamped_past_drops(
     # ``current_rev`` were legitimately applied and must not be re-run.
     command.stamp(alembic_cfg, current_rev)
 
-    remaining = set(sa_inspect(engine).get_table_names()).intersection(
+    remaining = {
+        _sqlite_fold_name(name) for name in sa_inspect(engine).get_table_names()
+    }.intersection(
         {table for revision in to_heal for table in _STAMPED_PAST_DROP_HEAL[revision]}
     )
     if remaining:
@@ -881,6 +1104,104 @@ def _heal_stamped_past_drops(
             "[DATABASE] Stamped-past-drop heal complete; alembic_version "
             "restored to %s", current_rev,
         )
+
+
+# The release to upgrade a pre-Alembic database through (bead
+# enhancedchannelmanager-lqfds.8). v0.16.0 introduced the baseline revision
+# 0001 and the stamp-at-baseline bootstrap, and it is the only release that
+# does both and then runs the legacy column helpers (``_run_migrations``)
+# before any schema check: v0.17.0 added ``_assert_schema_matches_models``
+# ahead of them, so from v0.17.0 on a database missing a baseline column fails
+# to boot. Those helpers were removed in lqfds.6.
+# Policy: upgrading straight from a release older than v0.16.0 is not supported.
+PRE_BASELINE_UPGRADE_THROUGH_RELEASE = "v0.16.0"
+
+
+class UnsupportedUpgradePath(RuntimeError):
+    """``journal.db`` comes from a release too old to upgrade from directly.
+
+    Raised by :func:`_bootstrap_alembic` before it stamps anything, so the
+    database is left exactly as it was and can still be started on
+    :data:`PRE_BASELINE_UPGRADE_THROUGH_RELEASE`. The restore endpoints answer
+    it with their own fixed detail (``routers.backup``).
+    """
+
+
+_baseline_columns_cache: dict[str, set[str]] | None = None
+
+
+def _baseline_columns(script_dir, baseline_revision: str) -> dict[str, set[str]]:
+    """Folded table name to folded column names, as the baseline creates them.
+
+    Runs the baseline revision's ``upgrade()`` against a private in-memory
+    database rather than through ``alembic/env.py``, which would let
+    ``ALEMBIC_DATABASE_URL`` point it at a real database. The result is cached:
+    the baseline revision never changes within a process.
+    """
+    global _baseline_columns_cache
+    if _baseline_columns_cache is not None:
+        return _baseline_columns_cache
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import inspect as sa_inspect
+
+    revision = script_dir.get_revision(baseline_revision)
+    scratch = create_engine("sqlite://", poolclass=StaticPool)
+    try:
+        with scratch.begin() as conn:
+            with Operations.context(MigrationContext.configure(conn)):
+                revision.module.upgrade()
+        inspector = sa_inspect(scratch)
+        _baseline_columns_cache = {
+            _sqlite_fold_name(table): {
+                _sqlite_fold_name(column["name"])
+                for column in inspector.get_columns(table)
+            }
+            for table in inspector.get_table_names()
+        }
+    finally:
+        scratch.dispose()
+    return _baseline_columns_cache
+
+
+def _missing_baseline_columns(
+    engine, script_dir, baseline_revision: str | None
+) -> list[str]:
+    """``table.column`` pairs the baseline creates that ``engine`` lacks.
+
+    Only tables present in ``engine`` are read: a missing table is
+    ``create_all``'s job. Names are folded the way SQLite folds them.
+    """
+    if baseline_revision is None:
+        return []
+    from sqlalchemy import inspect as sa_inspect
+
+    baseline = _baseline_columns(script_dir, baseline_revision)
+    inspector = sa_inspect(engine)
+    missing: list[str] = []
+    for live_table in inspector.get_table_names():
+        expected = baseline.get(_sqlite_fold_name(live_table))
+        if expected is None:
+            continue
+        live_columns = {
+            _sqlite_fold_name(column["name"])
+            for column in inspector.get_columns(live_table)
+        }
+        missing.extend(
+            f"{live_table}.{column}" for column in sorted(expected - live_columns)
+        )
+    return sorted(missing)
+
+
+def _pre_baseline_explanation() -> str:
+    """The operator text shared by the refusal and the drift message."""
+    release = PRE_BASELINE_UPGRADE_THROUGH_RELEASE
+    return (
+        f"Upgrading straight from an ECM release older than {release} is not "
+        f"supported. To upgrade, start ECM {release} once on this database "
+        f"so it brings the database up to date, then start this release again."
+    )
 
 
 def _bootstrap_alembic(engine) -> None:
@@ -919,14 +1240,42 @@ def _bootstrap_alembic(engine) -> None:
 
     with engine.connect() as conn:
         has_alembic_version = conn.execute(text(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='alembic_version'"
+            # COLLATE NOCASE folds ASCII only, as SQLite's name lookup does:
+            # a table named ALEMBIC_VERSION is alembic_version, and reading it
+            # as absent restamps a head database at the baseline.
+            "SELECT name FROM sqlite_master WHERE type='table' "
+            "AND name = 'alembic_version' COLLATE NOCASE"
         )).fetchone() is not None
         has_any_user_table = conn.execute(text(
             "SELECT name FROM sqlite_master WHERE type='table' "
-            "AND name NOT LIKE 'sqlite_%' AND name != 'alembic_version' LIMIT 1"
+            "AND name NOT LIKE 'sqlite_%' "
+            "AND name != 'alembic_version' COLLATE NOCASE LIMIT 1"
         )).fetchone() is not None
 
     if not has_alembic_version and has_any_user_table:
+        # A database no Alembic release has started. Every release from
+        # v0.16.0 on stamps one, so this database was last used by an older
+        # release. Stamping it at the baseline asserts it has every baseline
+        # column; no migration adds one, so refuse first if any is missing
+        # (bead enhancedchannelmanager-lqfds.8). Nothing has been written yet.
+        missing_baseline = _missing_baseline_columns(
+            engine, script_dir, baseline_revision
+        )
+        if missing_baseline:
+            logger.error(
+                "[DATABASE] Unsupported upgrade path: database predates %s "
+                "and lacks baseline columns %s",
+                PRE_BASELINE_UPGRADE_THROUGH_RELEASE, missing_baseline,
+            )
+            raise UnsupportedUpgradePath(
+                "unsupported upgrade path: this database was last used by an "
+                "ECM release older than "
+                f"{PRE_BASELINE_UPGRADE_THROUGH_RELEASE}. It is missing columns "
+                "that every database from "
+                f"{PRE_BASELINE_UPGRADE_THROUGH_RELEASE} on has: "
+                f"{missing_baseline}. {_pre_baseline_explanation()} "
+                "Nothing in the database was changed."
+            )
         if baseline_revision is None:
             logger.error(
                 "[DATABASE] Pre-Alembic install detected but no baseline revision found in script directory — skipping stamp"
@@ -1056,6 +1405,61 @@ def _bootstrap_alembic(engine) -> None:
             )
 
 
+def _selected_outcomes_shape_error(engine) -> str | None:
+    """Return a stable error when migration 0051's audit column is incompatible."""
+    from sqlalchemy import inspect
+
+    inspector = inspect(engine)
+    live_tables = {
+        _sqlite_fold_name(name): name for name in inspector.get_table_names()
+    }
+    live_name = live_tables.get("auto_creation_executions")
+    if live_name is None:
+        return None
+    columns = {
+        _sqlite_fold_name(column["name"]): column
+        for column in inspector.get_columns(live_name)
+    }
+    column = columns.get("selected_rule_outcomes")
+    if column is None:
+        return None
+    if (
+        type(column["type"]).__name__.upper() != "TEXT"
+        or column.get("nullable") is not True
+    ):
+        return (
+            "auto_creation_executions.selected_rule_outcomes has incompatible "
+            f"shape (type={column['type']}, nullable={column.get('nullable')}); "
+            "expected nullable TEXT"
+        )
+    return None
+
+
+def _missing_baseline_columns_for_drift(engine) -> list[str]:
+    """:func:`_missing_baseline_columns`, resolving the baseline itself.
+
+    The drift message is already an error path: a failure here must not hide
+    it, so it is logged and reads as "no baseline column missing".
+    """
+    try:
+        from alembic.config import Config
+        from alembic.script import ScriptDirectory
+
+        if not ALEMBIC_INI_PATH.exists():
+            return []
+        script_dir = ScriptDirectory.from_config(Config(str(ALEMBIC_INI_PATH)))
+        bases = script_dir.get_bases()
+        return _missing_baseline_columns(
+            engine, script_dir, bases[0] if bases else None
+        )
+    except Exception as exc:
+        logger.warning(
+            "[DATABASE] Could not compare the database with the baseline: %s",
+            redact_exception(exc),
+        )
+        return []
+
+
 def _assert_schema_matches_models(engine) -> None:
     """Verify every SQLAlchemy model column exists on the live DB.
 
@@ -1097,23 +1501,36 @@ def _assert_schema_matches_models(engine) -> None:
     from sqlalchemy import inspect
 
     inspector = inspect(engine)
-    live_tables = set(inspector.get_table_names())
+    # Keyed by folded name: SQLite table names are case-insensitive, and
+    # ``create_all`` treats a table named JOURNAL_ENTRIES as journal_entries
+    # already present. An exact-match lookup read it as missing and skipped its
+    # columns, so nothing checked them. Column names fold the same way.
+    live_tables = {
+        _sqlite_fold_name(name): name for name in inspector.get_table_names()
+    }
+
+    shape_error = _selected_outcomes_shape_error(engine)
+    if shape_error:
+        raise RuntimeError(f"schema drift detected — {shape_error}")
 
     drift: list[str] = []
     for table_name, table in Base.metadata.tables.items():
-        if table_name not in live_tables:
+        live_name = live_tables.get(_sqlite_fold_name(table_name))
+        if live_name is None:
             # Missing tables are ``create_all``'s job, not this check's.
             continue
-        live_columns = {c["name"] for c in inspector.get_columns(table_name)}
+        live_columns = {
+            _sqlite_fold_name(c["name"]) for c in inspector.get_columns(live_name)
+        }
         for column in table.columns:
-            if column.name not in live_columns:
+            if _sqlite_fold_name(column.name) not in live_columns:
                 drift.append(f"{table_name}.{column.name}")
 
     if drift:
         # Sorted so the diagnostic is stable across runs — operators
         # reporting "we got error X" should see the same list every time.
         drift.sort()
-        raise RuntimeError(
+        message = (
             "schema drift detected — model declares columns not present in "
             "the live database (likely an un-applied Alembic migration): "
             f"{drift}. The container's journal.db is in an inconsistent "
@@ -1121,6 +1538,25 @@ def _assert_schema_matches_models(engine) -> None:
             "/config/journal.db, run `alembic upgrade head` against the "
             "DB (or restore the DB from a known-good backup), then restart."
         )
+        # bead enhancedchannelmanager-lqfds.8: a baseline column is never
+        # added by a migration, so ``alembic upgrade head`` cannot help when
+        # one is missing. An unstamped database like that is refused in
+        # ``_bootstrap_alembic``; this one is already stamped (a release from
+        # before that refusal stamped it), so it is either a database from
+        # before v0.16.0 or a damaged modern one. Say both.
+        baseline_missing = _missing_baseline_columns_for_drift(engine)
+        if baseline_missing:
+            release = PRE_BASELINE_UPGRADE_THROUGH_RELEASE
+            message += (
+                " Some of these columns are in every database from "
+                f"{release} on, and `alembic upgrade head` will not add them: "
+                f"{baseline_missing}. If this database was last used by an ECM "
+                f"release older than {release}, that is the cause: upgrading "
+                f"straight from a release that old is not supported. Restore "
+                "/config/journal.db from a backup taken before this upgrade, "
+                f"start ECM {release} once on it, then start this release again."
+            )
+        raise RuntimeError(message)
 
 
 def _schema_matches_head(engine) -> bool:
@@ -1176,14 +1612,28 @@ def _schema_matches_head(engine) -> bool:
     from sqlalchemy import inspect
 
     inspector = inspect(engine)
-    live_tables = set(inspector.get_table_names())
+    # Folded with ``_sqlite_fold_name`` (bead enhancedchannelmanager-lqfds.3).
+    # A ``True`` here stamps the database forward, so the fold must never be
+    # looser than SQLite's own: it folds ASCII A-Z only, which makes a folded
+    # match exactly the table and columns SQLite resolves the model's queries
+    # to. SQLite refuses two tables, or two columns of one table, whose names
+    # differ only in ASCII case, so a folded name maps to one live name.
+    live_tables = {
+        _sqlite_fold_name(name): name for name in inspector.get_table_names()
+    }
+
+    if _selected_outcomes_shape_error(engine):
+        return False
 
     for table_name, table in Base.metadata.tables.items():
-        if table_name not in live_tables:
+        live_name = live_tables.get(_sqlite_fold_name(table_name))
+        if live_name is None:
             return False
-        live_columns = {c["name"] for c in inspector.get_columns(table_name)}
+        live_columns = {
+            _sqlite_fold_name(c["name"]) for c in inspector.get_columns(live_name)
+        }
         for column in table.columns:
-            if column.name not in live_columns:
+            if _sqlite_fold_name(column.name) not in live_columns:
                 return False
     return True
 
@@ -1338,7 +1788,7 @@ def init_db() -> None:
         # Create demo normalization rule groups if none exist
         _create_demo_normalization_rules()
 
-        # Perform maintenance: purge old entries and vacuum
+        # Perform maintenance: purge old journal and bandwidth rows (no VACUUM)
         _perform_maintenance(_engine)
 
         logger.info(
@@ -1346,70 +1796,35 @@ def init_db() -> None:
             get_current_schema_revision(_engine) or "unstamped",
         )
     except Exception as e:
-        logger.exception("[DATABASE] Failed to initialize database: %s", e)
+        logger.error("[DATABASE] Failed to initialize database: %s", redact_exception(e))
         raise
 
 
 def _run_migrations(engine) -> None:
-    """Run database migrations to add new columns to existing tables."""
-    from sqlalchemy import text
+    """Run the one-shot data migrations and legacy-shape heals on every startup.
 
+    Bead enhancedchannelmanager-lqfds.6. This used to also add, one helper per
+    column, every column the model now declares (plus the alert_methods
+    table). Those branches could no longer run: ``init_db`` is this function's
+    only caller, and it calls ``Base.metadata.create_all`` (any missing model
+    table) and then ``_assert_schema_matches_models`` (raises on any missing
+    model column) first, so every such column exists by the time this runs.
+    What was left was only their exact-case probes, which read a column named
+    ``VIDEO_BITRATE`` as absent and crashed the boot with "duplicate column
+    name". They were removed. What remains acts on data or on legacy columns
+    the model does not declare. Its table probes compare with
+    ``COLLATE NOCASE`` and its column checks go through
+    ``_sqlite_column_names``; both fold ASCII A-Z only, which is how SQLite
+    resolves a name, so neither can match a table or column SQLite would not.
+    """
     logger.debug("[DATABASE] Checking for database migrations")
     try:
         with engine.connect() as conn:
-            # Check if total_watch_seconds column exists in channel_watch_stats
-            result = conn.execute(text("PRAGMA table_info(channel_watch_stats)"))
-            columns = [row[1] for row in result.fetchall()]
-
-            if "total_watch_seconds" not in columns:
-                logger.info("[DATABASE] Adding total_watch_seconds column to channel_watch_stats")
-                conn.execute(text(
-                    "ALTER TABLE channel_watch_stats ADD COLUMN total_watch_seconds INTEGER DEFAULT 0 NOT NULL"
-                ))
-                conn.commit()
-                logger.info("[DATABASE] Migration complete: added total_watch_seconds column")
-
-            # Check if video_bitrate column exists in stream_stats
-            result = conn.execute(text("PRAGMA table_info(stream_stats)"))
-            columns = [row[1] for row in result.fetchall()]
-
-            if "video_bitrate" not in columns:
-                logger.info("[DATABASE] Adding video_bitrate column to stream_stats")
-                conn.execute(text(
-                    "ALTER TABLE stream_stats ADD COLUMN video_bitrate BIGINT"
-                ))
-                conn.commit()
-                logger.info("[DATABASE] Migration complete: added video_bitrate column")
-
-            # Check if dismissed_at column exists in stream_stats (v0.8.4-0059)
-            if "dismissed_at" not in columns:
-                logger.info("[DATABASE] Adding dismissed_at column to stream_stats")
-                conn.execute(text(
-                    "ALTER TABLE stream_stats ADD COLUMN dismissed_at DATETIME"
-                ))
-                conn.commit()
-                logger.info("[DATABASE] Migration complete: added dismissed_at column")
-
             # Migrate existing schedules from scheduled_tasks to task_schedules
             _migrate_task_schedules(conn)
 
-            # Ensure alert_methods table exists (for databases created before v0.8.2)
-            _ensure_alert_methods_table(conn)
-
-            # Add alert_sources column to alert_methods (v0.8.2-0026)
-            _add_alert_sources_column(conn)
-
             # Remove min_interval_seconds column from alert_methods (v0.8.2-0028)
             _remove_min_interval_seconds_column(conn)
-
-            # Add parameters column to task_schedules (v0.8.7)
-            _add_task_schedule_parameters_column(conn)
-
-            # Add compound conditions columns to normalization_rules (v0.8.7)
-            _add_compound_conditions_columns(conn)
-
-            # Add tag_group and else_action columns to normalization_rules (v0.8.7)
-            _add_tag_group_and_else_columns(conn)
 
             # Populate built-in tag groups (v0.8.7)
             _populate_builtin_tags(conn)
@@ -1420,89 +1835,13 @@ def _run_migrations(engine) -> None:
             # Fix tag-group rule action types (v0.8.7)
             _fix_tag_group_action_types(conn)
 
-            # Add enabled column to m3u_change_logs (v0.10.0)
-            _add_m3u_change_logs_enabled_column(conn)
-
-            # Add show_detailed_list column to m3u_digest_settings (v0.8.7)
-            _add_m3u_digest_show_detailed_list_column(conn)
-
-            # Add dispatcharr_updated_at column to m3u_snapshots (v0.8.7)
-            _add_m3u_snapshot_dispatcharr_updated_at_column(conn)
-
-            # Add alert configuration columns to scheduled_tasks (v0.8.7)
-            _add_scheduled_task_alert_columns(conn)
-
-            # Add bandwidth in/out tracking columns (v0.11.0)
-            _add_bandwidth_inout_columns(conn)
-
-            # Add discord_webhook_url column to m3u_digest_settings (v0.11.0)
-            _add_m3u_digest_discord_webhook_column(conn)
-
             # Migrate existing users to user_identities table (v0.12.0 - Account Linking)
             _migrate_user_identities(conn)
 
-            # Add execution_log column to auto_creation_executions (v0.12.0)
-            _add_auto_creation_execution_log_column(conn)
-
-            # Add match_count column to auto_creation_rules (v0.12.0)
-            _add_auto_creation_rules_match_count_column(conn)
-
-            # Add sort_field and sort_order columns to auto_creation_rules (v0.12.0)
-            _add_auto_creation_rules_sort_columns(conn)
-
-            # Add normalize_names column to auto_creation_rules (v0.12.0)
-            _add_auto_creation_rules_normalize_names_column(conn)
-
-            # Add skip_struck_streams column to auto_creation_rules (v0.14.0)
-            _add_auto_creation_rules_skip_struck_streams_column(conn)
-
-            # Add managed_channel_ids and orphan_action columns to auto_creation_rules (v0.12.0 - Reconciliation)
-            _add_auto_creation_rules_managed_channel_ids_column(conn)
-            _add_auto_creation_rules_orphan_action_column(conn)
-
-            # Add probe_on_sort column to auto_creation_rules (v0.12.0 - Quality probing)
-            _add_auto_creation_rules_probe_on_sort_column(conn)
-
-            # Add sort_regex column to auto_creation_rules (v0.13.0 - Regex sort)
-            _add_auto_creation_rules_sort_regex_column(conn)
-
-            # Add consecutive_failures column to stream_stats (v0.12.5 - Strike rule)
-            _add_stream_stats_consecutive_failures_column(conn)
-
-            # Add exclude pattern columns to m3u_digest_settings (v0.12.5 - Digest exclude filters)
-            _add_m3u_digest_exclude_patterns_columns(conn)
-
-            # Add streams_excluded column to auto_creation_executions (v0.12.5 - Global exclusion filters)
-            _add_auto_creation_executions_streams_excluded_column(conn)
-
-            # Add pattern_builder_examples column to dummy_epg_profiles (v0.14.0 - Visual Pattern Builder)
-            _add_dummy_epg_profiles_pattern_builder_column(conn)
-
-            # Add pattern_variants column to dummy_epg_profiles (v0.14.0 - Multi-variant patterns)
-            _add_dummy_epg_profiles_pattern_variants_column(conn)
-
-            # Add channel_group_ids column to dummy_epg_profiles (v0.14.0 - Group-based assignment)
-            _add_dummy_epg_profiles_channel_group_ids_column(conn)
-
-            # Add is_black_screen column to stream_stats (v0.15.0 - Black screen detection)
-            _add_stream_stats_is_black_screen_column(conn)
-
-            # Add is_low_fps column to stream_stats (v0.15.0 - Low FPS detection)
-            _add_stream_stats_is_low_fps_column(conn)
-
-            # Add stream_sort_field and stream_sort_order columns to auto_creation_rules (v0.15.0)
-            _add_auto_creation_rules_stream_sort_columns(conn)
-
-            # Add quality_tie_break_order for quality-sort M3U tie-break (per-rule)
-            _add_auto_creation_rules_quality_tie_break_order_column(conn)
-
-            _add_auto_creation_rules_quality_m3u_tie_break_enabled_column(conn)
-
-            # Migrate normalize_names -> normalization_group_ids (v0.16.0 - Per-rule normalization)
+            # Drop the legacy normalize_names column if a database still
+            # carries it (v0.16.0 - Per-rule normalization). Nothing re-adds
+            # it, so this runs DDL at most once (lqfds.7).
             _migrate_normalize_names_to_normalization_group_ids(conn)
-
-            # Add user_id and username columns to unique_client_connections (v0.16.0 - User tracking)
-            _add_unique_client_connections_user_columns(conn)
 
             # Flip cleanup task MANUAL -> CRON Sunday 02:00 UTC for existing operators (v0.17.0 - bd-ifmr5)
             _migrate_cleanup_task_manual_to_cron(conn)
@@ -1525,9 +1864,23 @@ def _run_migrations(engine) -> None:
             # orphaned by pre-fix group deletions (GH #465 - bd-miut3)
             _heal_orphaned_normalization_group_refs(conn)
 
+            # Scrub raw exception text stored in profile_conflict_reviews
+            # .retry_error before f88y3.14, ONCE; the column never ages out
+            # (enhancedchannelmanager-f88y3.17).
+            _migrate_scrub_legacy_retry_error(conn)
+
+            # Same for journal_entries, which the journal search matches
+            # against as stored (SEC-9 S9-1); batched commits.
+            _migrate_scrub_legacy_journal_entries(conn)
+
+            # And the credentials stored in journal snapshots before
+            # f88y3.20 (M3U server_url, whole PATCH bodies), under its own
+            # marker; batched commits.
+            _migrate_scrub_journal_credential_values(conn)
+
             logger.debug("[DATABASE] All migrations complete - schema is up to date")
     except Exception as e:
-        logger.exception("[DATABASE] Migration failed: %s", e)
+        logger.error("[DATABASE] Migration failed: %s", redact_exception(e))
         raise
 
 
@@ -1552,7 +1905,9 @@ def _create_demo_normalization_rules() -> None:
         finally:
             db.close()
     except Exception as e:
-        logger.warning("[DATABASE] Could not create demo normalization rules: %s", e)
+        logger.warning(
+            "[DATABASE] Could not create demo normalization rules: %s", redact_exception_text(e)
+        )
         # Non-fatal - don't block startup
 
 
@@ -1562,7 +1917,7 @@ def _migrate_task_schedules(conn) -> None:
 
     # Check if task_schedules table exists and has any data
     result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='task_schedules'"
+        "SELECT name FROM sqlite_master WHERE type='table' AND name = 'task_schedules' COLLATE NOCASE"
     ))
     if not result.fetchone():
         logger.debug("[DATABASE] task_schedules table doesn't exist yet, skipping migration")
@@ -1753,61 +2108,6 @@ def _convert_cron_to_schedule(cron_expr: str, timezone: str) -> dict:
     return None
 
 
-def _ensure_alert_methods_table(conn) -> None:
-    """Ensure alert_methods table exists for databases created before v0.8.2."""
-    from sqlalchemy import text
-
-    # Check if alert_methods table exists
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='alert_methods'"
-    ))
-    if result.fetchone():
-        logger.debug("[DATABASE] alert_methods table already exists")
-        return
-
-    logger.info("[DATABASE] Creating alert_methods table (database predates v0.8.2)")
-    conn.execute(text("""
-        CREATE TABLE alert_methods (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name VARCHAR(100) NOT NULL,
-            method_type VARCHAR(50) NOT NULL,
-            enabled BOOLEAN NOT NULL DEFAULT 1,
-            config TEXT NOT NULL,
-            notify_info BOOLEAN NOT NULL DEFAULT 0,
-            notify_success BOOLEAN NOT NULL DEFAULT 1,
-            notify_warning BOOLEAN NOT NULL DEFAULT 1,
-            notify_error BOOLEAN NOT NULL DEFAULT 1,
-            last_sent_at DATETIME,
-            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-        )
-    """))
-    conn.execute(text("CREATE INDEX idx_alert_method_type ON alert_methods (method_type)"))
-    conn.execute(text("CREATE INDEX idx_alert_method_enabled ON alert_methods (enabled)"))
-    conn.commit()
-    logger.info("[DATABASE] Created alert_methods table successfully")
-
-
-def _add_alert_sources_column(conn) -> None:
-    """Add alert_sources column to alert_methods table (v0.8.2-0026)."""
-    from sqlalchemy import text
-
-    # Check if alert_sources column already exists
-    result = conn.execute(text("PRAGMA table_info(alert_methods)"))
-    columns = [row[1] for row in result.fetchall()]
-
-    if "alert_sources" in columns:
-        logger.debug("[DATABASE] alert_sources column already exists in alert_methods")
-        return
-
-    logger.info("[DATABASE] Adding alert_sources column to alert_methods table")
-    conn.execute(text(
-        "ALTER TABLE alert_methods ADD COLUMN alert_sources TEXT"
-    ))
-    conn.commit()
-    logger.info("[DATABASE] Migration complete: added alert_sources column to alert_methods")
-
-
 def _remove_min_interval_seconds_column(conn) -> None:
     """Remove min_interval_seconds column from alert_methods table (v0.8.2-0028).
 
@@ -1818,8 +2118,8 @@ def _remove_min_interval_seconds_column(conn) -> None:
     from sqlalchemy import text
 
     # Check if min_interval_seconds column exists
-    result = conn.execute(text("PRAGMA table_info(alert_methods)"))
-    columns = {row[1]: row for row in result.fetchall()}
+    # Folded like SQLite (bead lqfds.6): MIN_INTERVAL_SECONDS is this column.
+    columns = _sqlite_column_names(conn, "alert_methods")
 
     if "min_interval_seconds" not in columns:
         logger.debug("[DATABASE] min_interval_seconds column already removed from alert_methods")
@@ -1874,129 +2174,6 @@ def _remove_min_interval_seconds_column(conn) -> None:
     logger.info("[DATABASE] Migration complete: removed min_interval_seconds column from alert_methods")
 
 
-def _add_task_schedule_parameters_column(conn) -> None:
-    """Add missing columns to task_schedules table (v0.8.7)."""
-    from sqlalchemy import text
-
-    # Check if task_schedules table exists
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='task_schedules'"
-    ))
-    if not result.fetchone():
-        logger.debug("[DATABASE] task_schedules table doesn't exist yet, skipping migration")
-        return
-
-    # Check which columns already exist
-    result = conn.execute(text("PRAGMA table_info(task_schedules)"))
-    columns = [row[1] for row in result.fetchall()]
-
-    # Add parameters column if missing
-    if "parameters" not in columns:
-        logger.info("[DATABASE] Adding parameters column to task_schedules table")
-        conn.execute(text(
-            "ALTER TABLE task_schedules ADD COLUMN parameters TEXT"
-        ))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added parameters column to task_schedules")
-
-    # Add last_run_at column if missing
-    if "last_run_at" not in columns:
-        logger.info("[DATABASE] Adding last_run_at column to task_schedules table")
-        conn.execute(text(
-            "ALTER TABLE task_schedules ADD COLUMN last_run_at DATETIME"
-        ))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added last_run_at column to task_schedules")
-
-
-def _add_compound_conditions_columns(conn) -> None:
-    """Add compound conditions columns to normalization_rules table (v0.8.7)."""
-    from sqlalchemy import text
-
-    # Check if normalization_rules table exists
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='normalization_rules'"
-    ))
-    if not result.fetchone():
-        logger.debug("[DATABASE] normalization_rules table doesn't exist yet, skipping migration")
-        return
-
-    # Get current columns
-    result = conn.execute(text("PRAGMA table_info(normalization_rules)"))
-    columns = [row[1] for row in result.fetchall()]
-
-    # Add conditions column if missing (JSON array of condition objects)
-    if "conditions" not in columns:
-        logger.info("[DATABASE] Adding conditions column to normalization_rules table")
-        conn.execute(text(
-            "ALTER TABLE normalization_rules ADD COLUMN conditions TEXT"
-        ))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added conditions column to normalization_rules")
-
-    # Add condition_logic column if missing ("AND" or "OR")
-    if "condition_logic" not in columns:
-        logger.info("[DATABASE] Adding condition_logic column to normalization_rules table")
-        conn.execute(text(
-            "ALTER TABLE normalization_rules ADD COLUMN condition_logic VARCHAR(3) DEFAULT 'AND' NOT NULL"
-        ))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added condition_logic column to normalization_rules")
-
-
-def _add_tag_group_and_else_columns(conn) -> None:
-    """Add tag_group and else_action columns to normalization_rules table (v0.8.7)."""
-    from sqlalchemy import text
-
-    # Check if normalization_rules table exists
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='normalization_rules'"
-    ))
-    if not result.fetchone():
-        logger.debug("[DATABASE] normalization_rules table doesn't exist yet, skipping migration")
-        return
-
-    # Get current columns
-    result = conn.execute(text("PRAGMA table_info(normalization_rules)"))
-    columns = [row[1] for row in result.fetchall()]
-
-    # Add tag_group_id column if missing
-    if "tag_group_id" not in columns:
-        logger.info("[DATABASE] Adding tag_group_id column to normalization_rules table")
-        conn.execute(text(
-            "ALTER TABLE normalization_rules ADD COLUMN tag_group_id INTEGER REFERENCES tag_groups(id) ON DELETE SET NULL"
-        ))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added tag_group_id column to normalization_rules")
-
-    # Add tag_match_position column if missing
-    if "tag_match_position" not in columns:
-        logger.info("[DATABASE] Adding tag_match_position column to normalization_rules table")
-        conn.execute(text(
-            "ALTER TABLE normalization_rules ADD COLUMN tag_match_position VARCHAR(20)"
-        ))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added tag_match_position column to normalization_rules")
-
-    # Add else_action_type column if missing
-    if "else_action_type" not in columns:
-        logger.info("[DATABASE] Adding else_action_type column to normalization_rules table")
-        conn.execute(text(
-            "ALTER TABLE normalization_rules ADD COLUMN else_action_type VARCHAR(20)"
-        ))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added else_action_type column to normalization_rules")
-
-    # Add else_action_value column if missing
-    if "else_action_value" not in columns:
-        logger.info("[DATABASE] Adding else_action_value column to normalization_rules table")
-        conn.execute(text(
-            "ALTER TABLE normalization_rules ADD COLUMN else_action_value VARCHAR(500)"
-        ))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added else_action_value column to normalization_rules")
-
-
 def _populate_builtin_tags(conn) -> None:
     """Populate built-in tag groups and tags (v0.8.7).
 
@@ -2013,7 +2190,7 @@ def _populate_builtin_tags(conn) -> None:
 
     # Check if tag_groups table exists
     result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='tag_groups'"
+        "SELECT name FROM sqlite_master WHERE type='table' AND name = 'tag_groups' COLLATE NOCASE"
     ))
     if not result.fetchone():
         logger.debug("[DATABASE] tag_groups table doesn't exist yet, skipping built-in tags population")
@@ -2271,7 +2448,7 @@ def _convert_normalization_rules_to_editable(conn) -> None:
 
     # Check if normalization_rule_groups table exists
     result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='normalization_rule_groups'"
+        "SELECT name FROM sqlite_master WHERE type='table' AND name = 'normalization_rule_groups' COLLATE NOCASE"
     ))
     if not result.fetchone():
         logger.debug("[DATABASE] normalization_rule_groups table doesn't exist yet, skipping conversion")
@@ -2312,7 +2489,7 @@ def _fix_tag_group_action_types(conn) -> None:
 
     # Check if normalization_rules table exists
     result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='normalization_rules'"
+        "SELECT name FROM sqlite_master WHERE type='table' AND name = 'normalization_rules' COLLATE NOCASE"
     ))
     if not result.fetchone():
         logger.debug("[DATABASE] normalization_rules table doesn't exist yet, skipping action type fix")
@@ -2346,248 +2523,6 @@ def _fix_tag_group_action_types(conn) -> None:
         logger.debug("[DATABASE] No tag-group rules needed action type fixes")
 
 
-def _add_m3u_change_logs_enabled_column(conn) -> None:
-    """Add enabled column to m3u_change_logs table (v0.10.0).
-
-    Tracks whether a group is enabled in the M3U account.
-    """
-    from sqlalchemy import text
-
-    # Check if m3u_change_logs table exists
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='m3u_change_logs'"
-    ))
-    if not result.fetchone():
-        logger.debug("[DATABASE] m3u_change_logs table doesn't exist yet, skipping enabled column migration")
-        return
-
-    # Check if enabled column already exists
-    result = conn.execute(text("PRAGMA table_info(m3u_change_logs)"))
-    columns = [row[1] for row in result.fetchall()]
-
-    if "enabled" not in columns:
-        logger.info("[DATABASE] Adding enabled column to m3u_change_logs")
-        conn.execute(text(
-            "ALTER TABLE m3u_change_logs ADD COLUMN enabled BOOLEAN DEFAULT 0 NOT NULL"
-        ))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added enabled column to m3u_change_logs")
-    else:
-        logger.debug("[DATABASE] m3u_change_logs.enabled column already exists")
-
-
-def _add_m3u_digest_show_detailed_list_column(conn) -> None:
-    """Add show_detailed_list column to m3u_digest_settings table."""
-    from sqlalchemy import text
-
-    # Check if m3u_digest_settings table exists
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='m3u_digest_settings'"
-    ))
-    if not result.fetchone():
-        logger.debug("[DATABASE] m3u_digest_settings table doesn't exist yet, skipping migration")
-        return
-
-    # Check if show_detailed_list column already exists
-    result = conn.execute(text("PRAGMA table_info(m3u_digest_settings)"))
-    columns = [row[1] for row in result.fetchall()]
-
-    if "show_detailed_list" not in columns:
-        logger.info("[DATABASE] Adding show_detailed_list column to m3u_digest_settings")
-        conn.execute(text(
-            "ALTER TABLE m3u_digest_settings ADD COLUMN show_detailed_list BOOLEAN DEFAULT 1 NOT NULL"
-        ))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added show_detailed_list column to m3u_digest_settings")
-    else:
-        logger.debug("[DATABASE] m3u_digest_settings.show_detailed_list column already exists")
-
-
-def _add_m3u_snapshot_dispatcharr_updated_at_column(conn) -> None:
-    """Add dispatcharr_updated_at column to m3u_snapshots table for change monitoring."""
-    from sqlalchemy import text
-
-    # Check if m3u_snapshots table exists
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='m3u_snapshots'"
-    ))
-    if not result.fetchone():
-        logger.debug("[DATABASE] m3u_snapshots table doesn't exist yet, skipping migration")
-        return
-
-    # Check if dispatcharr_updated_at column already exists
-    result = conn.execute(text("PRAGMA table_info(m3u_snapshots)"))
-    columns = [row[1] for row in result.fetchall()]
-
-    if "dispatcharr_updated_at" not in columns:
-        logger.info("[DATABASE] Adding dispatcharr_updated_at column to m3u_snapshots")
-        conn.execute(text(
-            "ALTER TABLE m3u_snapshots ADD COLUMN dispatcharr_updated_at VARCHAR(50)"
-        ))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added dispatcharr_updated_at column to m3u_snapshots")
-    else:
-        logger.debug("[DATABASE] m3u_snapshots.dispatcharr_updated_at column already exists")
-
-
-def _add_scheduled_task_alert_columns(conn) -> None:
-    """Add alert configuration columns to scheduled_tasks table."""
-    from sqlalchemy import text
-
-    # Check if scheduled_tasks table exists
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='scheduled_tasks'"
-    ))
-    if not result.fetchone():
-        logger.debug("[DATABASE] scheduled_tasks table doesn't exist yet, skipping alert columns migration")
-        return
-
-    # Check which columns already exist
-    result = conn.execute(text("PRAGMA table_info(scheduled_tasks)"))
-    columns = [row[1] for row in result.fetchall()]
-
-    # Add send_alerts column if not exists
-    if "send_alerts" not in columns:
-        logger.info("[DATABASE] Adding send_alerts column to scheduled_tasks")
-        conn.execute(text(
-            "ALTER TABLE scheduled_tasks ADD COLUMN send_alerts BOOLEAN DEFAULT 1 NOT NULL"
-        ))
-
-    # Add alert_on_success column if not exists
-    if "alert_on_success" not in columns:
-        logger.info("[DATABASE] Adding alert_on_success column to scheduled_tasks")
-        conn.execute(text(
-            "ALTER TABLE scheduled_tasks ADD COLUMN alert_on_success BOOLEAN DEFAULT 1 NOT NULL"
-        ))
-
-    # Add alert_on_warning column if not exists
-    if "alert_on_warning" not in columns:
-        logger.info("[DATABASE] Adding alert_on_warning column to scheduled_tasks")
-        conn.execute(text(
-            "ALTER TABLE scheduled_tasks ADD COLUMN alert_on_warning BOOLEAN DEFAULT 1 NOT NULL"
-        ))
-
-    # Add alert_on_error column if not exists
-    if "alert_on_error" not in columns:
-        logger.info("[DATABASE] Adding alert_on_error column to scheduled_tasks")
-        conn.execute(text(
-            "ALTER TABLE scheduled_tasks ADD COLUMN alert_on_error BOOLEAN DEFAULT 1 NOT NULL"
-        ))
-
-    # Add show_notifications column if not exists (v0.10.0-0003)
-    if "show_notifications" not in columns:
-        logger.info("[DATABASE] Adding show_notifications column to scheduled_tasks")
-        conn.execute(text(
-            "ALTER TABLE scheduled_tasks ADD COLUMN show_notifications BOOLEAN DEFAULT 1 NOT NULL"
-        ))
-
-    # Add alert_on_info column if not exists (v0.11.0)
-    if "alert_on_info" not in columns:
-        logger.info("[DATABASE] Adding alert_on_info column to scheduled_tasks")
-        conn.execute(text(
-            "ALTER TABLE scheduled_tasks ADD COLUMN alert_on_info BOOLEAN DEFAULT 0 NOT NULL"
-        ))
-
-    # Add send_to_email column if not exists (v0.11.0)
-    if "send_to_email" not in columns:
-        logger.info("[DATABASE] Adding send_to_email column to scheduled_tasks")
-        conn.execute(text(
-            "ALTER TABLE scheduled_tasks ADD COLUMN send_to_email BOOLEAN DEFAULT 1 NOT NULL"
-        ))
-
-    # Add send_to_discord column if not exists (v0.11.0)
-    if "send_to_discord" not in columns:
-        logger.info("[DATABASE] Adding send_to_discord column to scheduled_tasks")
-        conn.execute(text(
-            "ALTER TABLE scheduled_tasks ADD COLUMN send_to_discord BOOLEAN DEFAULT 1 NOT NULL"
-        ))
-
-    # Add send_to_telegram column if not exists (v0.11.0)
-    if "send_to_telegram" not in columns:
-        logger.info("[DATABASE] Adding send_to_telegram column to scheduled_tasks")
-        conn.execute(text(
-            "ALTER TABLE scheduled_tasks ADD COLUMN send_to_telegram BOOLEAN DEFAULT 1 NOT NULL"
-        ))
-
-    conn.commit()
-    logger.debug("[DATABASE] scheduled_tasks alert columns migration complete")
-
-
-def _add_bandwidth_inout_columns(conn) -> None:
-    """Add bandwidth in/out tracking columns to bandwidth_daily table (v0.11.0)."""
-    from sqlalchemy import text
-
-    # Check if bandwidth_daily table exists
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='bandwidth_daily'"
-    ))
-    if not result.fetchone():
-        logger.debug("[DATABASE] bandwidth_daily table doesn't exist yet, skipping in/out columns migration")
-        return
-
-    # Check which columns already exist
-    result = conn.execute(text("PRAGMA table_info(bandwidth_daily)"))
-    columns = [row[1] for row in result.fetchall()]
-
-    # Add bytes_in column if not exists
-    if "bytes_in" not in columns:
-        logger.info("[DATABASE] Adding bytes_in column to bandwidth_daily")
-        conn.execute(text(
-            "ALTER TABLE bandwidth_daily ADD COLUMN bytes_in INTEGER DEFAULT 0 NOT NULL"
-        ))
-
-    # Add bytes_out column if not exists
-    if "bytes_out" not in columns:
-        logger.info("[DATABASE] Adding bytes_out column to bandwidth_daily")
-        conn.execute(text(
-            "ALTER TABLE bandwidth_daily ADD COLUMN bytes_out INTEGER DEFAULT 0 NOT NULL"
-        ))
-
-    # Add peak_bitrate_in column if not exists
-    if "peak_bitrate_in" not in columns:
-        logger.info("[DATABASE] Adding peak_bitrate_in column to bandwidth_daily")
-        conn.execute(text(
-            "ALTER TABLE bandwidth_daily ADD COLUMN peak_bitrate_in INTEGER DEFAULT 0 NOT NULL"
-        ))
-
-    # Add peak_bitrate_out column if not exists
-    if "peak_bitrate_out" not in columns:
-        logger.info("[DATABASE] Adding peak_bitrate_out column to bandwidth_daily")
-        conn.execute(text(
-            "ALTER TABLE bandwidth_daily ADD COLUMN peak_bitrate_out INTEGER DEFAULT 0 NOT NULL"
-        ))
-
-    conn.commit()
-    logger.debug("[DATABASE] bandwidth_daily in/out columns migration complete")
-
-
-def _add_m3u_digest_discord_webhook_column(conn) -> None:
-    """Add send_to_discord column to m3u_digest_settings table."""
-    from sqlalchemy import text
-
-    # Check if m3u_digest_settings table exists
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='m3u_digest_settings'"
-    ))
-    if not result.fetchone():
-        logger.debug("[DATABASE] m3u_digest_settings table doesn't exist yet, skipping migration")
-        return
-
-    # Check if send_to_discord column already exists
-    result = conn.execute(text("PRAGMA table_info(m3u_digest_settings)"))
-    columns = [row[1] for row in result.fetchall()]
-
-    if "send_to_discord" not in columns:
-        logger.info("[DATABASE] Adding send_to_discord column to m3u_digest_settings")
-        conn.execute(text(
-            "ALTER TABLE m3u_digest_settings ADD COLUMN send_to_discord BOOLEAN DEFAULT 0 NOT NULL"
-        ))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added send_to_discord column to m3u_digest_settings")
-    else:
-        logger.debug("[DATABASE] m3u_digest_settings.send_to_discord column already exists")
-
-
 def _migrate_user_identities(conn) -> None:
     """Migrate existing users to user_identities table (v0.12.0 - Account Linking).
 
@@ -2599,7 +2534,7 @@ def _migrate_user_identities(conn) -> None:
 
     # Check if user_identities table exists
     result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='user_identities'"
+        "SELECT name FROM sqlite_master WHERE type='table' AND name = 'user_identities' COLLATE NOCASE"
     ))
     if not result.fetchone():
         logger.debug("[DATABASE] user_identities table doesn't exist yet, skipping migration")
@@ -2607,7 +2542,7 @@ def _migrate_user_identities(conn) -> None:
 
     # Check if users table exists
     result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='users'"
+        "SELECT name FROM sqlite_master WHERE type='table' AND name = 'users' COLLATE NOCASE"
     ))
     if not result.fetchone():
         logger.debug("[DATABASE] users table doesn't exist yet, skipping migration")
@@ -2652,252 +2587,37 @@ def _migrate_user_identities(conn) -> None:
             })
             migrated_count += 1
         except Exception as e:
-            logger.warning("[DATABASE] Failed to migrate user %s (%s): %s", user_id, username, e)
+            logger.warning(
+                "[DATABASE] Failed to migrate user %s (%s): %s",
+                user_id, username, redact_exception_text(e),
+            )
 
     conn.commit()
     logger.info("[DATABASE] Migrated %s users to user_identities table", migrated_count)
 
 
-def _add_auto_creation_execution_log_column(conn) -> None:
-    """Add execution_log column to auto_creation_executions table (v0.12.0)."""
-    from sqlalchemy import text
-
-    # Check if auto_creation_executions table exists
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='auto_creation_executions'"
-    ))
-    if not result.fetchone():
-        logger.debug("[DATABASE] auto_creation_executions table doesn't exist yet, skipping")
-        return
-
-    columns = [r[1] for r in conn.execute(text("PRAGMA table_info(auto_creation_executions)")).fetchall()]
-    if "execution_log" not in columns:
-        logger.info("[DATABASE] Adding execution_log column to auto_creation_executions")
-        conn.execute(text("ALTER TABLE auto_creation_executions ADD COLUMN execution_log TEXT"))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added execution_log column")
-
-
-def _add_auto_creation_rules_match_count_column(conn) -> None:
-    """Add match_count column to auto_creation_rules table."""
-    from sqlalchemy import text
-
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='auto_creation_rules'"
-    ))
-    if not result.fetchone():
-        return
-
-    columns = [r[1] for r in conn.execute(text("PRAGMA table_info(auto_creation_rules)")).fetchall()]
-    if "match_count" not in columns:
-        logger.info("[DATABASE] Adding match_count column to auto_creation_rules")
-        conn.execute(text("ALTER TABLE auto_creation_rules ADD COLUMN match_count INTEGER DEFAULT 0"))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added match_count column")
-
-
-def _add_auto_creation_rules_sort_columns(conn) -> None:
-    """Add sort_field and sort_order columns to auto_creation_rules table."""
-    from sqlalchemy import text
-
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='auto_creation_rules'"
-    ))
-    if not result.fetchone():
-        return
-
-    columns = [r[1] for r in conn.execute(text("PRAGMA table_info(auto_creation_rules)")).fetchall()]
-    if "sort_field" not in columns:
-        logger.info("[DATABASE] Adding sort_field and sort_order columns to auto_creation_rules")
-        conn.execute(text("ALTER TABLE auto_creation_rules ADD COLUMN sort_field TEXT"))
-        conn.execute(text("ALTER TABLE auto_creation_rules ADD COLUMN sort_order TEXT DEFAULT 'asc'"))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added sort_field and sort_order columns")
-
-
-def _add_auto_creation_rules_normalize_names_column(conn) -> None:
-    """Add normalize_names column to auto_creation_rules table."""
-    from sqlalchemy import text
-
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='auto_creation_rules'"
-    ))
-    if not result.fetchone():
-        return
-
-    columns = [r[1] for r in conn.execute(text("PRAGMA table_info(auto_creation_rules)")).fetchall()]
-    if "normalize_names" not in columns:
-        logger.info("[DATABASE] Adding normalize_names column to auto_creation_rules")
-        conn.execute(text("ALTER TABLE auto_creation_rules ADD COLUMN normalize_names BOOLEAN DEFAULT 0 NOT NULL"))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added normalize_names column")
-
-
-def _add_auto_creation_rules_skip_struck_streams_column(conn) -> None:
-    """Add skip_struck_streams column to auto_creation_rules table."""
-    from sqlalchemy import text
-
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='auto_creation_rules'"
-    ))
-    if not result.fetchone():
-        return
-
-    columns = [r[1] for r in conn.execute(text("PRAGMA table_info(auto_creation_rules)")).fetchall()]
-    if "skip_struck_streams" not in columns:
-        logger.info("[DATABASE] Adding skip_struck_streams column to auto_creation_rules")
-        conn.execute(text("ALTER TABLE auto_creation_rules ADD COLUMN skip_struck_streams BOOLEAN DEFAULT 0 NOT NULL"))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added skip_struck_streams column")
-
-
-def _add_auto_creation_rules_managed_channel_ids_column(conn) -> None:
-    """Add managed_channel_ids column to auto_creation_rules table for reconciliation tracking."""
-    from sqlalchemy import text
-
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='auto_creation_rules'"
-    ))
-    if not result.fetchone():
-        return
-
-    columns = [r[1] for r in conn.execute(text("PRAGMA table_info(auto_creation_rules)")).fetchall()]
-    if "managed_channel_ids" not in columns:
-        logger.info("[DATABASE] Adding managed_channel_ids column to auto_creation_rules")
-        conn.execute(text("ALTER TABLE auto_creation_rules ADD COLUMN managed_channel_ids TEXT"))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added managed_channel_ids column")
-
-
-def _add_auto_creation_rules_orphan_action_column(conn) -> None:
-    """Add orphan_action column to auto_creation_rules table for per-rule orphan behavior."""
-    from sqlalchemy import text
-
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='auto_creation_rules'"
-    ))
-    if not result.fetchone():
-        return
-
-    columns = [r[1] for r in conn.execute(text("PRAGMA table_info(auto_creation_rules)")).fetchall()]
-    if "orphan_action" not in columns:
-        logger.info("[DATABASE] Adding orphan_action column to auto_creation_rules")
-        conn.execute(text("ALTER TABLE auto_creation_rules ADD COLUMN orphan_action VARCHAR(30) DEFAULT 'delete' NOT NULL"))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added orphan_action column")
-
-
-def _add_auto_creation_rules_probe_on_sort_column(conn) -> None:
-    """Add probe_on_sort column to auto_creation_rules table."""
-    from sqlalchemy import text
-
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='auto_creation_rules'"
-    ))
-    if not result.fetchone():
-        return
-
-    columns = [r[1] for r in conn.execute(text("PRAGMA table_info(auto_creation_rules)")).fetchall()]
-    if "probe_on_sort" not in columns:
-        logger.info("[DATABASE] Adding probe_on_sort column to auto_creation_rules")
-        conn.execute(text("ALTER TABLE auto_creation_rules ADD COLUMN probe_on_sort BOOLEAN DEFAULT 0 NOT NULL"))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added probe_on_sort column")
-
-
-def _add_auto_creation_rules_sort_regex_column(conn) -> None:
-    """Add sort_regex column to auto_creation_rules table."""
-    from sqlalchemy import text
-
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='auto_creation_rules'"
-    ))
-    if not result.fetchone():
-        return
-
-    columns = [r[1] for r in conn.execute(text("PRAGMA table_info(auto_creation_rules)")).fetchall()]
-    if "sort_regex" not in columns:
-        logger.info("[DATABASE] Adding sort_regex column to auto_creation_rules")
-        conn.execute(text("ALTER TABLE auto_creation_rules ADD COLUMN sort_regex TEXT"))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added sort_regex column")
-
-
-def _add_auto_creation_rules_stream_sort_columns(conn) -> None:
-    """Add stream_sort_field and stream_sort_order columns to auto_creation_rules table."""
-    from sqlalchemy import text
-
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='auto_creation_rules'"
-    ))
-    if not result.fetchone():
-        return
-
-    columns = [r[1] for r in conn.execute(text("PRAGMA table_info(auto_creation_rules)")).fetchall()]
-    if "stream_sort_field" not in columns:
-        logger.info("[DATABASE] Adding stream_sort_field column to auto_creation_rules")
-        conn.execute(text("ALTER TABLE auto_creation_rules ADD COLUMN stream_sort_field VARCHAR(50)"))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added stream_sort_field column")
-    if "stream_sort_order" not in columns:
-        logger.info("[DATABASE] Adding stream_sort_order column to auto_creation_rules")
-        conn.execute(text("ALTER TABLE auto_creation_rules ADD COLUMN stream_sort_order VARCHAR(4) DEFAULT 'asc'"))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added stream_sort_order column")
-
-
-def _add_auto_creation_rules_quality_tie_break_order_column(conn) -> None:
-    """Add quality_tie_break_order column to auto_creation_rules (quality sort M3U tie-break)."""
-    from sqlalchemy import text
-
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='auto_creation_rules'"
-    ))
-    if not result.fetchone():
-        return
-
-    columns = [r[1] for r in conn.execute(text("PRAGMA table_info(auto_creation_rules)")).fetchall()]
-    if "quality_tie_break_order" not in columns:
-        logger.info("[DATABASE] Adding quality_tie_break_order column to auto_creation_rules")
-        conn.execute(text(
-            "ALTER TABLE auto_creation_rules ADD COLUMN quality_tie_break_order VARCHAR(4) DEFAULT 'desc'"
-        ))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added quality_tie_break_order column")
-
-
-def _add_auto_creation_rules_quality_m3u_tie_break_enabled_column(conn) -> None:
-    """Add quality_m3u_tie_break_enabled toggle (quality sort M3U tie-break on/off)."""
-    from sqlalchemy import text
-
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='auto_creation_rules'"
-    ))
-    if not result.fetchone():
-        return
-
-    columns = [r[1] for r in conn.execute(text("PRAGMA table_info(auto_creation_rules)")).fetchall()]
-    if "quality_m3u_tie_break_enabled" not in columns:
-        logger.info("[DATABASE] Adding quality_m3u_tie_break_enabled column to auto_creation_rules")
-        conn.execute(text(
-            "ALTER TABLE auto_creation_rules ADD COLUMN quality_m3u_tie_break_enabled BOOLEAN DEFAULT 1 NOT NULL"
-        ))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added quality_m3u_tie_break_enabled column")
-
-
 def _migrate_normalize_names_to_normalization_group_ids(conn) -> None:
-    """Migrate normalize_names boolean to normalization_group_ids JSON array."""
+    """Migrate normalize_names boolean to normalization_group_ids JSON array.
+
+    Bead enhancedchannelmanager-lqfds.7. A v0.12.0 helper used to add
+    ``normalize_names`` back on every start, so this dropped it again on every
+    start: two table rebuilds per boot for nothing. That helper is gone; a
+    column it added held only its default 0, which the copy below ignores.
+    Every database ``init_db`` accepts already has ``normalization_group_ids``
+    (a baseline column the schema check requires), so from a boot only the
+    drop can still run, once, on a database that still carries the column.
+    The copy branch is kept for the shape it was written for.
+    """
     import json
     from sqlalchemy import text
 
     result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='auto_creation_rules'"
+        "SELECT name FROM sqlite_master WHERE type='table' AND name = 'auto_creation_rules' COLLATE NOCASE"
     ))
     if not result.fetchone():
         return
 
-    columns = [r[1] for r in conn.execute(text("PRAGMA table_info(auto_creation_rules)")).fetchall()]
+    columns = _sqlite_column_names(conn, "auto_creation_rules")
 
     if "normalization_group_ids" not in columns:
         logger.info("[DATABASE] Adding normalization_group_ids column to auto_creation_rules")
@@ -2907,7 +2627,7 @@ def _migrate_normalize_names_to_normalization_group_ids(conn) -> None:
         if "normalize_names" in columns:
             # Check if normalization_rule_groups table exists
             has_groups = conn.execute(text(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name='normalization_rule_groups'"
+                "SELECT name FROM sqlite_master WHERE type='table' AND name = 'normalization_rule_groups' COLLATE NOCASE"
             )).fetchone()
             if has_groups:
                 groups = conn.execute(text(
@@ -2927,7 +2647,7 @@ def _migrate_normalize_names_to_normalization_group_ids(conn) -> None:
 
     # Drop legacy normalize_names column now that data is migrated
     # Re-read columns in case they changed above
-    columns = [r[1] for r in conn.execute(text("PRAGMA table_info(auto_creation_rules)")).fetchall()]
+    columns = _sqlite_column_names(conn, "auto_creation_rules")
     if "normalize_names" in columns:
         logger.info("[DATABASE] Dropping legacy normalize_names column from auto_creation_rules")
         conn.execute(text("ALTER TABLE auto_creation_rules DROP COLUMN normalize_names"))
@@ -2935,182 +2655,29 @@ def _migrate_normalize_names_to_normalization_group_ids(conn) -> None:
         logger.info("[DATABASE] Migration complete: dropped normalize_names column")
 
 
-def _add_stream_stats_consecutive_failures_column(conn) -> None:
-    """Add consecutive_failures column to stream_stats table (v0.12.5 - Strike rule)."""
-    from sqlalchemy import text
-
-    result = conn.execute(text("PRAGMA table_info(stream_stats)"))
-    columns = [row[1] for row in result.fetchall()]
-
-    if "consecutive_failures" not in columns:
-        logger.info("[DATABASE] Adding consecutive_failures column to stream_stats")
-        conn.execute(text(
-            "ALTER TABLE stream_stats ADD COLUMN consecutive_failures INTEGER DEFAULT 0 NOT NULL"
-        ))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added consecutive_failures column to stream_stats")
-
-
-def _add_stream_stats_is_black_screen_column(conn) -> None:
-    """Add is_black_screen column to stream_stats table (v0.15.0 - Black screen detection)."""
-    from sqlalchemy import text
-
-    result = conn.execute(text("PRAGMA table_info(stream_stats)"))
-    columns = [row[1] for row in result.fetchall()]
-
-    if "is_black_screen" not in columns:
-        logger.info("[DATABASE] Adding is_black_screen column to stream_stats")
-        conn.execute(text(
-            "ALTER TABLE stream_stats ADD COLUMN is_black_screen BOOLEAN DEFAULT 0 NOT NULL"
-        ))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added is_black_screen column to stream_stats")
-
-
-def _add_stream_stats_is_low_fps_column(conn) -> None:
-    """Add is_low_fps column to stream_stats table (v0.15.0 - Low FPS detection)."""
-    from sqlalchemy import text
-
-    result = conn.execute(text("PRAGMA table_info(stream_stats)"))
-    columns = [row[1] for row in result.fetchall()]
-
-    if "is_low_fps" not in columns:
-        logger.info("[DATABASE] Adding is_low_fps column to stream_stats")
-        conn.execute(text(
-            "ALTER TABLE stream_stats ADD COLUMN is_low_fps BOOLEAN DEFAULT 0 NOT NULL"
-        ))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added is_low_fps column to stream_stats")
-
-
-def _add_m3u_digest_exclude_patterns_columns(conn) -> None:
-    """Add exclude_group_patterns and exclude_stream_patterns columns to m3u_digest_settings."""
-    from sqlalchemy import text
-
-    # Check if m3u_digest_settings table exists
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='m3u_digest_settings'"
-    ))
-    if not result.fetchone():
-        logger.debug("[DATABASE] m3u_digest_settings table doesn't exist yet, skipping migration")
-        return
-
-    result = conn.execute(text("PRAGMA table_info(m3u_digest_settings)"))
-    columns = [row[1] for row in result.fetchall()]
-
-    if "exclude_group_patterns" not in columns:
-        logger.info("[DATABASE] Adding exclude_group_patterns column to m3u_digest_settings")
-        conn.execute(text(
-            "ALTER TABLE m3u_digest_settings ADD COLUMN exclude_group_patterns TEXT"
-        ))
-        conn.commit()
-
-    if "exclude_stream_patterns" not in columns:
-        logger.info("[DATABASE] Adding exclude_stream_patterns column to m3u_digest_settings")
-        conn.execute(text(
-            "ALTER TABLE m3u_digest_settings ADD COLUMN exclude_stream_patterns TEXT"
-        ))
-        conn.commit()
-
-
-def _add_auto_creation_executions_streams_excluded_column(conn) -> None:
-    """Add streams_excluded column to auto_creation_executions table (v0.12.5 - Global exclusion filters)."""
-    from sqlalchemy import text
-
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='auto_creation_executions'"
-    ))
-    if not result.fetchone():
-        logger.debug("[DATABASE] auto_creation_executions table doesn't exist yet, skipping")
-        return
-
-    columns = [r[1] for r in conn.execute(text("PRAGMA table_info(auto_creation_executions)")).fetchall()]
-    if "streams_excluded" not in columns:
-        logger.info("[DATABASE] Adding streams_excluded column to auto_creation_executions")
-        conn.execute(text(
-            "ALTER TABLE auto_creation_executions ADD COLUMN streams_excluded INTEGER DEFAULT 0 NOT NULL"
-        ))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added streams_excluded column")
-
-
-def _add_dummy_epg_profiles_pattern_builder_column(conn) -> None:
-    """Add pattern_builder_examples column to dummy_epg_profiles table (v0.14.0 - Visual Pattern Builder)."""
-    from sqlalchemy import text
-
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='dummy_epg_profiles'"
-    ))
-    if not result.fetchone():
-        logger.debug("[DATABASE] dummy_epg_profiles table doesn't exist yet, skipping")
-        return
-
-    columns = [r[1] for r in conn.execute(text("PRAGMA table_info(dummy_epg_profiles)")).fetchall()]
-    if "pattern_builder_examples" not in columns:
-        logger.info("[DATABASE] Adding pattern_builder_examples column to dummy_epg_profiles")
-        conn.execute(text(
-            "ALTER TABLE dummy_epg_profiles ADD COLUMN pattern_builder_examples TEXT"
-        ))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added pattern_builder_examples column")
-
-
-def _add_dummy_epg_profiles_pattern_variants_column(conn) -> None:
-    """Add pattern_variants column to dummy_epg_profiles table (v0.14.0 - Multi-variant patterns)."""
-    from sqlalchemy import text
-
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='dummy_epg_profiles'"
-    ))
-    if not result.fetchone():
-        logger.debug("[DATABASE] dummy_epg_profiles table doesn't exist yet, skipping")
-        return
-
-    columns = [r[1] for r in conn.execute(text("PRAGMA table_info(dummy_epg_profiles)")).fetchall()]
-    if "pattern_variants" not in columns:
-        logger.info("[DATABASE] Adding pattern_variants column to dummy_epg_profiles")
-        conn.execute(text(
-            "ALTER TABLE dummy_epg_profiles ADD COLUMN pattern_variants TEXT"
-        ))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added pattern_variants column")
-
-
-def _add_dummy_epg_profiles_channel_group_ids_column(conn) -> None:
-    """Add channel_group_ids column to dummy_epg_profiles table (v0.14.0 - Group-based assignment)."""
-    from sqlalchemy import text
-
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='dummy_epg_profiles'"
-    ))
-    if not result.fetchone():
-        logger.debug("[DATABASE] dummy_epg_profiles table doesn't exist yet, skipping")
-        return
-
-    columns = [r[1] for r in conn.execute(text("PRAGMA table_info(dummy_epg_profiles)")).fetchall()]
-    if "channel_group_ids" not in columns:
-        logger.info("[DATABASE] Adding channel_group_ids column to dummy_epg_profiles")
-        conn.execute(text(
-            "ALTER TABLE dummy_epg_profiles ADD COLUMN channel_group_ids TEXT"
-        ))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added channel_group_ids column")
-
-
 def _perform_maintenance(engine) -> None:
-    """Perform database maintenance on startup: purge old entries and vacuum."""
-    from sqlalchemy import text
+    """Perform database maintenance on startup: purge old journal and bandwidth rows."""
+    from sqlalchemy import delete, text
     from datetime import datetime, timedelta
+    from models import JournalEntry, journal_purgeable
 
     PURGE_DAYS = 30  # Keep 30 days of journal entries
 
     with engine.connect() as conn:
         try:
-            # Purge old journal entries
+            # Purge old journal entries, except the rows a Channel Pipeline
+            # rollback retry reads for a run whose rollback is incomplete
+            # (bead hjtln.35, the exemption CleanupTask applies). Only the
+            # flag is held here, not in-flight rollbacks: init_db runs at
+            # process start and after a backup restore, and the restore
+            # replaces the database, so a rollback claimed before it was
+            # working against a database that is gone.
             cutoff_date = datetime.utcnow() - timedelta(days=PURGE_DAYS)
             result = conn.execute(
-                text("DELETE FROM journal_entries WHERE timestamp < :cutoff"),
-                {"cutoff": cutoff_date}
+                delete(JournalEntry.__table__).where(
+                    JournalEntry.timestamp < cutoff_date,
+                    journal_purgeable(_rollback_incomplete_execution_ids(conn)),
+                )
             )
             deleted_count = result.rowcount
             if deleted_count > 0:
@@ -3127,18 +2694,42 @@ def _perform_maintenance(engine) -> None:
 
             conn.commit()
 
-            # Run VACUUM to reclaim disk space (must be outside transaction)
-            conn.execute(text("VACUUM"))
-            logger.info("[DATABASE] Database vacuum completed")
+            # No VACUUM here (bead ykq87 / GH #1254). Startup has not pruned
+            # the large tables, and an unguarded VACUUM of an unpruned database
+            # on a nearly full volume filled /config and left a WAL as big as
+            # the database. The pages freed above are reused by later writes;
+            # the Database Cleanup task prunes everything first and then runs
+            # the free-space-guarded VACUUM (vacuum_if_space_allows).
 
         except Exception as e:
-            logger.exception("[DATABASE] Database maintenance failed: %s", e)
+            logger.error("[DATABASE] Database maintenance failed: %s", redact_exception(e))
 
     # NOTE: the post-init DB-size gauge publish (ecm_database_size_bytes /
     # ecm_database_wal_size_bytes) lives in main.py's startup_event rather
     # than here, so database.py does not import observability — that
     # database→observability edge closed the observability↔database static
     # import cycle (bd-0nabr). See the matching note in init_db().
+
+
+def _rollback_incomplete_execution_ids(conn) -> list[int]:
+    """Channel Pipeline runs whose rollback is incomplete (bead hjtln.35).
+
+    Empty when the column is absent (a schema before revision 0065 has no
+    flagged runs), so the startup purge never fails on it.
+    """
+    from sqlalchemy import inspect, text
+
+    # Folded like SQLite (bead lqfds.6): an exact miss on ROLLBACK_INCOMPLETE
+    # returned no ids, so the purge dropped the rows a rollback retry needs.
+    columns = {
+        _sqlite_fold_name(column["name"])
+        for column in inspect(conn).get_columns("auto_creation_executions")
+    } if inspect(conn).has_table("auto_creation_executions") else set()
+    if "rollback_incomplete" not in columns:
+        return []
+    return list(conn.execute(text(
+        "SELECT id FROM auto_creation_executions WHERE rollback_incomplete = 1"
+    )).scalars())
 
 
 def close_db() -> None:
@@ -3153,29 +2744,6 @@ def close_db() -> None:
         logger.info("[DATABASE] Database engine disposed")
     _engine = None
     _SessionLocal = None
-
-
-def _add_unique_client_connections_user_columns(conn) -> None:
-    """Add user_id and username columns to unique_client_connections table."""
-    from sqlalchemy import text
-
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='unique_client_connections'"
-    ))
-    if not result.fetchone():
-        return
-
-    columns = [r[1] for r in conn.execute(text("PRAGMA table_info(unique_client_connections)")).fetchall()]
-
-    if "user_id" not in columns:
-        logger.info("[DATABASE] Adding user_id column to unique_client_connections")
-        conn.execute(text("ALTER TABLE unique_client_connections ADD COLUMN user_id INTEGER"))
-        conn.commit()
-
-    if "username" not in columns:
-        logger.info("[DATABASE] Adding username column to unique_client_connections")
-        conn.execute(text("ALTER TABLE unique_client_connections ADD COLUMN username VARCHAR(255)"))
-        conn.commit()
 
 
 def _migrate_cleanup_task_manual_to_cron(conn) -> None:
@@ -3217,7 +2785,7 @@ def _migrate_cleanup_task_manual_to_cron(conn) -> None:
     # scheduled_tasks table is baseline schema and create_all() ensures it
     # exists before _run_migrations runs, but matches the rest of this file).
     result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='scheduled_tasks'"
+        "SELECT name FROM sqlite_master WHERE type='table' AND name = 'scheduled_tasks' COLLATE NOCASE"
     ))
     if not result.fetchone():
         logger.debug("[DATABASE] scheduled_tasks table doesn't exist yet, skipping cleanup MANUAL->CRON migration")
@@ -3278,7 +2846,7 @@ def _migrate_auto_creation_task_manual_to_interval(conn) -> None:
     from sqlalchemy import text
 
     result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='scheduled_tasks'"
+        "SELECT name FROM sqlite_master WHERE type='table' AND name = 'scheduled_tasks' COLLATE NOCASE"
     ))
     if not result.fetchone():
         logger.debug(
@@ -3301,6 +2869,26 @@ def _migrate_auto_creation_task_manual_to_interval(conn) -> None:
         conn.commit()
 
 
+def _ensure_oneshot_migrations_table(conn) -> None:
+    """Create the ``ecm_oneshot_migrations`` marker table if it is absent.
+
+    Probes ``sqlite_master`` first, so a boot of a database that already has
+    it runs no DDL (bead enhancedchannelmanager-lqfds.7); the probe folds case
+    the way SQLite resolves names.
+    """
+    from sqlalchemy import text
+
+    if conn.execute(text(
+        "SELECT name FROM sqlite_master WHERE type='table' "
+        "AND name = 'ecm_oneshot_migrations' COLLATE NOCASE"
+    )).fetchone():
+        return
+    conn.execute(text(
+        "CREATE TABLE IF NOT EXISTS ecm_oneshot_migrations ("
+        "name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+    ))
+
+
 def _migrate_disable_auto_creation_schedule(conn) -> None:
     """Disable the auto_creation TASK ONCE on upgrade (incident i2xad).
 
@@ -3311,7 +2899,7 @@ def _migrate_disable_auto_creation_schedule(conn) -> None:
     that auto-creation began firing autonomously on every instance — the
     production incident this migration corrects (enhancedchannelmanager-i2xad).
 
-    PO decision: scheduled auto-creation is now OPT-IN (disabled by default), and
+    Policy decision: scheduled auto-creation is now OPT-IN (disabled by default), and
     already-flipped-and-enabled instances are auto-corrected on upgrade by
     disabling auto-creation once. The PO has ACCEPTED that this also disables it
     for an operator who *deliberately* enabled it — we cannot reliably
@@ -3362,11 +2950,8 @@ def _migrate_disable_auto_creation_schedule(conn) -> None:
 
     marker = "disable_auto_creation_schedule_i2xad"
 
-    # One-time marker table (DB-native gate). Created idempotently every call.
-    conn.execute(text(
-        "CREATE TABLE IF NOT EXISTS ecm_oneshot_migrations ("
-        "name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
-    ))
+    # One-time marker table (DB-native gate), created on first need.
+    _ensure_oneshot_migrations_table(conn)
     already_applied = conn.execute(text(
         "SELECT 1 FROM ecm_oneshot_migrations WHERE name=:n"
     ), {"n": marker}).fetchone()
@@ -3375,7 +2960,7 @@ def _migrate_disable_auto_creation_schedule(conn) -> None:
         return
 
     st_exists = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='scheduled_tasks'"
+        "SELECT name FROM sqlite_master WHERE type='table' AND name = 'scheduled_tasks' COLLATE NOCASE"
     )).fetchone() is not None
     if not st_exists:
         # Defer (do NOT write the marker) so a later startup, after the table
@@ -3402,6 +2987,251 @@ def _migrate_disable_auto_creation_schedule(conn) -> None:
             "— scheduled auto-creation is now opt-in "
             "(enhancedchannelmanager-i2xad)",
             result.rowcount,
+        )
+
+
+_SCRUB_LEGACY_RETRY_ERROR_MARKER = "scrub_legacy_retry_error_f88y3_17"
+_SCRUB_LEGACY_JOURNAL_MARKER = "scrub_legacy_journal_entries_f88y3_17"
+_SCRUB_JOURNAL_CREDENTIALS_MARKER = "scrub_journal_credential_values_f88y3_20"
+_JOURNAL_REWRITE_BATCH_SIZE = 500
+
+
+def _insert_oneshot_marker(conn, name: str, applied_at) -> None:
+    """Record a one-shot marker; a marker another startup already wrote is
+    kept, not an error (SEC-9 S9-4). Both startups ran an idempotent pass."""
+    from sqlalchemy import text
+
+    conn.execute(text(
+        "INSERT OR IGNORE INTO ecm_oneshot_migrations (name, applied_at) "
+        "VALUES (:n, :t)"
+    ), {"n": name, "t": applied_at.isoformat()})
+
+
+def _migrate_scrub_legacy_journal_entries(
+    conn, batch_size: int = _JOURNAL_REWRITE_BATCH_SIZE,
+) -> None:
+    """Rewrite journal rows written before this pass through the full scrub,
+    once (enhancedchannelmanager-f88y3.17, SEC-9 S9-1).
+
+    The read-side scrub hides a legacy row's raw exception text from the
+    response, but ``GET /api/journal?search=`` matches the STORED
+    ``description``, so a caller could extend a known prefix one character
+    at a time and read a credential back out. Every row that exists when this
+    runs (its ``applied_at`` is the cutoff) gets the same split policy the
+    read side applies (``models.JournalEntry.to_dict``), so storage and
+    response agree:
+
+    * ``description`` of a row that can quote exception text
+      (``models.journal_entry_is_exception_derived``: category ``task``,
+      action ``error`` or ``*_failed``) through
+      ``models.scrub_execution_error_text`` (URLs dropped, credentials,
+      registered values and IPs masked, 4,000-character cap);
+    * every other ``description`` through
+      ``log_utils.redact_stored_credentials`` (userinfo, Xtream Codes path
+      pairs, credential query values and registered values masked; clean
+      URLs, IPs and length kept). That still closes the oracle, which
+      extracts credentials;
+    * ``before_value`` / ``after_value`` through
+      ``models.scrub_stored_error_values`` (their ``error`` / ``errors``
+      values; the rest of the snapshot is kept). A value that is not JSON is
+      left as it is.
+
+    Batched: ``batch_size`` rows per read and per commit, walking ``id``
+    upward to the highest id present at the start. Only changed rows are
+    written. Idempotent (an interrupted pass restarts from the beginning on
+    the next startup, and already-scrubbed text comes back unchanged). The
+    ``ecm_oneshot_migrations`` marker skips every later startup, and a
+    missing table defers without writing it.
+    """
+    from models import scrub_stored_error_values
+
+    _rewrite_journal_entries(
+        conn,
+        marker=_SCRUB_LEGACY_JOURNAL_MARKER,
+        scrub_value=lambda value, _category: scrub_stored_error_values(value),
+        batch_size=batch_size,
+        what="stored exception text",
+        bead="enhancedchannelmanager-f88y3.17",
+    )
+
+
+def _migrate_scrub_journal_credential_values(
+    conn, batch_size: int = _JOURNAL_REWRITE_BATCH_SIZE,
+) -> None:
+    """Rewrite the credentials out of stored journal snapshots, once
+    (enhancedchannelmanager-f88y3.20).
+
+    Before f88y3.20 the M3U account create stored its ``server_url`` with
+    ``username=`` / ``password=``, the account, EPG source and server-group
+    PATCH handlers stored the whole request body (a password change included),
+    and the EPG source create stored a credential URL. The response scrub hides
+    them, but they stay on disk, so each row stored before this pass gets the
+    write-time policy:
+    ``models.scrub_journal_row_value`` on ``before_value`` / ``after_value``
+    (credential-named keys masked, every string credential-scrubbed, ``error``
+    values fully scrubbed, and an M3U or EPG row's ``server_url`` / ``url``
+    reduced to ``scheme://host[:port]``, SEC-10 S10-1) and ``models.scrub_journal_description`` on the
+    description, which now also masks the unregistered shapes (URL fragments,
+    opaque path tokens, ``password changed to X``).
+
+    The same walk as :func:`_migrate_scrub_legacy_journal_entries` (batches of
+    ``batch_size``, only changed rows written, idempotent) under its OWN marker:
+    an install that already ran the f88y3.17 pass has that marker set, and
+    reusing it would skip this one.
+    """
+    from models import scrub_journal_row_value
+
+    _rewrite_journal_entries(
+        conn,
+        marker=_SCRUB_JOURNAL_CREDENTIALS_MARKER,
+        scrub_value=scrub_journal_row_value,
+        batch_size=batch_size,
+        what="stored credentials",
+        bead="enhancedchannelmanager-f88y3.20",
+    )
+
+
+def _rewrite_journal_entries(
+    conn, *, marker: str, scrub_value, batch_size: int, what: str, bead: str,
+) -> None:
+    """The one-shot journal rewrite walk shared by the f88y3.17 and f88y3.20
+    passes: ``description`` through ``models.scrub_journal_description``, both
+    snapshots through ``scrub_value(value, category)``; ``batch_size`` rows per read and per
+    commit up to the highest id present at the start; only changed rows
+    written; the ``marker`` recorded at the end (``INSERT OR IGNORE``), and a
+    missing table defers without writing it. A snapshot that is not JSON is
+    left as it is."""
+    import json
+    from datetime import datetime
+    from sqlalchemy import text
+
+    from models import scrub_journal_description
+
+    _ensure_oneshot_migrations_table(conn)
+    if conn.execute(text(
+        "SELECT 1 FROM ecm_oneshot_migrations WHERE name=:n"
+    ), {"n": marker}).fetchone():
+        conn.commit()
+        return
+    if conn.execute(text(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name = 'journal_entries' COLLATE NOCASE"
+    )).fetchone() is None:
+        conn.commit()
+        return
+
+    cutoff = datetime.utcnow()
+    max_id = conn.execute(text("SELECT MAX(id) FROM journal_entries")).scalar()
+
+    def _scrub_json(value, category):
+        if not value:
+            return value
+        try:
+            parsed = json.loads(value)
+        except (TypeError, ValueError):
+            return value
+        scrubbed = scrub_value(parsed, category)
+        return value if scrubbed == parsed else json.dumps(scrubbed)
+
+    last_id = 0
+    rewritten = 0
+    while max_id is not None and last_id < max_id:
+        rows = conn.execute(text(
+            "SELECT id, category, action_type, description, before_value, after_value "
+            "FROM journal_entries "
+            "WHERE id > :last AND id <= :max ORDER BY id LIMIT :limit"
+        ), {"last": last_id, "max": max_id, "limit": batch_size}).fetchall()
+        if not rows:
+            break
+        for row_id, category, action_type, description, before_value, after_value in rows:
+            new_description = scrub_journal_description(description, category, action_type)
+            new_before = _scrub_json(before_value, category)
+            new_after = _scrub_json(after_value, category)
+            if (new_description, new_before, new_after) != (
+                description, before_value, after_value
+            ):
+                conn.execute(text(
+                    "UPDATE journal_entries SET description=:d, before_value=:b, "
+                    "after_value=:a WHERE id=:i"
+                ), {"d": new_description, "b": new_before, "a": new_after, "i": row_id})
+                rewritten += 1
+        last_id = rows[-1][0]
+        conn.commit()
+
+    _insert_oneshot_marker(conn, marker, cutoff)
+    conn.commit()
+    if rewritten:
+        logger.info(
+            "[DATABASE] Scrubbed %s from %d journal entr(y/ies) (%s)",
+            what, rewritten, bead,
+        )
+
+
+def _migrate_scrub_legacy_retry_error(conn) -> None:
+    """Rewrite ``profile_conflict_reviews.retry_error`` through the read-side
+    scrubber, once (enhancedchannelmanager-f88y3.17).
+
+    Rows written before f88y3.14 stored ``account <id>: <str(exc)>``, which can
+    quote a provider URL with credentials or a registered secret. Task history,
+    the journal and notifications age out, so for them the scrub on
+    serialization (``models.scrub_execution_error_text``) is enough; this
+    column has no retention, so the stored value is rewritten as well. New
+    rows already hold ``stored_exception_text`` output, which the scrub
+    returns unchanged.
+
+    Why ``_run_migrations`` and not Alembic: a data-only revision adds no
+    schema, so the smart-bootstrap fast path would stamp past it without
+    running its UPDATE (same reasoning as
+    :func:`_migrate_disable_auto_creation_schedule`).
+
+    Idempotent and safe to re-run: the scrub is idempotent, only rows whose
+    value changes are written, the ``ecm_oneshot_migrations`` marker skips
+    every later startup, and a missing table defers without writing the
+    marker. The scrub itself never raises (it withholds the text on failure).
+
+    Limit: this runs before ECM has fetched the M3U accounts, so only the
+    settings credentials are registered at this point. Credentials inside a
+    URL are removed regardless (the URL is dropped); an M3U password quoted
+    as bare text outside a URL is still removed by the read-side scrub once
+    the accounts are registered.
+    """
+    from datetime import datetime
+    from sqlalchemy import text
+
+    from models import scrub_execution_error_text
+
+    _ensure_oneshot_migrations_table(conn)
+    if conn.execute(text(
+        "SELECT 1 FROM ecm_oneshot_migrations WHERE name=:n"
+    ), {"n": _SCRUB_LEGACY_RETRY_ERROR_MARKER}).fetchone():
+        conn.commit()
+        return
+
+    if conn.execute(text(
+        "SELECT name FROM sqlite_master WHERE type='table' "
+        "AND name = 'profile_conflict_reviews' COLLATE NOCASE"
+    )).fetchone() is None:
+        conn.commit()
+        return
+
+    rows = conn.execute(text(
+        "SELECT id, retry_error FROM profile_conflict_reviews "
+        "WHERE retry_error IS NOT NULL AND retry_error != ''"
+    )).fetchall()
+    rewritten = 0
+    for row_id, value in rows:
+        scrubbed = scrub_execution_error_text(value)
+        if scrubbed != value:
+            conn.execute(text(
+                "UPDATE profile_conflict_reviews SET retry_error=:v WHERE id=:i"
+            ), {"v": scrubbed, "i": row_id})
+            rewritten += 1
+    _insert_oneshot_marker(conn, _SCRUB_LEGACY_RETRY_ERROR_MARKER, datetime.utcnow())
+    conn.commit()
+    if rewritten:
+        logger.info(
+            "[DATABASE] Scrubbed stored exception text from %d profile conflict "
+            "review(s) (enhancedchannelmanager-f88y3.17)",
+            rewritten,
         )
 
 
@@ -3433,7 +3263,7 @@ def _heal_orphaned_normalization_group_refs(conn) -> None:
     # on certain bootstrap paths).
     for table in ("auto_creation_rules", "normalization_rule_groups"):
         exists = conn.execute(text(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name=:t"
+            "SELECT name FROM sqlite_master WHERE type='table' AND name = :t COLLATE NOCASE"
         ), {"t": table}).fetchone()
         if not exists:
             logger.debug(
@@ -3540,7 +3370,7 @@ def _heal_task_schedules_null_next_run_at(conn) -> None:
 
     # Defensive: table must exist (matches _migrate_cleanup_task_manual_to_cron).
     result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='task_schedules'"
+        "SELECT name FROM sqlite_master WHERE type='table' AND name = 'task_schedules' COLLATE NOCASE"
     ))
     if not result.fetchone():
         logger.debug(
@@ -3570,7 +3400,7 @@ def _heal_task_schedules_null_next_run_at(conn) -> None:
     try:
         import tasks  # noqa: F401 - imported for @register_task side effects
     except Exception as e:
-        logger.warning("[DATABASE] Failed to import tasks for heal: %s", e)
+        logger.warning("[DATABASE] Failed to import tasks for heal: %s", redact_exception_text(e))
 
     # Lazy imports so this module stays import-light at module load.
     from schedule_calculator import calculate_next_run

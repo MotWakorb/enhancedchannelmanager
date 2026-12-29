@@ -9,7 +9,15 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import * as api from '../../services/api';
 import type { TLSStatus } from '../../types';
 import { useNotifications } from '../../contexts/NotificationContext';
+import { TypeToConfirmDialog } from '../TypeToConfirmDialog';
 import './TLSSettingsSection.css';
+
+/**
+ * Typed confirmation for deleting the certificate when the stored status names
+ * no domain (a manual upload saved without one). When a domain is known the
+ * operator types that instead, so the confirmation names what is destroyed.
+ */
+const DELETE_CERTIFICATE_FALLBACK_CONFIRMATION = 'DELETE CERTIFICATE';
 
 interface Props {
   isAdmin: boolean;
@@ -22,6 +30,7 @@ export function TLSSettingsSection({ isAdmin }: Props) {
   const [saving, setSaving] = useState(false);
   const [requesting, setRequesting] = useState(false);
   const [dnsChallenge, setDnsChallenge] = useState<string | null>(null);
+  const [confirmDeleteCertificate, setConfirmDeleteCertificate] = useState(false);
 
   // Form state
   const [enabled, setEnabled] = useState(false);
@@ -251,10 +260,7 @@ export function TLSSettingsSection({ isAdmin }: Props) {
   }, [notifications]);
 
   const handleDeleteCertificate = useCallback(async () => {
-    if (!confirm('Are you sure you want to delete the certificate and disable TLS?')) {
-      return;
-    }
-
+    setConfirmDeleteCertificate(false);
     setRequesting(true);
     setDnsChallenge(null);
 
@@ -723,7 +729,7 @@ export function TLSSettingsSection({ isAdmin }: Props) {
             <button
               type="button"
               className="btn-danger"
-              onClick={handleDeleteCertificate}
+              onClick={() => setConfirmDeleteCertificate(true)}
               disabled={requesting}
             >
               Delete Certificate
@@ -763,6 +769,25 @@ export function TLSSettingsSection({ isAdmin }: Props) {
           </li>
         </ul>
       </div>
+
+      {confirmDeleteCertificate && (
+        <TypeToConfirmDialog
+          title="Delete TLS Certificate"
+          message={
+            <>
+              This deletes the certificate and private key
+              {status?.domain ? <> for <strong>{status.domain}</strong></> : null}, stops the
+              HTTPS listener and turns TLS off. There is no undo: to serve HTTPS again you must
+              request a new certificate or upload one.
+            </>
+          }
+          confirmText={status?.domain?.trim() || DELETE_CERTIFICATE_FALLBACK_CONFIRMATION}
+          confirmLabel="Delete certificate"
+          busy={requesting}
+          onCancel={() => setConfirmDeleteCertificate(false)}
+          onConfirm={handleDeleteCertificate}
+        />
+      )}
     </div>
   );
 }

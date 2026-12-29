@@ -1,0 +1,140 @@
+name: Stable Alpine Native Python Acceptance
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/alpine-python.yml'
+      - 'backend/**'
+      - 'scripts/*musllinux*'
+      - 'docker/python-third-party/**'
+      - 'docker/alpine-native/Dockerfile.backend-test'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  application:
+    name: Alpine Python application (${{ matrix.arch }}, not whole-image acceptance)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            machine: x86_64
+            runner: ubuntu-24.04
+          - arch: arm64
+            machine: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    # A stopgap, still bounded. 60 cancelled a fully green run (bead
+    # enhancedchannelmanager-wf6dq.5), 75 cancelled PR #1171 at 99% of the
+    # suite (wf6dq.3), and 110 cancelled PR #1243's amd64 job after its gate
+    # had passed in 108 minutes: 110.3 minutes of need (khe2e). Over the 60
+    # runs to then, the gate step took 52-108 min on amd64 and 56-99 on arm64,
+    # and its median grew about 2.4 min/day. 180 keeps over 60% headroom on
+    # that 110.3 and stays at half GitHub's 360-minute hosted-runner ceiling.
+    # A time-out cancels the job (grey, "exceeded the maximum execution
+    # time"); it is never auto-rerun, and the always() steps below still
+    # retain the gate's own log and result. This job runs the unchanged
+    # backend gate on the hash-locked wheel set; since bead xo5o3 that lock
+    # carries pytest-xdist and the gate runs the suite on one worker per
+    # logical CPU. The limit is unchanged here: lower it once parallel runs
+    # have been measured on both architectures.
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+      - name: Verify native host and prepare all unchanged locked wheels
+        run: |
+          test "$(uname -m)" = '${{ matrix.machine }}'
+          python3 scripts/prepare_musllinux_wheels.py --arch '${{ matrix.arch }}' --output-dir "$RUNNER_TEMP/python-wheels"
+          mkdir "$RUNNER_TEMP/python-results"
+          cp "$RUNNER_TEMP/python-wheels/input-receipt.json" "$RUNNER_TEMP/python-results/"
+      - name: Build the hash-enforced musl test environment and verify installed bytes
+        run: |
+          docker buildx build --platform linux/${{ matrix.arch }} --progress plain \
+            --build-context proof-wheels="$RUNNER_TEMP/python-wheels" \
+            --file docker/alpine-native/Dockerfile.backend-test --load \
+            --tag ecm-alpine-python-test:${{ matrix.arch }} .
+          docker image inspect ecm-alpine-python-test:${{ matrix.arch }} > "$RUNNER_TEMP/python-results/image.json"
+      - name: Run the complete unchanged backend gate natively without network
+        run: |
+          image=$(docker image inspect --format '{{.Id}}' ecm-alpine-python-test:${{ matrix.arch }})
+          docker run --name ecm-alpine-python-gate --pull never --network none --cap-drop ALL \
+            --security-opt no-new-privileges --env TMPDIR=/proof/results \
+            "$image"
+      - name: Retain installed-byte and complete backend test evidence
+        if: always()
+        run: |
+          if docker container inspect ecm-alpine-python-gate > /dev/null 2>&1; then
+            docker logs ecm-alpine-python-gate > "$RUNNER_TEMP/python-results/backend-gate.log" 2>&1
+            docker cp ecm-alpine-python-gate:/proof/installed-wheel-bindings.json "$RUNNER_TEMP/python-results/"
+            docker cp ecm-alpine-python-gate:/proof/results/. "$RUNNER_TEMP/python-results/"
+          fi
+      # A separate always() step: under bash -e a failed `docker cp` above ends
+      # that step early, and the prune must still run before the upload (bead
+      # enhancedchannelmanager-wf6dq.5).
+      - name: Prune links and pytest basetemp from the retained evidence
+        if: always()
+        run: |
+          # The results hold pytest's tmp dirs (TMPDIR=/proof/results), and
+          # upload-artifact follows symlinks: a test's leftover `data -> /`
+          # walked into /boot/efi and failed the upload. Delete links, never
+          # follow them (bead enhancedchannelmanager-nz8q4).
+          find "$RUNNER_TEMP/python-results" -type l -print -delete
+          # TMPDIR=/proof/results also puts pytest's basetemp (pytest-of-*,
+          # ~121k fixture files) in the results; uploading it pushed the job
+          # past its timeout (bead enhancedchannelmanager-wf6dq.5). Only
+          # receipts, logs and junit are evidence: drop the basetemp trees
+          # and fail loudly if any survive.
+          find "$RUNNER_TEMP/python-results" -type d -name 'pytest-of-*' -prune -exec rm -rf {} +
+          test -z "$(find "$RUNNER_TEMP/python-results" -name 'pytest-of-*' -print)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: alpine-python-native-${{ matrix.arch }}-${{ github.sha }}
+          path: ${{ runner.temp }}/python-results/
+          retention-days: 14
+          if-no-files-found: error
+
+  # Hands a failed first attempt to ci-transient-rerun.yml, which reruns it
+  # once when every failed job's log is a known transient failure (a
+  # mirror.gcr.io quota while pulling the base image or BuildKit, ...) and
+  # carries no test failure. `needs` lists every other job so no failure goes
+  # unseen; backend/tests/unit/test_ci_transient_rerun.py enforces it.
+  request-transient-rerun:
+    name: Request Transient Rerun Evaluation
+    needs:
+      - application
+    if: >-
+      ${{ !cancelled()
+      && (github.event_name == 'push'
+      || (github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository))
+      && contains(needs.*.result, 'failure')
+      && github.run_attempt == 1 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Advisory: this job never decides the run's color. A dispatch error is
+    # a warning annotation, and continue-on-error covers anything else.
+    continue-on-error: true
+    permissions:
+      actions: write
+    steps:
+      - name: Ask CI Transient Rerun to evaluate this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if ! gh workflow run ci-transient-rerun.yml --repo "$REPO" --ref dev \
+              -f run_id="$RUN_ID" -f head_sha="$HEAD_SHA"; then
+            echo "::warning::Could not request a transient-failure rerun evaluation for run $RUN_ID; nothing in it will be retried automatically."
+          fi

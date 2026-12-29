@@ -205,10 +205,7 @@ const settingsBase = {
   smtp_use_tls: true,
   smtp_use_ssl: false,
   discord_configured: false,
-  discord_webhook_url: '',
   telegram_configured: false,
-  telegram_bot_token: '',
-  telegram_chat_id: '',
   mcp_api_key_configured: false,
   telemetry_client_errors_enabled: true,
   dedup_threshold: 0.80,
@@ -227,6 +224,9 @@ const settingsBase = {
   trusted_media_networks: [],
   // nngkg: DBAS outbound-policy mode (default LAN-friendly).
   ssrf_outbound_mode: 'lan_friendly' as const,
+  m3u_snapshot_days: 30,
+  m3u_change_log_days: 90,
+  unique_client_connection_days: 90,
 };
 
 function renderOnIntegrations() {
@@ -438,9 +438,9 @@ describe('PlexIntegrationSection (bd-r5f0c.5 / W5)', () => {
       expect(screen.getByTestId('plex-base-url-input')).toBeInTheDocument();
     });
 
-    fireEvent.change(screen.getByTestId('plex-base-url-input'), {
-      target: { value: 'http://new-plex:32400' },
-    });
+    // Bead ivxuv: the saved base URL. A new one needs the token typed again
+    // (SettingsTab.secretDestination.test.tsx), so the save goes to the saved
+    // server and still omits the blank field.
 
     fireEvent.click(screen.getByRole('button', { name: /save settings/i }));
 
@@ -449,7 +449,7 @@ describe('PlexIntegrationSection (bd-r5f0c.5 / W5)', () => {
     });
 
     const callArgs = vi.mocked(api.saveSettings).mock.calls[0][0];
-    expect(callArgs.plex_base_url).toBe('http://new-plex:32400');
+    expect(callArgs.plex_base_url).toBe('http://old-plex:32400');
     expect(callArgs).not.toHaveProperty('plex_token');
   });
 });

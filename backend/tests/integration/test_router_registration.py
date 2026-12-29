@@ -3,17 +3,17 @@ Integration tests for router registration.
 
 Tests: Verify all routers registered, route prefixes correct,
        no duplicate paths, tags_metadata alignment.
-Uses app.routes introspection — no HTTP calls needed.
+Uses route introspection (route_resolution.iter_api_routes over app.routes) — no HTTP calls needed.
 """
 import pytest
-from fastapi.routing import APIRoute
+from route_resolution import iter_api_routes
 
 from main import app, tags_metadata
 
 
 def _get_api_routes():
-    """Return all APIRoute objects from the app."""
-    return [r for r in app.routes if isinstance(r, APIRoute)]
+    """Return every FastAPI endpoint, included routers expanded."""
+    return list(iter_api_routes(app.routes))
 
 
 def _get_api_paths():

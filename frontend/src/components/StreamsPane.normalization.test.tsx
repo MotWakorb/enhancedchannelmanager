@@ -112,6 +112,7 @@ interface HarnessOptions {
   defaultNormalizeOnCreate?: boolean;
   onCreateChannel?: ReturnType<typeof vi.fn>;
   onCheckConflicts?: ReturnType<typeof vi.fn>;
+  channelProfiles?: React.ComponentProps<typeof StreamsPane>['channelProfiles'];
 }
 
 function BulkCreateHarness({
@@ -121,6 +122,7 @@ function BulkCreateHarness({
   defaultNormalizeOnCreate = false,
   onCreateChannel,
   onCheckConflicts,
+  channelProfiles,
 }: HarnessOptions & {
   onBulkCreateFromGroup: NonNullable<React.ComponentProps<typeof StreamsPane>['onBulkCreateFromGroup']>;
 }) {
@@ -153,6 +155,7 @@ function BulkCreateHarness({
         React.ComponentProps<typeof StreamsPane>['onCreateChannel']
       >}
       onCheckConflicts={onCheckConflicts as React.ComponentProps<typeof StreamsPane>['onCheckConflicts']}
+      channelProfiles={channelProfiles}
       onExternalTriggerHandled={() => {
         setStreamIds(null);
         setManual(false);
@@ -298,11 +301,11 @@ describe('Create Channels "Normalization Rules" control', () => {
     const user = userEvent.setup();
     renderDialog(vi.fn(), { streams: COLLAPSING_STREAMS, defaultNormalizeOnCreate: true });
 
-    await screen.findByRole('button', { name: /Create 1 Channels/i });
+    await screen.findByRole('button', { name: /Create 1 Channel$/i });
     const afterPreview = counter.calls;
     expect(afterPreview).toBeGreaterThan(0);
 
-    await user.click(screen.getByRole('button', { name: /Create 1 Channels/i }));
+    await user.click(screen.getByRole('button', { name: /Create 1 Channel$/i }));
 
     // PIN. The bulk path's second resolution lives in `App.tsx`, which is a
     // stub here, so this cannot go red at this layer — the red proof that the
@@ -390,7 +393,7 @@ describe('Create Channels channel count', () => {
     });
 
     // "US: CNN HD" and "CNN" both resolve to "CNN", so this is ONE channel.
-    expect(await screen.findByRole('button', { name: /Create 1 Channels/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Create 1 Channel$/i })).toBeInTheDocument();
     expect(await screen.findByText(/1 duplicate.? merged/i)).toBeInTheDocument();
   });
 
@@ -402,7 +405,7 @@ describe('Create Channels channel count', () => {
       defaultNormalizeOnCreate: true,
     });
 
-    expect(await screen.findByRole('button', { name: /Create 1 Channels/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Create 1 Channel$/i })).toBeInTheDocument();
 
     await openNormalizationSection(user);
     await user.click(screen.getByRole('checkbox', { name: /Apply normalization rules/i }));
@@ -421,7 +424,7 @@ describe('Create Channels channel count', () => {
       onCheckConflicts,
     });
 
-    await user.click(await screen.findByRole('button', { name: /Create 1 Channels/i }));
+    await user.click(await screen.findByRole('button', { name: /Create 1 Channel$/i }));
 
     expect(onCheckConflicts).toHaveBeenCalledWith(200, 1);
   });
@@ -454,7 +457,7 @@ describe('Create Channels channel count', () => {
     await screen.findByText(/1 name will change/i);
     await user.click(screen.getByRole('radio', { name: /Combine into single channel group/i }));
 
-    expect(await screen.findByRole('button', { name: /Create 1 Channels/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Create 1 Channel$/i })).toBeInTheDocument();
   });
 
   it('stages one channel per group when two groups resolve to the same name', async () => {
@@ -482,7 +485,7 @@ describe('Create Channels channel count', () => {
     });
 
     // Wait for the resolution to land before reading the list.
-    await screen.findByRole('button', { name: /Create 1 Channels/i });
+    await screen.findByRole('button', { name: /Create 1 Channel$/i });
 
     const preview = screen.getByText('Channels (first 10)');
     const list = preview.parentElement!.querySelector('.preview-list')!;
@@ -625,7 +628,7 @@ describe('Create Channels before the names are resolved', () => {
     gate.release();
 
     // Once resolved, the count is the one submission will use.
-    await user.click(await screen.findByRole('button', { name: /Create 1 Channels/i }));
+    await user.click(await screen.findByRole('button', { name: /Create 1 Channel$/i }));
     expect(onCheckConflicts).toHaveBeenCalledWith(200, 1);
     expect(onBulkCreateFromGroup).toHaveBeenCalledTimes(1);
   });
@@ -644,7 +647,7 @@ describe('Create Channels before the names are resolved', () => {
     expect(list.textContent).not.toContain('US: CNN HD');
 
     gate.release();
-    await screen.findByRole('button', { name: /Create 1 Channels/i });
+    await screen.findByRole('button', { name: /Create 1 Channel$/i });
     expect(list.textContent).toContain('CNN');
   });
 });
@@ -747,5 +750,43 @@ describe('Manual entry "Normalization Rules" control', () => {
     // ...and the operator is told the rules did not run, so an unchanged name
     // does not read as "the rules matched nothing".
     expect(await screen.findByText('Normalization failed')).toBeInTheDocument();
+  });
+});
+
+describe('Create Channels dialog count copy agrees in number (bead enhancedchannelmanager-9vyuc)', () => {
+  const PROFILES = [
+    { id: 1, name: 'One Channel Profile', channels: [7] },
+    { id: 2, name: 'Two Channel Profile', channels: [7, 8] },
+  ];
+
+  it('uses singular forms when one stream makes one channel', async () => {
+    const user = userEvent.setup();
+    renderDialog(vi.fn(), { channelProfiles: PROFILES });
+
+    expect(await screen.findByRole('heading', { name: 'Create Channel from 1 Selected Stream' })).toBeInTheDocument();
+    const create = await screen.findByRole('button', { name: /Create 1 Channel$/ });
+    await waitFor(() => expect(create).toBeEnabled());
+    expect(screen.getByText('Channel 200')).toBeInTheDocument();
+    expect(screen.queryByText(/Channels 200/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByText('Channel Profiles'));
+    expect(screen.getByText('(1 channel)')).toBeInTheDocument();
+    expect(screen.getByText('(2 channels)')).toBeInTheDocument();
+  });
+
+  it('pins the multi-group summary string, including the space after the colon', async () => {
+    renderMultiGroupDialog();
+
+    const summary = (await screen.findByText(/groups? selected:/)).closest('span') as HTMLElement;
+    expect(summary.textContent).toBe('2 groups selected: UK | News, US | News');
+  });
+
+  it('keeps plural forms when two streams make two channels', async () => {
+    renderDialog(vi.fn(), { streams: COLLAPSING_STREAMS });
+
+    expect(await screen.findByRole('heading', { name: 'Create Channels from 2 Selected Streams' })).toBeInTheDocument();
+    const create = await screen.findByRole('button', { name: /Create 2 Channels$/ });
+    await waitFor(() => expect(create).toBeEnabled());
+    expect(screen.getByText('Channels 200 - 201')).toBeInTheDocument();
   });
 });

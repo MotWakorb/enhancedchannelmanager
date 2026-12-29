@@ -1,0 +1,23 @@
+HTTP/2.0 200 OK
+Content-Type: application/json; charset=utf-8
+Date: Sun, 13 Dec 2026 05:16:55 GMT
+X-Github-Request-Id: DC64:70F7:4E3AE1:DB5FB3:6B1E2A47
+X-Ratelimit-Limit: 5000
+X-Ratelimit-Remaining: 4918
+X-Ratelimit-Reset: 1797139440
+X-Ratelimit-Resource: core
+X-Ratelimit-Used: 82
+
+{
+  "id": 49034574272,
+  "name": "Stable Alpine Native Python Acceptance",
+  "head_branch": "ci/transient-rerun-yhxx7",
+  "head_sha": "1fa4bb3eda5d0b2952dcee2a3a58895ac4ca6b80",
+  "event": "pull_request",
+  "status": "completed",
+  "conclusion": "failure",
+  "run_attempt": 1,
+  "html_url": "https://github.com/MotWakorb/enhancedchannelmanager/actions/runs/49034574272",
+  "created_at": "2026-12-12T22:29:24Z",
+  "updated_at": "2026-12-12T23:58:25Z"
+}

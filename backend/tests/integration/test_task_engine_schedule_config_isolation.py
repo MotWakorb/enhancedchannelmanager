@@ -217,6 +217,7 @@ async def test_schedule_config_is_restored_after_task_exception(
 
     assert result is not None
     assert result.success is False
-    assert result.error == "deliberate schedule failure"
+    # f88y3.14: the stored error is the safe mapping, not the raw text.
+    assert result.error == "RuntimeError (see the server log for details)"
     _assert_schedules_advanced(session_factory, failing.id)
     _assert_persisted_and_singleton_config_unchanged(instance, session_factory)

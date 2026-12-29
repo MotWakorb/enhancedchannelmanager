@@ -1,0 +1,125 @@
+{
+  "_comment": "Shared base-URL normalization vectors (bead ivxuv). Asserted by BOTH frontend/src/utils/outboundBaseUrl.test.ts (normalizeOutboundBaseUrl) and backend/tests/unit/test_outbound_base_url_vectors.py (routers.settings._base_url_syntax), so the Settings page asks for a media server's key exactly when the save sees a new base URL. 'normalized' is the scheme://netloc the save compares with the stored value, or null when the save refuses the URL as malformed. Generated from the Python function; change a vector here and both suites must still pass.",
+  "vectors": [
+    {
+      "input": "http://emby.stored.test:8096",
+      "normalized": "http://emby.stored.test:8096"
+    },
+    {
+      "input": "http://emby.stored.test:8096/",
+      "normalized": "http://emby.stored.test:8096"
+    },
+    {
+      "input": "http://emby.stored.test:8096/emby/web/index.html?x=1#top",
+      "normalized": "http://emby.stored.test:8096"
+    },
+    {
+      "input": "https://jellyfin.stored.test?x=1",
+      "normalized": "https://jellyfin.stored.test"
+    },
+    {
+      "input": "HTTP://Emby.Stored.Test:8096",
+      "normalized": "http://Emby.Stored.Test:8096"
+    },
+    {
+      "input": "  http://emby.stored.test:8096",
+      "normalized": "http://emby.stored.test:8096"
+    },
+    {
+      "input": "\u0000\u001fhttp://emby.stored.test:8096",
+      "normalized": "http://emby.stored.test:8096"
+    },
+    {
+      "input": "http://emby.stored\t.test:80\r\n96",
+      "normalized": "http://emby.stored.test:8096"
+    },
+    {
+      "input": "http://emby.stored.test:8096 ",
+      "normalized": null
+    },
+    {
+      "input": "http://emby.stored.test:",
+      "normalized": "http://emby.stored.test:"
+    },
+    {
+      "input": "http://emby.stored.test:99999",
+      "normalized": null
+    },
+    {
+      "input": "http://emby.stored.test:80a",
+      "normalized": null
+    },
+    {
+      "input": "http://user@emby.stored.test:8096",
+      "normalized": "http://user@emby.stored.test:8096"
+    },
+    {
+      "input": "http://emby.stored.test:8096@evil.test",
+      "normalized": "http://emby.stored.test:8096@evil.test"
+    },
+    {
+      "input": "http://emby.stored.test@evil.test",
+      "normalized": "http://emby.stored.test@evil.test"
+    },
+    {
+      "input": "http://evil.test#@emby.stored.test:8096",
+      "normalized": "http://evil.test"
+    },
+    {
+      "input": "http://evil.test?@emby.stored.test:8096",
+      "normalized": "http://evil.test"
+    },
+    {
+      "input": "http://evil.test/@emby.stored.test:8096",
+      "normalized": "http://evil.test"
+    },
+    {
+      "input": "http://[::1]:8096/web",
+      "normalized": "http://[::1]:8096"
+    },
+    {
+      "input": "http://[::1",
+      "normalized": null
+    },
+    {
+      "input": "http://user@:8096",
+      "normalized": null
+    },
+    {
+      "input": "http://",
+      "normalized": null
+    },
+    {
+      "input": "http:emby.stored.test",
+      "normalized": null
+    },
+    {
+      "input": "emby.stored.test:8096",
+      "normalized": null
+    },
+    {
+      "input": "ftp://emby.stored.test",
+      "normalized": null
+    },
+    {
+      "input": "",
+      "normalized": null
+    },
+    {
+      "input": "h+t.p://x",
+      "normalized": null
+    },
+    {
+      "input": "http://user@pass@emby.stored.test:8096",
+      "normalized": "http://user@pass@emby.stored.test:8096"
+    },
+    {
+      "input": "http://user@[::1]:8096",
+      "normalized": "http://user@[::1]:8096"
+    },
+    {
+      "input": "http://u@x:y@emby.stored.test:8096",
+      "normalized": "http://u@x:y@emby.stored.test:8096"
+    }
+  ]
+}

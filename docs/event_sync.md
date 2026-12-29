@@ -19,6 +19,119 @@
 
 ## Overview
 
+### Optional Stale Attachment Cleanup
+
+Under **Behavior**, **Detach stale streams attached by this rule** is off by
+default (`detach_stale_streams` absent or false). It applies to normal manual,
+already-configured automatic and prepared runs; preview remains read-only.
+Cleanup can remove an old attachment after a native channel is renamed in place,
+including when no replacement matches.
+
+Only confirmed attachments owned by the current rule's creation identity are
+eligible. The channel UUID and stream account must still agree with the journal.
+The channel must be native auto-created with a known `auto_created_by` account.
+A stream from the `auto_created_by` account is never detached when its group is
+one of the master's native groups (`same_account_protected`):
+
+- the master group the rule names;
+- with a [Channel Group Override](#using-a-dispatcharr-channel-group-override),
+  the group the master's channels actually live in (the override target);
+- any group that overrides into either of those, read from both the combined
+  group settings and the owner account's own settings (Dispatcharr stores an
+  override per account).
+
+This covers the streams Dispatcharr auto-sync placed on the channel. It also
+covers any other owner-account stream from those groups, such as one this rule
+attached with `include_master_group_streams`. These stay attached even when the
+journal records the attachment, and every such stream is protected, not merely
+the first one.
+
+A stream from the same account but from any other group is an ordinary Event
+Sync attachment. It is detached on the same ownership proof as a stream from
+another provider. A same-account stream is kept with `stream_group_unknown` if
+its group cannot be read, and with `native_groups_unknown` if the master's
+native groups cannot be worked out. `source_stream`, order and names are not
+native-parent authority. Existing matching criteria still decide staleness.
+
+Dispatcharr deletes an auto-created channel during an M3U sync once the channel
+has no stream left from its owner account. If the owner's own auto-synced stream
+is already gone and only streams this rule attached from that provider are
+keeping the channel, detaching them lets Dispatcharr delete the channel.
+
+Manual/preexisting attachments, other-rule attachments, missing or expired
+ownership history, malformed identities, failed dependencies and incomplete
+reads are preserved. Unparsed or ambiguous matching is not proof of staleness.
+Preview and execution details display would-detach, detached and preserve reasons.
+When editing a saved rule, inline cleanup preview carries `cleanup_rule_id` so
+it can evaluate the draft with that saved rule's ownership and review context.
+Unsaved rules cannot claim historical ownership.
+
+New cleanup-enabled writes commit a journal intent before PATCH and confirm its
+outcome afterward, on private SQLite connections. Prepared planning only records
+the operation; real replay writes the intent. A failed intent prevents the write.
+Uncertain HTTP outcomes block subsequent cleanup rather than being reported as
+success. A detach whose stream is already off the channel when ECM reads it
+(someone else removed it after the cleanup plan read the channel) sends nothing.
+It is shown `preserve` with `stream_already_detached`, it is not among the run's
+saved changes, and the run's remaining detaches go on. Rollback uses surgical membership inverses, with or without a snapshot;
+missing/expired recovery evidence or partial failures do not mark a run rolled
+back. A rollback attempt that fails part-way lists every change it left in
+`streams_not_restored` and flags the run `rollback_incomplete`, which keeps the
+run's saved changes and journal rows (its own inverse rows included) past
+retention until a retry finishes. A retry resumes an inverse the earlier attempt
+started: the inverse removes or puts back one stream on a fresh read and is
+confirmed by reading the channel back, so it does not matter whether the earlier
+write landed.
+
+A change whose intent was written but whose write was never sent is journaled
+`cancelled`. That happens when the re-read just before the write shows the
+change is no longer needed (the stream is already where it would put it) or no
+longer safe (the channel or stream changed). The rollback skips it: it is not
+undone, it is not listed in `streams_not_restored`, and neither the run's saved
+changes nor the journal count include it. A stream someone else put on or took
+off the channel is left as they left it. A run whose only changes were
+cancelled rolls back with nothing to undo.
+
+A change the run itself left uncertain (its write's response was lost, so
+nobody knows whether it landed) blocks later cleanup on its channel until a
+rollback of that run resolves it. The rollback applies the same inverse to it:
+the inverse restores the stream's pre-run state whatever the run's write did,
+and the change is marked reverted, which lifts the block, only once a read of
+the channel shows that state. If the rollback cannot confirm it, the change
+stays uncertain and blocking, the execution lists it marked `uncertain` with an
+`uncertainReason`, and the run stays flagged rather than ageing out. A retry
+can still resolve it after `fresh_read_failed`, `verification_mismatch` or
+`write_failed`, so the route answers 200 with `retryable`. After
+`identity_changed` (the channel was recreated, or the stream is gone or on
+another account), `native_protected`, `change_pending` (another unconfirmed
+change on the channel) or `unresolvable`, a retry would stop at the same change,
+so the route answers HTTP 400 naming the change and the reason. The run's
+uncertain change is not among its saved changes (only confirmed writes are), so
+the journal count the rollback checks leaves it out. The prepared-plan replay
+compensation, which runs while the failed write may still land, does not
+resolve it. One risk remains: a write that Dispatcharr applies late, after the
+rollback confirmed the pre-run state, is not undone.
+
+The rollback undoes the run's journal rows, which hold everything an inverse
+needs. The run's saved changes only cross-check that the journal is complete
+and that the run changed nothing else. After `auto_creation_blob_days` clears
+them (and before `journal_days` removes the journal), the run record stands in:
+the rollback goes ahead when the run was a pure Event Sync run that created and
+updated nothing else, and its summary's attaches and detaches (attaches checked
+against the run's stream merges) match the journal. Otherwise it refuses with
+HTTP 400 and names what is missing; nothing is changed.
+
+Mixed non-stream rollback and overlapping
+generic prepared compensation are refused rather than restoring full preimages
+over unrelated current streams.
+
+History created before durable ownership evidence existed is not backfilled or
+adopted. Retention is unchanged: when proof expires, cleanup preserves the stream.
+Avoid simultaneous manual edits or native sync while running: Dispatcharr replaces
+the full stream list and offers no compare-and-swap. Fresh rereads preserve
+unrelated memberships observed before PATCH, but cannot make that API atomic
+against concurrent external writers.
+
 Operators with multiple IPTV providers get N duplicate channels per
 sports/PPV event, one per provider's auto-sync event group, because the
 same real-world event is named differently by every provider (slot
@@ -53,6 +166,21 @@ channels are the ones every other provider's stream will attach to, so
 picking the group with the best coverage minimizes how many events end up
 in the [unmatched list](#events-missing-entirely-master-as-ceiling).
 
+The master must be an **M3U-backed** group: one that appears in an M3U
+account's group settings, or that is the target of a [Channel Group
+Override](#using-a-dispatcharr-channel-group-override) on such a group (the
+pre-flight reads the target's auto-sync state through its source). That is
+an ownership constraint, not a lookup detail. Dispatcharr owns the master
+channels' lifecycle (it creates, updates and deletes them from the
+auto-synced group), and ECM only ever attaches streams to channels that
+already exist there. A Dispatcharr channel group you built by hand, with
+no M3U group feeding it directly or through an override, is therefore
+**not supported as a master**; the pre-flight reports it under
+`group_settings_found` and says so. When the master is scoped to a specific
+provider, the pre-flight checks only that provider's row for the group, and
+a miss there is reported as a missing provider/group association (with a
+note if another account does carry the group), not as an unbacked group.
+
 ### 2. Turn secondary auto-sync OFF
 
 For **every other** provider's event group, disable `auto_channel_sync` in
@@ -75,20 +203,30 @@ kind chooser (not Standard rule: Event Sync rules carry a JSON config
 instead of conditions/actions and never run in a Standard rule's engine
 path):
 
-![Create Rule modal with two kind options: Standard rule (conditions + actions) and Event Sync rule (one channel per live event across providers, preview-only in this phase)](images/event_sync/1-kind-chooser.png)
+![Create Rule modal with two kind options: Standard rule (conditions + actions) and Event Sync rule (one channel per live event across providers; preview first, manual runs attach)](images/event_sync/1-kind-chooser.png)
 
 ### 4. Configure master + secondary groups
 
-Name the rule, then pick the master group and the secondary group(s) from
-the dropdowns. The editor shows **live** auto-sync status per group and
-warns immediately if the master is OFF or a secondary is still ON:
+The editor is a four-step wizard: **Scope**, **Matching**, **Behavior** and
+**Review**. A strip of numbered step buttons runs across the top and you can
+jump to any step at any time; **Back** and **Next** sit at the bottom, and the
+right-hand panel keeps a plain-language summary of what the rule will do, the
+impact of the current step and the **Preview matches** button in view on every
+step.
 
-![Create Event Sync Rule editor: Master group dropdown showing "USA | Peacock Events (auto-sync OFF)" with a warning banner explaining Dispatcharr creates no master channels until auto_channel_sync is enabled](images/event_sync/2-editor-master-guidance.png)
+On **Scope**, name the rule, then pick the master group (one radio button) and
+the secondary group(s) (checkboxes) from the two group lists. Each row shows
+its provider, its **live** auto-sync status and its stream count, and flags a
+mismatch immediately: a master with auto-sync OFF, or a secondary with it still
+ON, gets a warning with a **Fix: turn auto-sync ON/OFF for …** button right
+under the row:
+
+![Create Event Sync Rule editor, Scope step: the Master group list with "Example PPV Events" selected, its "Auto-sync OFF" badge flagged, and a warning under the row explaining that a master needs auto-sync ON so Dispatcharr owns the channels, with a Fix button; the right-hand panel shows the rule summary and a disabled Preview matches button](images/event_sync/2-editor-master-guidance.png)
 
 Fix any warning here before moving on. The same checks re-run as
 [pre-flight](#pre-flight-checks) on every preview.
 
-Both dropdowns list only groups **enabled** on their M3U/provider account by
+Both group lists show only groups **enabled** on their M3U/provider account by
 default. A real instance can have hundreds of groups, and most are not
 relevant to this rule. Check **Show all groups** above the pickers to reveal
 disabled groups too (useful for a temporarily-disabled group, or one with no
@@ -99,23 +237,30 @@ selection.
 
 ### 5. Keep the shipped default pattern
 
-The **Parse patterns** section ships with the two built-in patterns
-pre-selected (`slot-title-day-first-date`, `slot-title-month-first-date`).
-These cover the most common live-stream shape: optional two-digit slot
-prefix, title, `@ <date> <time>`. Most rules never need a custom
+On the **Matching** step, the **Parse patterns** section ships with the three
+built-in patterns pre-selected (`slot-title-day-first-date`,
+`slot-title-month-first-date`, `slot-title-numeric-date`). These cover the
+most common live-stream shapes: optional two-digit slot prefix, title,
+`@ <date> <time>`. Most rules never need a custom
 regex. See the [pattern cookbook](#pattern-cookbook) below if your
 provider's names don't fit.
 
 ### 6. Use Test Patterns
 
-Before trusting a pattern selection, expand **Test patterns against sample
-names**, paste (or fetch live) sample stream names from your groups, and
-run the test. It shows exactly what title / date / time each pattern
+Before trusting a pattern selection, still on the **Matching** step, expand
+**Test patterns against sample names**, paste (or fetch live) sample stream
+names from your groups, and click **Test patterns**. It shows one table per
+selected pattern, with exactly what title / date / time each pattern
 extracts per name, using the *same* server-side extraction machinery the
 matcher uses at preview time, so a green row here is a green row in the
 preview, not a guess:
 
-![Test Patterns table showing raw names against Title/Date/Time columns and a Parse status column: several "Fubo Sports Network NN :" placeholder rows flagged "Incomplete date/time" next to one fully "Parsed" row](images/event_sync/3-test-patterns.png)
+![Matching step with the "Test patterns against sample names" panel open: the "Title @ Month-first date (built-in)" table lists raw names against Title, Date and Time columns and a Parse status column; the two month-first names show "Parsed" while a day-first name shows "Incomplete date/time"](images/event_sync/3-test-patterns.png)
+
+Each table tests one pattern against every sample, so a name written in
+another pattern's date shape is flagged in this table and parsed in that
+pattern's own. What matters is that every real name is **Parsed** by at least
+one selected pattern.
 
 A row flagged **Incomplete date/time** means Event Sync will never guess
 that name's start time. It will show up as a `parse_failed` stream in
@@ -132,10 +277,15 @@ is a real calendar date before it ever compares times.
 
 ### 7. Read the Preview
 
-Click **Preview matches**. The response is a zero-write dry run against
-live Dispatcharr data:
+Click **Preview matches** (in the right-hand panel; it is available from every
+step, and the **Review** step shows the full detail rather than just the
+summary line). The response is a zero-write dry run against live Dispatcharr
+data:
 
-![Event Sync preview: a pre-flight warning banner for a master group with auto-sync OFF, a summary line "0 would attach, 0 ambiguous (skipped), 11 unmatched, 55 parse failures · 0 master channels", and per-stream match cards](images/event_sync/4-preview-summary.png)
+![Review step with the preview run: the right-hand panel shows the summary line "3 would attach, 1 ambiguous (skipped), 3 unmatched, 7 parse failures · 6 master channels" followed by the first match card, a secondary stream with the master channel it would attach to](images/event_sync/4-preview-summary.png)
+
+Change a setting after running a preview and the panel marks the result
+"Settings changed — re-run" until you run it again.
 
 Read it top to bottom:
 
@@ -156,11 +306,13 @@ it with a **manual pipeline Run**. See
 [Running the attach path](#running-the-attach-path-phase-1b). Preview
 itself never writes; the attach only happens on a run you trigger.
 
-Saved Event Sync rules carry a badge in the rule list. Their per-rule
-**Run** / **Dry Run** icons remain hidden in this phase (execute them via
-the pipeline-level manual Run, or the single-rule run API):
+Saved Event Sync rules carry a badge in the rule list. Like every rule, they
+have per-rule **Run** (play) and **Test** (eye, dry run) icons in the Actions
+column. Test is a dry run; Run attaches streams, so it asks you to confirm
+first. (You can also run the rule from the pipeline-level manual Run, or the
+single-rule run API.)
 
-![Channel Pipeline rule list showing a "Live Events (multi-provider)" rule with an "Event Sync" badge, and no play/eye/dry-run icons in its Actions column (only edit, duplicate, delete)](images/event_sync/7-rule-list-badge.png)
+![Channel Pipeline rule list showing a "Live Events (multi-provider)" rule with an "Event Sync" badge and the same Run, Test, enable/disable, edit, duplicate and delete icons in its Actions column as the standard rules](images/event_sync/7-rule-list-badge.png)
 
 ## Pattern cookbook
 
@@ -210,8 +362,8 @@ Peacock 14: Mercury vs. Aces @ 11 Jul 06:00 PM ET
 
 Parses to title `Mercury vs. Aces`, start `11 Jul 06:00 PM ET`. This is
 the **`slot-title-day-first-date`** built-in, also pre-selected by
-default; the two built-ins run in order and the first complete match
-wins, so most rules can leave both on and cover both date shapes without
+default; the built-ins run in order and the first complete match
+wins, so most rules can leave them all on and cover every date shape without
 any per-provider configuration.
 
 ```
@@ -404,6 +556,7 @@ backward compatibility; the rule editor now reads and writes the nested shape.
 | `assume_current_date` | no (default **false**) | When true, a listing that carries a **time but no date** is placed on the **current date** so it becomes matchable, deliberately relaxing the never-guess-the-date rail. Accepts the cross-day match risk. See [Dateless live listings](#dateless-live-listings). |
 | `demote_stale_dateless` | no (default **true**) | bead jqwfq: guard for `assume_current_date`. When true (the default), a would-attach whose **dateless** stream name was **already present in the provider's previous-day M3U snapshot** is routed to the [review queue](#reviewing-ambiguous-matches-phase-2-review-queue) (reason `stale_dateless_stream_name`) instead of auto-attached: a name left over from yesterday must not attach to today's master. Positive snapshot membership is the only demoting signal (missing/capped snapshots **fail open** and never demote); dated names are never touched; a prior review-queue **accept** of the pairing outranks the guard. Set **false** only for recurring daily events whose names legitimately repeat every day. Inert unless `assume_current_date` is on. See [Reviewing ambiguous matches](#reviewing-ambiguous-matches-phase-2-review-queue). |
 | `parse_master_from_stream` | no (default **false**) | When true, each master channel's event identity (title + time) is read from its **first attached stream's name** instead of the channel name, so master channels can be named freely. A master with no attached stream is skipped. See [The master channels' date+time must be in their NAMES](#the-master-channels-datetime-must-be-in-their-names). |
+| `pin_master_stream_first` | no (absent = **follows `parse_master_from_stream`**) | When the rule's stream order runs (only if one is set), and whenever a stream probe reorders streams afterwards (with or without a stream order), keep each master channel's **auto-sync master stream at position 1** and sort only the streams ECM attached below it. A manual sort is not covered (the next automatic reorder restores the order). An explicit `true`/`false` always wins; when the key is absent the effective value is `true` if `parse_master_from_stream` is `true`, otherwise `false`. The validator never fills it in, so an absent key keeps following the parse flag. A channel whose master stream cannot be identified as exactly one stream keeps its order that run. See [Keeping the master stream first](#keeping-the-master-stream-first). |
 | `promote_unmatched` | no (default **false**) | bead ti939.4.1: opt-in promotion of **unmatched secondary-only events** to ECM-managed channels: the ONE sanctioned exception to "ECM never creates channels". Absent means the feature is completely invisible (no preview keys, no Pass 4 participation). **With this on, ECM CREATES and DELETES channels** in `promote_target_group_id`. See [Promoting unmatched events](#promoting-unmatched-events-phase-3-opt-in). |
 | `promote_target_group_id` | when promoting | The **dedicated ECM-owned channel group** promoted event channels live in. Required when `promote_unmatched` is true. The master group (Dispatcharr-owned) and every secondary group are refused, per ownership rails. Treat this group as ECM's: channels in it appear and disappear with the provider playlist. |
 | `max_promote_per_run` | no (default 25) | Per-run cap on **new** promoted channels (1–200; filled on promotion-enabled configs). On overage the run stops creating, warns, and records the overage. Adopting an existing promoted channel (idempotent re-runs) never consumes the cap. |
@@ -625,6 +778,8 @@ Mechanics and policy:
   The shipped dictionary is empty by design.
 * The dictionary applies to every Event Sync rule (preview, manual runs
   and auto-runs all read the same setting), and changes are journaled.
+* Because the dictionary is install-wide, only an administrator can change
+  it when authentication is on. Other signed-in users see it read-only.
 * API: `GET`/`PUT /api/event-sync/team-aliases`; MCP:
   `get_event_sync_team_aliases` / `update_event_sync_team_aliases`.
 
@@ -705,7 +860,7 @@ report the current state.
    cookbook](#pattern-cookbook) and verify with [Test
    Patterns](#6-use-test-patterns) before assuming the matcher is broken:
 
-   ![Parse failures panel listing "NFL Game Pass" and "CA | Fubo Sports Network" groups with per-name bullet lists and a (no_parsed_time) reason tag next to each group heading](images/event_sync/6-parse-failure-panel.png)
+   ![Parse failures panel listing the "Sample Network Events" and "Demo Cable Events" groups with per-name bullet lists and a (no_parsed_time) reason tag next to each group heading](images/event_sync/6-parse-failure-panel.png)
 
 ### Events missing entirely (master-as-ceiling)
 
@@ -718,7 +873,7 @@ Dispatcharr does, from the master group. Every preview reports these
 streams explicitly in the **unmatched secondary streams** list so you
 have visibility into how much coverage you're losing:
 
-![Unmatched secondary streams table: stream name, provider, parsed title, parsed start, and a "Best candidate: None in time window" column for each row](images/event_sync/5-unmatched-parse-failures.png)
+![Unmatched secondary streams table in the Review step's preview panel: stream name and provider columns visible, with the parsed title, parsed start and "Best candidate" columns reachable by scrolling the table sideways, followed by the start of the Parse failures section](images/event_sync/5-unmatched-parse-failures.png)
 
 If this list is large and consistently the same events, you have two
 options: pick a different (broader) master group, or opt into
@@ -826,7 +981,19 @@ fix](#guided-setup-the-confirmed-auto-sync-fix) below):
   channels exist and the whole feature silently matches nothing);
 * every secondary group has `auto_channel_sync` **OFF** (otherwise
   Dispatcharr is creating duplicate channels from a stream-source group);
-* every configured group still exists in some account's group settings.
+* every configured group still exists in some account's group settings
+  (`group_settings_found`), directly or, for a whole-group scope, as the
+  target of a [Channel Group
+  Override](#using-a-dispatcharr-channel-group-override) on an auto-synced
+  group. For a whole-group **master** this is the M3U-backed ownership
+  constraint described in [Pick the master group](#1-pick-the-master-group):
+  a hand-curated channel group is not supported as a master, and the
+  failure message says so rather than reporting a missing group. For a
+  **provider-scoped master** the check consults only the selected
+  provider's row, so the message names that provider/group association
+  and says whether another account carries the group. For a **secondary**
+  it means the provider group was removed or renamed, or that provider no
+  longer carries it.
 
 Failures surface in the preview/run results with the expected/actual
 setting and which group failed: they never silently block the preview;
@@ -1021,7 +1188,8 @@ The completion notification also carries the unattended attach count
 ### Circuit breaker interaction
 
 The channel pipeline's run-on-refresh circuit breaker (tripped by the
-startup crash-sentinel after an abandoned run, e.g. an OOM kill) now gates
+startup crash-sentinel after an abandoned run, e.g. an OOM kill; a graceful
+stop records its run as interrupted and does not trip it, GH #1206) now gates
 the event_sync auto-run chain too (bead ixujz): while tripped, opted-in
 event_sync rules do **not** run unattended. Manual runs stay available:
 manual is the recovery surface. Clear the breaker deliberately via
@@ -1227,14 +1395,96 @@ order**.
   `stream_name`, `stream_name_natural`, `smart_sort`), but
   `provider_order` is the one this recipe needs; `quality` requires
   probe stats to be useful.
-* Interaction with **dummy EPG**: guide text comes from parsing the
-  master channel's *name* (or its first stream's name with
-  *parse master from stream*), not from stream order: stream sort
-  changes which provider's feed **plays**, not what the guide says. The
-  two combine cleanly: dummy EPG for programme info, provider order for
-  the feed.
+* Interaction with **dummy EPG**: ECM's dummy EPG profile parses the
+  master channel's *name*, so stream sort changes which provider's feed
+  **plays**, not what the guide says. Two setups do read the **first
+  stream** instead: *parse master from stream*, and Dispatcharr's own
+  dummy EPG when its regex runs on stream names. For those, keep the
+  master stream first (next section).
 * Dry-run (Test) reports `Would reorder N streams in '<channel>' by
   provider order (M3U account priority)` without writing.
+
+### Keeping the master stream first
+
+The first stream on a master channel matters for two things:
+
+* **Dispatcharr's dummy EPG** reads the event title and start time from
+  the channel's first stream name.
+* **Read master event time from the attached stream**
+  (`parse_master_from_stream`) reads the master's identity from the first
+  stream too.
+
+A sort can move one of the streams ECM attached to the top. Probe results
+for the same event are often a few kbps apart, so this can happen on any
+run. When it does, the guide entry and the rule's own matching can both
+break. To stop it, turn on **Keep auto-sync master stream at position 1**
+under Behavior → Stream order (`pin_master_stream_first`). The auto-sync
+master stream stays first and only the streams ECM attached are sorted
+below it, in every sort mode.
+
+**What it covers.** Two automatic reorders honour the option:
+
+* the rule's own stream order, applied after every run of the rule. This
+  only happens when the rule has a stream order set;
+* the **automatic reorder after a stream probe** (**Settings →
+  Maintenance → Automatically reorder streams in channels after probe
+  completes**, including scheduled and bulk probes), for the master
+  channels of every enabled Event Sync rule that has the option on. This
+  applies **even when the rule has no stream order**, so the checkbox is
+  shown either way.
+
+A **manual** sort is not covered: Smart Sort from the channel's stream
+list, or a reorder you make by hand or through the API or MCP, does exactly
+what you ask, including moving the master stream. The next automatic
+reorder (the rule's next run when it has a stream order, or the next probe
+reorder) puts the master stream back on top.
+
+**Default.** If you never set the checkbox, it follows **Read master event
+time from the attached stream**: on when that is on, off when it is off.
+The editor says which default applies. Ticking or unticking the checkbox
+stores your choice, and **Use default** clears it again.
+
+**Existing rules.** A rule saved before this option existed behaves as
+before, unless it has **Read master event time from the attached stream**
+on and a stream order set. Such a rule now keeps the auto-sync master
+stream first. Untick the option to get the old behaviour back.
+
+**How the master stream is found.** It is the one attached stream from
+the channel's own auto-sync account (`auto_created_by`) whose M3U group is
+the rule's master group, or the original group when the master is a
+[Channel Group Override](#using-a-dispatcharr-channel-group-override)
+target. This matches how Dispatcharr's auto-sync assigns streams to the
+channels it creates.
+
+**Extra reads.** A rule run makes one extra Dispatcharr read to get each
+stream's account and group. Each probe auto-reorder makes one read of the
+Event Sync rules from ECM's database and, when a rule has the option on,
+one Dispatcharr group-settings read. When no Smart Sort criterion already
+needs stream details, the probe reorder also reads the streams of each
+channel in a pinned rule's master group (one read per such channel; the
+bulk-probe reorder does it in one read). If the group-settings read fails
+while a rule has the option on, that probe reorder is skipped and a
+warning is logged.
+
+**When it cannot be found** (the channel is auto-created but has no
+auto-sync account, more than one stream matches, or a stream's details
+could not be read), that channel keeps its current order: it is not
+sorted at all.
+
+* On a **rule run**, the execution log records `Stream reorder skipped in
+  '<channel>': auto-sync master stream not identifiable (<reason>); order
+  left unchanged`, and a dry run (Test) lists `Would leave order unchanged
+  in '<channel>': ...`. A rule run also skips a master channel where no
+  stream matches.
+* On a **probe reorder**, only an INFO line goes to the server log. A
+  channel in the master group that is clearly not an Event Sync master (a
+  manual channel, or one with no stream from the auto-sync account in the
+  master group) is sorted as usual.
+
+A channel whose master stream was moved down earlier is put back on top on
+the next run. Dry run and the execution log add `(auto-sync master stream
+kept first)` to the reorder line, as does the probe's journal entry.
+Standard (non-Event Sync) rules are not affected.
 
 ## Reviewing ambiguous matches (Phase 2 review queue)
 
@@ -1271,6 +1521,27 @@ channel, with the full evidence the matcher saw, never just a score:
   never attach (not even if a later run's score drifts into the attach
   band) and never re-enters the queue. Nothing is written to Dispatcharr.
 
+### Discarding stale questions and optional retention
+
+Select individual cards, or use **Select rendered reviews** to select the
+current rendered queue page, then choose **Discard selected**. The confirmation
+names the exact count. The request contains only those row IDs; it does not
+recompute a filter or expand to newer arrivals. The result reports IDs that were
+already removed or no longer pending, and refreshes the queue after success.
+Discard removes a question only: it does not detach a stream and cannot delete
+an accepted, rejected, or superseded decision.
+
+Automatic retention is configured under **Settings → Scheduled Tasks → Database
+Cleanup** as **Event Sync pending review retention (days)**. It defaults to `0`
+(disabled), so upgrades delete nothing until an operator opts in. Valid values
+are integer days from `0` through `3650`; `0` disables retention and `1..3650`
+enables it. Each Database Cleanup pass deterministically deletes at most 200
+pending rows whose `last_seen_at` is **strictly less than** the UTC epoch-millisecond
+cutoff. A row exactly on the cutoff, a newer row, and every terminal decision
+are preserved. Failed deletion or commit rolls back that whole Event Sync batch;
+the task log and task-history result report its count or failure. Re-running the
+task is safe and drains another oldest-first batch.
+
 ### Decisions survive refreshes: by design
 
 Decisions are keyed on **content identity**: the provider account, the
@@ -1299,8 +1570,10 @@ Unattended runs (auto-run rules) include the queued count in their
 completion notification ("N event matches queued for review"), so
 borderline events are one click away instead of silently skipped at 3 AM.
 
-**Audit**: every accept/reject writes a journal entry (category
-`event_sync`, action `review_accept` / `review_reject`), and every
+**Audit**: every accept/reject and successful bulk discard writes a journal entry;
+the direct bulk-discard deletion and audit entry are one database transaction
+(category `event_sync`, action `review_accept` / `review_reject` /
+`review_bulk_discard`), and every
 queue-driven attach is journaled with `attach_source: "review_queue"`:
 distinguishable from threshold attaches (`attach_source: "threshold"`) in
 the journal's match provenance.
@@ -1536,7 +1809,13 @@ manual single-rule run (`POST /api/channel-pipeline/rules/{id}/run`,
 `triggered_by="api"`) completes with the `event_sync:` summary line in the
 execution log → journal provenance is queryable by category + batch_id.
 The test picks a master group with **zero channels**, so the execute-mode
-run is attach-nothing **by construction** and safe against live data.
+run is attach-nothing **by construction**. It still creates and deletes a
+rule and leaves execution and journal rows, so the e2e suite skips unless
+`ECM_E2E_LIVE=1` is set. Run it only against an instance that may change:
+
+```bash
+ECM_E2E_LIVE=1 scripts/backend-gate.sh --subset --allow-live-e2e tests/e2e/test_event_sync.py
+```
 
 What it cannot cover live: the actual multi-provider attachment. The dev
 instance has no event group with `auto_channel_sync` ON, and ECM never
@@ -1813,7 +2092,9 @@ group ids, every secondary stream's match evidence, summary counts, and:
 * **`matching_controls`**: the rule's effective knobs as a flat object:
   `attach_threshold`, `enforce_time_window`, `time_window_minutes`,
   `assume_current_date`, `demote_stale_dateless`,
-  `parse_master_from_stream`, `include_master_group_streams`, and (bead
+  `parse_master_from_stream`, `include_master_group_streams`,
+  `pin_master_stream_first` (the effective value) with
+  `pin_master_stream_first_explicit` (whether the key is set), and (bead
   yjchp) **`auto_run`**: the [Phase 2 opt-in](#automatic-runs-after-refresh-phase-2-opt-in)
   that gates whether the rule fires unattended after an M3U refresh at
   all. Before this field existed, "why didn't this rule run on refresh"

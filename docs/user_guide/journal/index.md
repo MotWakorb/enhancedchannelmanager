@@ -28,7 +28,7 @@ Journal is ECM's forensic record of every channel, EPG, M3U, watch, task, Channe
 1. Set the day count next to **Purge Old Entries** in the toolbar (defaults to 90).
 2. Click **Purge Old Entries** and confirm the browser prompt.
 
-**Result:** Entries older than the day count you set are deleted, and a notification reports how many entries were purged. This is a one-way action. Purged entries are not recoverable, so if you're mid-investigation, finish it (or export what you need) before purging.
+**Result:** Entries older than the day count you set are deleted, and a notification reports how many entries were purged. One exception: if a Channel Pipeline rollback did not finish, the entries its retry needs are kept until that rollback completes, and are not counted as purged. This is a one-way action. Purged entries are not recoverable, so if you're mid-investigation, finish it (or export what you need) before purging.
 
 ## Going deeper
 

@@ -76,12 +76,24 @@ from datetime import datetime, timedelta
 from typing import Callable, Dict, NamedTuple
 
 import pytest
-from fastapi.routing import APIRoute
+from route_resolution import iter_api_routes
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from config import DispatcharrSettings
 from models import User
 from tls.settings import TLSSettings
+
+
+def _past_the_allow_list():
+    """Lift the sidecar allow-list so the route's own gate decides.
+
+    The allow-list in front of every route (``auth.mcp_capabilities``, checked
+    by ``main.auth_middleware`` and again in ``get_current_user``) refuses the
+    MCP principal on routes no MCP tool calls, and on the ones it calls but
+    must not drive. It is pinned in ``tests/routers/test_mcp_sidecar_default_deny.py``.
+    The cases using this pin the verdict of the route's own gate beneath it.
+    """
+    return patch("auth.dependencies.is_mcp_route_allowed", return_value=True)
 
 
 # The static MCP key the auth layer will recognize. Hyphenated words, not a
@@ -347,8 +359,8 @@ def test_every_tls_route_has_a_recorded_verdict():
 
     live = {
         (method, route.path)
-        for route in app.routes
-        if isinstance(route, APIRoute) and route.path.startswith("/api/tls")
+        for route in iter_api_routes(app.routes)
+        if route.path.startswith("/api/tls")
         for method in route.methods - {"HEAD", "OPTIONS"}
     }
     assert live == {(r.method, r.path) for r in TLS_ROUTES}
@@ -478,7 +490,7 @@ async def test_mcp_principal_still_reaches_the_read_only_status_routes(
     admitted. Pinning it here means demoting or promoting either read is a
     deliberate edit rather than a copied dependency.
     """
-    with _Gate(async_client, route) as gate, \
+    with _Gate(async_client, route) as gate, _past_the_allow_list(), \
             patch("auth.dependencies.get_settings",
                   return_value=_mcp_runtime_settings()), \
             patch("auth.dependencies.get_auth_settings") as auth_mock:

@@ -1,7 +1,12 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useId } from 'react';
 import * as api from '../../services/api';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { getDateLocale } from '../../utils/formatting';
+import { ModalOverlay } from '../ModalOverlay';
+import { TypeToConfirmDialog } from '../TypeToConfirmDialog';
+import { useOwnedDialog } from '../../hooks/useOwnedDialog';
+import { syncTargetBaseUrlChanged } from '../../utils/outboundBaseUrl';
+import '../ModalBase.css';
 import './SyncTargetsCard.css';
 
 /**
@@ -31,8 +36,9 @@ import './SyncTargetsCard.css';
  *
  * Safety model for "Sync now": the default action is a counts-only DRY-RUN
  * preview (confirm_apply:false). Only after a successful preview does an
- * explicit, confirm-gated "Apply" (confirm_apply:true) become available — apply
- * is a source-wins overwrite of B, so we make the operator confirm it.
+ * explicit, confirm-gated "Apply" (confirm_apply:true) become available. Apply
+ * is a source-wins overwrite of B that also sends provider credentials, so the
+ * operator confirms it by typing the target's name.
  *
  * `result.success` is the ONLY thing that unlocks Apply, which makes the
  * backend's TaskResult the whole safety mechanism. It has to be trustworthy: a
@@ -47,6 +53,13 @@ import './SyncTargetsCard.css';
  * hands the replacement the deleted target's execution history, which is keyed
  * on a REUSABLE target id (bead …-5dp92). The backend PUT and the api.ts client
  * already accepted every one of those fields; only this affordance was absent.
+ *
+ * A moved target waits for a confirmed Apply (bead lpx5d). Saving a new base
+ * URL sets `destination_unconfirmed`, and the backend then refuses every apply
+ * to that target, scheduled ones included, until an Apply confirmed here
+ * carries `confirm_destination_version`. The row says nothing is sent to the
+ * new host, the preview reports which providers' credentials would go there,
+ * and the Apply confirmation names the host and those providers.
  */
 
 /** Tri-state badge derived from SyncTarget.last_outcome. */
@@ -72,6 +85,52 @@ function formatTimestamp(ts?: string | null): string {
   return d.toLocaleString(getDateLocale());
 }
 
+/**
+ * What a preview reported about a moved target's unconfirmed destination
+ * (bead lpx5d): the host, the providers whose credentials an Apply would send
+ * there (names only), and the credential version the preview described.
+ */
+interface PendingDestination {
+  host: string;
+  providers: string[];
+  credentialVersion: number;
+  /**
+   * Names of the apply schedules a confirmed Apply re-enables for the new
+   * host (bead uue87). Empty when there are none, or the preview predates it.
+   */
+  schedules: string[];
+}
+
+function stringsOf(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+}
+
+/** The `pending_destination` a sync preview returned, or null. */
+function pendingDestinationOf(details: Record<string, unknown> | undefined): PendingDestination | null {
+  const raw = details?.pending_destination;
+  if (!raw || typeof raw !== 'object') return null;
+  const { host, providers, credential_version: version, schedules } = raw as Record<string, unknown>;
+  if (typeof host !== 'string' || typeof version !== 'number') return null;
+  return {
+    host,
+    providers: stringsOf(providers),
+    credentialVersion: version,
+    schedules: stringsOf(schedules),
+  };
+}
+
+/**
+ * `host[:port]` of a stored base URL, for the moved-target note. The read
+ * shape already replaces any userinfo; this drops it and the path either way.
+ */
+function hostOf(baseUrl: string): string {
+  try {
+    return new URL(baseUrl).host || baseUrl;
+  } catch {
+    return baseUrl;
+  }
+}
+
 /** Shape of the create/correct form — one form, two modes (bead …-a3lby). */
 interface TargetForm {
   name: string;
@@ -86,9 +145,15 @@ interface TargetForm {
    * Dispatcharr marks the Schedules Direct password write-only and never
    * returns it. Typed once, stored encrypted on the target, re-sent every
    * cycle. The field is only RENDERED when this instance actually has a
-   * Schedules Direct EPG source (`needsSdPassword`).
+   * Schedules Direct EPG source (`needsSdPassword`), or when the target being
+   * edited already stores one.
    */
   schedulesDirectPassword: string;
+  /**
+   * Remove the stored Schedules Direct password: the update sends `""` (bead
+   * ojpre). The only way to withdraw it, since a blank box keeps it.
+   */
+  removeSdPassword: boolean;
 }
 
 const EMPTY_FORM: TargetForm = {
@@ -100,7 +165,44 @@ const EMPTY_FORM: TargetForm = {
   apiKey: '',
   insecure: false,
   schedulesDirectPassword: '',
+  removeSdPassword: false,
 };
+
+const QUERY_OR_FRAGMENT_MESSAGE =
+  'The base URL cannot contain a query (?) or fragment (#): ECM adds the API path ' +
+  'after it. Remove everything from the ? or #.';
+const BACKSLASH_MESSAGE =
+  'The base URL cannot contain a backslash (\\): a browser reads it as / and would ' +
+  'show a different host than the one ECM connects to. Use / instead.';
+const USERINFO_MESSAGE =
+  'The base URL cannot contain a user name or password (user:pass@ before the host): ' +
+  'enter the credentials in the boxes below instead.';
+
+/**
+ * Whether a URL carries userinfo, as the backend's `urlsplit(base_url).netloc`
+ * reads it: an `@` in the part between `scheme://` and the next `/`, `?` or `#`.
+ */
+function hasUserinfo(url: string): boolean {
+  const authority = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#]*)/.exec(url);
+  return authority !== null && authority[1].includes('@');
+}
+
+/**
+ * Why the backend would refuse a newly typed base URL, or null. Mirrors
+ * `_refuse_new_base_url_shape`: a query or fragment (bead ev1y8; the sync
+ * client appends the API path to the base URL), a backslash anywhere (bead
+ * er5p5; a browser and ECM read a different host), or a user name or password
+ * before the host (bead g1aw4; shown as you type since bead zq888). A stored
+ * value that already has one is left alone until changed: the redacted read
+ * shape a stored userinfo URL comes back as counts as unchanged.
+ */
+function baseUrlRefusal(typed: string, saved: string | null): string | null {
+  if (typed === saved) return null;
+  if (/[?#]/.test(typed)) return QUERY_OR_FRAGMENT_MESSAGE;
+  if (typed.includes('\\')) return BACKSLASH_MESSAGE;
+  if (hasUserinfo(typed)) return USERINFO_MESSAGE;
+  return null;
+}
 
 /**
  * Which auth mode a stored target uses, read off its credential KEYS.
@@ -111,6 +213,48 @@ const EMPTY_FORM: TargetForm = {
  */
 function authModeOf(target: api.SyncTarget): TargetForm['authMode'] {
   return 'api_key' in target.credentials ? 'api_key' : 'password';
+}
+
+/** The credentials dict the form would send for its current auth mode. */
+function formCredentials(form: TargetForm): Record<string, string> {
+  return form.authMode === 'api_key'
+    ? { api_key: form.apiKey }
+    : { username: form.username, password: form.password };
+}
+
+/**
+ * The secrets a correction must carry because it moves the base URL (bead
+ * ev1y8, the Settings page's rule from bead ivxuv).
+ *
+ * The backend keeps a stored secret that a request leaves out, so without the
+ * secret a new base URL would have the next sync send the stored replica
+ * credentials and Schedules Direct password to the new address. It refuses
+ * that save (400); the form asks first. The comparison is the backend's
+ * (`syncTargetBaseUrlChanged`): a trailing slash or the case of the scheme or
+ * host is not a move; another path, host, port or userinfo is, because a
+ * sync target sends every request to `base_url + path`. Stored credentials are judged by their keys,
+ * because the read shape masks every value, so the form may ask where the
+ * backend would not, never the other way round.
+ */
+function secretsForMovedBaseUrl(editing: api.SyncTarget | null, form: TargetForm) {
+  const typed = form.baseUrl.trim();
+  const moved = editing !== null && typed !== '' && syncTargetBaseUrlChanged(typed, editing.base_url);
+  const credentialsComplete = Object.values(formCredentials(form)).every((v) => v !== '');
+  return {
+    moved,
+    credentials: moved && Object.keys(editing.credentials).length > 0 && !credentialsComplete,
+    sdPassword:
+      moved &&
+      editing.has_schedules_direct_password &&
+      form.schedulesDirectPassword === '' &&
+      !form.removeSdPassword,
+    sdPasswordStored: moved && editing.has_schedules_direct_password,
+  };
+}
+
+/** Operator words for the credentials of a target in `mode`. */
+function credentialWords(mode: TargetForm['authMode']): string {
+  return mode === 'api_key' ? 'API key' : 'username and password';
 }
 
 export function SyncTargetsCard() {
@@ -149,6 +293,17 @@ export function SyncTargetsCard() {
   }, []);
   // Targets that have a successful preview pending, so Apply is offered.
   const [previewedIds, setPreviewedIds] = useState<Set<number>>(new Set());
+  // What each moved target's last successful preview said about its new
+  // destination (bead lpx5d), shown in the Apply confirmation.
+  const [pendingDestinations, setPendingDestinations] = useState<Map<number, PendingDestination>>(
+    new Map(),
+  );
+  // The target awaiting a delete confirmation, and the one awaiting a typed
+  // apply confirmation (the operator types the target's name).
+  const [deletingTarget, setDeletingTarget] = useState<api.SyncTarget | null>(null);
+  const [applyingTarget, setApplyingTarget] = useState<api.SyncTarget | null>(null);
+  const { titleId: deleteTitleId, containerRef: deleteContainerRef } = useOwnedDialog(Boolean(deletingTarget));
+  const deleteMessageId = useId();
   // What this instance cannot harvest and therefore has to be typed. Normally
   // nothing at all: the create form asks for a Schedules Direct password ONLY
   // when a `schedules_direct` EPG source exists here for it to be written onto.
@@ -250,13 +405,17 @@ export function SyncTargetsCard() {
    */
   const handleSave = useCallback(async () => {
     if (!form.name.trim() || !form.baseUrl.trim() || saving) return;
+    if (editing && busyIds.has(editing.id)) return;
 
-    const credentials: Record<string, string> =
-      form.authMode === 'api_key'
-        ? { api_key: form.apiKey }
-        : { username: form.username, password: form.password };
+    const credentials = formCredentials(form);
     const credentialsComplete = Object.values(credentials).every((v) => v !== '');
     const credentialsTouched = Object.values(credentials).some((v) => v !== '');
+
+    const refusal = baseUrlRefusal(form.baseUrl.trim(), editing?.base_url ?? null);
+    if (refusal) {
+      notifications.error(refusal, 'Cross-Instance Sync');
+      return;
+    }
 
     if (editing) {
       const modeChanged = authModeOf(editing) !== form.authMode;
@@ -267,6 +426,21 @@ export function SyncTargetsCard() {
               'a partial entry would replace it rather than add to it.'
             : 'Enter the username AND password in full. ECM cannot read the stored ' +
               'ones back, so a partial entry would replace them rather than add to them.',
+          'Cross-Instance Sync',
+        );
+        return;
+      }
+      const required = secretsForMovedBaseUrl(editing, form);
+      const missing = [
+        required.credentials &&
+          `Enter the ${credentialWords(form.authMode)} again`,
+        required.sdPassword &&
+          'Enter the Schedules Direct password again, or remove the stored one',
+      ].filter((message): message is string => Boolean(message));
+      if (missing.length > 0) {
+        notifications.error(
+          `${missing.join('. ')}. The base URL changed, and ECM only sends the stored ` +
+            'secrets to the stored address.',
           'Cross-Instance Sync',
         );
         return;
@@ -284,14 +458,28 @@ export function SyncTargetsCard() {
         if (credentialsComplete) payload.credentials = credentials;
         // Omitted when blank, exactly like `credentials`: an empty box means
         // "leave the stored Schedules Direct password alone", never "clear it".
-        if (form.schedulesDirectPassword !== '') {
+        // Removing it is its own control, which sends "" (bead ojpre).
+        if (form.removeSdPassword) {
+          payload.schedules_direct_password = '';
+        } else if (form.schedulesDirectPassword !== '') {
           payload.schedules_direct_password = form.schedulesDirectPassword;
         }
-        await api.updateSyncTarget(editing.id, payload);
+        // Revoke before the request: even a failed response may follow a saved
+        // edit. Covered by the preview/edit/save regressions in SyncTargetsCard.test.tsx.
+        setPreviewedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(editing.id);
+          return next;
+        });
+        const saved = await api.updateSyncTarget(editing.id, payload);
+        const updated = credentialsComplete
+          ? `Updated sync target '${form.name.trim()}' — credentials replaced`
+          : `Updated sync target '${form.name.trim()}'`;
         notifications.success(
-          credentialsComplete
-            ? `Updated sync target '${form.name.trim()}' — credentials replaced`
-            : `Updated sync target '${form.name.trim()}'`,
+          saved?.destination_unconfirmed && !editing.destination_unconfirmed
+            ? `${updated}. It now points at ${hostOf(saved.base_url)}, and nothing is sent ` +
+                'there until you run a preview and confirm Apply.'
+            : updated,
           'Cross-Instance Sync',
         );
       } else {
@@ -320,7 +508,7 @@ export function SyncTargetsCard() {
     } finally {
       setSaving(false);
     }
-  }, [form, saving, editing, notifications, loadTargets, closeForm]);
+  }, [form, saving, editing, busyIds, notifications, loadTargets, closeForm]);
 
   const handleToggleEnabled = useCallback(
     async (target: api.SyncTarget) => {
@@ -390,11 +578,7 @@ export function SyncTargetsCard() {
 
   const handleDelete = useCallback(
     async (target: api.SyncTarget) => {
-      const ok = window.confirm(
-        `Delete sync target '${target.name}'? This stops future syncs to it. ` +
-          `It does NOT undo any config already pushed to B.`,
-      );
-      if (!ok) return;
+      setDeletingTarget(null);
       markBusy(target.id);
       try {
         await api.deleteSyncTarget(target.id);
@@ -437,6 +621,13 @@ export function SyncTargetsCard() {
         });
         if (result.success) {
           setPreviewedIds((prev) => new Set(prev).add(target.id));
+          const pending = pendingDestinationOf(result.details);
+          setPendingDestinations((prev) => {
+            const next = new Map(prev);
+            if (pending) next.set(target.id, pending);
+            else next.delete(target.id);
+            return next;
+          });
           notifications.success(
             result.message || `Preview complete for ${target.name} — review, then Apply.`,
             'Sync Preview (dry run)',
@@ -466,18 +657,22 @@ export function SyncTargetsCard() {
 
   const handleApply = useCallback(
     async (target: api.SyncTarget) => {
-      const ok = window.confirm(
-        `Apply sync to '${target.name}'? This OVERWRITES B's config with A's ` +
-          `(source-wins). Any edits made directly on B will be lost. ` +
-          `Your provider credentials ARE pushed, so B can serve — ` +
-          `this is the confirmation that a secret is about to leave this instance.`,
-      );
-      if (!ok) return;
+      setApplyingTarget(null);
       markBusy(target.id);
       try {
+        // A moved target refuses every apply that does not confirm its new
+        // destination (bead lpx5d). The version is the one the preview
+        // described, so a move saved since then is refused, not confirmed.
+        const pending = pendingDestinations.get(target.id);
         const result = await api.runTask(`dbas_sync_${target.id}`, undefined, {
           sync_target_id: target.id,
           confirm_apply: true,
+          ...(target.destination_unconfirmed
+            ? {
+                confirm_destination_version:
+                  pending?.credentialVersion ?? target.credential_version,
+              }
+            : {}),
         });
         if (result.success) {
           notifications.success(
@@ -506,11 +701,20 @@ export function SyncTargetsCard() {
         clearBusy(target.id);
       }
     },
-    [notifications, loadTargets, markBusy, clearBusy],
+    [notifications, loadTargets, markBusy, clearBusy, pendingDestinations],
   );
 
   const updateForm = <K extends keyof TargetForm>(key: K, value: TargetForm[K]) =>
     setForm((prev) => ({ ...prev, [key]: value }));
+  const required = secretsForMovedBaseUrl(editing, form);
+  const sdPasswordStored = editing?.has_schedules_direct_password === true;
+  const baseUrlProblem = baseUrlRefusal(form.baseUrl.trim(), editing?.base_url ?? null);
+  const credentialsRequiredHint = required.credentials && (
+    <p className="field-error" role="alert" data-testid="stc-credentials-required-hint">
+      The base URL changed, so enter the {credentialWords(form.authMode)} again. ECM only sends
+      the stored credentials to the stored address.
+    </p>
+  );
 
   return (
     <div className="backup-card sync-targets-card">
@@ -553,7 +757,7 @@ export function SyncTargetsCard() {
         <div className="stc-target-list">
           {targets.map((target) => {
             const kind = outcomeKind(target.last_outcome);
-            const busy = busyIds.has(target.id);
+            const busy = busyIds.has(target.id) || (saving && editing?.id === target.id);
             const previewed = previewedIds.has(target.id);
             return (
               <div
@@ -599,6 +803,18 @@ export function SyncTargetsCard() {
                       Last synced: {formatTimestamp(target.last_full_sync_at)}
                     </span>
                   </div>
+                  {target.destination_unconfirmed && (
+                    <p className="stc-move-pending" data-testid={`sync-target-move-pending-${target.id}`}>
+                      <span className="material-icons" aria-hidden="true">
+                        pending
+                      </span>
+                      <span>
+                        This target now points at <strong>{hostOf(target.base_url)}</strong>.
+                        Nothing is sent there, provider credentials included, until you run a
+                        preview and confirm Apply.
+                      </span>
+                    </p>
+                  )}
                 </div>
 
                 <div className="stc-target-actions">
@@ -611,7 +827,7 @@ export function SyncTargetsCard() {
                     data-testid={`sync-target-toggle-${target.id}`}
                     onClick={() => handleToggleEnabled(target)}
                   >
-                    <span className="material-icons">
+                    <span className="material-icons" aria-hidden="true">
                       {target.enabled ? 'toggle_on' : 'toggle_off'}
                     </span>
                     {target.enabled ? 'Enabled' : 'Disabled'}
@@ -644,7 +860,7 @@ export function SyncTargetsCard() {
                     data-testid={`sync-target-preview-${target.id}`}
                     onClick={() => handlePreview(target)}
                   >
-                    <span className="material-icons">{busy ? 'hourglass_empty' : 'visibility'}</span>
+                    <span className="material-icons" aria-hidden="true">{busy ? 'hourglass_empty' : 'visibility'}</span>
                     Sync now (preview)
                   </button>
 
@@ -655,9 +871,9 @@ export function SyncTargetsCard() {
                       disabled={busy || !target.enabled}
                       title="Apply — overwrites B with A (source-wins)"
                       data-testid={`sync-target-apply-${target.id}`}
-                      onClick={() => handleApply(target)}
+                      onClick={() => setApplyingTarget(target)}
                     >
-                      <span className="material-icons">publish</span>
+                      <span className="material-icons" aria-hidden="true">publish</span>
                       Apply
                     </button>
                   )}
@@ -680,7 +896,7 @@ export function SyncTargetsCard() {
                     disabled={busy}
                     title="Delete sync target"
                     data-testid={`sync-target-delete-${target.id}`}
-                    onClick={() => handleDelete(target)}
+                    onClick={() => setDeletingTarget(target)}
                     aria-label="Delete sync target"
                   >
                     <span className="material-icons" aria-hidden="true">delete</span>
@@ -720,6 +936,11 @@ export function SyncTargetsCard() {
               onChange={(e) => updateForm('baseUrl', e.target.value)}
               placeholder="https://dispatcharr-b.example.com"
             />
+            {baseUrlProblem && (
+              <p className="field-error" role="alert" data-testid="stc-base-url-query-hint">
+                {baseUrlProblem}
+              </p>
+            )}
           </div>
 
           {editing && (
@@ -767,6 +988,7 @@ export function SyncTargetsCard() {
                   disabled={saving}
                   onChange={(e) => updateForm('password', e.target.value)}
                 />
+                {credentialsRequiredHint}
               </div>
             </>
           ) : (
@@ -780,10 +1002,11 @@ export function SyncTargetsCard() {
                 disabled={saving}
                 onChange={(e) => updateForm('apiKey', e.target.value)}
               />
+              {credentialsRequiredHint}
             </div>
           )}
 
-          {needsSdPassword && (
+          {(needsSdPassword || sdPasswordStored) && (
             <div className="stc-field" data-testid="stc-sd-password-field">
               <label htmlFor="stc-sd-password">Schedules Direct password</label>
               <input
@@ -791,7 +1014,7 @@ export function SyncTargetsCard() {
                 type="password"
                 autoComplete="new-password"
                 value={form.schedulesDirectPassword}
-                disabled={saving}
+                disabled={saving || form.removeSdPassword}
                 onChange={(e) => updateForm('schedulesDirectPassword', e.target.value)}
               />
               <p className="form-hint" data-testid="stc-sd-password-hint">
@@ -799,8 +1022,34 @@ export function SyncTargetsCard() {
                 Direct password, so there is nothing on this instance to read — every other
                 provider credential is copied to B automatically. Enter it once and it is
                 re-sent on every sync.
-                {editing && ' Leave blank to keep the stored one.'}
+                {sdPasswordStored && !required.sdPasswordStored && !form.removeSdPassword &&
+                  ' Leave blank to keep the stored one.'}
               </p>
+              {sdPasswordStored && (
+                <label className="stc-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={form.removeSdPassword}
+                    disabled={saving}
+                    data-testid="stc-sd-password-remove"
+                    onChange={(e) => {
+                      const remove = e.target.checked;
+                      setForm((prev) => ({
+                        ...prev,
+                        removeSdPassword: remove,
+                        schedulesDirectPassword: remove ? '' : prev.schedulesDirectPassword,
+                      }));
+                    }}
+                  />
+                  <span>Remove the stored Schedules Direct password</span>
+                </label>
+              )}
+              {required.sdPassword && (
+                <p className="field-error" role="alert" data-testid="stc-sd-password-required-hint">
+                  The base URL changed, so enter the Schedules Direct password again, or remove
+                  the stored one. ECM only sends the stored password to the stored address.
+                </p>
+              )}
             </div>
           )}
 
@@ -823,10 +1072,13 @@ export function SyncTargetsCard() {
             <button
               type="button"
               className="btn-primary"
-              disabled={saving || !form.name.trim() || !form.baseUrl.trim()}
+              disabled={
+                saving || !form.name.trim() || !form.baseUrl.trim() ||
+                (editing !== null && busyIds.has(editing.id))
+              }
               onClick={handleSave}
             >
-              <span className="material-icons">
+              <span className="material-icons" aria-hidden="true">
                 {saving ? 'hourglass_empty' : editing ? 'save' : 'add'}
               </span>
               {editing ? 'Save changes' : 'Create target'}
@@ -846,10 +1098,93 @@ export function SyncTargetsCard() {
             setFormOpen(true);
           }}
         >
-          <span className="material-icons">add</span>
+          <span className="material-icons" aria-hidden="true">add</span>
           Add sync target
         </button>
       )}
+
+      {deletingTarget && (
+        <ModalOverlay
+          onClose={() => setDeletingTarget(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={deleteTitleId}
+          aria-describedby={deleteMessageId}
+        >
+          <div className="modal-container modal-sm sync-target-delete-confirm" ref={deleteContainerRef}>
+            <div className="modal-header"><h3 id={deleteTitleId}>Delete Sync Target</h3></div>
+            <div className="modal-body">
+              <p id={deleteMessageId}>
+                Delete sync target <strong>{deletingTarget.name}</strong>? ECM stops syncing to it
+                and removes its saved address and credentials. This does not undo configuration
+                already pushed to {deletingTarget.name}: that stays on the remote instance.
+              </p>
+            </div>
+            <div className="modal-footer">
+              <button className="modal-btn modal-btn-secondary" onClick={() => setDeletingTarget(null)}>
+                Cancel
+              </button>
+              <button className="modal-btn modal-btn-danger" onClick={() => handleDelete(deletingTarget)}>
+                Delete sync target
+              </button>
+            </div>
+          </div>
+        </ModalOverlay>
+      )}
+
+      {applyingTarget && (
+        <TypeToConfirmDialog
+          title="Apply Sync"
+          message={
+            <>
+              This overwrites the configuration on <strong>{applyingTarget.name}</strong> with this
+              instance&apos;s (source wins). Edits made directly on {applyingTarget.name} are lost.
+              Your provider credentials are sent to it so it can serve streams: they leave this
+              instance when you confirm.
+              {applyingTarget.destination_unconfirmed && (
+                <MovedDestinationNotice
+                  target={applyingTarget}
+                  pending={pendingDestinations.get(applyingTarget.id) ?? null}
+                />
+              )}
+            </>
+          }
+          confirmText={applyingTarget.name}
+          confirmLabel="Apply sync"
+          onCancel={() => setApplyingTarget(null)}
+          onConfirm={() => handleApply(applyingTarget)}
+        />
+      )}
     </div>
+  );
+}
+
+/**
+ * The part of the Apply confirmation a moved target adds (bead lpx5d): where
+ * the provider credentials go, and whose, by host and provider name.
+ */
+function MovedDestinationNotice({
+  target,
+  pending,
+}: {
+  target: api.SyncTarget;
+  pending: PendingDestination | null;
+}) {
+  const host = pending?.host ?? hostOf(target.base_url);
+  let sent: string;
+  if (!pending) sent = 'the provider credentials listed in the preview';
+  else if (pending.providers.length === 0) sent = 'no provider credentials';
+  else sent = `the provider credentials for ${pending.providers.join(', ')}`;
+  const schedules = pending?.schedules ?? [];
+  const shown = schedules.map((name) => `'${name}'`).join(', ');
+  let rebound = '';
+  if (schedules.length === 1) rebound = ` The scheduled sync ${shown} applies to ${host} again.`;
+  else if (schedules.length > 1) rebound = ` The scheduled syncs ${shown} apply to ${host} again.`;
+  return (
+    <>
+      {' '}
+      <strong>{target.name}</strong> now points at <strong>{host}</strong>, and nothing has been
+      sent there yet. Confirming sends {sent} to {host}.{rebound}
+    </>
   );
 }

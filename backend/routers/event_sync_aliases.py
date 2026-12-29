@@ -24,12 +24,22 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 import journal
+import journal_residue
 from config import get_settings, save_settings
 from services.event_sync_matcher import normalize_alias_term
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/event-sync", tags=["Event Sync"])
+
+# bead suwcv: the dictionary is one install-wide setting, so its write is
+# admin-only like every other setting since bead 69z37. The write is on its own
+# router, which ``main`` mounts behind ``auth.require_admin_for`` with this
+# action (see ``routers.ADMIN_WRITE_ROUTERS``). Mounting it there keeps this
+# module from importing ``auth``, which would add an import cycle. The MCP
+# principal stays admitted.
+admin_router = APIRouter(prefix="/api/event-sync", tags=["Event Sync"])
+ADMIN_ACTION = "change the Event Sync team aliases"
 
 # Caps are generous for real dictionaries,
 # bounded against unbounded settings.json growth.
@@ -123,7 +133,7 @@ async def get_team_aliases():
     return {"groups": settings.event_sync_team_aliases or []}
 
 
-@router.put("/team-aliases")
+@admin_router.put("/team-aliases")
 async def update_team_aliases(request: TeamAliasesUpdateRequest):
     """Full-replace write of the team-alias dictionary (validated + journaled)."""
     stored = _validate_groups(request.groups)
@@ -133,7 +143,7 @@ async def update_team_aliases(request: TeamAliasesUpdateRequest):
     updated = current.model_copy(update={"event_sync_team_aliases": stored})
     save_settings(updated)
 
-    journal.log_entry(
+    journaled = journal.log_entry(
         category="event_sync",
         action_type="update",
         entity_name="Event Sync Team Aliases",
@@ -148,4 +158,6 @@ async def update_team_aliases(request: TeamAliasesUpdateRequest):
         "[EVENT-SYNC] Team-alias dictionary updated: %d group(s), %d term(s)",
         len(stored), sum(len(g["terms"]) for g in stored),
     )
-    return {"groups": stored}
+    return journal_residue.respond(
+        {"groups": stored}, [journaled], context="update team aliases", log_tag="EVENT-SYNC",
+    )

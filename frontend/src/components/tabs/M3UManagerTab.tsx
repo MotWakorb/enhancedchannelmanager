@@ -20,9 +20,20 @@ import { OverflowMenu } from '../OverflowMenu';
 import type { OverflowMenuItem } from '../OverflowMenu';
 import { DenseToolbar } from '../DenseToolbar';
 import { useNotifications } from '../../contexts/NotificationContext';
+import { configWriteErrorMessage } from '../../utils/adminAccessError';
 import { formatDateTime } from '../../utils/formatting';
 import { isHDHomerunAccount } from '../../utils/hdhomerun';
+import { isActiveDisplayableM3UAccount, isDisplayableM3UAccount } from '../../utils/m3uAccountVisibility';
+import {
+  createRefreshAllTracker,
+  refreshAllToast,
+  type RefreshAllTracker,
+} from '../../utils/refreshAllTracker';
 import './M3UManagerTab.css';
+
+const M3U_REFRESH_NOUN = { one: 'M3U account', many: 'M3U accounts' };
+/** How long one Refresh All request waits before reporting what is still running. */
+const M3U_REFRESH_TIMEOUT_MS = 5 * 60 * 1000;
 
 interface M3UManagerTabProps {
   epgSources?: EPGSource[];
@@ -354,10 +365,17 @@ export function M3UManagerTab({
   const pollingRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Track accounts being refreshed - stores initial updated_at to detect completion
   const [refreshingAccounts, setRefreshingAccounts] = useState<Map<number, { initialUpdatedAt: string | null; startTime: number }>>(new Map());
+  // The Refresh All request awaiting its completion toast (bead hmr0e). The
+  // ref holds the tracker the poll feeds; the state keeps the poll running
+  // (and the button disabled) until that request has been announced.
+  const refreshAllRef = useRef<{ tracker: RefreshAllTracker } | null>(null);
+  // True while a Refresh All click is still sending its refresh requests.
+  const refreshAllStartingRef = useRef(false);
+  const [refreshAllPending, setRefreshAllPending] = useState(false);
 
   // Check if any accounts are actively refreshing
   // An account is refreshing if: status is fetching/parsing OR we're waiting for updated_at to change
-  const anyRefreshing = accounts.some(
+  const anyRefreshing = refreshAllPending || accounts.some(
     a => a.is_active && (
       a.status === 'fetching' ||
       a.status === 'parsing' ||
@@ -444,6 +462,25 @@ export function M3UManagerTab({
 
           // Check each tracked account to see if refresh completed
           const now = Date.now();
+
+          // Refresh All completion toast (bead hmr0e): one per request, on a
+          // fresh terminal reading of every account it refreshed, or on the
+          // tracker's own deadline.
+          const refreshAll = refreshAllRef.current;
+          if (refreshAll) {
+            const settled = refreshAll.tracker.observe(updatedAccounts);
+            const timedOut = refreshAll.tracker.timedOut(now);
+            if (settled || timedOut) {
+              refreshAllRef.current = null;
+              const toast = refreshAllToast(
+                M3U_REFRESH_NOUN,
+                refreshAll.tracker.summary(),
+                settled ? undefined : refreshAll.tracker.elapsedLabel(now),
+              );
+              notifications[toast.type](toast.message, 'M3U Manager');
+              setRefreshAllPending(false);
+            }
+          }
           const completedIds: number[] = [];
 
           refreshingAccounts.forEach((tracking, accountId) => {
@@ -480,8 +517,14 @@ export function M3UManagerTab({
             a => a.is_active && (a.status === 'fetching' || a.status === 'parsing')
           );
 
-          // Stop polling when no accounts are refreshing
-          if (refreshingAccounts.size === 0 && !stillRefreshingByStatus && pollingRef.current) {
+          // Stop polling when no accounts are refreshing and no Refresh All
+          // request is still waiting for its completion toast
+          if (
+            refreshingAccounts.size === 0 &&
+            !stillRefreshingByStatus &&
+            !refreshAllRef.current &&
+            pollingRef.current
+          ) {
             clearInterval(pollingRef.current);
             pollingRef.current = null;
           }
@@ -498,7 +541,7 @@ export function M3UManagerTab({
         pollingRef.current = null;
       }
     };
-  }, [anyRefreshing, refreshingAccounts]);
+  }, [anyRefreshing, refreshingAccounts, notifications]);
 
   const handleAddAccount = () => {
     setEditingAccount(null);
@@ -527,7 +570,7 @@ export function M3UManagerTab({
       }
     } catch (err) {
       logger.error('M3UManagerTab: failed to delete M3U account', err);
-      notifications.error('Failed to delete M3U account', 'M3U Manager');
+      notifications.error(configWriteErrorMessage(err, 'Failed to delete M3U account'), 'M3U Manager');
     }
   };
 
@@ -551,7 +594,7 @@ export function M3UManagerTab({
       ));
     } catch (err) {
       logger.error('M3UManagerTab: failed to refresh M3U account', err);
-      notifications.error('Failed to refresh M3U account', 'M3U Manager');
+      notifications.error(configWriteErrorMessage(err, 'Failed to refresh M3U account'), 'M3U Manager');
     }
   };
 
@@ -562,7 +605,7 @@ export function M3UManagerTab({
       notifications.success(`VOD refresh started for "${account.name}"`, 'M3U Manager');
     } catch (err) {
       logger.error('M3UManagerTab: failed to refresh VOD', err);
-      notifications.error('Failed to refresh VOD', 'M3U Manager');
+      notifications.error(configWriteErrorMessage(err, 'Failed to refresh VOD'), 'M3U Manager');
     } finally {
       setRefreshingVodIds((prev) => {
         const next = new Set(prev);
@@ -578,16 +621,20 @@ export function M3UManagerTab({
       await loadData();
     } catch (err) {
       logger.error('M3UManagerTab: failed to toggle M3U account active state', err);
-      notifications.error('Failed to update M3U account', 'M3U Manager');
+      notifications.error(configWriteErrorMessage(err, 'Failed to update M3U account'), 'M3U Manager');
     }
   };
 
   const handleRefreshAll = async () => {
+    // One request at a time (review of bead hmr0e): the button only disables
+    // after a re-render, so a second click landing while the refresh calls
+    // are still being sent is dropped here.
+    if (refreshAllStartingRef.current || refreshAllRef.current) return;
+    refreshAllStartingRef.current = true;
+    setRefreshAllPending(true);
     try {
       // Filter out the hidden "custom" account - don't refresh it
-      const accountsToRefresh = accounts.filter(
-        a => a.is_active && a.name.toLowerCase() !== 'custom'
-      );
+      const accountsToRefresh = accounts.filter(isActiveDisplayableM3UAccount);
 
       // Capture initial updated_at for all accounts
       const now = Date.now();
@@ -599,8 +646,24 @@ export function M3UManagerTab({
         });
       });
 
+      // Completion toast for this request (bead hmr0e), tracked from before
+      // the click's requests go out; the tracker owns the 5-minute deadline.
+      const tracker = createRefreshAllTracker(accountsToRefresh, {
+        timeoutMs: M3U_REFRESH_TIMEOUT_MS,
+        startedAt: now,
+      });
+
       // Trigger refresh for each account individually
       await Promise.all(accountsToRefresh.map(a => api.refreshM3UAccount(a.id)));
+
+      // With nothing to refresh there is nothing to wait for, so say so now.
+      if (accountsToRefresh.length === 0) {
+        const toast = refreshAllToast(M3U_REFRESH_NOUN, tracker.summary());
+        notifications[toast.type](toast.message, 'M3U Manager');
+        setRefreshAllPending(false);
+        return;
+      }
+      refreshAllRef.current = { tracker };
 
       // Track all accounts as refreshing
       setRefreshingAccounts(prev => {
@@ -611,11 +674,14 @@ export function M3UManagerTab({
 
       // Mark these accounts as fetching
       setAccounts(prev => prev.map(a =>
-        a.is_active && a.name.toLowerCase() !== 'custom' ? { ...a, status: 'fetching' } : a
+        isActiveDisplayableM3UAccount(a) ? { ...a, status: 'fetching' } : a
       ));
     } catch (err) {
       logger.error('M3UManagerTab: failed to refresh all M3U accounts', err);
-      notifications.error('Failed to refresh M3U accounts', 'M3U Manager');
+      notifications.error(configWriteErrorMessage(err, 'Failed to refresh M3U accounts'), 'M3U Manager');
+      setRefreshAllPending(false);
+    } finally {
+      refreshAllStartingRef.current = false;
     }
   };
 
@@ -682,7 +748,8 @@ export function M3UManagerTab({
       notifications.success('M3U account priorities saved successfully.');
     } catch (err) {
       logger.error('Failed to save M3U priorities:', err);
-      notifications.error('Failed to save M3U priorities.');
+      // Priorities are an install-wide setting, admin-only for writes (bead 69z37).
+      notifications.error(configWriteErrorMessage(err, 'Failed to save M3U priorities'));
     } finally {
       setSavingPriorities(false);
     }
@@ -704,7 +771,7 @@ export function M3UManagerTab({
       setLinkedM3UAccounts(linkGroups);
     } catch (err) {
       logger.error('M3UManagerTab: failed to save linked accounts', err);
-      notifications.error('Failed to save linked accounts', 'M3U Manager');
+      notifications.error(configWriteErrorMessage(err, 'Failed to save linked accounts'), 'M3U Manager');
     }
   };
 
@@ -796,7 +863,7 @@ export function M3UManagerTab({
   // then sort with Standard M3U first, XtreamCodes second, natural sort within each type
   const filteredAccounts = useMemo(() => {
     return accounts
-      .filter(a => a.name.toLowerCase() !== 'custom')
+      .filter(isDisplayableM3UAccount)
       .filter(a => filterServerGroup === null || a.server_group === filterServerGroup)
       .sort((a, b) => {
         // First sort by type: STD (Standard M3U) before XC (XtreamCodes)
@@ -807,9 +874,10 @@ export function M3UManagerTab({
         return naturalCompare(a.name, b.name);
       });
   }, [accounts, filterServerGroup]);
-  const visibleAccountCount = accounts.filter(
-    account => account.name.toLowerCase() !== 'custom',
-  ).length;
+  // Empty-state copy keys off whether ANY account exists, never off the
+  // filtered set: a hidden "custom" account or a server-group filter can empty
+  // filteredAccounts while accounts still exist.
+  const hasAccounts = accounts.length > 0;
 
   // Setup/admin actions surfaced through the header kebab (bead 09x38.2).
   const adminMenuItems: OverflowMenuItem[] = [
@@ -972,9 +1040,17 @@ export function M3UManagerTab({
       {filteredAccounts.length === 0 ? (
         <div className="empty-state">
           <span className="material-icons">playlist_play</span>
-          <h3>{visibleAccountCount > 0 ? 'No matching M3U accounts' : 'No M3U Accounts'}</h3>
-          <p>{visibleAccountCount > 0 ? 'No accounts belong to the selected server group.' : 'Add an M3U account to start importing streams.'}</p>
-          {visibleAccountCount > 0
+          <h3>{!hasAccounts
+            ? 'No M3U Accounts'
+            : filterServerGroup !== null
+              ? 'No matching M3U accounts'
+              : 'No M3U accounts to display'}</h3>
+          <p>{!hasAccounts
+            ? 'Add an M3U account to start importing streams.'
+            : filterServerGroup !== null
+              ? 'No accounts belong to the selected server group.'
+              : "The only account present is Dispatcharr's hidden custom account. Add an M3U account to start importing streams."}</p>
+          {hasAccounts && filterServerGroup !== null
             ? <button className="btn-secondary" onClick={() => setFilterServerGroup(null)}>Clear filters</button>
             : <button className="btn-primary" onClick={handleAddAccount}>
                 <span className="material-icons">add</span>

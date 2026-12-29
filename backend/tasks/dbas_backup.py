@@ -9,7 +9,7 @@ Schedules: MANUAL (default), CRON and INTERVAL, via the existing
 ``ScheduleConfig`` mechanism. Manual triggering uses the existing
 ``POST /api/tasks/{task_id}/run`` endpoint — no bespoke endpoint here.
 
-Ships OFF by default (``default_enabled = False``) per the PO decision: a
+Ships OFF by default (``default_enabled = False``) per the policy decision: a
 less-engaged operator can't silently end up with zero backups, so the
 one-time "set one up" banner (a separate frontend sub-task) covers discovery.
 
@@ -34,7 +34,7 @@ Cloud upload (bead 0i2vt.8)
 After the artifact is built, the task uploads it (+ ``.sha256`` sidecar) to each
 target listed in the ``cloud_targets`` config (a list of
 ``{cloud_target_id, cloud_credential_version}``). Per-target tri-state run
-semantics (PO decision 2026-06-17): the run is ``success`` only if ALL
+semantics (policy decision of 2026-06-17): the run is ``success`` only if ALL
 configured+enabled targets succeed, ``partial`` if some, ``failed`` if none;
 ``partial`` and ``failed`` both fire a NotificationCenter notification and
 reconcile against ``ecm_backup_runs_total`` (the run is NOT reported as a clean
@@ -43,6 +43,12 @@ upload (the per-target generalisation of the single-target gate below); a
 stale/revoked target is a non-silent per-target failure. Every upload routes
 through the ``.5`` SSRF chokepoint, is executor-wrapped, streams from disk, and
 masks credentials in logs. Uploads run ONE AT A TIME (cap=1) to bound memory.
+
+The ZIP and its sidecar are opened once, before the checksum check, and the
+check hashes the open ZIP (bead jf9m3). The hash must match the sidecar and
+the hash the builder computed. A file that does not match is uploaded to no
+target and local retention prunes nothing, so the bytes checked are the bytes
+uploaded even if a name is replaced during the run.
 
 The legacy single ``cloud_target_id`` pre-build gate (below) is unchanged: when
 set, a stale bound target ABORTS the whole run (no artifact) — distinct from the
@@ -98,6 +104,16 @@ COUNT in ``artifact.unarchived_logo_bytes``, which lands in
 ``details["unarchived_logo_bytes"]`` and the task message. Shipping that as a
 clean success would be the same defect the logo-bytes bead exists to fix.
 
+A logo whose url the SOURCE Dispatcharr cannot serve at all — neither a ``/data``
+path nor an absolute ``http(s)`` address, typically a relative provider path
+copied from an EPG ``icon_url`` — is NOT part of that count (bead …-v4bh6, GH
+#1061). It is never fetched (the cache endpoint can only 404 on it), it is
+reported as ``details["logos_source_unavailable"]`` plus a message clause, and
+like the EPG case below it never sets ``failed_count`` or degrades ``logos``.
+The same holds for a file in ECM's own uploads dir with no single unambiguous
+source logo (bead …-v74pe): it is archived without a source id rather than
+bound to a guessed logo, and named in ``details["ambiguous_local_logo_files"]``.
+
 A channel whose ``epg_data_id`` points at a guide row that no longer exists is
 DIFFERENT in kind (bead …-dfkbn, PR review W2). Its link cannot be restored, and
 the count reaches ``details["unresolved_epg_links"]`` and the task message so the
@@ -116,34 +132,59 @@ Concurrency: the engine's ``TaskScheduler.run()`` already rejects a second
 concurrent run of the same ``task_id`` (ALREADY_RUNNING guard), so no extra
 self-exclusion is needed here.
 """
+import asyncio
+import hashlib
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
 from cloud_storage import SUPPORTED_PROVIDERS
+from cloud_storage.remote_path import (
+    RemotePathError,
+    normalize_upload_path,
+    split_remote_path,
+    upload_path_needed_normalizing,
+)
+from cloud_storage.types import LOCAL_OPEN_FAILED_TEXT
+from cloud_storage.types import REFUSED_TEXT as UPLOAD_REFUSED_TEXT
+from cloud_storage.types import (
+    STREAM_CHUNK_BYTES,
+    UploadFileRefusedError,
+    open_upload_file,
+    read_at,
+    upload_file_size,
+)
 from config import CONFIG_DIR
 from services.notification_service import create_notification_internal
 from task_registry import register_task
 from task_scheduler import ScheduleConfig, ScheduleType, TaskResult, TaskScheduler
 
 import journal
+import journal_residue
 import observability
 from dbas import artifact_crypto, retention
+from log_utils import (
+    redact_exception,
+    redact_exception_text,
+    redact_log_diagnostic,
+    stored_exception_text,
+)
 from routers.backup import (
+    BackupInsufficientSpaceError,
+    BackupNotRestorableError,
     build_backup_artifact,
-    verify_artifact_sha256,
 )
 
 logger = logging.getLogger(__name__)
 
 BACKUPS_DIR = CONFIG_DIR / "backups"
 
-# Provider types whose upload path is wired in v0.18.0 (bead 0i2vt.8). Dropbox
-# and OneDrive are DEFERRED to a v0.18.x follow-up (PO decision 2026-06-17) —
-# a configured target of a deferred provider is treated as a non-silent
-# per-target failure rather than silently skipped. Single source of truth lives
-# in cloud_storage (also gates the config-UI test surface — SEC-4).
+# Provider types whose upload path is wired (bead 0i2vt.8; OneDrive since bead
+# td9iy, Dropbox since bead nponj). A configured target of a deferred provider
+# (one not listed here) is treated as a non-silent per-target failure rather
+# than silently skipped. Single source of truth lives in cloud_storage (also
+# gates the config-UI test surface — SEC-4).
 _SUPPORTED_UPLOAD_PROVIDERS = SUPPORTED_PROVIDERS
 
 
@@ -193,7 +234,9 @@ def _bump_metric(result: str) -> None:
     try:
         observability.get_metric("backup_runs_total").labels(result=result).inc()
     except Exception as e:  # pragma: no cover — metrics best-effort
-        logger.warning("[DBAS_BACKUP] Failed to increment backup_runs_total: %s", e)
+        logger.warning(
+            "[DBAS_BACKUP] Failed to increment backup_runs_total: %s", redact_exception_text(e)
+        )
 
 
 def _bump_upload_metric(provider: str, result: str) -> None:
@@ -203,7 +246,85 @@ def _bump_upload_metric(provider: str, result: str) -> None:
             provider=provider, result=result
         ).inc()
     except Exception as e:  # pragma: no cover — metrics best-effort
-        logger.warning("[DBAS_BACKUP] Failed to increment backup_upload_total: %s", e)
+        logger.warning(
+            "[DBAS_BACKUP] Failed to increment backup_upload_total: %s", redact_exception_text(e)
+        )
+
+
+def _open_artifact_files(artifact) -> tuple[tuple, Optional[str]]:
+    """Open the artifact's ZIP and sidecar once for upload (bead dn77m).
+
+    Returns ``((zip_file, sidecar_file), None)``, or ``((), reason)`` with
+    fixed text and nothing left open when either is a symlink, not a regular
+    file, or cannot be opened.
+    """
+    opened = []
+    try:
+        for path in (artifact.zip_path, artifact.sidecar_path):
+            opened.append(open_upload_file(path))
+    except OSError as exc:
+        for handle in opened:
+            handle.close()
+        refused = isinstance(exc, UploadFileRefusedError)
+        logger.warning(
+            "[DBAS_BACKUP] Not uploading artifact %s: %s",
+            Path(artifact.zip_path).name,
+            "it or its checksum file is a symbolic link or not a regular file" if refused
+            else "it could not be opened (%s)" % type(exc).__name__,
+        )
+        return (), (UPLOAD_REFUSED_TEXT if refused else LOCAL_OPEN_FAILED_TEXT)
+    return tuple(opened), None
+
+
+# Why an artifact that failed its checksum check was not uploaded. Fixed text.
+CHECKSUM_MISMATCH_TEXT = (
+    "the backup file does not match its SHA-256 checksum, so it was not uploaded"
+)
+
+# A sidecar is one line: a 64-character hash, two spaces and the file name.
+# Anything longer is not a sidecar the builder wrote.
+_SIDECAR_MAX_BYTES = 4096
+
+
+def _sha256_of_open_file(handle) -> str:
+    """The SHA-256 of the open file, read with ``os.pread`` in bounded pieces.
+
+    Positional reads leave the file's shared offset where it was.
+    """
+    digest = hashlib.sha256()
+    size = upload_file_size(handle)
+    offset = 0
+    while offset < size:
+        piece = read_at(handle, offset, min(STREAM_CHUNK_BYTES, size - offset))
+        if not piece:
+            break  # The file shrank; the hash will not match.
+        digest.update(piece)
+        offset += len(piece)
+    return digest.hexdigest()
+
+
+def _artifact_matches_checksum(artifact, files: tuple) -> bool:
+    """Whether the open ZIP matches its open sidecar and the builder's hash (bead jf9m3).
+
+    ``files`` is the ``(zip_file, sidecar_file)`` pair from
+    :func:`_open_artifact_files`: the very files every target uploads. Both
+    are read with ``os.pread``, so their positions do not move. The hash must
+    equal the sidecar's and ``artifact.sha256``, the hash the builder computed
+    before publishing the file, so a ZIP and sidecar replaced as a matching
+    pair are refused as well. An unreadable, oversized or empty sidecar fails.
+    """
+    zip_file, sidecar_file = files
+    try:
+        sidecar_size = upload_file_size(sidecar_file)
+        if sidecar_size > _SIDECAR_MAX_BYTES:
+            return False
+        sidecar_text = read_at(sidecar_file, 0, sidecar_size).decode("utf-8").strip()
+        expected = sidecar_text.split()[0] if sidecar_text else ""
+        if not expected or expected != artifact.sha256:
+            return False
+        return _sha256_of_open_file(zip_file) == expected
+    except (OSError, UnicodeDecodeError):
+        return False
 
 
 @register_task
@@ -298,7 +419,7 @@ class DbasBackupTask(TaskScheduler):
 
         # Retention policy (bead 0i2vt.9). Pruning runs ONLY after a
         # checksum-verified-successful new backup completes, per-destination, and
-        # never below the last-N floor (NEVER-ZERO). Defaults per PO decision:
+        # never below the last-N floor (NEVER-ZERO). Defaults per policy decision:
         # keep the newest 7, additionally drop beyond-N artifacts older than 30
         # days. ``retention_enabled=False`` is the safe default — an operator
         # opts in (a less-engaged operator never silently loses history).
@@ -381,7 +502,10 @@ class DbasBackupTask(TaskScheduler):
             self.retention_last_n = max(int(val), 1) if val is not None else retention.DEFAULT_LAST_N
         if "retention_max_age_days" in config:
             val = config["retention_max_age_days"]
-            self.retention_max_age_days = int(val) if val is not None else retention.DEFAULT_MAX_AGE_DAYS
+            # Floor at 1 like last_n: an age of 0 or less would make every
+            # beyond-N backup prunable at once (bead 1vm5r; the UI already
+            # refuses it, this closes the API/MCP path).
+            self.retention_max_age_days = max(int(val), 1) if val is not None else retention.DEFAULT_MAX_AGE_DAYS
         # Encryption transients (manual run only — never persisted, see get_config).
         if "passphrase" in config:
             val = config["passphrase"]
@@ -440,24 +564,41 @@ class DbasBackupTask(TaskScheduler):
                 artifact.sha256,
             )
 
-            # NEVER-ZERO precondition: the LOCAL artifact is "verified-successful"
-            # only when its bytes match the SHA-256 sidecar (a checksum-verified
-            # success, NOT merely 'the coroutine returned'). Retention keys off
-            # THIS flag — a corrupt local write prunes nothing.
-            local_verified = verify_artifact_sha256(
-                artifact.zip_path, artifact.sidecar_path
-            )
-            if not local_verified:
-                logger.warning(
-                    "[DBAS_BACKUP] Local artifact %s failed checksum verification; "
-                    "retention will NOT prune (never-zero).", filename,
-                )
+            # Open the ZIP and its sidecar once (bead dn77m): no link followed,
+            # regular files only. The checksum check and every upload read
+            # these open files, never the names (bead jf9m3).
+            files, open_error = _open_artifact_files(artifact)
+            try:
+                # NEVER-ZERO precondition: the LOCAL artifact is
+                # "verified-successful" only when the open ZIP's bytes match
+                # the SHA-256 sidecar and the builder's hash (a checksum-verified
+                # success, NOT merely 'the coroutine returned'). Retention keys
+                # off THIS flag: a corrupt or replaced file prunes nothing.
+                local_verified = False
+                if open_error is None:
+                    local_verified = await asyncio.to_thread(
+                        _artifact_matches_checksum, artifact, files,
+                    )
+                    if not local_verified:
+                        # Upload the unverified file to no target.
+                        open_error = CHECKSUM_MISMATCH_TEXT
+                if not local_verified:
+                    logger.warning(
+                        "[DBAS_BACKUP] Local artifact %s failed checksum verification; "
+                        "retention will NOT prune (never-zero).", filename,
+                    )
 
-            # Cloud-upload step (bead 0i2vt.8). The local artifact is the core
-            # value (host-failure survival starts with a redacted on-disk
-            # backup); uploads are layered on top. When cloud_targets are
-            # configured the run result is the per-target tri-state.
-            upload_summary = await self._upload_to_targets(artifact)
+                # Cloud-upload step (bead 0i2vt.8). The local artifact is the
+                # core value (host-failure survival starts with a redacted
+                # on-disk backup); uploads are layered on top. When
+                # cloud_targets are configured the run result is the
+                # per-target tri-state.
+                upload_summary = await self._upload_to_targets(
+                    artifact, files, open_error,
+                )
+            finally:
+                for handle in files:
+                    handle.close()
 
             run_result = upload_summary["run_result"]  # success|partial|failed
             _bump_metric(run_result)
@@ -476,7 +617,9 @@ class DbasBackupTask(TaskScheduler):
                         backups_dir=BACKUPS_DIR,
                     )
                 except Exception as e:  # retention must never fail the backup run
-                    logger.warning("[DBAS_BACKUP] Local retention prune failed: %s", e)
+                    logger.warning(
+                        "[DBAS_BACKUP] Local retention prune failed: %s", redact_exception_text(e)
+                    )
 
             self._set_progress(current=1, total=1, status="completed")
 
@@ -512,6 +655,30 @@ class DbasBackupTask(TaskScheduler):
             unarchived_logos = getattr(artifact, "unarchived_logo_bytes", 0) or 0
             if unarchived_logos:
                 details["unarchived_logo_bytes"] = unarchived_logos
+            # bead …-v4bh6 (GH #1061): logos whose url the SOURCE Dispatcharr
+            # cannot serve (neither /data nor absolute http(s) — a relative
+            # provider path copied from an EPG icon_url). INFORMATIONAL, the
+            # same shape as unresolved_epg_links below: the source has no image
+            # to give, so this never sets failed_count and never degrades
+            # "logos". The reporter's 298 of them made every nightly run
+            # "Completed with Warnings", which hid the one logo warning that
+            # matters — a genuinely missing /data file, still counted above.
+            logos_source_unavailable = (
+                getattr(artifact, "logos_source_unavailable", 0) or 0
+            )
+            if logos_source_unavailable:
+                details["logos_source_unavailable"] = logos_source_unavailable
+            # bead …-v74pe: files in ECM's own uploads dir with no single
+            # unambiguous source logo (two provider logos named logo.png, or two
+            # local files of one name).
+            # Archived without a source id instead of bound to a guessed logo.
+            # INFORMATIONAL: a refused wrong binding is not a loss, so it never
+            # sets failed_count, but it must not be silent either.
+            ambiguous_local_logo_files = (
+                getattr(artifact, "ambiguous_local_logo_files", 0) or 0
+            )
+            if ambiguous_local_logo_files:
+                details["ambiguous_local_logo_files"] = ambiguous_local_logo_files
             # bead …-dfkbn (PR review W2): channels whose EPG link could not be
             # resolved to its guide natural key. Those links cannot come back on
             # restore, so the operator should be able to SEE the number here
@@ -570,6 +737,18 @@ class DbasBackupTask(TaskScheduler):
                 message += "; %d logo(s) archived without their image bytes" % (
                     unarchived_logos,
                 )
+            if logos_source_unavailable:
+                message += (
+                    "; %d logo(s) have a source path Dispatcharr cannot serve "
+                    "either, so no image bytes exist to archive (informational)"
+                    % logos_source_unavailable
+                )
+            if ambiguous_local_logo_files:
+                message += (
+                    "; %d ECM-local logo file(s) had no single unambiguous "
+                    "source logo and were archived without one (informational)"
+                    % ambiguous_local_logo_files
+                )
             if unresolved_epg_links:
                 if epg_index_truncated:
                     message += (
@@ -589,7 +768,7 @@ class DbasBackupTask(TaskScheduler):
                     run_result, upload_summary["succeeded"], upload_summary["failed"],
                 )
 
-            # PO decision: a backup run whose configured uploads did NOT all
+            # Policy decision: a backup run whose configured uploads did NOT all
             # succeed is NOT reported as a clean success — partial/failed
             # reconcile against the scheduled-job health metric. Cloud-upload
             # health takes precedence over gather-completeness when both are
@@ -616,12 +795,20 @@ class DbasBackupTask(TaskScheduler):
                 details=details,
             )
         except Exception as e:
-            logger.exception("[DBAS_BACKUP] Backup build failed: %s", e)
+            logger.error("[DBAS_BACKUP] Backup build failed: %s", redact_exception(e))
             _bump_metric("failed")
+            # Stored on the history row: the safe mapping, never ``str(e)``
+            # (f88y3.14). The exceptions are ECM's own refusals, whose text is
+            # what the operator acts on: the refused category, or the volume
+            # short of space with what it needs and has free (bead nh5gb).
+            stored = (
+                str(e) if isinstance(e, (BackupNotRestorableError, BackupInsufficientSpaceError))  # stored-exception-text: both are fixed text: the category and limit, or the volume path and MB figures (routers/backup.py)
+                else stored_exception_text(e)
+            )
             return TaskResult(
                 success=False,
-                message="DBAS backup build failed: %s" % str(e),
-                error=str(e),
+                message="DBAS backup build failed: %s" % stored,
+                error=stored,
                 started_at=started_at,
                 completed_at=datetime.now(timezone.utc),
                 failed_count=1,
@@ -745,15 +932,21 @@ class DbasBackupTask(TaskScheduler):
 
         # Journal entry (audit trail).
         try:
-            journal.log_entry(
-                category="backup",
-                action_type="scheduled_backup_skipped",
-                entity_name="DBAS Backup",
-                description=message,
-                user_initiated=False,
+            # A skipped run: ECM's own execution (bead ftidn, rule 1).
+            journal_residue.note(
+                journal.log_entry(
+                    category="backup",
+                    action_type="scheduled_backup_skipped",
+                    entity_name="DBAS Backup",
+                    description=message,
+                    user_initiated=False,
+                ),
+                kind=journal_residue.LIFECYCLE,
+                context="scheduled_backup_skipped",
+                log_tag="DBAS_BACKUP",
             )
         except Exception as e:  # pragma: no cover — journal best-effort
-            logger.warning("[DBAS_BACKUP] Failed to journal skip: %s", e)
+            logger.warning("[DBAS_BACKUP] Failed to journal skip: %s", redact_exception_text(e))
 
         # NotificationCenter notification (operator-visible).
         try:
@@ -762,11 +955,14 @@ class DbasBackupTask(TaskScheduler):
                 title="DBAS Backup: Skipped",
                 message=message,
                 source="task_dbas_backup",
+                alert_category="dbas_backup",
                 source_id="credential_freshness",
                 send_alerts=True,
             )
         except Exception as e:  # pragma: no cover — notification best-effort
-            logger.warning("[DBAS_BACKUP] Failed to emit skip notification: %s", e)
+            logger.warning(
+                "[DBAS_BACKUP] Failed to emit skip notification: %s", redact_exception_text(e)
+            )
 
         self._set_progress(current=0, total=1, status="failed", skipped_count=1)
         return TaskResult(
@@ -784,11 +980,19 @@ class DbasBackupTask(TaskScheduler):
     # Cloud upload (bead 0i2vt.8) — per-target tri-state, SSRF-chokepointed,
     # executor-wrapped, streamed, credential-masked.
     # ------------------------------------------------------------------
-    async def _upload_to_targets(self, artifact) -> dict:
+    async def _upload_to_targets(
+        self, artifact, files: tuple, open_error: Optional[str],
+    ) -> dict:
         """Upload the sealed artifact (+ .sha256 sidecar) to each configured
         enabled target and compute the tri-state run result.
 
-        PO decision (2026-06-17): run is 'success' only if ALL configured+
+        ``files`` is the ZIP and its sidecar, opened once by the caller with
+        :func:`_open_artifact_files` and checked against the checksum
+        (bead jf9m3); the caller closes them. ``open_error`` is the fixed
+        reason they cannot be uploaded (refused, unopenable, or a checksum
+        mismatch), which fails every target.
+
+        Policy decision (2026-06-17): run is 'success' only if ALL configured+
         enabled targets succeed, 'partial' if some, 'failed' if none. Both
         'partial' and 'failed' fire a NotificationCenter notification and
         reconcile against the scheduled-job health metric.
@@ -826,6 +1030,9 @@ class DbasBackupTask(TaskScheduler):
         # word and two integers.
         succeeded = 0
         failed = 0
+        # Every adapter reads the files the caller opened once (bead dn77m),
+        # so a name swapped after that point changes nothing that is
+        # uploaded. A refusal or a checksum mismatch fails every target below.
         for idx, entry in enumerate(self.cloud_targets, start=1):
             self._set_progress(
                 current_item="Uploading to cloud target %d/%d..." % (idx, total),
@@ -833,7 +1040,9 @@ class DbasBackupTask(TaskScheduler):
             )
             tid = entry["cloud_target_id"]
             cfg_version = entry.get("cloud_credential_version")
-            outcome = await self._upload_one_target(artifact, tid, cfg_version)
+            outcome = await self._upload_one_target(
+                artifact, tid, cfg_version, files, open_error,
+            )
             summary["results"].append(outcome)
             if outcome["success"]:
                 succeeded += 1
@@ -857,9 +1066,14 @@ class DbasBackupTask(TaskScheduler):
         return summary
 
     async def _upload_one_target(
-        self, artifact, target_id: int, cfg_version: Optional[int]
+        self, artifact, target_id: int, cfg_version: Optional[int],
+        files: tuple, open_error: Optional[str],
     ) -> dict:
         """Re-validate one target FRESH, then upload artifact + sidecar to it.
+
+        ``files`` is the ZIP and its sidecar, opened once by
+        :func:`_open_artifact_files` for every target; ``open_error`` is the
+        fixed reason when they could not be opened, which fails this target.
 
         Returns a per-target outcome dict. Never raises — an upload failure is
         captured as success=False so the tri-state can be computed across all
@@ -914,21 +1128,45 @@ class DbasBackupTask(TaskScheduler):
         if insecure:
             self._audit_insecure(target_id, target_name, provider)
 
-        zip_remote, sidecar_remote = self._remote_paths(upload_path, artifact)
+        try:
+            zip_remote, sidecar_remote = self._remote_paths(upload_path, artifact)
+        except RemotePathError as e:
+            reason = "the Upload Path of target '%s' is not valid: %s" % (target_name, e)  # stored-exception-text: RemotePathError is fixed text that never quotes the path (cloud_storage/remote_path.py)
+            await self._fail_target(target_id, target_name, reason, provider=provider)
+            _bump_upload_metric(provider, "failed")
+            return {"target_id": target_id, "success": False, "reason": reason}
+        # A row saved before the API normalised Upload Paths may hold a
+        # repeated slash or a "." segment: _remote_paths uploads to the
+        # normal form (bead v3h1u), and retention below lists and prunes that
+        # same normal form (bead txqxu).
+        if upload_path_needed_normalizing(upload_path):
+            logger.info(
+                "[DBAS_BACKUP] Target '%s': its Upload Path has a repeated slash "
+                "or a '.' folder name; uploading to '%s'",
+                target_name, normalize_upload_path(upload_path),
+            )
+
+        if open_error is not None:
+            reason = "upload to target '%s' failed: %s" % (target_name, open_error)
+            await self._fail_target(target_id, target_name, reason, provider=provider)
+            _bump_upload_metric(provider, "failed")
+            return {"target_id": target_id, "success": False, "reason": reason}
 
         # --- upload artifact + sidecar (each through the adapter) -----------
+        # From the files opened once for every target, never by path.
+        zip_file, sidecar_file = files
         try:
             adapter = get_adapter(provider, creds)
-            zip_res = await adapter.upload(Path(artifact.zip_path), zip_remote)
-            sidecar_res = await adapter.upload(Path(artifact.sidecar_path), sidecar_remote)
+            zip_res = await adapter.upload(zip_file, zip_remote)
+            sidecar_res = await adapter.upload(sidecar_file, sidecar_remote)
         except Exception as e:  # adapter construction / unexpected error
             # SEC-2: mask credential-shaped material before the raw exception
-            # text reaches the journal / notification. This is the one
-            # credential-adjacent surface in the task that bypasses the
-            # adapter-level masking (adapter-returned `error` fields are already
-            # masked at source), so mask it here.
+            # text reaches the journal / notification. ``redact_secrets``
+            # masks keys and tokens; ``redact_log_diagnostic`` then removes
+            # registered secrets and URL credentials, which it does not
+            # (f88y3.14 S8-3).
             reason = "upload to target '%s' raised: %s" % (
-                target_name, redact_secrets(str(e)),
+                target_name, redact_log_diagnostic(redact_secrets(str(e))),
             )
             await self._fail_target(target_id, target_name, reason, provider=provider)
             _bump_upload_metric(provider, "failed")
@@ -943,7 +1181,12 @@ class DbasBackupTask(TaskScheduler):
         _bump_upload_metric(provider, "success" if ok else "failed")
 
         if not ok:
-            err = zip_res.error or sidecar_res.error or "unknown upload error"
+            # Every adapter's ``error`` is fixed text now: provider_failure_text
+            # (beads 313r6 and uhk8o). Scrubbed again anyway before
+            # the journal row and the notification store it (f88y3.14 S8-3).
+            err = redact_log_diagnostic(
+                zip_res.error or sidecar_res.error or "unknown upload error"
+            )
             reason = "upload to target '%s' failed: %s" % (target_name, err)
             await self._fail_target(target_id, target_name, reason, provider=provider)
             return {"target_id": target_id, "success": False, "reason": reason}
@@ -955,9 +1198,11 @@ class DbasBackupTask(TaskScheduler):
         # executor-wrap). Retention failures never fail the upload.
         if self.retention_enabled:
             try:
+                # The folder _remote_paths uploaded to, so a path stored as
+                # "/ecm" prunes "ecm" (bead txqxu). It validated already.
                 await retention.prune_cloud_destination(
                     adapter=adapter,
-                    remote_dir=upload_path,
+                    remote_dir="/".join(split_remote_path(upload_path)),
                     dest_name=target_name,
                     verified_success=True,
                     last_n=self.retention_last_n,
@@ -966,7 +1211,7 @@ class DbasBackupTask(TaskScheduler):
             except Exception as e:  # retention must never fail the run
                 logger.warning(
                     "[DBAS_BACKUP] Cloud retention prune for target id=%s failed: %s",
-                    target_id, e,
+                    target_id, redact_exception_text(e),
                 )
 
         return {
@@ -998,7 +1243,15 @@ class DbasBackupTask(TaskScheduler):
 
     @staticmethod
     def _remote_paths(upload_path: str, artifact) -> tuple[str, str]:
-        prefix = (upload_path or "/").strip("/")
+        """Join the target's Upload Path to the artifact and sidecar names.
+
+        Raises:
+            RemotePathError: the stored Upload Path climbs out of the target's
+                root or is malformed (bead v3h1u). The API refuses such a path
+                on save; a row saved before that check is refused here. A
+                repeated slash or a ``.`` segment is normalised, not refused.
+        """
+        prefix = "/".join(split_remote_path(upload_path))
         zip_name = Path(artifact.zip_path).name
         sidecar_name = Path(artifact.sidecar_path).name
         if prefix:
@@ -1010,42 +1263,59 @@ class DbasBackupTask(TaskScheduler):
     ) -> None:
         """Write a per-destination audit row for an upload attempt."""
         try:
-            journal.log_entry(
-                category="backup_outbound",
-                action_type="cloud_upload" if ok else "cloud_upload_failed",
-                entity_name=target_name or ("target %s" % target_id),
-                entity_id=target_id,
-                description=(
-                    "DBAS backup upload to %s target '%s' (id=%s): %s "
-                    "(zip=%s, sidecar=%s, tls_verified=%s)" % (
-                        provider, target_name, target_id,
-                        "success" if ok else "failed",
-                        zip_res.success, sidecar_res.success, not insecure,
-                    )
+            # A landed upload wrote to an external destination, so its lost
+            # row is an unrecorded change (bead ftidn, rule 2). A failed one
+            # changed nothing and is ECM's own execution (rule 1).
+            journal_residue.note(
+                journal.log_entry(
+                    category="backup_outbound",
+                    action_type="cloud_upload" if ok else "cloud_upload_failed",
+                    entity_name=target_name or ("target %s" % target_id),
+                    entity_id=target_id,
+                    description=(
+                        "DBAS backup upload to %s target '%s' (id=%s): %s "
+                        "(zip=%s, sidecar=%s, tls_verified=%s)" % (
+                            provider, target_name, target_id,
+                            "success" if ok else "failed",
+                            zip_res.success, sidecar_res.success, not insecure,
+                        )
+                    ),
+                    user_initiated=False,
                 ),
-                user_initiated=False,
+                kind=journal_residue.MUTATION if ok else journal_residue.LIFECYCLE,
+                context="cloud_upload target %s (ok=%s)" % (target_id, ok),
+                log_tag="DBAS_BACKUP",
             )
         except Exception as e:  # pragma: no cover — journal best-effort
-            logger.warning("[DBAS_BACKUP] Failed to journal upload audit: %s", e)
+            logger.warning(
+                "[DBAS_BACKUP] Failed to journal upload audit: %s", redact_exception_text(e)
+            )
 
     def _audit_insecure(self, target_id, target_name, provider) -> None:
         """Explicit audit row recording that TLS verification was skipped."""
         try:
-            journal.log_entry(
-                category="backup_outbound",
-                action_type="cloud_upload_insecure_tls",
-                entity_name=target_name or ("target %s" % target_id),
-                entity_id=target_id,
-                description=(
-                    "TLS verification SKIPPED (insecure=true) for %s target "
-                    "'%s' (id=%s) on a DBAS backup upload" % (
-                        provider, target_name, target_id,
-                    )
+            journal_residue.note(
+                journal.log_entry(
+                    category="backup_outbound",
+                    action_type="cloud_upload_insecure_tls",
+                    entity_name=target_name or ("target %s" % target_id),
+                    entity_id=target_id,
+                    description=(
+                        "TLS verification SKIPPED (insecure=true) for %s target "
+                        "'%s' (id=%s) on a DBAS backup upload" % (
+                            provider, target_name, target_id,
+                        )
+                    ),
+                    user_initiated=False,
                 ),
-                user_initiated=False,
+                kind=journal_residue.LIFECYCLE,
+                context="cloud_upload_insecure_tls target %s" % target_id,
+                log_tag="DBAS_BACKUP",
             )
         except Exception as e:  # pragma: no cover — journal best-effort
-            logger.warning("[DBAS_BACKUP] Failed to journal insecure audit: %s", e)
+            logger.warning(
+                "[DBAS_BACKUP] Failed to journal insecure audit: %s", redact_exception_text(e)
+            )
 
     async def _fail_target(
         self, target_id, target_name, reason: str, provider: Optional[str]
@@ -1053,8 +1323,9 @@ class DbasBackupTask(TaskScheduler):
         """Non-silent per-target failure: WARN + journal + notification."""
         msg = "DBAS backup upload to target id=%s failed — %s" % (target_id, reason)
         # The logger receives ONLY the safe target id, never `reason`/`msg`:
-        # `reason` can carry a masked-but-credential-derived adapter error or a
-        # masked SDK-exception string. The masked detail still reaches the
+        # `reason` can carry an adapter error or SDK-exception string, scrubbed
+        # by the caller (provider_failure_text in every adapter,
+        # redact_log_diagnostic in _upload_one_target). That detail reaches the
         # operator via the journal description and the notification message
         # below (non-logging sinks that are stored/displayed, not logged).
         #
@@ -1068,32 +1339,45 @@ class DbasBackupTask(TaskScheduler):
         # log line stays a pointer to it rather than a second copy.
         logger.warning("[DBAS_BACKUP] Upload to target id=%s failed (see journal/notification for detail)", target_id)
         try:
-            journal.log_entry(
-                category="backup_outbound",
-                action_type="cloud_upload_failed",
-                entity_name=target_name or ("target %s" % target_id),
-                entity_id=target_id,
-                description=msg,
-                user_initiated=False,
+            # A failed upload changed nothing: rule 1. The notification below
+            # still carries the masked detail if this row is lost.
+            journal_residue.note(
+                journal.log_entry(
+                    category="backup_outbound",
+                    action_type="cloud_upload_failed",
+                    entity_name=target_name or ("target %s" % target_id),
+                    entity_id=target_id,
+                    description=msg,
+                    user_initiated=False,
+                ),
+                kind=journal_residue.LIFECYCLE,
+                context="cloud_upload_failed target %s" % target_id,
+                log_tag="DBAS_BACKUP",
             )
         except Exception as e:  # pragma: no cover
-            logger.warning("[DBAS_BACKUP] Failed to journal target failure: %s", e)
+            logger.warning(
+                "[DBAS_BACKUP] Failed to journal target failure: %s", redact_exception_text(e)
+            )
         try:
             await create_notification_internal(
                 notification_type="warning",
                 title="DBAS Backup: Upload Failed",
                 message=msg,
                 source="task_dbas_backup",
+                alert_category="dbas_backup",
                 source_id="cloud_upload_%s" % target_id,
                 send_alerts=True,
             )
         except Exception as e:  # pragma: no cover
-            logger.warning("[DBAS_BACKUP] Failed to emit target-failure notification: %s", e)
+            logger.warning(
+                "[DBAS_BACKUP] Failed to emit target-failure notification: %s",
+                redact_exception_text(e),
+            )
 
     async def _notify_upload_outcome(
         self, run_result: str, succeeded: int, total: int
     ) -> None:
-        """Fire the run-level partial/failed notification (PO decision).
+        """Fire the run-level partial/failed notification (policy decision).
 
         Accepts ONLY clean scalars — the run-result status word (``success`` /
         ``partial`` / ``failed``) and two integer counts. It deliberately does
@@ -1121,8 +1405,12 @@ class DbasBackupTask(TaskScheduler):
                 title="DBAS Backup: Upload %s" % run_result.capitalize(),
                 message=msg,
                 source="task_dbas_backup",
+                alert_category="dbas_backup",
                 source_id="cloud_upload_run",
                 send_alerts=True,
             )
         except Exception as e:  # pragma: no cover
-            logger.warning("[DBAS_BACKUP] Failed to emit run-outcome notification: %s", e)
+            logger.warning(
+                "[DBAS_BACKUP] Failed to emit run-outcome notification: %s",
+                redact_exception_text(e),
+            )

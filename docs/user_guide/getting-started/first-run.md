@@ -28,7 +28,7 @@ because it tells you whether your data will survive a container recreate.
 ✓ FastAPI and Uvicorn available
 ✓ Uvicorn launcher at /opt/venv/bin/uvicorn
 → Checking filesystem...
-✓ Config directory exists
+✓ Config directory /config exists
 ✓ Config directory is writable
 ✓ Frontend build found
 ✓ Config directory /config is on a mounted volume (data persists across recreates)
@@ -64,12 +64,33 @@ The line that matters most on a first run is the config-persistence check:
   treated as an error. But it means every recreate silently starts you over.
   See [Give ECM a place to keep its data](installation.md#give-ecm-a-place-to-keep-its-data)
   to fix it, then recreate the container.
+- **`! DATA IS NOT PERSISTENT: /config is an in-memory tmpfs mount.`**: the
+  same problem, sooner. `/config` is mounted, but on a `tmpfs` (or `ramfs`)
+  that lives in memory, so everything is gone the next time the container
+  stops or restarts. Replace the `tmpfs` entry with a bind mount or named
+  volume.
+- **`→ Could not tell whether /config is on a mounted volume (the mount table is unreadable)`**:
+  ECM could not read the container's mount table, so it makes no claim either
+  way. Check your compose file or `docker inspect` for a `/config` mount
+  yourself.
+
+You do not have to read the container logs to find out. The **ECM service**
+card on the Dashboard shows the same facts once ECM is running: a warning
+("Config is in memory and is lost on every restart" or "Config is not on a
+mounted volume and is lost when the container is recreated") when the config
+directory is not persistent, "Config on a mounted volume" when it is, and
+"Config storage could not be checked" when the mount table is unreadable. It
+also warns when ECM is not running in the image's own Python environment. The
+card shows only these classifications, never a path or an environment value.
+They are served to signed-in users only, not by
+the public health check, so an anonymous visitor cannot tell whether your
+instance keeps its data. If the request fails, the card simply omits these
+lines.
 
 **Result:** the container logs "All preflight checks passed!" and starts
 listening. If a check fails instead (not just the config-persistence
 warning, but an actual `✗` line), the container exits and does not start; see
-[Troubleshooting](../troubleshooting/index.md) once the dedicated
-container-won't-start article is published.
+[The Container Won't Start](../troubleshooting/container-wont-start.md).
 
 ### Create the admin account
 
@@ -105,10 +126,9 @@ password of an account that already exists.
 
 ![ECM's sign-in screen: title, "Sign in to continue," empty Username and Password fields, a Forgot password link, and a Sign In button](../../images/user_guide/getting-started/1-login-screen.png)
 
-This screenshot **is** a live capture (an unauthenticated browser session
-against the running verification instance). Unlike the setup screen above,
-this screen is reachable at any time and doesn't depend on wiping an
-existing account.
+This screenshot is the real sign-in screen, captured from the current build
+with no session. Unlike the setup screen above, this screen is reachable at
+any time and doesn't depend on wiping an existing account.
 
 ## Going deeper
 

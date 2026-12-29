@@ -1,0 +1,26 @@
+2026-11-28T21:22:32.4729554Z 
+2026-11-28T21:22:32.4730406Z #43 [busybox-input-preparer 1/1] RUN python /proof/source/scripts/prepare_busybox_cache.py --output-dir /proof/inputs
+2026-11-28T21:22:32.4731928Z #43 121.5 transient fetch failure: https://busybox.net/downloads/busybox-1.37.0.tar.bz2 (attempt 1/3): <urlopen error timed out>; retry in 1.0s
+2026-11-28T21:22:33.6597452Z #43 122.5 fetch https://busybox.net/downloads/busybox-1.37.0.tar.bz2 (attempt 2/3)
+2026-11-28T21:26:35.8684379Z #43 364.8   File "/proof/source/scripts/build_native_runtime.py", line 579, in fetch_input
+2026-11-28T21:26:35.8684890Z #43 364.8     raise BuildError(f"fetch failed: {context}: {exc}") from exc
+2026-11-28T21:26:35.8685602Z #43 364.8 build_native_runtime.BuildError: fetch failed: https://busybox.net/downloads/busybox-1.37.0.tar.bz2 (attempt 3/3): <urlopen error timed out>
+2026-11-28T21:26:35.8686733Z #43 ERROR: process "/bin/sh -c python /proof/source/scripts/prepare_busybox_cache.py --output-dir /proof/inputs" did not complete successfully: exit code: 1
+2026-11-28T21:26:35.8687277Z 
+2026-11-28T21:26:35.8688746Z #70 [security-builder 7/7] RUN --network=none --mount=type=cache,target=/proof/cargo-target     case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) exit 1 ;; esac     && python /proof/scripts/build_alpine_security_libraries.py         --manifest /proof/recipe/security-libraries.json --arch "$arch"         --work-dir /proof/work --output-dir /proof/output --cache-dir /proof/cache
+2026-11-28T21:26:35.9789223Z #70 CANCELED
+2026-11-28T21:26:36.0011673Z ------
+2026-11-28T21:26:36.0012193Z  > [busybox-input-preparer 1/1] RUN python /proof/source/scripts/prepare_busybox_cache.py --output-dir /proof/inputs:
+2026-11-28T21:26:36.0012740Z 364.8 Traceback (most recent call last):
+2026-11-28T21:26:36.0013148Z 364.8   File "/proof/source/scripts/prepare_busybox_cache.py", line 37, in <module>
+2026-11-28T21:26:36.0013524Z 364.8     main()
+2026-11-28T21:26:36.0013794Z 364.8   File "/proof/source/scripts/prepare_busybox_cache.py", line 33, in main
+2026-11-28T21:26:36.0014170Z 364.8     prepare(args.output_dir)
+2026-11-28T21:26:36.0014452Z 364.8   File "/proof/source/scripts/prepare_busybox_cache.py", line 23, in prepare
+2026-11-28T21:26:36.0014820Z 364.8     fetch_input(recipe["source"], output / recipe["source"]["sha256"], None)
+2026-11-28T21:26:36.0015235Z 364.8   File "/proof/source/scripts/build_native_runtime.py", line 579, in fetch_input
+2026-11-28T21:26:36.0015641Z 364.8     raise BuildError(f"fetch failed: {context}: {exc}") from exc
+2026-11-28T21:26:36.0016257Z 364.8 build_native_runtime.BuildError: fetch failed: https://busybox.net/downloads/busybox-1.37.0.tar.bz2 (attempt 3/3): <urlopen error timed out>
+2026-11-28T21:26:36.0016815Z ------
+2026-11-28T21:26:36.0020162Z Dockerfile:28
+2026-11-28T21:26:36.2026995Z ##[error]buildx failed with: ERROR: failed to build: failed to solve: process "/bin/sh -c python /proof/source/scripts/prepare_busybox_cache.py --output-dir /proof/inputs" did not complete successfully: exit code: 1

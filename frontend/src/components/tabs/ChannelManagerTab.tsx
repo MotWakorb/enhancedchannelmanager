@@ -3,7 +3,7 @@ import { SplitPane, ChannelsPane, StreamsPane } from '../';
 import { PendingMergesPage } from './PendingMergesPage';
 import * as api from '../../services/api';
 import { logger } from '../../utils/logger';
-import type { Channel, ChannelGroup, ChannelProfile, Stream, StreamGroupInfo, M3UAccount, Logo, EPGData, EPGSource, StreamProfile, M3UGroupSetting, ChannelListFilterSettings, ChangeInfo, SavePoint, ChangeRecord, StagedSideEffects, StageUpdateChannelOptions } from '../../types';
+import type { Channel, ChannelGroup, ChannelProfile, Stream, StreamGroupInfo, M3UAccount, Logo, EPGData, EPGSource, StreamProfile, M3UGroupSetting, ChannelListFilterSettings, SavePointSummary, StagedSideEffects, StageUpdateChannelOptions, StageDeleteChannelOptions } from '../../types';
 import type { TimezonePreference, NumberSeparator, PrefixOrder, ResolvedCreateChannelNames } from '../../services/api';
 import type { BulkCreateFromGroupResult, ChannelDefaults } from '../StreamsPane';
 import type { DedupDropReport } from '../../hooks/useDedupOnDrop';
@@ -49,11 +49,8 @@ export interface ChannelManagerTabProps {
   onCSVImportComplete?: () => Promise<void>;
   selectedChannelId: number | null;
   onChannelSelect: (channel: Channel | null) => void;
-  onChannelUpdate: (channel: Channel, changeInfo?: ChangeInfo) => void;
   onChannelDrop: (channelId: number, streamId: number) => Promise<void>;
   onBulkStreamDrop: (channelId: number, streamIds: number[]) => Promise<void>;
-  onChannelReorder: (channelIds: number[], startingNumber: number) => Promise<void>;
-  onCreateChannel: (name: string, channelNumber?: number, groupId?: number, logoId?: number, tvgId?: string, logoUrl?: string) => Promise<Channel>;
   onDeleteChannel: (channelId: number) => Promise<void>;
   channelsLoading: boolean;
   channelsError?: Extract<SourceLoadState, 'error' | 'permission'> | null;
@@ -104,7 +101,7 @@ export interface ChannelManagerTabProps {
   onStageRemoveStream: (channelId: number, streamId: number, description: string) => void;
   onStageReorderStreams: (channelId: number, streamIds: number[], description: string) => void;
   onStageBulkAssignNumbers: (channelIds: number[], startingNumber: number, description: string) => void;
-  onStageDeleteChannel: (channelId: number, description: string) => void;
+  onStageDeleteChannel: (channelId: number, description: string, options?: StageDeleteChannelOptions) => void;
   onStageDeleteChannelGroup: (groupId: number, description: string) => void;
   onStageRenameChannelGroup: (groupId: number, newName: string, description: string) => void;
   onStageCreateGroup: (name: string) => number;
@@ -116,10 +113,8 @@ export interface ChannelManagerTabProps {
   canRedo: boolean;
   undoCount: number;
   redoCount: number;
-  lastChange: ChangeRecord | null;
-  savePoints: SavePoint[];
+  savePoints: SavePointSummary[];
   hasUnsavedChanges: boolean;
-  isOperationPending: boolean;
   onUndo: () => void;
   onRedo: () => void;
   onCreateSavePoint: (name?: string) => void;
@@ -139,6 +134,10 @@ export interface ChannelManagerTabProps {
   // Channel Profiles
   channelProfiles: ChannelProfile[];
   onChannelProfilesChange: () => Promise<void>;
+  /** False for a non-admin: group and profile writes are admin-only (bead 5k016). */
+  canChangeGroupsAndProfiles?: boolean;
+  /** False for a non-admin: probe and reset-probe-status controls are disabled (bead n9vo6). */
+  isAdmin?: boolean;
 
   // Provider & Filter Settings
   providerGroupSettings: Record<number, M3UGroupSetting>;
@@ -160,6 +159,8 @@ export interface ChannelManagerTabProps {
   onRetryStreams?: () => void;
   streamSources?: WorkspaceSource[];
   streamMatchingTotal?: number | null;
+  /** M3U accounts whose ECM-started refresh is still running (bead 3p7jg). */
+  pendingM3URefreshNames?: string[];
 
   // Stream Search & Filter
   streamSearch: string;
@@ -257,7 +258,7 @@ export interface ChannelManagerTabProps {
   // creation). `pushDownOnConflict` moves whatever already occupies
   // `channelNumber` out of the way instead of creating a duplicate
   // (bead enhancedchannelmanager-fprsq).
-  onCreateChannelManual?: (name: string, channelNumber?: number, groupId?: number, newGroupName?: string, pushDownOnConflict?: boolean) => Promise<void>;
+  onCreateChannelManual?: (name: string, channelNumber?: number, groupId?: number, newGroupName?: string, pushDownOnConflict?: boolean, profileIds?: number[]) => Promise<void>;
   // Default value for normalization toggle (from settings)
   defaultNormalizeOnCreate?: boolean;
   // Callback to check for conflicts with existing channel numbers
@@ -266,10 +267,6 @@ export interface ChannelManagerTabProps {
   onCountPushDownShift?: (startingNumber: number, count: number) => number;
   // Callback to get the highest existing channel number (for "insert at end" option)
   onGetHighestChannelNumber?: () => number;
-
-  // External trigger to open edit modal from Guide tab
-  externalChannelToEdit?: Channel | null;
-  onExternalChannelEditHandled?: () => void;
 
   // Lazy loading - callback when a stream group is expanded
   // Passes the group name so only that group's streams can be loaded
@@ -288,11 +285,8 @@ export function ChannelManagerTab({
   onCSVImportComplete,
   selectedChannelId,
   onChannelSelect,
-  onChannelUpdate,
   onChannelDrop,
   onBulkStreamDrop,
-  onChannelReorder,
-  onCreateChannel,
   onDeleteChannel,
   channelsLoading,
   channelsError = null,
@@ -341,10 +335,8 @@ export function ChannelManagerTab({
   canRedo,
   undoCount,
   redoCount,
-  lastChange,
   savePoints,
   hasUnsavedChanges,
-  isOperationPending,
   onUndo,
   onRedo,
   onCreateSavePoint,
@@ -364,6 +356,8 @@ export function ChannelManagerTab({
   // Channel Profiles
   channelProfiles,
   onChannelProfilesChange,
+  canChangeGroupsAndProfiles = true,
+  isAdmin = true,
 
   // Provider & Filter Settings
   providerGroupSettings,
@@ -385,6 +379,7 @@ export function ChannelManagerTab({
   onRetryStreams,
   streamSources,
   streamMatchingTotal = null,
+  pendingM3URefreshNames = [],
 
   // Stream Search & Filter
   streamSearch,
@@ -439,10 +434,6 @@ export function ChannelManagerTab({
   onCheckConflicts,
   onCountPushDownShift,
   onGetHighestChannelNumber,
-
-  // External trigger to open edit modal from Guide tab
-  externalChannelToEdit,
-  onExternalChannelEditHandled,
 
   // Lazy loading
   onStreamGroupExpand,
@@ -588,7 +579,7 @@ export function ChannelManagerTab({
          972px of channels against 698px of streams. The panes hold comparable
          amounts of information and neither earns the extra 137px, so the
          starting point is even and the divider is still draggable across the
-         35-70% range (bead enhancedchannelmanager-vh6hh, PO decision). */
+         35-70% range (bead enhancedchannelmanager-vh6hh, policy decision). */
       defaultLeftWidth={50}
       leftLabel="Channels"
       rightLabel="Streams"
@@ -616,11 +607,8 @@ export function ChannelManagerTab({
           providers={providers}
           selectedChannelId={selectedChannelId}
           onChannelSelect={onChannelSelect}
-          onChannelUpdate={onChannelUpdate}
           onChannelDrop={onChannelDrop}
           onBulkStreamDrop={onBulkStreamDrop}
-          onChannelReorder={onChannelReorder}
-          onCreateChannel={onCreateChannel}
           onDeleteChannel={onDeleteChannel}
           searchTerm={channelSearch}
           onSearchChange={onChannelSearchChange}
@@ -650,10 +638,8 @@ export function ChannelManagerTab({
           canRedo={canRedo}
           undoCount={undoCount}
           redoCount={redoCount}
-          lastChange={lastChange}
           savePoints={savePoints}
           hasUnsavedChanges={hasUnsavedChanges}
-          isOperationPending={isOperationPending}
           onUndo={onUndo}
           onRedo={onRedo}
           onCreateSavePoint={onCreateSavePoint}
@@ -671,6 +657,8 @@ export function ChannelManagerTab({
           epgDataLoading={epgDataLoading}
           channelProfiles={channelProfiles}
           onChannelProfilesChange={onChannelProfilesChange}
+          canChangeGroupsAndProfiles={canChangeGroupsAndProfiles}
+          isAdmin={isAdmin}
           channelDefaults={channelDefaults}
           providerGroupSettings={providerGroupSettings}
           renamedGroupNames={renamedGroupNames}
@@ -692,8 +680,6 @@ export function ChannelManagerTab({
           strikeThreshold={strikeThreshold}
           epgAutoMatchThreshold={epgAutoMatchThreshold}
           gracenoteConflictMode={gracenoteConflictMode}
-          externalChannelToEdit={externalChannelToEdit}
-          onExternalChannelEditHandled={onExternalChannelEditHandled}
         /></div>
       }
       right={
@@ -708,6 +694,19 @@ export function ChannelManagerTab({
               sourceName="streams"
               onRetry={() => { void retryFailedSources(effectiveStreamSources); }}
             />
+          )}
+          {/* An ECM-started M3U refresh can leave the list showing the
+              pre-refresh inventory until it ends; say so rather than look
+              finished (bead enhancedchannelmanager-3p7jg). */}
+          {pendingM3URefreshNames.length > 0 && (
+            <p className="channel-workspace-empty empty-inline" role="status">
+              <span className="material-icons spinning" aria-hidden="true">sync</span>{' '}
+              M3U refresh in progress for {
+                pendingM3URefreshNames.length === 1
+                  ? pendingM3URefreshNames[0]
+                  : `${pendingM3URefreshNames.slice(0, -1).join(', ')} and ${pendingM3URefreshNames[pendingM3URefreshNames.length - 1]}`
+              }. The stream list updates when it finishes.
+            </p>
           )}
           {streamLoad.state === 'success' && streams.length === 0 && streamGroups.length === 0 && (
             <p className="channel-workspace-empty empty-inline" role="status">No source streams are available.</p>

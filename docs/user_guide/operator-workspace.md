@@ -39,6 +39,11 @@ At 1280×720, collapsing the sidebar gives dense pages more working width. At
 1920×1080, the expanded sidebar normally leaves enough room for both Channel
 Manager panes. ECM never changes the preference silently.
 
+**Supported window size.** ECM is designed for a desktop browser window of at
+least 1280×720. Phones and very narrow windows are not supported, and ECM does
+not target WCAG 1.4.10 Reflow (a 320-pixel-wide view at 400% zoom). Zooming to
+200% at 1280 pixels wide is supported.
+
 ## Service status in the header
 
 The top bar shows a status pill on the right, next to the User Guide and
@@ -119,8 +124,9 @@ page you were reading. Because the sidebar holds the Settings sections while
 you are in Settings, reach another destination by selecting **Back** first.
 
 Links beside a task take you directly to the relevant subsection;
-for example, **Channel default settings** in Channel Manager opens
-`#settings/channel-defaults`. Use those contextual links instead of hunting
+for example, **Channel Pipeline settings** in Channel Pipeline opens
+`#settings/channel-pipeline`, and **M3U digest settings** in M3U Changes opens
+`#settings/m3u-digest`. Use those contextual links instead of hunting
 through every Settings section.
 
 Each section names itself in the page header rather than repeating a heading
@@ -212,6 +218,15 @@ Use **Undo** and **Redo** in the Channels pane history controls while the
 session is active. **Done** reviews and commits staged changes. **Cancel**
 discards them. Navigating away with staged changes opens **Exit Edit Mode** so
 the route change cannot silently lose work.
+
+Outside Edit Mode there is no undo history, and **Undo** and **Redo** are not
+shown. Ending Edit Mode closes any **Edit Channel** dialog or channel-number
+warning that was open, so nothing you started in Edit Mode is saved after it.
+
+A number change made from the Guide is written straight away. It is checked
+against the number the Guide showed when you started the edit; if somebody else
+has renumbered the channel since, ECM writes nothing, shows why, and reloads the
+channel list.
 
 Selecting one or more channels opens the bottom **Selection actions** toolbar.
 Its available actions are **Delete**, **Probe**, **Find Duplicates**,

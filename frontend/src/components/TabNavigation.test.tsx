@@ -27,6 +27,7 @@ describe('grouped primary navigation', () => {
     ]);
     expect(within(nav).getByRole('link', { name: 'Stats' })).toHaveAttribute('aria-current', 'page');
     expect(within(nav).getByRole('link', { name: 'Guide' })).toHaveAttribute('href', '#guide');
+    expect(within(nav).queryByRole('link', { name: 'Mapped channels' })).not.toBeInTheDocument();
   });
 
   it('activates destinations by pointer and keyboard', async () => {

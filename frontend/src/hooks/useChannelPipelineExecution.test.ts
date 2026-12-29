@@ -322,6 +322,90 @@ describe('useChannelPipelineExecution', () => {
       expect(inList).toBeDefined();
       expect(inList!.status).toBe('completed');
     });
+
+    // Bead 7vyvv: the poller honoured an AbortSignal, but runPipeline never
+    // passed one, so an unmounted Channel Pipeline tab kept polling every
+    // second for up to 30 minutes and then refetched the list and set state.
+    // Unmounting stops the client watching; the server-side run is unaffected.
+    describe('unmount mid-run (bead 7vyvv)', () => {
+      /** Requests a handler is holding, released (terminal) by the test's end. */
+      const held: Array<() => void> = [];
+      afterEach(() => { held.splice(0).forEach(release => release()); });
+
+      const holdUntilAbortOrRelease = (signal: AbortSignal) => new Promise<boolean>(resolve => {
+        held.push(() => resolve(false));
+        signal.addEventListener('abort', () => resolve(true), { once: true });
+      });
+
+      it('aborts the in-flight poll, resolves undefined and refetches nothing', async () => {
+        const exe = createMockChannelPipelineExecution({ status: 'running', mode: 'execute' });
+        let pollSignal: AbortSignal | undefined;
+        let polls = 0;
+        let listFetches = 0;
+        server.use(
+          http.post('/api/channel-pipeline/run', () => {
+            mockDataStore.channelPipelineExecutions.unshift(exe);
+            return HttpResponse.json({ execution_id: exe.id, status: 'running', message: 'started' }, { status: 202 });
+          }),
+          http.get('/api/channel-pipeline/executions/:id', async ({ request }) => {
+            polls += 1;
+            pollSignal = request.signal;
+            await holdUntilAbortOrRelease(request.signal);
+            return HttpResponse.json({ ...exe, status: 'completed' });
+          }),
+          http.get('/api/channel-pipeline/executions', () => {
+            listFetches += 1;
+            return HttpResponse.json({ executions: [], total: 0 });
+          }),
+        );
+        const { result, unmount } = renderHook(() => useChannelPipelineExecution());
+        let run!: Promise<RunPipelineResponse | undefined>;
+        act(() => { run = result.current.runPipeline({ dryRun: false }); });
+        await vi.waitFor(() => expect(polls).toBe(1));
+
+        unmount();
+
+        expect(pollSignal?.aborted).toBe(true);
+        expect(await run).toBeUndefined();
+        expect(polls).toBe(1);
+        expect(listFetches).toBe(0);
+      });
+
+      it('aborts a held enqueue request and ignores whatever it would have returned', async () => {
+        let postSignal: AbortSignal | undefined;
+        let polls = 0;
+        let listFetches = 0;
+        server.use(
+          http.post('/api/channel-pipeline/run', async ({ request }) => {
+            postSignal = request.signal;
+            await holdUntilAbortOrRelease(request.signal);
+            const exe = createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' });
+            mockDataStore.channelPipelineExecutions.unshift(exe);
+            return HttpResponse.json({ execution_id: exe.id, status: 'running', message: 'started' }, { status: 202 });
+          }),
+          http.get('/api/channel-pipeline/executions/:id', ({ params }) => {
+            polls += 1;
+            const found = mockDataStore.channelPipelineExecutions.find(e => e.id === Number(params.id));
+            return HttpResponse.json(found);
+          }),
+          http.get('/api/channel-pipeline/executions', () => {
+            listFetches += 1;
+            return HttpResponse.json({ executions: [], total: 0 });
+          }),
+        );
+        const { result, unmount } = renderHook(() => useChannelPipelineExecution());
+        let run!: Promise<RunPipelineResponse | undefined>;
+        act(() => { run = result.current.runPipeline({ dryRun: false }); });
+        await vi.waitFor(() => expect(postSignal).toBeDefined());
+
+        unmount();
+
+        expect(postSignal?.aborted).toBe(true);
+        expect(await run).toBeUndefined();
+        expect(polls).toBe(0);
+        expect(listFetches).toBe(0);
+      });
+    });
   });
 
   describe('rollback', () => {
@@ -604,6 +688,75 @@ describe('useChannelPipelineExecution', () => {
       expect(result.current.canRollback(execution.id)).toBe(true);
     });
 
+    // hjtln.25 (DI22-1): "restart, then roll back the abandoned run" is the
+    // escape for a run stuck running, and a capped run recorded the channels
+    // it created, so both are revertible.
+    it.each(['abandoned', 'interrupted', 'capped'] as const)(
+      'returns true for %s execute mode execution with a snapshot',
+      async (status) => {
+        const execution = createMockChannelPipelineExecution({
+          status, mode: 'execute', has_snapshot: true,
+        });
+        mockDataStore.channelPipelineExecutions.push(execution);
+
+        const { result } = renderHook(() => useChannelPipelineExecution());
+
+        await act(async () => {
+          await result.current.fetchExecutions();
+        });
+
+        expect(result.current.canRollback(execution.id)).toBe(true);
+      },
+    );
+
+    // DI25-4: an abandoned run recorded no entities, so without a snapshot
+    // nothing can be rolled back. A capped run did record them.
+    it.each(['abandoned', 'interrupted'] as const)('returns false for an %s execution with no snapshot', async (status) => {
+      const execution = createMockChannelPipelineExecution({
+        status, mode: 'execute', has_snapshot: false,
+      });
+      mockDataStore.channelPipelineExecutions.push(execution);
+
+      const { result } = renderHook(() => useChannelPipelineExecution());
+
+      await act(async () => {
+        await result.current.fetchExecutions();
+      });
+
+      expect(result.current.canRollback(execution.id)).toBe(false);
+    });
+
+    it('returns true for a capped execution with no snapshot', async () => {
+      const execution = createMockChannelPipelineExecution({
+        status: 'capped', mode: 'execute', has_snapshot: false,
+      });
+      mockDataStore.channelPipelineExecutions.push(execution);
+
+      const { result } = renderHook(() => useChannelPipelineExecution());
+
+      await act(async () => {
+        await result.current.fetchExecutions();
+      });
+
+      expect(result.current.canRollback(execution.id)).toBe(true);
+    });
+
+    it('returns false for an abandoned dry_run execution', async () => {
+      const execution = createMockChannelPipelineExecution({
+        status: 'abandoned',
+        mode: 'dry_run',
+      });
+      mockDataStore.channelPipelineExecutions.push(execution);
+
+      const { result } = renderHook(() => useChannelPipelineExecution());
+
+      await act(async () => {
+        await result.current.fetchExecutions();
+      });
+
+      expect(result.current.canRollback(execution.id)).toBe(false);
+    });
+
     it('returns false for dry_run execution', async () => {
       const execution = createMockChannelPipelineExecution({
         status: 'completed',
@@ -656,7 +809,7 @@ describe('useChannelPipelineExecution', () => {
   // bd-fqur1: capped and abandoned must be treated as terminal statuses so the
   // poll in pollExecutionUntilTerminal never hangs on these new backend values.
   describe('terminal status set (bd-fqur1)', () => {
-    async function verifyStatusIsTerminal(status: 'capped' | 'abandoned') {
+    async function verifyStatusIsTerminal(status: 'capped' | 'abandoned' | 'interrupted') {
       server.use(
         http.post('/api/channel-pipeline/run', () => {
           const exec = createMockChannelPipelineExecution({ status, channels_created: 0 });
@@ -682,6 +835,11 @@ describe('useChannelPipelineExecution', () => {
 
     it('treats "abandoned" as terminal so the poll resolves', async () => {
       await verifyStatusIsTerminal('abandoned');
+    });
+
+    // GH #1206: a graceful shutdown records a cut-off run as interrupted.
+    it('treats "interrupted" as terminal so the poll resolves', async () => {
+      await verifyStatusIsTerminal('interrupted');
     });
   });
 

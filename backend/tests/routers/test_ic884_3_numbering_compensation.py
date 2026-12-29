@@ -22,6 +22,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from tests.routers.numbering_baselines import with_lineup_baselines
 from routers.channels import BulkCommitRequest, _run_bulk_commit
 
 
@@ -59,6 +60,9 @@ def make_client(lineup=None, fail_on=()):
 
 
 async def run_ops(client, operations, **request_kwargs):
+    operations = with_lineup_baselines(
+        operations, client.get_channels.return_value["results"],
+    )
     request = BulkCommitRequest(operations=operations, **request_kwargs)
     with patch("routers.channels.get_client", return_value=client), \
          patch("routers.channels.journal"):
@@ -138,6 +142,8 @@ class TestCompensationOnPartialFailure:
             client,
             [renumber(1, 21), renumber(2, 22), renumber(3, 23)],
             continueOnError=True,
+            consolidate=True,
+            returnSettledOperationIndexes=True,
         )
         assert result["success"] is False
         assert result["operationsFailed"] == 1
@@ -149,6 +155,8 @@ class TestCompensationOnPartialFailure:
         expected = {cid: prior[cid] for cid in (1, 2, 3) if cid != failing_channel}
         assert restored == expected
         assert result["numberingRecovery"] == []
+        assert result["settledOperationIndexes"] == []
+        assert result["settledChannelNumbers"] == {}
 
     @pytest.mark.asyncio
     async def test_a_run_where_every_numbering_write_lands_compensates_nothing(self):
@@ -193,7 +201,8 @@ class TestCompensationOnPartialFailure:
     async def test_a_compensating_write_is_journalled_like_any_other(self):
         client = make_client(fail_on={2})
         request = BulkCommitRequest(
-            operations=[renumber(1, 21), renumber(2, 22)], continueOnError=True
+            operations=with_lineup_baselines([renumber(1, 21), renumber(2, 22)], LINEUP),
+            continueOnError=True,
         )
         with patch("routers.channels.get_client", return_value=client), \
              patch("routers.channels.write_journal_rows") as write_rows, \
@@ -243,6 +252,59 @@ class TestCompensationThatItselfFails:
         assert result["success"] is False
         assert any(
             error.get("operationId") == "bulk-commit-numbering-recovery"
+            for error in result["errors"]
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_failed_compensating_write_keeps_others_off_its_number(self):
+        """Bead enhancedchannelmanager-hjtln.1.
+
+        ESPN 5 -> 21 lands, TNT 6 -> 5 lands onto the number ESPN left, AMC
+        fails. Compensation puts TNT back on 6 first (it vacates 5), then
+        ESPN back on 5. TNT's compensating write FAILS, so TNT stays on 5.
+        Sending ESPN back onto 5 would leave two channels on 5, so it is not
+        sent, and both channels are reported, each naming the other.
+        """
+        client = make_client()
+
+        async def update_channel(channel_id, data):
+            if channel_id == 3 or (channel_id == 2 and data.get("channel_number") == 6):
+                raise RuntimeError(f"upstream refused channel {channel_id}")
+            return {"id": channel_id, **data}
+
+        client.update_channel.side_effect = update_channel
+
+        result = await run_ops(
+            client,
+            [renumber(1, 21), renumber(2, 5), renumber(3, 22)],
+            continueOnError=True,
+        )
+
+        # The forward writes (TNT waits for ESPN to leave 5), TNT's refused
+        # repair, and nothing onto 5 after it.
+        assert numbering_patches(client) == [(1, 21), (3, 22), (2, 5), (2, 6)]
+        recovery = {entry["channelId"]: entry for entry in result["numberingRecovery"]}
+        assert sorted(recovery) == [1, 2]
+        assert recovery[2]["currentNumber"] == 5
+        assert recovery[2]["targetNumber"] == 6
+        assert recovery[2]["step"].startswith(
+            'Set "TNT" (channel 2) back to channel number 6; this run left it on 5.'
+        )
+        assert '"ESPN" (channel 1) was left on 21 rather than moved back onto 5' in (
+            recovery[2]["step"]
+        )
+        assert recovery[1]["currentNumber"] == 21
+        assert recovery[1]["targetNumber"] == 5
+        assert recovery[1]["step"] == (
+            'Set "ESPN" (channel 1) back to channel number 5 by hand once that '
+            "number is free; this run left it on 21. ECM did not move it back "
+            'because "TNT" (channel 2), which could not be moved back either, '
+            "is still on 5."
+        )
+        assert result["success"] is False
+        assert any(
+            error.get("operationId") == "bulk-commit-numbering-recovery"
+            and "2 channel(s)" in error["error"]
             for error in result["errors"]
         )
 
@@ -311,6 +373,102 @@ class TestBoundaries:
         client = make_client(lineup, fail_on={2})
         await run_ops(client, [renumber(1, 21), renumber(2, 22)], continueOnError=True)
         assert numbering_patches(client) == [(1, 21), (2, 22), (1, None)]
+
+    @pytest.mark.asyncio
+    async def test_a_number_ecm_never_read_is_not_cleared_by_compensation(self):
+        """Bead enhancedchannelmanager-dbfeq.
+
+        Channel 1's lineup row carries no ``channel_number`` at all, so ECM
+        never read its number. Compensation used to PATCH ``None`` onto it and
+        say it "had no number before". Pinned on the REQUEST, since that is
+        what changed upstream: no compensating write is sent for channel 1.
+        """
+        lineup = [
+            {"id": 1, "name": "A", "streams": []},
+            {"id": 2, "name": "B", "channel_number": 6, "streams": []},
+            {"id": 3, "name": "C", "channel_number": 7, "streams": []},
+        ]
+        client = make_client(lineup, fail_on={2})
+        result = await run_ops(
+            client,
+            [renumber(1, 21), renumber(3, 23), renumber(2, 22)],
+            continueOnError=True,
+        )
+        # 3 is put back on its known number; 1 is left alone.
+        assert numbering_patches(client) == [(1, 21), (3, 23), (2, 22), (3, 7)]
+        assert (1, None) not in numbering_patches(client)
+
+        recovery = result["numberingRecovery"]
+        assert [entry["channelId"] for entry in recovery] == [1]
+        entry = recovery[0]
+        assert "targetNumber" not in entry
+        assert entry["currentNumber"] == 21
+        assert "never read" in entry["step"]
+        assert "had no number" not in entry["step"]
+        assert any(
+            error.get("operationId") == "bulk-commit-numbering-recovery"
+            for error in result["errors"]
+        )
+
+    @pytest.mark.asyncio
+    async def test_compensation_never_puts_a_channel_onto_an_unrestorable_ones_number(self):
+        """dbfeq review S1, the reviewer's scenario. B is read at 5 and moved to
+        6, A is unread and moved onto 5, C fails. Putting B back on 5 would
+        leave A and B sharing 5, so no compensating write is sent and both are
+        reported, each naming the other."""
+        lineup = [
+            {"id": 1, "name": "A", "streams": []},
+            {"id": 2, "name": "B", "channel_number": 5, "streams": []},
+            {"id": 3, "name": "C", "channel_number": 7, "streams": []},
+        ]
+        client = make_client(lineup, fail_on={3})
+        result = await run_ops(
+            client,
+            [renumber(2, 6), renumber(1, 5), renumber(3, 22)],
+            continueOnError=True,
+        )
+        # Only the forward writes; in particular no (2, 5) back onto A's number.
+        assert sorted(numbering_patches(client)) == [(1, 5), (2, 6), (3, 22)]
+        recovery = {entry["channelId"]: entry for entry in result["numberingRecovery"]}
+        assert sorted(recovery) == [1, 2]
+        assert 'because "A" (channel 1)' in recovery[2]["step"]
+        assert recovery[2]["currentNumber"] == 6
+        assert recovery[2]["targetNumber"] == 5
+        assert '"B" (channel 2)' in recovery[1]["step"]
+        assert "targetNumber" not in recovery[1]
+
+    @pytest.mark.asyncio
+    async def test_an_unread_number_after_a_failed_lineup_read_is_not_cleared(self):
+        """The bead's own scenario: the lineup GET failed, so the only channels
+        that can be numbered are ones this batch creates, and a create response
+        that carries no ``channel_number`` leaves that number unread."""
+        client = make_client()
+        client.get_channels.side_effect = RuntimeError("upstream unreachable")
+        created = iter([{"id": 100, "name": "New A"}, {"id": 101, "name": "New B"}])
+        client.create_channel.side_effect = lambda *args, **kwargs: next(created)
+        client.get_channel_groups.return_value = [{"id": 9, "name": "G"}]
+        failing = {101}
+
+        async def update_channel(channel_id, data):
+            if channel_id in failing:
+                raise RuntimeError(f"upstream refused channel {channel_id}")
+            return {"id": channel_id, **data}
+
+        client.update_channel.side_effect = update_channel
+        result = await run_ops(
+            client,
+            [
+                {"type": "createChannel", "tempId": -1, "name": "New A", "groupId": 9},
+                {"type": "createChannel", "tempId": -2, "name": "New B", "groupId": 9},
+                renumber(-1, 40),
+                renumber(-2, 41),
+            ],
+            continueOnError=True,
+        )
+        assert result["tempIdMap"] == {-1: 100, -2: 101}
+        assert numbering_patches(client) == [(100, 40), (101, 41)]
+        assert [entry["channelId"] for entry in result["numberingRecovery"]] == [100]
+        assert "targetNumber" not in result["numberingRecovery"][0]
 
     @pytest.mark.asyncio
     async def test_a_range_assignment_that_fails_compensates_the_edits_beside_it(self):

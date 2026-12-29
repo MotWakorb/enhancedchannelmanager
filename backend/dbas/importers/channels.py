@@ -1,11 +1,10 @@
-"""The channels restore importer — channel-row create + profile reattach + streams.
+"""The channels restore importer — channel-row create + streams.
 
 Bead ``enhancedchannelmanager-4vouz`` (split 2/4) created the channel-row +
 profile-reattach layer; bead ``enhancedchannelmanager-0i2vt.14`` (the INTEGRATION
 umbrella) extends it with the stream layer. This module restores the CHANNEL
 entity category from a Dispatcharr export archive: it creates each archived
-channel row, reattaches each channel to its archived channel-profile memberships,
-AND re-attaches each channel's archived embedded streams to the destination.
+channel row and re-attaches its archived embedded streams to the destination.
 
 THE STREAM LAYER (``0i2vt.14`` integration — wires the three sibling splits).
 For each restored channel, the archived embedded ``streams`` are matched against
@@ -35,7 +34,7 @@ fallback resolves), then the whole ordered list is sent in one ``update_channel`
 create_stream (``nav0c``) is used ONLY inside the fallback synthesizer for
 orphans; a matched stream is never created. The STREAM-category counts in the
 report distinguish them: synthesized orphans land in ``created`` (ahygg), matched
-existing streams in ``updated`` (attached-not-created).
+existing streams in ``skipped`` with a reuse reason (no stream-row write).
 
 FK remapping (the load-bearing correctness control). A Dispatcharr export records
 each entity's id *as it was on the source instance*; on restore the destination
@@ -68,15 +67,8 @@ the producer/consumer seam, applied to the importer/reattach seam.
   these fields are DROPPED from the create payload. (A later logo/epg bead
   reattaches them; this importer must not invent or forward a stale id.)
 
-Channel-profile membership reattach. Channels belong to channel profiles. After a
-channel is created, each archived membership is reattached via
-``client.update_profile_channel(dest_profile_id, dest_channel_id, {"enabled": ...})``.
-The destination profile id is resolved through the IdRemapTable
-(:data:`EntityType.CHANNEL_PROFILE`, populated by ``0i2vt.12``). If the profile
-is NOT in the remap (the channel-profiles importer did not run, or did not
-restore that profile), the membership is handled as ``DEPENDENCY_UNRESOLVED`` and
-recorded under the :data:`EntityType.CHANNEL_PROFILE` category — never crashing,
-never guessing a profile id.
+Channel-profile membership restoration is owned by
+``dbas/channel_reattach.py`` and driven by archived PROFILE rows, not channels.
 
 Collision taxonomy. A channel whose ``(name, channel_number)`` already exists on
 the destination is skipped ``ALREADY_EXISTS_IDENTICAL`` (never overwritten); its
@@ -104,8 +96,7 @@ Opt-in. The category does nothing unless the operator selected it (``selected``)
 
 Integration with the restore contracts (bead ``kxuj2``): results land in the
 shared :class:`~dbas.restore_contracts.RestoreReport`
-(:data:`EntityType.CHANNEL` category, plus :data:`EntityType.CHANNEL_PROFILE` for
-unresolved memberships), created channels register source->dest in the
+(:data:`EntityType.CHANNEL` category), created channels register source->dest in the
 :class:`~dbas.restore_contracts.IdRemapTable`, and every created channel is
 recorded in the :class:`~dbas.restore_contracts.RollbackLedger` so a later
 failure compensates by deleting it. This importer imports the contracts module
@@ -117,7 +108,12 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
-from dbas.archive_keys import ARCHIVE_EPG_TVG_ID_KEY, as_int
+from dbas.archive_keys import (
+    ARCHIVE_EPG_SOURCE_NAME_KEY,
+    ARCHIVE_EPG_SOURCE_TYPE_KEY,
+    ARCHIVE_EPG_TVG_ID_KEY,
+    as_int,
+)
 from dbas.custom_stream_fallback import _FallbackState, synthesize_custom_streams
 from dbas.restore_contracts import (
     EntityType,
@@ -131,6 +127,7 @@ from dbas.restore_contracts import (
 )
 from dbas.stream_matcher import MatchTier, match_stream
 from dispatcharr_client import DispatcharrClient
+from log_utils import redact_exception_text, stored_exception_text
 
 logger = logging.getLogger(__name__)
 
@@ -183,13 +180,15 @@ _SOURCE_PROVENANCE_KEYS = frozenset(
 _DERIVED_ECHO_PREFIX = "effective_"
 
 # Embedded/derived keys that are NOT part of a channel create payload. ``streams``
-# is the stream-attachment SEAM owned by bead 0i2vt.14 — this importer strips it
-# and never attaches a stream. ``profile_memberships`` is consumed separately by
-# the profile-reattach step (post-create), not sent in the create body.
+# is stripped from create and attached separately by the stream layer below.
+# ``profile_memberships`` is stripped defensively in case a GET ever echoes it;
+# no producer supplies it and it is not consumed. Memberships use profile rows.
 # ARCHIVE_EPG_TVG_ID_KEY is the EPG link's natural key that the backup producer
-# resolves off the source's guide row (bead …-dfkbn); it is ARCHIVE metadata
-# consumed by the post-create reattach pass (dbas/channel_reattach.py), not a
-# Dispatcharr channel field, so it is stripped here rather than sent upstream.
+# resolves off the source's guide row (bead …-dfkbn), and the two
+# ARCHIVE_EPG_SOURCE_* keys name that row's EPG source. They are ARCHIVE
+# metadata consumed by the post-create reattach pass (dbas/channel_reattach.py),
+# not Dispatcharr channel fields, so they are stripped here rather than sent
+# upstream.
 # Other read-only/derived fields a GET echoes back are dropped defensively.
 _NON_CREATE_KEYS = frozenset(
     {
@@ -199,6 +198,8 @@ _NON_CREATE_KEYS = frozenset(
         "stream_count",
         "stats",
         ARCHIVE_EPG_TVG_ID_KEY,
+        ARCHIVE_EPG_SOURCE_NAME_KEY,
+        ARCHIVE_EPG_SOURCE_TYPE_KEY,
     }
 )
 
@@ -287,15 +288,22 @@ def _failure_reason_for(exc: Exception) -> FailureReason:
     A name/number uniqueness conflict (the error body echoing "already exists" /
     "unique") maps to ``CONFLICT``; everything else is an upstream API error.
     """
-    text = str(exc).lower()
+    text = str(exc).lower()  # local-exception-text: classification only; the text is never stored
     if "already exists" in text or "unique" in text or "conflict" in text:
         return FailureReason.CONFLICT
     return FailureReason.UPSTREAM_API_ERROR
 
 
 def _sanitize_failure(exc: Exception) -> str:
-    """Produce a sanitized, operator-facing failure message (no raw traces)."""
-    return (str(exc) or "").strip() or "Upstream rejected the channel creation request."
+    """Operator-facing failure message for the stored restore report.
+
+    The upstream status and scrubbed body fields, or fixed text: never the raw
+    exception text, which can quote a stream URL with credentials
+    (enhancedchannelmanager-f88y3.14).
+    """
+    return stored_exception_text(
+        exc, fallback="Upstream rejected the channel creation request."
+    )
 
 
 async def import_channels(
@@ -311,7 +319,7 @@ async def import_channels(
     created_source_ids: set[int] | None = None,
     matched_existing_channels: dict[int, dict] | None = None,
 ) -> None:
-    """Restore the CHANNEL category: create channel rows + reattach profiles.
+    """Restore the CHANNEL category: create channel rows + attach streams.
 
     Args:
         archive_channels: The channel records from the export archive. Each is a
@@ -321,12 +329,11 @@ async def import_channels(
         selected: The per-category opt-in flag. When ``False`` the entire category
             is skipped (no creates) — every channel recorded EXCLUDED_BY_OPERATOR.
         report: The shared :class:`RestoreReport`; channel results land in the
-            ``EntityType.CHANNEL`` category, unresolved profile memberships in
-            ``EntityType.CHANNEL_PROFILE``.
+            ``EntityType.CHANNEL`` category and stream results in ``EntityType.STREAM``.
         ledger: The shared :class:`RollbackLedger`; each created channel is
             recorded for compensating deletes.
         remap: The shared :class:`IdRemapTable`. READ to resolve channel FK
-            references (channel_group / stream_profile) and channel-profile ids;
+            references (channel_group / stream_profile);
             WRITTEN with each created channel's source->dest id (under
             ``EntityType.CHANNEL``) so the stream-attachment bead and the profile
             reattach can resolve channels.
@@ -341,8 +348,7 @@ async def import_channels(
             ``fuzzy_stream_matching`` flag (default off) so a continuous sync does
             not let a fuzzy name guess silently shadow a real stream every cycle.
             When fuzzy IS allowed and a Tier-4 hit wins, the attach is flagged
-            LOW-CONFIDENCE in ``report.notes`` rather than counted as a silent
-            ``updated``.
+            LOW-CONFIDENCE in ``report.notes`` alongside the reuse count.
         created_source_ids: OPTIONAL out-parameter. When given, every ARCHIVE
             (source) id this importer CREATED is added to it — and on a dry run,
             every id it WOULD create. It is the "did this restore make this
@@ -414,12 +420,13 @@ async def import_channels(
             if isinstance(ch, dict):
                 existing_by_key[_existing_channel_key(ch)] = ch
     except Exception as exc:
-        logger.warning("[DBAS-CHANNELS] Could not list existing channels: %s", exc)
+        logger.warning(
+            "[DBAS-CHANNELS] Could not list existing channels: %s", redact_exception_text(exc)
+        )
 
-    # Channels created/resolved this run, paired with their archive record, so the
-    # profile-reattach pass (post-create) can resolve each channel's dest id.
-    # Each tuple: (archive_channel, destination_channel_id).
-    reattach_queue: list[tuple[dict, int]] = []
+    # A preview does not match streams, so an existing channel it reports as
+    # identical may still have its stream list rewritten by the apply.
+    unchecked_attachments = False
 
     # Per-channel stream-attach plans, built during the create loop and resolved
     # after the batched custom-stream fallback runs. Each is a _ChannelStreamPlan
@@ -469,10 +476,22 @@ async def import_channels(
                 )
                 continue
 
-            _skip(cat, SkipReason.ALREADY_EXISTS_IDENTICAL, label, source_id, is_dry_run)
+            existing_id = existing.get("id")
+            # The channel row is identical unless its stream attachment has to be
+            # rewritten. That is only known once the apply has resolved the
+            # ordered stream ids, so an apply with archived streams decides the
+            # channel's count in _attach_streams instead of here.
+            attachment_pending = (
+                not is_dry_run
+                and existing_id is not None
+                and bool(_archived_streams(archive_channel))
+            )
+            if not attachment_pending:
+                _skip(cat, SkipReason.ALREADY_EXISTS_IDENTICAL, label, source_id, is_dry_run)
+            if is_dry_run and _archived_streams(archive_channel):
+                unchecked_attachments = True
             # Still remap source -> existing dest id so a later profile reattach
             # (and the stream-attachment bead) can resolve this channel.
-            existing_id = existing.get("id")
             source_key = as_int(source_id)
             if source_key is not None and existing_id is not None:
                 remap.add(EntityType.CHANNEL, source_key, int(existing_id))
@@ -485,7 +504,6 @@ async def import_channels(
                 if matched_existing_channels is not None:
                     matched_existing_channels[source_key] = dict(existing)
                 if not is_dry_run:
-                    reattach_queue.append((archive_channel, int(existing_id)))
                     _plan_streams(
                         stream_plans,
                         archive_channel,
@@ -493,7 +511,13 @@ async def import_channels(
                         candidate_streams,
                         report,
                         allow_fuzzy_stream_match,
+                        current_stream_ids=_current_stream_ids(existing),
+                        channel_source_id=source_id,
                     )
+            elif attachment_pending:
+                # No source id to remap, so no attachment plan: the channel was
+                # left untouched.
+                _skip(cat, SkipReason.ALREADY_EXISTS_IDENTICAL, label, source_id, is_dry_run)
             continue
 
         # FK remap: rewrite remappable FK ids; unresolved => the channel is not
@@ -561,7 +585,6 @@ async def import_channels(
                 if created_source_ids is not None:
                     created_source_ids.add(source_key)
             ledger.record_created(EntityType.CHANNEL, dest_id, label)
-            reattach_queue.append((archive_channel, dest_id))
             _plan_streams(
                 stream_plans,
                 archive_channel,
@@ -572,10 +595,13 @@ async def import_channels(
             )
         logger.info("[DBAS-CHANNELS] Restored channel '%s' (id=%s).", label, dest_id)
 
-    # Profile reattach pass — runs AFTER all channels are created so every channel
-    # has a destination id. Dry-run reattaches nothing.
+    if unchecked_attachments:
+        # The counts stay predictions (a create or skip is decided correctly);
+        # only the attachment of an existing channel is unchecked, so this is a
+        # caveat rather than predicted=False, as for channel groups.
+        cat.caveat = CHANNEL_PREVIEW_ATTACHMENT_CAVEAT
+
     if not is_dry_run:
-        await _reattach_profiles(reattach_queue, client=client, report=report, remap=remap)
         # Stream layer: synthesize orphans (batched, one fallback state) + attach
         # the matched + synthesized stream ids to each channel in archived order.
         await _attach_streams(
@@ -590,6 +616,13 @@ async def import_channels(
 # ---------------------------------------------------------------------------
 # Stream layer (0i2vt.14 integration: matcher al6e3 + fallback ahygg + attach)
 # ---------------------------------------------------------------------------
+
+
+CHANNEL_PREVIEW_ATTACHMENT_CAVEAT = (
+    "Existing channels' stream lists are not compared in a preview, so a "
+    "channel shown as already existing (identical) may still have its streams "
+    "rewritten to match this backup when the restore runs."
+)
 
 
 @dataclass
@@ -609,6 +642,9 @@ class _StreamSlot:
 
     dest_id: int | None = None
     orphan: dict | None = None
+    # A matched slot's archived stream, recorded as a reuse only once the
+    # attachment is known to hold it.
+    reused: dict | None = None
 
 
 @dataclass
@@ -623,6 +659,11 @@ class _ChannelStreamPlan:
     dest_channel_id: int
     label: str
     slots: list[_StreamSlot] = field(default_factory=list)
+    # The destination's ordered stream ids for a channel that already existed;
+    # ``None`` for a channel this run created. Dispatcharr keeps a channel's
+    # streams as an ordered list, so order is part of the comparison.
+    current_stream_ids: list[int] | None = None
+    channel_source_id: object = None
 
 
 async def _fetch_candidate_streams(client: DispatcharrClient) -> list[dict]:
@@ -653,7 +694,7 @@ async def _fetch_candidate_streams(client: DispatcharrClient) -> list[dict]:
         logger.warning(
             "[DBAS-CHANNELS] Could not list destination streams for matching; "
             "every archived stream will route to the custom-stream fallback: %s",
-            exc,
+            redact_exception_text(exc),
         )
         return []
     logger.info(
@@ -682,21 +723,25 @@ def _plan_streams(
     candidates: list[dict],
     report: RestoreReport,
     allow_fuzzy: bool = True,
+    *,
+    current_stream_ids: list[int] | None = None,
+    channel_source_id: object = None,
 ) -> None:
     """Build a channel's ordered stream-attach plan via the 4-tier matcher.
 
     For each archived stream (in order) run :func:`match_stream`:
 
-    * a HIT records the matched destination id in the slot and counts the attach
-      as an ``updated`` STREAM in the report (attached, NOT created/ledgered);
+    * a HIT records the matched destination id in the slot; the stream is
+      counted as reused (``skipped``) once the attachment holds it, never as
+      updated, created or ledgered;
     * a MISS records the archived stream as an orphan slot for the batched
       fallback to synthesize.
 
     ``allow_fuzzy`` floors the matcher at Tier-3 exact-normalized when ``False``
     (spike ``xp6mp`` ruling 1b — the sync path's collision-safe stream floor). A
     Tier-4 fuzzy hit (only possible when ``allow_fuzzy`` is True) is still
-    attached, but is flagged LOW-CONFIDENCE in ``report.notes`` so it is never a
-    silent ``updated`` — the operator sees which attaches rest on a fuzzy guess.
+    attached, but is flagged LOW-CONFIDENCE in ``report.notes`` so the operator
+    sees which attaches rest on a fuzzy guess.
 
     A channel with no archived streams produces no plan (nothing to attach).
     """
@@ -704,27 +749,30 @@ def _plan_streams(
     if not archived:
         return
 
-    stream_cat = report.category(EntityType.STREAM)
     label = _channel_label(archive_channel)
-    plan = _ChannelStreamPlan(dest_channel_id=dest_channel_id, label=label)
+    plan = _ChannelStreamPlan(
+        dest_channel_id=dest_channel_id,
+        label=label,
+        current_stream_ids=current_stream_ids,
+        channel_source_id=channel_source_id,
+    )
     for archived_stream in archived:
         tier, match_id = match_stream(
             archived_stream, candidates, allow_fuzzy=allow_fuzzy
         )
         if tier != MatchTier.MISS and match_id is not None:
-            plan.slots.append(_StreamSlot(dest_id=match_id))
-            # Matched an EXISTING destination stream: attached, not created — so
-            # it is an ``updated`` STREAM, never ledgered (nothing to roll back).
-            stream_cat.updated += 1
+            # Matching reuses a stream row; only the CHANNEL attachment is
+            # written later. It is not a stream-row update.
+            plan.slots.append(_StreamSlot(dest_id=match_id, reused=archived_stream))
             # A Tier-4 fuzzy hit is LOW-CONFIDENCE: surface it (ruling 1b) so it
-            # is not a silent ``updated``. The stream name is operator-trusted
+            # is not a silent reuse. The stream name is operator-trusted
             # (no secret) — safe to put in a sanitized note.
             if tier == MatchTier.FUZZY_NORMALIZED_NAME:
                 stream_label = archived_stream.get("name") or "<unknown>"
                 report.notes.append(
-                    "low-confidence stream match (fuzzy): attached stream '%s' on "
-                    "channel '%s' via a fuzzy name match — verify it is correct."
-                    % (stream_label, label)
+                    "Channel '%s' was given the stream whose name is closest to the "
+                    "backup's '%s', not an exact match. Check that it is the right "
+                    "stream." % (label, stream_label)
                 )
         else:
             plan.slots.append(_StreamSlot(orphan=archived_stream))
@@ -777,30 +825,58 @@ async def _attach_streams(
         )
 
     # Pass 2 — resolve each slot to a dest id (matched or synthesized) and attach.
+    channel_cat = report.category(EntityType.CHANNEL)
+    stream_cat = report.category(EntityType.STREAM)
     for plan in plans:
-        ordered_ids: list[int] = []
+        resolved: list[int] = []
+        unresolved = 0
         for slot in plan.slots:
             if slot.dest_id is not None:
-                ordered_ids.append(slot.dest_id)
+                resolved.append(slot.dest_id)
                 continue
             # MISS slot: resolve the synthesized id the fallback recorded under
             # EntityType.STREAM. A synthesize failure (no id recorded) drops the
             # orphan from the attach list rather than attaching a wrong/None id.
             source_id = slot.orphan.get("id") if slot.orphan else None
-            if source_id is None:
-                continue
-            synthesized = remap.resolve(EntityType.STREAM, int(source_id))
-            if synthesized is not None:
-                ordered_ids.append(synthesized)
+            synthesized = (
+                remap.resolve(EntityType.STREAM, int(source_id))
+                if source_id is not None else None
+            )
+            if synthesized is None:
+                unresolved += 1
+            else:
+                resolved.append(synthesized)
+        # Dispatcharr holds each (channel, stream) pair once, so two archived
+        # streams matching one destination row attach it once, at its first
+        # position. Comparing the undeduplicated list would never match.
+        ordered_ids = list(dict.fromkeys(resolved))
 
-        if not ordered_ids:
+        existing_channel = plan.current_stream_ids is not None
+        if not ordered_ids or ordered_ids == plan.current_stream_ids:
+            # Nothing to write: the channel is left exactly as it was. It only
+            # matches the archive if every archived stream was resolved.
+            if existing_channel:
+                _skip(
+                    channel_cat,
+                    SkipReason.STREAM_ATTACHMENT_INCOMPLETE if unresolved
+                    else SkipReason.ALREADY_EXISTS_IDENTICAL,
+                    plan.label, plan.channel_source_id, False,
+                )
+            if ordered_ids:
+                _record_reused(stream_cat, plan)
             continue
         try:
             await client.update_channel(
                 plan.dest_channel_id, {"streams": ordered_ids}
             )
         except Exception as exc:
-            stream_cat = report.category(EntityType.STREAM)
+            if existing_channel:
+                # The rewrite was rejected, so the row kept its current, different
+                # attachment. The failure is counted once, on the stream layer.
+                _skip(
+                    channel_cat, SkipReason.STREAM_ATTACHMENT_REWRITE_FAILED,
+                    plan.label, plan.channel_source_id, False,
+                )
             stream_cat.failed += 1
             stream_cat.failure_details.append(
                 FailureDetail(
@@ -817,94 +893,44 @@ async def _attach_streams(
                 plan.dest_channel_id,
                 FailureReason.UPSTREAM_API_ERROR.value,
             )
+            continue
+        _record_reused(stream_cat, plan)
+        if existing_channel:
+            channel_cat.updated += 1
+            if sorted(ordered_ids) == sorted(plan.current_stream_ids):
+                change = "were put in the backup's order"
+            else:
+                change = "were replaced with the backup's %d %s, in the backup's order" % (
+                    len(ordered_ids), "stream" if len(ordered_ids) == 1 else "streams",
+                )
+            note = "Channel '%s' already existed, so its streams %s." % (plan.label, change)
+            if unresolved:
+                note += " %d %s in the backup could not be attached." % (
+                    unresolved, "stream" if unresolved == 1 else "streams",
+                )
+            report.notes.append(note)
 
 
-async def _reattach_profiles(
-    reattach_queue: list[tuple[dict, int]],
-    *,
-    client: DispatcharrClient,
-    report: RestoreReport,
-    remap: IdRemapTable,
-) -> None:
-    """Reattach each restored channel to its archived channel-profile memberships.
-
-    For each membership, resolve the destination profile id through the
-    IdRemapTable (``EntityType.CHANNEL_PROFILE``). An unresolved profile means
-    the membership is NOT applied (no guessed id). A reattach upstream error is
-    recorded ``UPSTREAM_API_ERROR``.
-
-    THE ONE PRODUCER ON THIS PASS THAT CARRIES BOTH HALVES of bead ``…-4mkoe``,
-    and by volume the loudest: a membership is a LINK INTO the CHANNEL_PROFILE
-    category, and it is recorded under that category rather than under CHANNEL
-    for exactly that reason. With profiles DESELECTED every membership of every
-    channel is unresolvable by construction — the absence is what the operator
-    asked for, it would recur on every unattended cycle forever, and it is
-    recorded ``DEPENDENCY_DESELECTED`` and never counted as a shortfall. With
-    profiles SELECTED, the same row means a profile the run WAS asked to deliver
-    is not there, which is a real loss. The decision is
-    ``RestoreReport.record_dependency_unresolved``'s, not this function's.
-    """
-    for archive_channel, dest_channel_id in reattach_queue:
-        label = _channel_label(archive_channel)
-        for membership in _profile_memberships(archive_channel):
-            source_profile_id = membership.get("profile_id")
-            if source_profile_id is None:
-                continue
-            dest_profile_id = remap.resolve(
-                EntityType.CHANNEL_PROFILE, int(source_profile_id)
+def _record_reused(stream_cat, plan: _ChannelStreamPlan) -> None:
+    """Count each matched stream the channel now holds as a reused row."""
+    for slot in plan.slots:
+        if slot.reused is not None:
+            _skip(
+                stream_cat, SkipReason.EXISTING_STREAM_REUSED,
+                slot.reused.get("name") or "<unknown>",
+                slot.reused.get("id"), False,
             )
-            if dest_profile_id is None:
-                reason = report.record_dependency_unresolved(
-                    recorded_under=EntityType.CHANNEL_PROFILE,
-                    dependency=EntityType.CHANNEL_PROFILE,
-                    label=label,
-                    remap=remap,
-                    is_dry_run=False,
-                    source_export_id=int(source_profile_id),
-                )
-                logger.info(
-                    "[DBAS-CHANNELS] Channel '%s' profile membership skipped "
-                    "(%s) — profile (source id %s) is not on the destination.",
-                    label,
-                    reason.value,
-                    source_profile_id,
-                )
-                continue
-            enabled = bool(membership.get("enabled", True))
-            try:
-                await client.update_profile_channel(
-                    dest_profile_id, dest_channel_id, {"enabled": enabled}
-                )
-            except Exception as exc:
-                prof_cat = report.category(EntityType.CHANNEL_PROFILE)
-                prof_cat.failed += 1
-                prof_cat.failure_details.append(
-                    FailureDetail(
-                        reason=FailureReason.UPSTREAM_API_ERROR,
-                        label=label,
-                        message=_sanitize_failure(exc),
-                        source_export_id=int(source_profile_id),
-                    )
-                )
-                logger.warning(
-                    "[DBAS-CHANNELS] Failed to reattach channel '%s' to profile "
-                    "(dest id %s): %s",
-                    label,
-                    dest_profile_id,
-                    exc,
-                )
 
 
-def _profile_memberships(archive_channel: dict) -> list[dict]:
-    """Extract the channel's archived profile memberships as a list of dicts.
-
-    Accepts the canonical ``profile_memberships`` list (``{profile_id, enabled}``
-    records). Returns an empty list when the archive carries no memberships.
-    """
-    memberships = archive_channel.get("profile_memberships")
-    if not isinstance(memberships, list):
-        return []
-    return [m for m in memberships if isinstance(m, dict)]
+def _current_stream_ids(channel: dict) -> list[int]:
+    """The destination channel's ordered stream ids, as Dispatcharr lists them."""
+    ids: list[int] = []
+    for entry in channel.get("streams") or []:
+        value = entry.get("id") if isinstance(entry, dict) else entry
+        stream_id = as_int(value)
+        if stream_id is not None:
+            ids.append(stream_id)
+    return ids
 
 
 def _skip(

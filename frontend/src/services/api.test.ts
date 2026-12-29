@@ -10,6 +10,7 @@ import {
   addStreamToChannel,
   removeStreamFromChannel,
   reorderChannelStreams,
+  bulkAssignChannelNumbers,
   deleteChannel,
   bulkCommit,
   applyGuideMigration,
@@ -21,6 +22,7 @@ import {
   getStaleStreams,
   // Provider-stale stream ids (enhancedchannelmanager-po78p / GH #696)
   getStaleStreamIds,
+  getProviderStreamUsage,
   // Enhanced stats (v0.11.0)
   getBandwidthStats,
   getUniqueViewersSummary,
@@ -150,9 +152,41 @@ describe('API Service', () => {
         })
       );
 
-      const result = await updateChannel(1, { channel_number: 200 });
+      const result = await updateChannel(1, { channel_number: 200 }, { expectedNumber: 100 });
 
       expect(result.channel_number).toBe(200);
+    });
+
+    it('sends the baseline beside the fields, wrapped so null is a claim', async () => {
+      const bodies: Record<string, unknown>[] = [];
+      server.use(
+        http.patch('/api/channels/1', async ({ request }) => {
+          bodies.push(await request.json() as Record<string, unknown>);
+          return HttpResponse.json({ id: 1, name: 'Test Channel', channel_number: 200, streams: [] });
+        })
+      );
+
+      await updateChannel(1, { channel_number: 200 }, { expectedNumber: 100 });
+      await updateChannel(1, { channel_number: 200 }, { expectedNumber: null });
+
+      expect(bodies).toEqual([
+        { channel_number: 200, expectedNumber: { number: 100 } },
+        { channel_number: 200, expectedNumber: { number: null } },
+      ]);
+    });
+
+    it('sends no baseline when none is given', async () => {
+      let body: Record<string, unknown> | null = null;
+      server.use(
+        http.patch('/api/channels/1', async ({ request }) => {
+          body = await request.json() as Record<string, unknown>;
+          return HttpResponse.json({ id: 1, name: 'New Name', channel_number: 100, streams: [] });
+        })
+      );
+
+      await updateChannel(1, { name: 'New Name' });
+
+      expect(body).toEqual({ name: 'New Name' });
     });
   });
 
@@ -294,6 +328,26 @@ describe('API Service', () => {
       const result = await reorderChannelStreams(1, [30, 20, 10]);
 
       expect(result.streams).toEqual([30, 20, 10]);
+    });
+  });
+
+  describe('bulkAssignChannelNumbers', () => {
+    it('sends the caller\'s per-channel baselines with the range', async () => {
+      let body: unknown;
+      server.use(
+        http.post('/api/channels/assign-numbers', async ({ request }) => {
+          body = await request.json();
+          return HttpResponse.json({ success: true });
+        }),
+      );
+
+      await bulkAssignChannelNumbers([1, 2], 100, { 1: 5, 2: null });
+
+      expect(body).toEqual({
+        channel_ids: [1, 2],
+        starting_number: 100,
+        expected_numbers: { 1: 5, 2: null },
+      });
     });
   });
 
@@ -1200,8 +1254,12 @@ describe('API Service', () => {
 
   describe('importChannelsFromCSV', () => {
     it('imports channels from CSV file', async () => {
+      // Read the raw multipart body: parsing it back with formData() hangs on
+      // Node 24 once jsdom's File/Blob shadow Node's (with jsdom 29 too).
+      let uploaded = '';
       server.use(
-        http.post('/api/channels/import-csv', () => {
+        http.post('/api/channels/import-csv', async ({ request }) => {
+          uploaded = await request.text();
           return HttpResponse.json({
             success: true,
             channels_created: 3,
@@ -1220,6 +1278,10 @@ describe('API Service', () => {
       );
       const result = await importChannelsFromCSV(csvFile);
 
+      // The multipart body carries the file itself, not a placeholder.
+      expect(uploaded).toContain('name="file"; filename="test.csv"');
+      expect(uploaded).toContain('Content-Type: text/csv');
+      expect(uploaded).toContain('\r\n\r\nchannel_number,name\n101,ESPN HD\r\n');
       expect(result.success).toBe(true);
       expect(result.channels_created).toBe(3);
       expect(result.groups_created).toBe(1);
@@ -1452,6 +1514,56 @@ describe('API Service', () => {
       );
 
       await expect(getStaleStreamIds()).rejects.toThrow();
+    });
+
+    // Bead enhancedchannelmanager-3s8xh.2: a cold-cache 503 is retried, so
+    // the Channel Manager's stale badges appear once the scan finishes.
+    it('retries a 503 (Retry-After) and resolves with the later result', async () => {
+      vi.useFakeTimers();
+      try {
+        const fetchMock = vi
+          .spyOn(globalThis, 'fetch')
+          .mockResolvedValueOnce(new Response(JSON.stringify({ detail: 'busy' }), {
+            status: 503, headers: { 'Content-Type': 'application/json', 'Retry-After': '3' },
+          }))
+          .mockResolvedValueOnce(new Response(JSON.stringify({
+            stale_stream_ids: [7], last_seen: { '7': null }, count: 1,
+          }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+
+        const promise = getStaleStreamIds();
+        await vi.advanceTimersByTimeAsync(3000);
+
+        await expect(promise).resolves.toMatchObject({ stale_stream_ids: [7] });
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+      }
+    });
+  });
+
+  describe('getProviderStreamUsage', () => {
+    it('retries a 503 (Retry-After) and resolves with the later result', async () => {
+      vi.useFakeTimers();
+      try {
+        const fetchMock = vi
+          .spyOn(globalThis, 'fetch')
+          .mockResolvedValueOnce(new Response(JSON.stringify({ detail: 'busy' }), {
+            status: 503, headers: { 'Content-Type': 'application/json', 'Retry-After': '2' },
+          }))
+          .mockResolvedValueOnce(new Response(JSON.stringify({
+            data: [], meta: { total_rows: 0 }, pagination: null,
+          }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+
+        const promise = getProviderStreamUsage();
+        await vi.advanceTimersByTimeAsync(2000);
+
+        await expect(promise).resolves.toMatchObject({ data: [] });
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+      }
     });
   });
 
@@ -1878,5 +1990,39 @@ describe('API Service', () => {
       expect(api.profileApplyWarningMessage([{ status: 'reconciled', conflict: true }]))
         .not.toContain('retry automatically');
     });
+  });
+});
+
+// Server-enforced typed confirmations (bead enhancedchannelmanager-04c0u.12.1).
+// The backend refuses these two calls with 400 unless the body carries
+// `confirm` equal to the phrase the dialog asked the operator to type, so the
+// client has to put it on the wire.
+describe('typed confirmations on the wire (bead 04c0u.12.1)', () => {
+  it('revokeMCPApiKey sends the confirmation in the DELETE body', async () => {
+    let body: unknown;
+    server.use(
+      http.delete('/api/settings/mcp-api-key', async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({ status: 'revoked' });
+      }),
+    );
+
+    await api.revokeMCPApiKey('REVOKE MCP KEY');
+
+    expect(body).toEqual({ confirm: 'REVOKE MCP KEY' });
+  });
+
+  it('updateAuthSettings forwards the disable-auth confirmation', async () => {
+    let body: unknown;
+    server.use(
+      http.put('/api/auth/admin/settings', async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({ message: 'Settings updated' });
+      }),
+    );
+
+    await api.updateAuthSettings({ require_auth: false, confirm: 'DISABLE AUTHENTICATION' });
+
+    expect(body).toEqual({ require_auth: false, confirm: 'DISABLE AUTHENTICATION' });
   });
 });

@@ -33,6 +33,71 @@ Attack surfaces modeled:
 6. **Endpoint authz**: admin-only gating, per-category opt-in, current-user preservation.
 7. **Audit logging**: who restored what, when, with what counts.
 
+### Saved-artifact selection (`enhancedchannelmanager-0m06f.3.3`)
+
+The saved DBAS route selects a direct-child filename and opens it relative to a
+no-follow directory descriptor with `O_NOFOLLOW | O_NONBLOCK`. It checks the
+opened file is regular before any asynchronous copy. A private 0700 directory
+holds a bounded 0600 snapshot; the queued decrypt, manifest and archive consumers
+use that snapshot rather than reopening the operator-controlled saved pathname.
+The background wrapper removes its private directory even when the task engine
+rejects the run or fails before execution. The saved original is retained.
+Tests: `backend/tests/routers/test_saved_restore_binding.py` covers planted and
+rebound symlinks, non-regular files, private modes, size limits and cleanup;
+`test_backup_collision_names.py` exercises real plain/encrypted producers through
+the HTTP route, decrypt and manifest consumer for preview and apply parameters.
+This does not protect against an actor who can modify ECM's private snapshot
+directory or process memory, nor prove transactional consistency against in-place
+writes to the source during copying. The existing manifest/crypto checks still
+validate the snapshot before restore; authentication and apply controls remain.
+
+### Restore artifact path binding (`enhancedchannelmanager-iuf0f`)
+
+The saved route also refuses a source whose `fstat` reports `st_nlink != 1`,
+before any snapshot directory is created. A second hard link to the inode means
+bytes from outside `/config/backups/` sit under a valid backup name, so they
+are neither copied nor parsed. The refusal is the same fixed `404 Backup not
+found` as the other selection refusals.
+
+Both DBAS restore routes stage their artifact in the private restore pool,
+`/config/dbas/restore_uploads/`. An upload temp sits directly in it and a saved
+snapshot one level down. Both routes hand that path to the task engine
+in-process.
+
+**Invariant: the restore artifact is bound to the pool at execute time,
+whatever channel supplied the path.** At the top of each run, before any file
+is opened, `DbasRestoreTask` requires the configured path's
+`realpath`-resolved directory to be inside the pool and its final component to
+be a regular, non-symlink file. It then reads only that resolved path. Anything
+else fails the run with the fixed message "Restore artifact is not in the
+private restore pool". This holds for the restore routes, a schedule, a config
+write and a direct call alike, so a caller-chosen path is neither read nor
+deleted. Cleanup applies the same rule through the same helper
+(`restore_snapshot_storage`) and unlinks relative to a no-follow descriptor of
+the resolved directory. The residual is the one the snapshot section already
+names: an actor who can write ECM's private 0700 pool between the check and
+the open.
+
+The channels are also closed individually, each with a fixed, path-free
+refusal:
+
+- `POST /api/tasks/{id}/run`: neither the frontend nor the MCP sidecar sends
+  `artifact_path` here, so `DbasRestoreTask.validate_run_parameters` refuses
+  the key outright with `422`. For a privileged task the endpoint returns `503`
+  and does not start the task when the registry is unavailable to validate.
+- Schedules: the same validator guards schedule writes. `dbas_restore` also
+  opts in (`validate_manual_schedule_replay = True`) to having the engine apply
+  it, before any task-specific narrowing, to a manual run that names a
+  `schedule_id`, so a row stored before the validator existed cannot replay a
+  path. The check is opt-in per task, not applied to every task: other tasks
+  keep their own manual-replay semantics (`dbas_sync` replays as a preview).
+  Even without it, the execute-time binding above would refuse such a path.
+- `PATCH /api/tasks/dbas_restore`: `validate_task_config` refuses a non-null
+  `artifact_path` and `confirm_apply: true` with `422`. The editor's null/false
+  baseline is still accepted.
+
+Tests: `backend/tests/routers/test_iuf0f_restore_artifact_pool.py`.
+
 ---
 
 ## 2. Data Flow (Trust Boundaries)
@@ -107,6 +172,7 @@ Severity is relative to *DBAS import endpoint*, not the whole product.
 | T5 | M3U/API-token restore | Secret field altered to attacker-controlled value | Admin trust: they chose the archive. Mitigation via manifest hash (T4 mechanism) | to-build | Med |
 | T6 | Endpoint authz | Path parameter tampering bypasses category gate | Accept only a whitelist of category keys (reuse `RESTORABLE_SECTIONS`-style registry); reject unknown keys with 400 | to-build | Med |
 | T7 | Audit logging | Post-hoc tampering of `journal.db` entries | Out of scope at this layer; journal tamper-evidence is a separate bead. Note for PO | accepted-risk | Low |
+| T8 | Category decode | A category member that does not parse (corrupt, hand-edited, or `!!python/...` tags from a full `yaml.dump`) is read as an EMPTY category, so a preview shows zero rows and the restore silently skips data the archive carried | Bead `zmcuc`: an unparseable or non-UTF-8 member raises `ArtifactCategoryRefused` (`reason="malformed"`), failing preview and apply in pre-flight before any destination call; only an absent or empty member decodes as empty. Bead `4h9af` closes the same gap for a member that parses to the WRONG SHAPE (a mapping where the row list belongs, a list where a settings mapping belongs, a row that is not a record): `ArtifactCategoryRefused` with `reason="wrong_shape"`, while `null`, an absent key and the producer's own `{"_warning": ...}` degraded stub still decode as empty. An absent section key stays empty by decision, so a backup made before a category existed never blocks a restore. On the producer side every category and export is written with `yaml.safe_dump`, so ECM cannot write such tags: an unrepresentable value fails the backup at creation, naming the category. Detail in `docs/security/yaml-import-budgets.md` | built | Med |
 
 ### 3.3 Repudiation
 
@@ -232,8 +298,10 @@ following items extend the checklist; they are acceptance criteria for the Phase
     first-run wizard (`0i2vt.5`) chose LAN-friendly mode, the validator ALWAYS rejects, with
     no opt-out: link-local `169.254.0.0/16` (incl. IMDS `169.254.169.254/32`),
     `0.0.0.0/8`, IPv6 ULA `fc00::/7`, IPv6 link-local
-    `fe80::/10`, IPv6 site-local `fec0::/10`, IPv4-mapped-IPv6 `::ffff:0:0/96`, and any
-    non-`http`/`https` scheme. Loopback (`127.0.0.0/8` **and `::1`**), RFC1918 ranges, and RFC 6598
+    `fe80::/10`, IPv6 site-local `fec0::/10`, IPv4-mapped-IPv6 `::ffff:0:0/96`, the cloud
+    host-service addresses `100.100.100.200/32` (Alibaba ECS metadata), `168.63.129.16/32`
+    (Azure WireServer) and `192.0.0.192/32` (Oracle Cloud Classic metadata; bead
+    `v4ed6`), and any non-`http`/`https` scheme. Loopback (`127.0.0.0/8` **and `::1`**), RFC1918 ranges, and RFC 6598
     Shared Address Space (`100.64.0.0/10`) are
     rejected in public-only mode and allowed in LAN-friendly mode; everything in the always-on
     list is rejected in **both**. *(`::1` moved from always-on to the toggled band by GH #754 /
@@ -648,7 +716,12 @@ DNS-rebinding coverage that `zbt74` does not.)
      `0.0.0.0/8`, `169.254.0.0/16` (incl. `169.254.169.254/32` IMDS),
      `fc00::/7` (ULA), `fe80::/10` (link-local), `fec0::/10` (site-local),
      `::ffff:0:0/96` (IPv4-mapped: must be unwrapped and re-checked against the IPv4 rules so
-     `::ffff:169.254.169.254` is caught), `::/128`, multicast (`224.0.0.0/4`, `ff00::/8`).
+     `::ffff:169.254.169.254` is caught), `::/128`, multicast (`224.0.0.0/4`, `ff00::/8`),
+     and three cloud host-service /32s outside `169.254/16` (bead `v4ed6`):
+     `100.100.100.200` (Alibaba Cloud ECS metadata, inside `100.64/10`), `168.63.129.16`
+     (Azure WireServer, a public address) and `192.0.0.192` (Oracle Cloud Classic
+     metadata). Exact /32s only: Tailscale peers and its MagicDNS resolver
+     (`100.100.100.100`) live in `100.64/10`, so the rest of that range stays toggled.
    - Wizard-toggled: loopback (`127.0.0.0/8` and `::1/128`), RFC1918 (`10/8`, `172.16/12`,
      `192.168/16`), and RFC 6598 Shared Address Space (`100.64/10`): *allowed* in LAN-friendly
      (default), *rejected* in public-only. There is

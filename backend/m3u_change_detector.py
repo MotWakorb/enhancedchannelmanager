@@ -11,9 +11,14 @@ from typing import Optional, List, Dict
 
 from sqlalchemy.orm import Session
 
-from models import M3USnapshot, M3UChangeLog
+from models import M3UAccountBaseline, M3USnapshot, M3UChangeLog
 
 logger = logging.getLogger(__name__)
+
+# Outcomes of the identity check after a Dispatcharr URL change (bead rcp3k).
+_IDENTITY_SAME = "same"
+_IDENTITY_DIFFERENT = "different"
+_IDENTITY_UNCONFIRMED = "unconfirmed"
 
 
 @dataclass
@@ -56,6 +61,16 @@ class M3UChangeSet:
     # Summary stats
     total_streams_before: int = 0
     total_streams_after: int = 0
+
+    # True when the account had no snapshot but ECM had captured it before:
+    # the listing was stored as the new baseline and nothing was logged as
+    # added (bead eq3sx).
+    baseline_reestablished: bool = False
+
+    # True when the baseline was re-established because, after a Dispatcharr
+    # URL change, ECM could not confirm by name that this is the account it
+    # captured before (bead rcp3k). Implies ``baseline_reestablished``.
+    identity_unconfirmed: bool = False
 
     @property
     def has_changes(self) -> bool:
@@ -116,9 +131,15 @@ class M3UChangeDetector:
         total_streams: int,
         dispatcharr_updated_at: Optional[str] = None,
         stream_names_by_group: Optional[Dict[str, List[str]]] = None,
+        *,
+        commit: bool = True,
+        account_name: Optional[str] = None,
     ) -> M3USnapshot:
         """
         Create a new M3U snapshot from current state.
+
+        Also records, in the same transaction, that ECM holds a baseline for
+        the account (``m3u_account_baselines``, bead eq3sx).
 
         Args:
             m3u_account_id: The M3U account ID from Dispatcharr
@@ -127,6 +148,10 @@ class M3UChangeDetector:
             dispatcharr_updated_at: Dispatcharr's updated_at timestamp (for change monitoring)
             stream_names_by_group: Optional dict mapping group names to stream name lists
                                    (stored in snapshot to enable removed stream tracking)
+            commit: False flushes instead, leaving the caller to commit the
+                snapshot together with its change log (bead hjtln.18).
+            account_name: The account's current name, kept on the baseline
+                row. None or empty keeps the name already recorded.
 
         Returns:
             The created M3USnapshot
@@ -160,8 +185,12 @@ class M3UChangeDetector:
         snapshot.set_groups_data({"groups": enriched_groups})
 
         self.db.add(snapshot)
-        self.db.commit()
-        self.db.refresh(snapshot)
+        self._record_baseline(m3u_account_id, account_name, snapshot.snapshot_time)
+        if commit:
+            self.db.commit()
+            self.db.refresh(snapshot)
+        else:
+            self.db.flush()  # assigns snapshot.id for the change set
 
         logger.info(
             "[M3U-CHANGE] Created snapshot %s for account %s: %s groups, %s streams",
@@ -169,6 +198,82 @@ class M3UChangeDetector:
         )
 
         return snapshot
+
+    def _record_baseline(
+        self, m3u_account_id: int, account_name: Optional[str], captured_at: datetime,
+    ) -> None:
+        """Add or refresh the account's ``m3u_account_baselines`` row. The
+        first capture's time is kept; a non-empty name replaces the old one."""
+        marker = self.db.get(M3UAccountBaseline, m3u_account_id)
+        if marker is None:
+            self.db.add(M3UAccountBaseline(
+                m3u_account_id=m3u_account_id,
+                first_captured_at=captured_at,
+                account_name=account_name or None,
+            ))
+        elif account_name:
+            marker.account_name = account_name
+
+    def baseline_was_stored(self, m3u_account_id: int) -> bool:
+        """Whether ECM has stored a change baseline for this account before.
+
+        True when the account has a ``m3u_account_baselines`` row, or any
+        change-log row: every change row was written together with a snapshot
+        of the account, and change rows outlive their snapshot (the foreign
+        key is ON DELETE SET NULL).
+        """
+        if self.db.get(M3UAccountBaseline, m3u_account_id) is not None:
+            return True
+        return self.db.query(
+            self.db.query(M3UChangeLog.id)
+            .filter(M3UChangeLog.m3u_account_id == m3u_account_id)
+            .exists()
+        ).scalar()
+
+    def _check_identity_after_server_change(
+        self, m3u_account_id: int, account_name: Optional[str],
+    ) -> Optional[str]:
+        """Settle a pending Dispatcharr URL change for this account (bead rcp3k).
+
+        Returns None when no change is pending. Otherwise compares
+        Dispatcharr's account name with the one recorded at the last capture:
+
+        - equal: ``_IDENTITY_SAME``; the flag is cleared and the listing is
+          diffed as usual;
+        - both present and different: ``_IDENTITY_DIFFERENT``; this id now
+          names another account, so the old account's snapshots, change rows
+          and marker are removed and the listing is a new provider's;
+        - either missing: ``_IDENTITY_UNCONFIRMED``; the flag is cleared and
+          the caller stores the listing quietly, keeping the old rows.
+
+        A rename in Dispatcharr between the last capture and the URL change
+        reads as a different account. Nothing is committed here.
+        """
+        marker = self.db.get(M3UAccountBaseline, m3u_account_id)
+        if marker is None or marker.server_changed_at is None:
+            return None
+        recorded = marker.account_name
+        if not (recorded and recorded.strip() and account_name and account_name.strip()):
+            marker.server_changed_at = None
+            return _IDENTITY_UNCONFIRMED
+        if recorded == account_name:
+            marker.server_changed_at = None
+            return _IDENTITY_SAME
+        changes = self.db.query(M3UChangeLog).filter(
+            M3UChangeLog.m3u_account_id == m3u_account_id,
+        ).delete(synchronize_session=False)
+        snapshots = self.db.query(M3USnapshot).filter(
+            M3USnapshot.m3u_account_id == m3u_account_id,
+        ).delete(synchronize_session=False)
+        self.db.delete(marker)
+        self.db.flush()
+        logger.warning(
+            "[M3U-CHANGE] Account %s is now named %r, not %r as before the "
+            "Dispatcharr URL changed; treating it as a new provider and removing "
+            "the old account's %s snapshots and %s change-log rows",
+            m3u_account_id, account_name, recorded, snapshots, changes,
+        )
+        return _IDENTITY_DIFFERENT
 
     def get_latest_snapshot(self, m3u_account_id: int) -> Optional[M3USnapshot]:
         """Get the most recent snapshot for an M3U account."""
@@ -198,9 +303,24 @@ class M3UChangeDetector:
         current_total_streams: int,
         stream_names_by_group: Optional[Dict[str, List[str]]] = None,
         dispatcharr_updated_at: Optional[str] = None,
+        *,
+        commit: bool = True,
+        account_name: Optional[str] = None,
     ) -> M3UChangeSet:
         """
         Detect changes between current M3U state and previous snapshot.
+
+        With no previous snapshot, a provider ECM has never captured has its
+        whole listing recorded as added. One ECM had captured before (see
+        :meth:`baseline_was_stored`) lost its baseline: the listing is stored
+        as the new baseline, nothing is recorded as added, and the change set
+        says ``baseline_reestablished`` (bead eq3sx).
+
+        The first capture after a Dispatcharr URL change checks the account
+        by name first (:meth:`_check_identity_after_server_change`, bead
+        rcp3k): the same account is diffed as usual, a different one is a new
+        provider, and an unconfirmed one is stored quietly like a lost
+        baseline, with ``identity_unconfirmed`` set.
 
         Args:
             m3u_account_id: The M3U account ID
@@ -209,12 +329,23 @@ class M3UChangeDetector:
             stream_names_by_group: Optional dict mapping group names to stream name lists
                                    (enables detailed stream-level change detection)
             dispatcharr_updated_at: Dispatcharr's updated_at timestamp (for change monitoring)
+            commit: passed to :meth:`create_snapshot`.
+            account_name: passed to :meth:`create_snapshot`.
 
         Returns:
             M3UChangeSet with all detected changes
         """
+        # Before anything is read: a different account's rows are removed here.
+        identity = self._check_identity_after_server_change(m3u_account_id, account_name)
+
         # Get previous snapshot
         previous_snapshot = self.get_latest_snapshot(m3u_account_id)
+        # Read before create_snapshot, which records the baseline marker.
+        baseline_lost = previous_snapshot is None and self.baseline_was_stored(m3u_account_id)
+        identity_unconfirmed = identity == _IDENTITY_UNCONFIRMED
+        if identity_unconfirmed and previous_snapshot is not None:
+            # Do not diff against a snapshot that may be another account's.
+            baseline_lost = True
 
         # Create new snapshot for current state (include stream names for future removal tracking)
         current_snapshot = self.create_snapshot(
@@ -223,6 +354,8 @@ class M3UChangeDetector:
             total_streams=current_total_streams,
             dispatcharr_updated_at=dispatcharr_updated_at,
             stream_names_by_group=stream_names_by_group,
+            commit=commit,
+            account_name=account_name,
         )
 
         change_set = M3UChangeSet(
@@ -231,6 +364,28 @@ class M3UChangeDetector:
             current_snapshot_id=current_snapshot.id,
             total_streams_after=current_total_streams,
         )
+
+        if baseline_lost:
+            change_set.baseline_reestablished = True
+            change_set.identity_unconfirmed = identity_unconfirmed
+            if identity_unconfirmed:
+                logger.warning(
+                    "[M3U-CHANGE] Account %s (%s): the Dispatcharr URL changed and "
+                    "the account name could not confirm it is the account captured "
+                    "before; stored %s groups and %s streams as the new baseline "
+                    "without recording them as added",
+                    m3u_account_id, account_name or "unnamed", len(current_groups),
+                    current_total_streams,
+                )
+                return change_set
+            logger.warning(
+                "[M3U-CHANGE] Account %s (%s) had no previous snapshot although ECM "
+                "captured it before; stored %s groups and %s streams as the new "
+                "baseline without recording them as added",
+                m3u_account_id, account_name or "unnamed", len(current_groups),
+                current_total_streams,
+            )
+            return change_set
 
         if not previous_snapshot:
             # First snapshot - record all groups as "added" to establish baseline
@@ -466,12 +621,13 @@ class M3UChangeDetector:
 
         return change_set
 
-    def persist_changes(self, change_set: M3UChangeSet) -> List[M3UChangeLog]:
+    def persist_changes(self, change_set: M3UChangeSet, *, commit: bool = True) -> List[M3UChangeLog]:
         """
         Persist detected changes to the database.
 
         Args:
             change_set: The detected changes to persist
+            commit: False flushes instead, leaving the caller to commit.
 
         Returns:
             List of created M3UChangeLog entries
@@ -539,7 +695,10 @@ class M3UChangeDetector:
             self.db.add(log)
             logs.append(log)
 
-        self.db.commit()
+        if commit:
+            self.db.commit()
+        else:
+            self.db.flush()
 
         logger.info("[M3U-CHANGE] Persisted %s change log entries for account %s", len(logs), change_set.m3u_account_id)
 
@@ -549,6 +708,8 @@ class M3UChangeDetector:
         self,
         since: datetime,
         m3u_account_id: Optional[int] = None,
+        *,
+        apply_view_exclusions: bool = False,
     ) -> List[M3UChangeLog]:
         """
         Get all change logs since a given time.
@@ -561,6 +722,9 @@ class M3UChangeDetector:
             List of M3UChangeLog entries
         """
         query = self.db.query(M3UChangeLog).filter(M3UChangeLog.change_time >= since)
+        if apply_view_exclusions:
+            from m3u_change_exclusions import visible_changes
+            query = visible_changes(query)
 
         if m3u_account_id is not None:
             query = query.filter(M3UChangeLog.m3u_account_id == m3u_account_id)
@@ -571,6 +735,8 @@ class M3UChangeDetector:
         self,
         since: datetime,
         m3u_account_id: Optional[int] = None,
+        *,
+        apply_view_exclusions: bool = False,
     ) -> Dict:
         """
         Get aggregated summary of changes since a given time.
@@ -582,7 +748,10 @@ class M3UChangeDetector:
         Returns:
             Summary dict with counts by type
         """
-        changes = self.get_changes_since(since, m3u_account_id)
+        changes = (
+            self.get_changes_since(since, m3u_account_id, apply_view_exclusions=True)
+            if apply_view_exclusions else self.get_changes_since(since, m3u_account_id)
+        )
 
         summary = {
             "total_changes": len(changes),

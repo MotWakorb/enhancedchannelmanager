@@ -16,14 +16,32 @@ Start here even if you are sure you need a new rule. ECM ships with a set
 of rule groups that strip quality suffixes, country prefixes, timezone
 suffixes, league prefixes and more, and your name may already be handled.
 
+**On a fresh install, every one of those groups starts switched off.** The
+engine runs only enabled groups, so with nothing switched on **Test Rules**
+changes nothing: every **Normalized:** line repeats the **Original:** line
+and no trace lines appear. That is not a fault. Switch on the groups you
+want first.
+
 1. Go to **Settings → Channel Normalization** and scroll to
    **Normalization Rules Engine**.
-2. Expand **Test Rules**.
-3. Paste the raw stream names you care about into the box, one per line.
+2. Switch on the groups you want. Each group header has an on/off switch
+   next to its name. A fresh install lists these groups, all off: **Strip
+   Quality Suffixes**, **Strip Country Prefixes**, **Strip Timezone
+   Suffixes**, **Strip League Prefixes**, **Strip State/Province Tags**,
+   **Strip Network Tags**, **Strip Provider Tags** and **Title Case**. To
+   reproduce the screenshot below, switch on **Strip Quality Suffixes**,
+   **Strip Country Prefixes**, **Strip League Prefixes** and **Strip
+   Timezone Suffixes**. Switching a group on is not retroactive: it
+   changes what the rules produce from now on, and nothing already stored
+   is renamed.
+3. Expand **Test Rules**.
+4. Paste the raw stream names you care about into the box, one per line.
    Leaving the box empty runs a built-in sample set instead.
-4. Press **Run Test**.
+5. Press **Run Test**.
 
-**Result:** a **Results** list appears. Each entry shows **Original:** and
+**Result:** a **Results** list appears. If a name comes back unchanged
+with no trace lines, either no enabled group matches it, or the group that
+would match is still switched off. Each entry shows **Original:** and
 **Normalized:**, and underneath, one line per rule that changed the name,
 in the order they fired, reading `Rule <id>: "<before>" → "<after>"`. If
 **Normalized:** is already the name you want, you do not need a new rule.
@@ -40,8 +58,12 @@ rule's output. That chaining is the subject of
 Rules live inside groups, so pick the group your rule belongs in first.
 Every group has its own **Add Rule** button. If none of the existing groups
 fit, press **New Group**, give it a name, and press **Create Group**. A
-group you create is yours to edit, reorder and delete; groups marked
-**Built-in** can only be enabled or disabled.
+group you create is yours to edit, reorder and delete. The groups ECM
+seeds on a fresh install are editable and deletable too, and none of them
+is marked **Built-in**: you will not see a **Built-in** badge on a fresh
+install, and the **Built-in** count in the header reads 0. A group that does
+carry a **Built-in** badge (one brought in by restoring an older backup, for
+example) can only be enabled or disabled.
 
 1. Expand the group you want the rule in.
 2. Press **Add Rule** at the bottom of the group's rule list. The **New

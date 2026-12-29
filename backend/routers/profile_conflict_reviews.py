@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from auth import RequireHumanAdminForOperatorDecision
 from database import get_session
 from dispatcharr_client import get_client
-from models import ProfileConflictReview
+from models import ProfileConflictReview, scrub_execution_error_text
 from services.profile_conflict_review import (
     InvalidChoice,
     REVIEW_STATUS_ACCEPTED,
@@ -118,7 +118,10 @@ def _record(row: ProfileConflictReview) -> ProfileConflictReviewRecord:
         last_seen_at=row.last_seen_at,
         resolved_at=row.resolved_at,
         applied_at=row.applied_at,
-        retry_error=row.retry_error,
+        # Rows written before f88y3.14 hold raw exception text and never age
+        # out; scrubbed on the way out as well as by the one-time startup
+        # rewrite in database.py (f88y3.17).
+        retry_error=scrub_execution_error_text(row.retry_error),
     )
 
 

@@ -13,23 +13,46 @@ Security (bead 0i2vt.8):
   endpoints (no custom ``endpoint_url``) are public AWS infrastructure and are
   not operator-influenceable, so they are not pre-resolved.
 * **Event-loop safety.** boto3 is synchronous; every blocking SDK call
-  (``upload_file``, ``head_bucket`` …) is wrapped in :func:`asyncio.to_thread`
+  (``upload_fileobj``, ``head_bucket`` …) is wrapped in :func:`asyncio.to_thread`
   so it runs on a worker thread, never blocking the event loop (HARD AC #1).
-* **Stream from disk.** ``upload_file`` streams the artifact from the on-disk
-  path — it never reads the whole file into RAM (HARD AC #2).
+* **Stream from the open file.** ``upload_fileobj`` reads the artifact from
+  the file the caller opened, in part-sized pieces — it never reads the whole
+  file into RAM (HARD AC #2) and never re-opens it by path (bead dn77m).
 * **Credential masking.** Logged/surfaced error strings are passed through
   :func:`cloud_storage.upload_security.redact_secrets` so access keys, secret
   keys, and X-Amz-Signature query strings never reach the logs (HARD AC #5).
+  A failed upload or test returns fixed category text
+  (:func:`cloud_storage.upload_security.provider_failure_text`, bead 313r6),
+  never the exception's own text, which can name the bucket or endpoint.
 """
 import asyncio
 import logging
 import time
-from pathlib import Path
+from pathlib import PurePosixPath
+from typing import BinaryIO
 
-from cloud_storage.types import CloudStorageAdapter, UploadResult, ConnectionTestResult
-from cloud_storage.upload_security import SSRFError, redact_secrets, preresolve_endpoint
+from cloud_storage.remote_path import RemotePathError, split_remote_path
+from cloud_storage.types import (
+    CloudStorageAdapter,
+    ConnectionTestResult,
+    PositionalReader,
+    UploadResult,
+)
+from cloud_storage.upload_security import (
+    SSRFError,
+    exception_log_text,
+    failure_log_text,
+    preresolve_endpoint,
+    provider_failure_text,
+    refused_destination_text,
+)
 
 logger = logging.getLogger(__name__)
+
+# What a refusal names (bead 54kos).
+_REFUSAL_SUBJECT = "The S3 endpoint"
+# What a not-found failure names (bead 313r6).
+_MISSING = "bucket or object"
 
 CONTENT_TYPES = {
     ".m3u": "audio/x-mpegurl",
@@ -81,22 +104,25 @@ class S3Adapter(CloudStorageAdapter):
             kwargs["endpoint_url"] = self.endpoint_url
         return boto3.client(**kwargs)
 
-    async def upload(self, local_path: Path, remote_path: str) -> UploadResult:
+    async def _upload_open(self, handle: BinaryIO, size: int, remote_path: str) -> UploadResult:
         start = time.time()
         try:
             # SSRF guard FIRST — refuse a denied custom endpoint before any
             # client/socket is created.
             self._validate_endpoint()
             client = self._get_client()
-            content_type = CONTENT_TYPES.get(local_path.suffix, "application/octet-stream")
-            file_size = local_path.stat().st_size
+            content_type = CONTENT_TYPES.get(
+                PurePosixPath(remote_path).suffix, "application/octet-stream",
+            )
+            file_size = size
 
-            # Executor-wrap the blocking boto3 upload — boto3 streams the file
-            # from the path (no whole-file read), and to_thread keeps the call
-            # off the event loop.
+            # Executor-wrap the blocking boto3 upload. upload_fileobj reads
+            # the open file in its own part-sized pieces (no whole-file read,
+            # no re-open by path, bead dn77m) through a view with its own
+            # position, and to_thread keeps the call off the event loop.
             await asyncio.to_thread(
-                client.upload_file,
-                str(local_path),
+                client.upload_fileobj,
+                PositionalReader(handle, size),
                 self.bucket,
                 remote_path,
                 ExtraArgs={"ContentType": content_type},
@@ -107,19 +133,33 @@ class S3Adapter(CloudStorageAdapter):
             if self.endpoint_url:
                 remote_url = f"{self.endpoint_url}/{self.bucket}/{remote_path}"
 
-            logger.info("[S3] Uploaded %s to %s (%s bytes, %sms)", local_path.name, remote_path, file_size, duration_ms)
+            logger.info(
+                "[S3] Uploaded %s to %s (%s bytes, %sms)",
+                PurePosixPath(remote_path).name, remote_path, file_size, duration_ms,
+            )
             return UploadResult(success=True, remote_url=remote_url, file_size=file_size, duration_ms=duration_ms)
         except SSRFError as e:
             duration_ms = int((time.time() - start) * 1000)
-            # Log only safe fields (provider + remote path); the masked detail
-            # is surfaced via UploadResult.error (a non-logging sink) so no
-            # credential-derived string reaches the logger.
+            # Fixed text in the result; the refusal's host and address only in
+            # the log (bead 54kos).
             logger.warning("[S3] Upload to bucket %s refused by SSRF policy", self.bucket)
-            return UploadResult(success=False, error=redact_secrets(str(e)), duration_ms=duration_ms)
+            return UploadResult(
+                success=False, error=refused_destination_text(_REFUSAL_SUBJECT, e),
+                duration_ms=duration_ms,
+            )
         except Exception as e:
             duration_ms = int((time.time() - start) * 1000)
-            logger.warning("[S3] Upload to bucket %s path %s failed", self.bucket, remote_path)
-            return UploadResult(success=False, error=redact_secrets(str(e)), duration_ms=duration_ms)
+            # Fixed category text in the result; the detail only in the log
+            # (bead 313r6).
+            logger.warning(
+                "[S3] Upload to bucket %s path %s failed: %s: %s",
+                self.bucket, remote_path, type(e).__name__,
+                exception_log_text(e),
+            )
+            return UploadResult(
+                success=False, error=provider_failure_text("S3", e, _MISSING),
+                duration_ms=duration_ms,
+            )
 
     async def test_connection(self) -> ConnectionTestResult:
         try:
@@ -135,10 +175,17 @@ class S3Adapter(CloudStorageAdapter):
             )
         except SSRFError as e:
             logger.warning("[S3] Connection to bucket %s refused by SSRF policy", self.bucket)
-            return ConnectionTestResult(success=False, message=redact_secrets(str(e)))
+            return ConnectionTestResult(
+                success=False, message=refused_destination_text(_REFUSAL_SUBJECT, e),
+            )
         except Exception as e:
-            logger.warning("[S3] Connection test to bucket %s failed", self.bucket)
-            return ConnectionTestResult(success=False, message=redact_secrets(str(e)))
+            logger.warning(
+                "[S3] Connection test to bucket %s failed: %s: %s",
+                self.bucket, type(e).__name__, exception_log_text(e),
+            )
+            return ConnectionTestResult(
+                success=False, message=provider_failure_text("S3", e, _MISSING),
+            )
 
     async def delete(self, remote_path: str) -> bool:
         try:
@@ -147,12 +194,32 @@ class S3Adapter(CloudStorageAdapter):
             await asyncio.to_thread(client.delete_object, Bucket=self.bucket, Key=remote_path)
             logger.info("[S3] Deleted %s from %s", remote_path, self.bucket)
             return True
-        except Exception:
-            logger.warning("[S3] Delete of %s from bucket %s failed", remote_path, self.bucket)
+        except SSRFError as e:
+            # Logs the reason; delete reports only a bool.
+            refused_destination_text(_REFUSAL_SUBJECT, e)
+            return False
+        except Exception as e:
+            # The category and the scrubbed detail, in the log (bead uhk8o).
+            logger.warning(
+                "[S3] Delete of %s from bucket %s failed: %s", remote_path, self.bucket,
+                failure_log_text("S3", e, _MISSING),
+            )
             return False
 
     async def list_files(self, remote_path: str = "") -> list[str]:
+        """The keys directly inside the folder ``remote_path``.
+
+        ``remote_path`` is an Upload Path in any stored form (``/ecm``,
+        ``ecm/``, ``/``). Uploads write ``ecm/<file>`` with no leading slash
+        (``remote_path.split_remote_path``), so the listing uses the same
+        normal form as its key prefix, with a trailing ``/`` so ``ecm-old/``
+        is not listed, and the ``/`` delimiter so ``ecm/nested/`` is not
+        either (bead txqxu). An invalid path lists nothing.
+        """
         try:
+            prefix = "/".join(split_remote_path(remote_path))
+            if prefix:
+                prefix += "/"
             self._validate_endpoint()
             client = self._get_client()
             # list_objects_v2 caps a single response at 1000 keys. Follow the
@@ -161,7 +228,7 @@ class S3Adapter(CloudStorageAdapter):
             keys: list[str] = []
             token = None
             while True:
-                kwargs = {"Bucket": self.bucket, "Prefix": remote_path}
+                kwargs = {"Bucket": self.bucket, "Prefix": prefix, "Delimiter": "/"}
                 if token:
                     kwargs["ContinuationToken"] = token
                 response = await asyncio.to_thread(client.list_objects_v2, **kwargs)
@@ -172,6 +239,16 @@ class S3Adapter(CloudStorageAdapter):
                 if not token:
                     break
             return keys
-        except Exception:
-            logger.warning("[S3] List files under prefix %s in bucket %s failed", remote_path, self.bucket)
+        except RemotePathError as e:
+            logger.warning("[S3] List files in bucket %s refused: %s", self.bucket, e)
+            return []
+        except SSRFError as e:
+            # Logs the reason; a listing reports only names.
+            refused_destination_text(_REFUSAL_SUBJECT, e)
+            return []
+        except Exception as e:
+            logger.warning(
+                "[S3] List files under prefix %s in bucket %s failed: %s", remote_path, self.bucket,
+                failure_log_text("S3", e, _MISSING),
+            )
             return []

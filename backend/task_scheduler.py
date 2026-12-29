@@ -17,6 +17,14 @@ from enum import Enum
 from typing import Optional
 from zoneinfo import ZoneInfo
 
+from alert_methods import alert_category_for_task
+from log_utils import (
+    redact_exception,
+    redact_exception_text,
+    redact_log_diagnostic,
+    stored_exception_text,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -49,6 +57,7 @@ class TaskProgress:
     failed_count: int = 0
     skipped_count: int = 0
     started_at: Optional[datetime] = None
+    run_id: Optional[str] = None
 
     @property
     def percentage(self) -> float:
@@ -69,6 +78,7 @@ class TaskProgress:
             "failed_count": self.failed_count,
             "skipped_count": self.skipped_count,
             "started_at": self.started_at.isoformat() + "Z" if self.started_at else None,
+            **({"run_id": self.run_id} if self.run_id is not None else {}),
         }
 
 
@@ -92,7 +102,7 @@ class TaskResult:
     # channel-pipeline post-refresh path when a run is BOTH capped AND has
     # failed actions, to avoid emitting two separate warnings.
     suppress_completion_notification: bool = False
-    # daziw (PO decision 2): the run did NOT succeed, but it ran to completion
+    # daziw (policy decision 2): the run did NOT succeed, but it ran to completion
     # and left real, kept state — it is DEGRADED, not failed. Set by the task,
     # read ONLY by the task engine's unsuccessful-result branch, where it selects
     # the "Task Completed with Warnings" / notification_type="warning" alert
@@ -435,6 +445,14 @@ class TaskScheduler(ABC):
     # table) — those are neither persisted nor hydrated.
     persist_config: bool = True
 
+    # Whether the engine applies validate_schedule_parameters to a stored
+    # schedule row replayed by a MANUAL run (Run Now with schedule_id), not
+    # only to a scheduled run. Opt-in: tasks own their manual-replay
+    # semantics (channel_pipeline records stale selections at its own
+    # boundary; dbas_sync turns a replay into a preview). dbas_restore opts
+    # in so a pre-existing row cannot replay an artifact_path (bead iuf0f).
+    validate_manual_schedule_replay: bool = False
+
     def get_config(self) -> dict:
         """
         Get task-specific configuration.
@@ -500,6 +518,7 @@ class TaskScheduler(ABC):
                 source=f"task_{self.task_id}",
                 source_id=f"progress_{int(time.time())}",
                 send_alerts=self._send_alerts,
+                alert_category=alert_category_for_task(self.task_id),
                 metadata={
                     "progress": {
                         "current": 0,
@@ -516,7 +535,10 @@ class TaskScheduler(ABC):
                 self._notification_id = result["id"]
                 logger.debug("[%s] Created progress notification %s", self.task_id, self._notification_id)
         except Exception as e:
-            logger.warning("[%s] Failed to create progress notification: %s", self.task_id, e)
+            logger.warning(
+                "[%s] Failed to create progress notification: %s",
+                self.task_id, redact_exception_text(e),
+            )
 
     async def _update_progress_notification(self, force: bool = False):
         """Update the progress notification (rate-limited unless force=True)."""
@@ -551,7 +573,10 @@ class TaskScheduler(ABC):
                 },
             )
         except Exception as e:
-            logger.warning("[%s] Failed to update progress notification: %s", self.task_id, e)
+            logger.warning(
+                "[%s] Failed to update progress notification: %s",
+                self.task_id, redact_exception_text(e),
+            )
 
     async def _finalize_progress_notification(self, result: 'TaskResult'):
         """Finalize the progress notification when task completes."""
@@ -598,7 +623,10 @@ class TaskScheduler(ABC):
             )
             self._notification_id = None
         except Exception as e:
-            logger.warning("[%s] Failed to finalize progress notification: %s", self.task_id, e)
+            logger.warning(
+                "[%s] Failed to finalize progress notification: %s",
+                self.task_id, redact_exception_text(e),
+            )
 
     # -------------------------------------------------------------------------
     # Progress Tracking (for use by subclasses)
@@ -697,7 +725,7 @@ class TaskScheduler(ABC):
     # Task Execution
     # -------------------------------------------------------------------------
 
-    async def run(self) -> TaskResult:
+    async def run(self, *, run_id: Optional[str] = None) -> TaskResult:
         """
         Run the task immediately.
 
@@ -730,6 +758,7 @@ class TaskScheduler(ABC):
 
         # Initialize for this run
         self._reset_progress()
+        self._progress.run_id = run_id
         self._status = TaskStatus.RUNNING
         self._progress.started_at = datetime.utcnow()
         self._progress.status = "starting"
@@ -772,19 +801,28 @@ class TaskScheduler(ABC):
                 # own success hook is not this line's question.
                 self._status = TaskStatus.COMPLETED
                 logger.warning(
-                    "[%s] Task completed with warnings: %s", self.task_id, result.message
+                    "[%s] Task completed with warnings: %s",
+                    self.task_id, redact_log_diagnostic(str(result.message)),
                 )
             else:
                 self._status = TaskStatus.FAILED
-                logger.warning("[%s] Task failed: %s", self.task_id, result.message)
+                # A task-authored message often carries ``str(e)`` of an
+                # upstream failure (enhancedchannelmanager-f88y3.13).
+                logger.warning(
+                    "[%s] Task failed: %s",
+                    self.task_id, redact_log_diagnostic(str(result.message)),
+                )
 
         except Exception as e:
             self._status = TaskStatus.FAILED
             result.success = False
-            result.message = f"Task failed with error: {str(e)}"
-            result.error = str(e)
+            # Stored on the history row and shown in the UI: the safe mapping,
+            # never the raw text (f88y3.14). The chain goes to the log below.
+            stored = stored_exception_text(e)
+            result.message = f"Task failed with error: {stored}"
+            result.error = stored
             result.completed_at = datetime.utcnow()
-            logger.exception("[%s] Task error: %s", self.task_id, e)
+            logger.error("[%s] Task error: %s", self.task_id, redact_exception(e))
             await self.on_error(e, result)
         finally:
             # Finalize progress notification
@@ -890,7 +928,10 @@ class TaskScheduler(ABC):
                 next_run_utc = next_run_local.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
                 return next_run_utc
             except Exception as e:
-                logger.warning("[%s] Failed to use timezone %s: %s", self.task_id, self.schedule_config.timezone, e)
+                logger.warning(
+                    "[%s] Failed to use timezone %s: %s",
+                    self.task_id, self.schedule_config.timezone, redact_exception_text(e),
+                )
 
         # UTC fallback
         next_run = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
@@ -912,7 +953,10 @@ class TaskScheduler(ABC):
                     tz = ZoneInfo(self.schedule_config.timezone)
                     now = datetime.now(tz)
                 except Exception as e:
-                    logger.debug("[TASK-SCHEDULER] Suppressed timezone parse error: %s", e)
+                    logger.debug(
+                        "[TASK-SCHEDULER] Suppressed timezone parse error: %s",
+                        redact_exception_text(e),
+                    )
 
             cron = croniter(self.schedule_config.cron_expression, now)
             next_time = cron.get_next(datetime)
@@ -926,7 +970,9 @@ class TaskScheduler(ABC):
             logger.warning("[%s] croniter not installed, cron scheduling unavailable", self.task_id)
             return None
         except Exception as e:
-            logger.error("[%s] Failed to parse cron expression: %s", self.task_id, e)
+            logger.error(
+                "[%s] Failed to parse cron expression: %s", self.task_id, redact_exception_text(e)
+            )
             return None
 
     def get_seconds_until_next_run(self) -> Optional[int]:

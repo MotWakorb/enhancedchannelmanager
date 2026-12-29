@@ -48,6 +48,55 @@ class TestHealthCheck:
             assert data["git_commit"] == "abc123"
 
 
+class TestHealthContainerMetadata:
+    """Container diagnostics live on GET /api/health/container (bead 02w5y).
+
+    The public /api/health must NOT carry them: ``config_storage`` memory or
+    layer tells a scanner which instances reset to first-run on restart. The
+    authenticated route returns classifications only, never a path, mount
+    source or environment value.
+    """
+
+    @pytest.mark.asyncio
+    async def test_public_health_has_no_container_key(self, async_client):
+        response = await async_client.get("/api/health")
+        assert response.status_code == 200
+        assert "container" not in response.json()
+
+    def test_container_route_is_not_auth_exempt(self):
+        import main
+
+        assert "/api/health/container" not in main.AUTH_EXEMPT_PATHS
+
+    @pytest.mark.asyncio
+    async def test_container_route_returns_classifications(self, async_client):
+        import container_diagnostics as cd
+
+        response = await async_client.get("/api/health/container")
+        assert response.status_code == 200
+        body = response.json()
+        assert set(body) == {"config_storage", "interpreter"}
+        assert body["config_storage"] in cd.CONFIG_STORAGE_LABELS
+        assert body["interpreter"] in cd.INTERPRETER_LABELS
+
+    @pytest.mark.asyncio
+    async def test_container_route_reports_what_the_diagnostics_module_computed(self, async_client):
+        with patch(
+            "routers.health.container_metadata",
+            return_value={"config_storage": "memory", "interpreter": "other"},
+        ):
+            response = await async_client.get("/api/health/container")
+        assert response.status_code == 200
+        assert response.json() == {"config_storage": "memory", "interpreter": "other"}
+
+    @pytest.mark.asyncio
+    async def test_container_route_degrades_to_unknown_when_the_module_raises(self, async_client):
+        with patch("routers.health.container_metadata", side_effect=RuntimeError("boom")):
+            response = await async_client.get("/api/health/container")
+        assert response.status_code == 200
+        assert response.json() == {"config_storage": "unknown", "interpreter": "unknown"}
+
+
 class TestVersionEndpoint:
     """Tests for GET /api/version (bd-h0wfu).
 
@@ -222,8 +271,9 @@ def _reset_readiness_state():
 def _mk_dispatcharr_client_mock(*, response_status: int = 200, raise_exc=None):
     """Build a mock that mirrors the DispatcharrClient's inner httpx client.
 
-    The readiness probe calls ``client._client.get(base_url)``, so we need a
-    mock with a ``base_url`` attribute and an async ``_client.get``.
+    The readiness probe calls ``client.ping()``, which GETs ``base_url`` on the
+    inner httpx client. ``ping`` forwards to the async ``_client.get`` mock so
+    assertions on that mock keep counting real pings.
     """
     mock_client = MagicMock()
     mock_client.base_url = "http://dispatcharr.example:9191"
@@ -235,6 +285,11 @@ def _mk_dispatcharr_client_mock(*, response_status: int = 200, raise_exc=None):
         mock_response.status_code = response_status
         inner.get = AsyncMock(return_value=mock_response)
     mock_client._client = inner
+
+    async def _ping():
+        return await inner.get(mock_client.base_url)
+
+    mock_client.ping = _ping
     return mock_client
 
 

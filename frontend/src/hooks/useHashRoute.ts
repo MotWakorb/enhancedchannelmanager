@@ -32,7 +32,7 @@ const LEGACY_SETTINGS_PAGE_ALIASES: Record<string, SettingsPage> = {
   // instead of silently falling back to settings/general.
   security: 'backup-restore',
   // "Lookup Tables" page removed with the whole Lookup Tables feature (bead
-  // 70u0r.1, PO decision D2 — the |lookup: pipe, CRUD router, model and table
+  // 70u0r.1, policy decision D2 — the |lookup: pipe, CRUD router, model and table
   // went too). It has no successor page, so bookmarked #settings/lookup-tables
   // URLs land on General deliberately rather than hitting the silent
   // invalid-subpage fallback. Follows the `security` precedent above.
@@ -139,6 +139,11 @@ function parseHash(hash: string): HashRoute {
     ? Number(hoursParam) : null;
   const sectionParam = new URLSearchParams(query).get('section');
   const section = sectionParam && /^[a-z0-9-]+$/.test(sectionParam) ? sectionParam : undefined;
+
+  // Preserve shipped bookmarks after moving the manager into Settings (81sy8).
+  if (path === 'mapped-channels') {
+    return { tab: 'settings', settingsPage: 'normalization', section: 'settings-normalization-section-mapped-channels' };
+  }
 
   // Check for settings/sub-page format
   if (path.startsWith('settings/')) {

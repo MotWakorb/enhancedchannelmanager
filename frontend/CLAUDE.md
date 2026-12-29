@@ -32,7 +32,7 @@ Then invoke tooling via `.bin` directly (no `npm run`):
 Add `node` to `PATH`. The correct fnm path on this host:
 
 ```bash
-export PATH="$HOME/.local/share/fnm/node-versions/v24.13.0/installation/bin:./frontend/node_modules/.bin:$PATH"
+export PATH="$HOME/.local/share/fnm/node-versions/v22.22.2/installation/bin:./frontend/node_modules/.bin:$PATH"
 ```
 
 Note: fnm root is `$HOME/.local/share/fnm/` — NOT `$HOME/.fnm/` (that path does not

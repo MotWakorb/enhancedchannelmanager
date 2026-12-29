@@ -73,6 +73,9 @@ const dryRunReport = {
   categories: [], logo_misses: 0, notes: [],
 };
 
+const PREFLIGHT_REASON =
+  'm3u_account count 1 exceeds the maximum of 0; refusing as a likely-malformed archive.';
+
 // A dry-run report that WOULD replace guide data on channels the operator
 // already has — the state whose remedy copy has to name a reachable control.
 const touchedDryRunReport = {
@@ -148,10 +151,10 @@ describe('DbasRestoreModal', () => {
 
   it('Run preview triggers a dry-run and renders the report', async () => {
     (api.startDbasRestore as ReturnType<typeof vi.fn>).mockResolvedValue({
-      status: 'started', task_id: 'dbas_restore', is_dry_run: true,
+      status: 'started', task_id: 'dbas_restore', run_id: 'test-run', is_dry_run: true,
     });
     (api.getTaskHistory as ReturnType<typeof vi.fn>).mockResolvedValue({
-      history: [{ status: 'completed', details: { restore_report: dryRunReport } }],
+      history: [{ status: 'completed', details: { run_id: 'test-run', restore_report: dryRunReport } }],
     });
     // The poll hook reports terminal-complete as soon as the run starts.
     mockView = view({ isComplete: true, status: 'completed' });
@@ -172,10 +175,10 @@ describe('DbasRestoreModal', () => {
 
   it('applying from a completed dry-run requires typing the exact file name in the confirm dialog', async () => {
     (api.startDbasRestore as ReturnType<typeof vi.fn>).mockResolvedValue({
-      status: 'started', task_id: 'dbas_restore', is_dry_run: true,
+      status: 'started', task_id: 'dbas_restore', run_id: 'test-run', is_dry_run: true,
     });
     (api.getTaskHistory as ReturnType<typeof vi.fn>).mockResolvedValue({
-      history: [{ status: 'completed', details: { restore_report: dryRunReport } }],
+      history: [{ status: 'completed', details: { run_id: 'test-run', restore_report: dryRunReport } }],
     });
     mockView = view({ isComplete: true, status: 'completed' });
 
@@ -213,7 +216,7 @@ describe('DbasRestoreModal', () => {
 
   it('selecting Apply at the configure step also gates the mutation behind the confirm dialog', async () => {
     (api.startDbasRestore as ReturnType<typeof vi.fn>).mockResolvedValue({
-      status: 'started', task_id: 'dbas_restore', is_dry_run: false,
+      status: 'started', task_id: 'dbas_restore', run_id: 'test-run', is_dry_run: false,
     });
 
     render(<DbasRestoreModal onClose={vi.fn()} />);
@@ -242,7 +245,7 @@ describe('DbasRestoreModal', () => {
 
   it('Preview (dry run) remains one click even with the confirm gate in place', async () => {
     (api.startDbasRestore as ReturnType<typeof vi.fn>).mockResolvedValue({
-      status: 'started', task_id: 'dbas_restore', is_dry_run: true,
+      status: 'started', task_id: 'dbas_restore', run_id: 'test-run', is_dry_run: true,
     });
 
     render(<DbasRestoreModal onClose={vi.fn()} />);
@@ -259,10 +262,10 @@ describe('DbasRestoreModal', () => {
 
   it('passes the passphrase through for an encrypted artifact', async () => {
     (api.startDbasRestore as ReturnType<typeof vi.fn>).mockResolvedValue({
-      status: 'started', task_id: 'dbas_restore', is_dry_run: true,
+      status: 'started', task_id: 'dbas_restore', run_id: 'test-run', is_dry_run: true,
     });
     (api.getTaskHistory as ReturnType<typeof vi.fn>).mockResolvedValue({
-      history: [{ status: 'completed', details: { restore_report: dryRunReport } }],
+      history: [{ status: 'completed', details: { run_id: 'test-run', restore_report: dryRunReport } }],
     });
     mockView = view({ isComplete: true, status: 'completed' });
 
@@ -279,11 +282,11 @@ describe('DbasRestoreModal', () => {
 
   it('surfaces a sanitized failure (wrong passphrase) and returns to configure', async () => {
     (api.startDbasRestore as ReturnType<typeof vi.fn>).mockResolvedValue({
-      status: 'started', task_id: 'dbas_restore', is_dry_run: true,
+      status: 'started', task_id: 'dbas_restore', run_id: 'test-run', is_dry_run: true,
     });
     (api.getTaskHistory as ReturnType<typeof vi.fn>).mockResolvedValue({
       history: [{
-        status: 'failed', details: null,
+        status: 'failed', details: { run_id: 'test-run' },
         error: 'Could not decrypt backup: wrong passphrase or corrupted artifact',
       }],
     });
@@ -306,10 +309,10 @@ describe('DbasRestoreModal', () => {
     // until the retries ran out and land back on configure with
     // "Restore failed" — for a restore that completed and rolled nothing back.
     (api.startDbasRestore as ReturnType<typeof vi.fn>).mockResolvedValue({
-      status: 'started', task_id: 'dbas_restore', is_dry_run: true,
+      status: 'started', task_id: 'dbas_restore', run_id: 'test-run', is_dry_run: true,
     });
     (api.getTaskHistory as ReturnType<typeof vi.fn>).mockResolvedValue({
-      history: [{ status: 'completed_with_warnings', details: { restore_report: dryRunReport } }],
+      history: [{ status: 'completed_with_warnings', details: { run_id: 'test-run', restore_report: dryRunReport } }],
     });
     mockView = view({ isComplete: true, status: 'completed' });
 
@@ -338,10 +341,10 @@ describe('DbasRestoreModal', () => {
 
   it('sends overwrite only when the operator explicitly picks it', async () => {
     (api.startDbasRestore as ReturnType<typeof vi.fn>).mockResolvedValue({
-      status: 'started', task_id: 'dbas_restore', is_dry_run: true,
+      status: 'started', task_id: 'dbas_restore', run_id: 'test-run', is_dry_run: true,
     });
     (api.getTaskHistory as ReturnType<typeof vi.fn>).mockResolvedValue({
-      history: [{ status: 'completed', details: { restore_report: dryRunReport } }],
+      history: [{ status: 'completed', details: { run_id: 'test-run', restore_report: dryRunReport } }],
     });
     mockView = view({ isComplete: true, status: 'completed' });
 
@@ -376,12 +379,47 @@ describe('DbasRestoreModal', () => {
   // cannot see whether the control its copy names is reachable from the step it
   // renders on. These drive the real modal to the dry-run results step.
 
-  it('offers a way back to the options from a dry-run result', async () => {
+  it.each([
+    ['pre-flight refused', { preflight_refused: true, preflight_refusal_reasons: [PREFLIGHT_REASON] }, 'RESTORE_PREFLIGHT_REFUSED'],
+    [
+      'could not read the destination',
+      { destination_unreadable: 'HTTP 401 from the destination' },
+      'Restore failed because the destination could not be read safely: HTTP 401 from the destination',
+    ],
+  ])('offers no Apply after a preview that %s', async (_label, over, error) => {
+    // Bead lfv4g. The backend fails such a preview (success=false), but the
+    // modal reads the report, not the row's success, so it has to refuse too.
     (api.startDbasRestore as ReturnType<typeof vi.fn>).mockResolvedValue({
-      status: 'started', task_id: 'dbas_restore', is_dry_run: true,
+      status: 'started', task_id: 'dbas_restore', run_id: 'test-run', is_dry_run: true,
     });
     (api.getTaskHistory as ReturnType<typeof vi.fn>).mockResolvedValue({
-      history: [{ status: 'completed', details: { restore_report: touchedDryRunReport } }],
+      history: [{
+        status: 'failed', success: false, error,
+        details: { run_id: 'test-run', restore_report: { ...dryRunReport, ...over } },
+      }],
+    });
+    mockView = view({ isComplete: true, status: 'completed' });
+
+    render(<DbasRestoreModal onClose={vi.fn()} />);
+    dropFile(zip('backup.zip', 'PK'));
+    await waitFor(() => expect(screen.getByText('backup.zip')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /run preview/i }));
+
+    // The results step renders, with a way back but no way forward.
+    expect(await screen.findByRole('button', { name: /back to options/i })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /apply these changes/i })).not.toBeInTheDocument();
+    // ...and the page says why, rather than leaving Apply silently missing.
+    if ('destination_unreadable' in over) {
+      expect(screen.getByTestId('rcs-destination-unreadable')).toHaveTextContent(/could not be read safely/i);
+    }
+  });
+
+  it('offers a way back to the options from a dry-run result', async () => {
+    (api.startDbasRestore as ReturnType<typeof vi.fn>).mockResolvedValue({
+      status: 'started', task_id: 'dbas_restore', run_id: 'test-run', is_dry_run: true,
+    });
+    (api.getTaskHistory as ReturnType<typeof vi.fn>).mockResolvedValue({
+      history: [{ status: 'completed', details: { run_id: 'test-run', restore_report: touchedDryRunReport } }],
     });
     mockView = view({ isComplete: true, status: 'completed' });
 
@@ -409,12 +447,12 @@ describe('DbasRestoreModal', () => {
 
   it('offers no way back from an APPLIED result, and says so', async () => {
     (api.startDbasRestore as ReturnType<typeof vi.fn>).mockResolvedValue({
-      status: 'started', task_id: 'dbas_restore', is_dry_run: false,
+      status: 'started', task_id: 'dbas_restore', run_id: 'test-run', is_dry_run: false,
     });
     (api.getTaskHistory as ReturnType<typeof vi.fn>).mockResolvedValue({
       history: [{
         status: 'completed',
-        details: { restore_report: { ...touchedDryRunReport, is_dry_run: false, outcome: 'success' } },
+        details: { run_id: 'test-run', restore_report: { ...touchedDryRunReport, is_dry_run: false, outcome: 'success' } },
       }],
     });
     mockView = view({ isComplete: true, status: 'completed' });
@@ -449,12 +487,12 @@ describe('DbasRestoreModal', () => {
     const unsubscribe = subscribeForTest('channel-groups', reload);
 
     (api.startDbasRestore as ReturnType<typeof vi.fn>).mockResolvedValue({
-      status: 'started', task_id: 'dbas_restore', is_dry_run: false,
+      status: 'started', task_id: 'dbas_restore', run_id: 'test-run', is_dry_run: false,
     });
     (api.getTaskHistory as ReturnType<typeof vi.fn>).mockResolvedValue({
       history: [{
         status: 'completed',
-        details: { restore_report: { ...dryRunReport, is_dry_run: false, outcome: 'success' } },
+        details: { run_id: 'test-run', restore_report: { ...dryRunReport, is_dry_run: false, outcome: 'success' } },
       }],
     });
     mockView = view({ isComplete: true, status: 'completed' });
@@ -473,10 +511,10 @@ describe('DbasRestoreModal', () => {
     const unsubscribe = subscribeForTest('channel-groups', reload);
 
     (api.startDbasRestore as ReturnType<typeof vi.fn>).mockResolvedValue({
-      status: 'started', task_id: 'dbas_restore', is_dry_run: true,
+      status: 'started', task_id: 'dbas_restore', run_id: 'test-run', is_dry_run: true,
     });
     (api.getTaskHistory as ReturnType<typeof vi.fn>).mockResolvedValue({
-      history: [{ status: 'completed', details: { restore_report: dryRunReport } }],
+      history: [{ status: 'completed', details: { run_id: 'test-run', restore_report: dryRunReport } }],
     });
     mockView = view({ isComplete: true, status: 'completed' });
 
@@ -504,12 +542,12 @@ describe('DbasRestoreModal', () => {
     const unsubscribe = subscribeForTest('channels', reload);
 
     (api.startDbasRestore as ReturnType<typeof vi.fn>).mockResolvedValue({
-      status: 'started', task_id: 'dbas_restore', is_dry_run: false,
+      status: 'started', task_id: 'dbas_restore', run_id: 'test-run', is_dry_run: false,
     });
     (api.getTaskHistory as ReturnType<typeof vi.fn>).mockResolvedValue({
       history: [{
         status: 'completed',
-        details: { restore_report: { ...dryRunReport, is_dry_run: false, outcome: 'success' } },
+        details: { run_id: 'test-run', restore_report: { ...dryRunReport, is_dry_run: false, outcome: 'success' } },
       }],
     });
     mockView = view({ isComplete: true, status: 'completed' });
@@ -528,10 +566,10 @@ describe('DbasRestoreModal', () => {
     const unsubscribe = subscribeForTest('channels', reload);
 
     (api.startDbasRestore as ReturnType<typeof vi.fn>).mockResolvedValue({
-      status: 'started', task_id: 'dbas_restore', is_dry_run: true,
+      status: 'started', task_id: 'dbas_restore', run_id: 'test-run', is_dry_run: true,
     });
     (api.getTaskHistory as ReturnType<typeof vi.fn>).mockResolvedValue({
-      history: [{ status: 'completed', details: { restore_report: dryRunReport } }],
+      history: [{ status: 'completed', details: { run_id: 'test-run', restore_report: dryRunReport } }],
     });
     mockView = view({ isComplete: true, status: 'completed' });
 

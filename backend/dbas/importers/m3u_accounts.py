@@ -104,7 +104,9 @@ shape::
 
     deferred_auto_sync_settings: list[{"m3u_account_id": int, "settings": dict}]
 
-keyed by the DESTINATION (remapped) account id. The orchestrator (beads ``.14``
+keyed by the DESTINATION (remapped) account id. Each entry also carries the
+account's name as ``label``, additively, so the report notes the apply writes
+name the account rather than its id (bead kuul9). The orchestrator (beads ``.14``
 / ``.18``) applies them AFTER Channels + Logos finish, via
 :func:`apply_deferred_auto_sync` (the deferred-apply helper) — protecting the
 logo import from an auto-sync race. The importer's result
@@ -166,7 +168,21 @@ from dbas.restore_contracts import (
     SkipDetail,
     SkipReason,
 )
+from dbas.m3u_account_profiles import (
+    GENERIC_PROFILE_FAILURE,
+    backup_login_of,
+    destination_login_of,
+    restore_account_profiles,
+    synthesized_default_profile,
+)
 from dispatcharr_client import DispatcharrClient
+from log_utils import (
+    redact_exception_text,
+    register_sensitive_values_from_object,
+    stored_exception_text,
+)
+from m3u_pattern_credentials import resolve_profile_pattern_placeholders
+from operator_names import name_phrase
 
 logger = logging.getLogger(__name__)
 
@@ -535,7 +551,29 @@ def _build_create_payload(
             payload.pop(_USER_AGENT_FK)
     server_group_dropped = _resolve_server_group_fk(payload, remap)
     stripped, redacted_fields = strip_redaction_sentinels(payload)
+    # A standard artifact replaces the account's own login inside its profiles'
+    # URL patterns with placeholders (bead vo5br). They are resolved from the
+    # credentials this payload still carries, or the pattern is dropped: a
+    # placeholder is never sent. Dispatcharr marks ``profiles`` read-only on the
+    # account serializer and ignores them here; the profiles themselves are
+    # written afterwards through their own endpoints, and reported there
+    # (``m3u_account_profiles``, bead 56kbr).
+    stripped, _ = resolve_profile_pattern_placeholders(stripped)
     return stripped, redacted_fields, user_agent_resolved, server_group_dropped
+
+
+def _profile_failure_text(exc: Exception) -> str:
+    """A refused profile write as stored text: upstream status and scrubbed fields (f88y3)."""
+    return stored_exception_text(exc, fallback=GENERIC_PROFILE_FAILURE)
+
+
+async def _restore_profiles(**kwargs) -> None:
+    """:func:`dbas.m3u_account_profiles.restore_account_profiles` with this module's log helpers."""
+    await restore_account_profiles(
+        failure_text=_profile_failure_text,
+        register_login=register_sensitive_values_from_object,
+        **kwargs,
+    )
 
 
 def _values_converged(key: str, source_value, dest_value) -> bool:
@@ -838,12 +876,13 @@ def stale_account_message(existing_acc: dict) -> str:
     :func:`_sanitize_failure`). Only the account's own name and the two
     structural facts cross.
     """
+    streams = existing_acc.get("stream_count", 0) or 0
     return (
-        "Replicated provider account '%s' is in status 'error' with %s stream(s). "
+        "Replicated provider account '%s' is in status 'error' with %s %s. "
         "If this target was provisioned with provider credentials, the credential "
         "has most likely stopped working. Re-run the provisioning action to push "
         "the current value — ECM never re-pushes on a schedule."
-        % (_account_label(existing_acc), existing_acc.get("stream_count", 0) or 0)
+        % (_account_label(existing_acc), streams, "stream" if streams == 1 else "streams")
     )
 
 
@@ -865,7 +904,7 @@ def _failure_reason_for(exc: Exception) -> FailureReason:
     upstream API error. (We inspect the exception's class/short text, never echo
     a credential.)
     """
-    text = str(exc).lower()
+    text = str(exc).lower()  # local-exception-text: classification only; the text is never stored
     if "already exists" in text or "unique" in text or "conflict" in text:
         return FailureReason.CONFLICT
     return FailureReason.UPSTREAM_API_ERROR
@@ -877,12 +916,15 @@ def _sanitize_failure(exc: Exception) -> str:
     An upstream error body can echo the account's server_url; this scrubs any
     line that mentions a known credential marker and falls back to a generic
     message rather than risk leaking a URL/username/password into the report.
+    The text starts from the upstream status and scrubbed body fields, or fixed
+    text, never the raw exception text (enhancedchannelmanager-f88y3.14).
     """
-    text = (str(exc) or "").strip()
+    generic = "Upstream rejected the M3U account creation request."
+    text = stored_exception_text(exc, fallback=generic)
     lowered = text.lower()
     if any(marker in lowered for marker in _CREDENTIAL_MESSAGE_KEYS) or "http" in lowered:
-        return "Upstream rejected the M3U account creation request."
-    return text or "Upstream rejected the M3U account creation request."
+        return generic
+    return text
 
 
 async def import_m3u_accounts(
@@ -895,6 +937,7 @@ async def import_m3u_accounts(
     remap: IdRemapTable,
     is_dry_run: bool = False,
     converge_existing: bool = False,
+    restore_profiles: bool = False,
 ) -> M3uImportResult:
     """Restore the M3U_ACCOUNT category: create accounts; defer auto-sync.
 
@@ -925,6 +968,13 @@ async def import_m3u_accounts(
             a one-shot restore onto a populated instance is an operator action
             with a different blast radius, and widening it is not this bead's to
             decide. The sync engine passes ``True`` through its own step.
+        restore_profiles: When ``True``, each account's profiles are created or
+            patched after the account is created or matched, through
+            Dispatcharr's profile endpoints (bead ``…-56kbr``; see
+            :mod:`dbas.m3u_account_profiles` for the login rules).
+            The archive-restore registries pass ``True``. Cross-instance sync
+            leaves it ``False``: ADR-013 records that sync has no
+            account-profile step, and this bead does not add one.
 
     Returns:
         An :class:`M3uImportResult` carrying ``deferred_auto_sync_settings`` for
@@ -957,7 +1007,9 @@ async def import_m3u_accounts(
     try:
         existing = await client.get_m3u_accounts()
     except Exception as exc:
-        logger.warning("[DBAS-M3U] Could not list existing M3U accounts: %s", exc)
+        logger.warning(
+            "[DBAS-M3U] Could not list existing M3U accounts: %s", redact_exception_text(exc)
+        )
         existing = []
     existing_by_name = _existing_by_name(existing)
 
@@ -1024,6 +1076,26 @@ async def import_m3u_accounts(
             # this account's SELECTION and stop — an account this run did not
             # create does not get its streams refetched from the provider, which
             # is the behaviour a skip has always had.
+            # THE PROFILES OF A MATCHED ACCOUNT (bead …-56kbr). The account keeps
+            # the destination's login here, so the backup's patterns are held
+            # to the pairing rule in ``m3u_account_profiles``.
+            if restore_profiles and existing_id is not None:
+                existing_profiles = existing_acc.get("profiles")
+                await _restore_profiles(
+                    client=client,
+                    report=report,
+                    ledger=ledger,
+                    remap=remap,
+                    archive_account=archive_account,
+                    account_label=label,
+                    backup_login=backup_login_of(_build_create_payload(archive_account, remap)[0]),
+                    destination_account_id=int(existing_id),
+                    destination_profiles=(
+                        existing_profiles if isinstance(existing_profiles, list) else None
+                    ),
+                    destination_login=destination_login_of(existing_acc),
+                    is_dry_run=is_dry_run,
+                )
             if existing_id is not None:
                 existing_settings = _extract_group_settings(archive_account)
                 if existing_settings is not None:
@@ -1032,6 +1104,7 @@ async def import_m3u_accounts(
                             "m3u_account_id": int(existing_id),
                             "settings": existing_settings,
                             "created": False,
+                            "label": label,
                         }
                     )
             logger.info(
@@ -1103,6 +1176,24 @@ async def import_m3u_accounts(
             # upstream, only consulted by the in-run remap.
             if source_id is not None:
                 remap.add(EntityType.M3U_ACCOUNT, int(source_id), int(source_id))
+            # The profiles it would get, planned against the default profile
+            # Dispatcharr makes on create (bead …-56kbr).
+            if restore_profiles:
+                await _restore_profiles(
+                    client=client,
+                    report=report,
+                    ledger=ledger,
+                    remap=remap,
+                    archive_account=archive_account,
+                    account_label=label,
+                    backup_login=backup_login_of(payload),
+                    destination_account_id=None,
+                    destination_profiles=[
+                        synthesized_default_profile(payload.get("name"), payload.get("max_streams"))
+                    ],
+                    destination_login=None,
+                    is_dry_run=True,
+                )
             continue
 
         try:
@@ -1144,7 +1235,26 @@ async def import_m3u_accounts(
             settings = _extract_group_settings(archive_account)
             if settings is not None:
                 result.deferred_auto_sync_settings.append(
-                    {"m3u_account_id": dest_id, "settings": settings}
+                    {"m3u_account_id": dest_id, "settings": settings, "label": label}
+                )
+            # The account's profiles (bead …-56kbr). Its login is the backup's,
+            # so there is no destination login to pair with.
+            if restore_profiles:
+                created_profiles = created.get("profiles") if isinstance(created, dict) else None
+                await _restore_profiles(
+                    client=client,
+                    report=report,
+                    ledger=ledger,
+                    remap=remap,
+                    archive_account=archive_account,
+                    account_label=label,
+                    backup_login=backup_login_of(payload),
+                    destination_account_id=dest_id,
+                    destination_profiles=(
+                        created_profiles if isinstance(created_profiles, list) else None
+                    ),
+                    destination_login=None,
+                    is_dry_run=False,
                 )
         logger.info("[DBAS-M3U] Restored M3U account '%s' (id=%s).", label, dest_id)
         if redacted_fields:
@@ -1250,7 +1360,11 @@ async def _default_stream_count(client: DispatcharrClient, account_id: int) -> i
     try:
         page = await client.get_streams(page=1, page_size=1, m3u_account=account_id)
     except Exception as exc:  # pragma: no cover - defensive; live-only path
-        logger.warning("[DBAS-M3U] Stream-count probe failed for account id=%s: %s", account_id, exc)
+        logger.warning(
+            "[DBAS-M3U] Stream-count probe failed for account id=%s: %s",
+            account_id,
+            redact_exception_text(exc),
+        )
         return 0
     if isinstance(page, dict):
         count = page.get("count")
@@ -1297,6 +1411,11 @@ def _remap_group_settings(
     return remapped, unresolved
 
 
+def _account_phrase(label: str | None) -> str:
+    """``M3U account 'Name'`` for a report note; never the id (bead kuul9)."""
+    return name_phrase(None if label is None else {"name": label}, "M3U account")
+
+
 async def _apply_one_group_selection(
     *,
     account_id: int,
@@ -1304,8 +1423,12 @@ async def _apply_one_group_selection(
     client: DispatcharrClient,
     remap: IdRemapTable | None,
     report: RestoreReport | None,
+    account_label: str | None = None,
 ) -> dict:
     """Write ONE account's archived per-group selection to the destination.
+
+    ``account_label`` is the account's name, for the report notes, which the
+    restore summary shows the operator; they never carry the id (bead kuul9).
 
     THE ONE implementation of the group-selection apply. Both callers use it:
     :func:`apply_deferred_auto_sync` (the restore path, as step 1 of four) and
@@ -1350,25 +1473,27 @@ async def _apply_one_group_selection(
             logger.warning(
                 "[DBAS-M3U] Group-settings apply failed for account id=%s: %s",
                 account_id,
-                exc,
+                redact_exception_text(exc),
             )
             if report is not None:
                 report.notes.append(
-                    "M3U account id=%s: the archived enabled-group selection could "
+                    "%s: the archived enabled-group selection could "
                     "not be applied; re-select its groups and use Save & Refresh "
-                    "before expecting streams." % account_id
+                    "before expecting streams." % _account_phrase(account_label)
                 )
     if unresolved and report is not None:
         report.notes.append(
-            "M3U account id=%s: %d archived group selection(s) referenced a "
+            "%s: %d archived group selection(s) referenced a "
             "channel group that is not on this destination and were skipped."
-            % (account_id, unresolved)
+            % (_account_phrase(account_label), unresolved)
         )
 
     # The operator-facing accounting (bead …-avrix). A selection the source had
     # and the destination did not receive is what decides whether the replica
     # ingests the same provider content — so it is counted and named, not left
-    # to a ``notes`` entry the UI only renders on rollback residue.
+    # to a ``notes`` entry alone. (The restore summary renders the notes on
+    # every restore since bead kuul9, but a scheduled sync's one-line message
+    # still never carries them.)
     #
     # The "nothing was lost, so record nothing" decision lives in the recorder
     # and ONLY there. Guarding it here as well produced a branch that no mutation
@@ -1456,6 +1581,7 @@ async def apply_group_selection(
                 client=client,
                 remap=remap,
                 report=report,
+                account_label=entry.get("label"),
             )
         )
     return summaries
@@ -1552,6 +1678,7 @@ async def apply_deferred_auto_sync(
                 client=client,
                 remap=remap,
                 report=report,
+                account_label=entry.get("label"),
             )
         )["groups_applied"]
 
@@ -1585,7 +1712,9 @@ async def apply_deferred_auto_sync(
             await client.patch_m3u_account(account_id, {"is_active": True})
         except Exception as exc:
             logger.warning(
-                "[DBAS-M3U] is_active toggle failed for account id=%s: %s", account_id, exc
+                "[DBAS-M3U] is_active toggle failed for account id=%s: %s",
+                account_id,
+                redact_exception_text(exc),
             )
 
         # 3. Trigger the refresh (allowed in the DEFERRED phase, not at import).
@@ -1595,7 +1724,7 @@ async def apply_deferred_auto_sync(
             logger.warning(
                 "[DBAS-M3U] Deferred refresh trigger failed for account id=%s: %s",
                 account_id,
-                exc,
+                redact_exception_text(exc),
             )
 
         # 4. 2-stage refresh poll — stream-count-stable heuristic, bounded.

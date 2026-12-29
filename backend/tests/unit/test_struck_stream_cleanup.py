@@ -161,7 +161,8 @@ class TestStruckStreamCleanupTask:
 
         assert result.success is False
         assert "failed" in result.message.lower()
-        assert result.error == "Dispatcharr unreachable"
+        # f88y3.14: the stored error is the safe mapping, not the raw text.
+        assert result.error == "RuntimeError (see the server log for details)"
         # The fetch blew up before any channel could be mutated.
         mock_client.update_channel.assert_not_called()
 

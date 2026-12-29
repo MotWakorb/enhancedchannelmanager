@@ -3,6 +3,12 @@ import mpegts from 'mpegts.js';
 import type { VideoPlayerProps, VideoPlayerState, VideoPlayerError } from '../types';
 import './VideoPlayer.css';
 import { logger } from '../utils/logger';
+import { fetchRefusalDetail } from '../services/httpClient';
+
+// mpegts.ErrorTypes.NETWORK_ERROR and mpegts.ErrorDetails.NETWORK_STATUS_CODE_INVALID,
+// as literals so the module mocks in the tests need not carry the enums.
+const NETWORK_ERROR = 'NetworkError';
+const HTTP_STATUS_CODE_INVALID = 'HttpStatusCodeInvalid';
 
 /**
  * VideoPlayer component for MPEG-TS stream playback using mpegts.js
@@ -84,6 +90,8 @@ export const VideoPlayer = memo(function VideoPlayer({
     // Initial 'loading' state is also seeded via useState; the onStateChange
     // callback doesn't fire for initial state so notify it here.
     onStateChange?.('loading');
+    // A refusal detail that arrives after this player is gone is dropped.
+    let cancelled = false;
 
     // Create player with buffered configuration for smooth playback
     const player = mpegts.createPlayer(
@@ -140,6 +148,20 @@ export const VideoPlayer = memo(function VideoPlayer({
           message: `Unsupported audio codec: ${friendlyCodec}`,
           details: 'This codec is not supported by browser playback. Use VLC or download the M3U file instead.',
         });
+      } else if (
+        errorType === NETWORK_ERROR &&
+        errorDetail === HTTP_STATUS_CODE_INVALID &&
+        typeof errorInfo?.code === 'number'
+      ) {
+        // Bead 6z7ws: mpegts.js reports the status alone. Ask the server for
+        // its refusal message, which is operator-safe text, and show that.
+        const status = errorInfo.code;
+        const fallback = `Preview request failed (HTTP ${status})`;
+        handleError({ code: `HTTP_${status}`, message: fallback, details: `HTTP ${status}` });
+        void fetchRefusalDetail(src).then((detail) => {
+          if (cancelled || !detail) return;
+          handleError({ code: `HTTP_${status}`, message: detail, details: `HTTP ${status}` });
+        });
       } else {
         handleError({
           code: errorType,
@@ -174,6 +196,7 @@ export const VideoPlayer = memo(function VideoPlayer({
 
     // Cleanup on unmount
     return () => {
+      cancelled = true;
       if (playerRef.current) {
         playerRef.current.pause();
         playerRef.current.unload();

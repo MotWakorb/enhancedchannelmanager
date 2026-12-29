@@ -25,7 +25,7 @@
 
 /* Section role. Card and panel titles across the product rendered at 14,
    15, 16 and 18px. They are all the same thing — a heading inside a page
-   — so they all take the 15px section role now (PO decision, bead
+   — so they all take the 15px section role now (policy decision, bead
    enhancedchannelmanager-6z299).
    This one was 18px.
    `text-transform` / `letter-spacing` are reset explicitly: until this bead
@@ -50,6 +50,19 @@
   font-weight: var(--type-body-weight);
   line-height: var(--type-body-line-height);
   color: var(--text-secondary);
+}
+
+/* Partial-result notice (bead enhancedchannelmanager-pwrjw): the backend
+   could not complete every upstream lookup, so the counts are incomplete. */
+.provider-stream-usage-panel .partial-notice {
+  margin: 0 0 12px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border-primary);
+  border-left: 3px solid var(--warning);
+  border-radius: 4px;
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line-height);
+  color: var(--text-primary);
 }
 
 /* Table --------------------------------------------------------------- */
@@ -110,7 +123,7 @@
 }
 
 .provider-stream-usage-panel tbody tr.unknown-bucket td {
-  color: var(--accent-warning, #f59e0b);
+  color: var(--warning-text);
 }
 
 /* States ---------------------------------------------------------------- */

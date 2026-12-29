@@ -10,6 +10,14 @@
 # Everything listed here is either regenerated inside the image (node_modules,
 # dist, virtualenvs) or is not part of the application (VCS metadata, caches,
 # test artifacts). Nothing the Dockerfile copies is excluded.
+#
+# backend/tests is excluded too (bead enhancedchannelmanager-9naez): the
+# published image's `COPY backend/ /app/` shipped the whole test suite, sample
+# credentials included. The application never imports it. The Alpine Python
+# gate does run it, so docker/alpine-native/Dockerfile.backend-test.dockerignore
+# repeats this list without that one line; BuildKit uses a Dockerfile's own
+# `<name>.dockerignore` in place of this file.
+# backend/tests/unit/test_9naez_image_excludes_tests.py pins both files.
 .git
 .gitignore
 **/node_modules
@@ -18,6 +26,7 @@
 **/__pycache__
 **/*.pyc
 **/.pytest_cache
+**/.hypothesis
 **/.mypy_cache
 **/.ruff_cache
 frontend/dist
@@ -26,3 +35,5 @@ frontend/playwright-report
 frontend/test-results
 .beads
 .vite-temp
+.native-ci-inputs.*
+backend/tests

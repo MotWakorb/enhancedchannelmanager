@@ -152,7 +152,7 @@ ChannelManagerTab loads eagerly; all others are lazy-loaded via `React.lazy()`:
 | Directory | Contents |
 |---|---|
 | `shared/common.css` | Buttons, forms, loading/error/empty states, badges, animations |
-| `hooks/` | Reusable hooks (useChangeHistory, useEditMode, useAuth, useChannelPipelineRules, etc.) |
+| `hooks/` | Reusable hooks (useEditMode, useAuth, useChannelPipelineRules, etc.) |
 | `services/api.ts` | All backend API calls |
 | `services/channelPipelineApi.ts` | Channel Pipeline API calls |
 | `contexts/` | NotificationContext |

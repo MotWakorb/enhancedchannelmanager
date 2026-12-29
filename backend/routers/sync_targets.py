@@ -11,7 +11,10 @@ A SyncTarget is a remote Dispatcharr-B instance ECM can push config to
   enable-toggle does NOT bump it;
 * every route is admin-gated (``auth.RequireAdminIfEnabled``), reads and writes
   alike, and that gate ADMITS the static MCP service principal — see
-  :func:`create_sync_target` for why (bead 9kwzp.10).
+  :func:`create_sync_target` for why (bead 9kwzp.10). End to end, the sidecar
+  allow-list in front of it refuses the three writes to the MCP key
+  (``auth.mcp_capabilities.MCP_REFUSED_TOOL_ROUTES``), and the MCP write tools
+  explain that refusal (bead so7fl).
 
 base_url validation
 -------------------
@@ -37,12 +40,18 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import update
 
 from auth import RequireAdminIfEnabled
 from cloud_storage.crypto import encrypt_credentials, decrypt_credentials
+from credential_echo import UNREADABLE_CREDENTIALS_ERROR, refuse_credential_echo
 from database import get_session
 from export_models import SyncTarget
 import journal
+import journal_residue
+from log_utils import exception_type_text, redact_exception, redact_exception_text
+from obfuscate import redact_url_credentials
+from routers.settings import SYNC_TARGET_BASE_URL, destination_changed
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +92,101 @@ def _validate_base_url(value: str) -> str:
     except ValueError as exc:
         raise ValueError(f"base_url has an invalid port: {exc}") from exc
     return candidate
+
+
+def _refuse_new_base_url_shape(base_url: str) -> None:
+    """400 when a newly saved ``base_url`` has a shape ECM does not store.
+
+    The one check for a NEW value, on create and on an update that changes the
+    URL. A stored row that already has one of these is left alone, and still
+    reads and syncs, until someone changes its URL.
+
+    * ``?`` or ``#`` (bead ev1y8): the sync client appends the API path to
+      ``base_url``, so a query or fragment there would swallow the path, and
+      it would make the same destination compare as another.
+    * A backslash anywhere (bead er5p5): ``https://evil.example\\@b.example.com``
+      is host ``b.example.com`` to ``urlsplit`` and httpx (what ECM checks and
+      connects to) but host ``evil.example`` to a browser, which reads ``\\``
+      as ``/``. The operator would see one address while sync uses another.
+    * Userinfo (bead g1aw4): a user name or password in the URL is a
+      credential outside the masked ``credentials`` field; every read
+      redacts one a stored row already has.
+    """
+    if "?" in base_url or "#" in base_url:
+        logger.warning("[SYNC] Sync target save refused: base_url has a query or fragment")
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "base_url cannot contain a query (?) or fragment (#): ECM adds the "
+                "API path after the base URL. Remove everything from the ? or #."
+            ),
+        )
+    if "\\" in base_url:
+        logger.warning("[SYNC] Sync target save refused: base_url has a backslash")
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "base_url cannot contain a backslash (\\): a browser reads it as / and "
+                "would show a different host than the one ECM connects to. Use / instead."
+            ),
+        )
+    try:
+        netloc = urlsplit(base_url).netloc
+    except ValueError:
+        return  # _validate_base_url has already refused it
+    if "@" in netloc:
+        logger.warning("[SYNC] Sync target save refused: base_url has userinfo")
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "base_url cannot contain a user name or password (user:pass@ before the "
+                "host): send them in credentials instead."
+            ),
+        )
+
+
+def redacted_base_url(base_url: str) -> str:
+    """``base_url`` as every read shape returns it (bead g1aw4).
+
+    The userinfo (``user:pass@``) is replaced with ``***REDACTED***``, as the
+    log redaction does (:func:`obfuscate.redact_url_credentials`); the scheme,
+    host, port and path stay, so the row still says where it points. A URL
+    with nothing to redact comes back as typed.
+    """
+    if not isinstance(base_url, str):
+        return base_url
+    return redact_url_credentials(base_url)
+
+
+def _base_url_as_sent(target: SyncTarget, base_url: Optional[str]) -> Optional[str]:
+    """The stored ``base_url`` when the body sent back its redacted read shape.
+
+    An edit form shows :func:`redacted_base_url` and sends that text back on
+    Save; for a row stored with userinfo before bead g1aw4 that means "keep
+    the URL", not "point it at the placeholder".
+    """
+    stored = target.base_url
+    if base_url is not None and base_url != stored and base_url == redacted_base_url(stored):
+        return stored
+    return base_url
+
+
+def _refuse_masked_credentials(creds) -> None:
+    """400 when ``credentials`` echoes what a read returns instead of a secret.
+
+    The unreadable shape and the redaction placeholder (bead 5zt83) and the
+    masked values (bead ev1y8), on create and update. The check is shared
+    with cloud targets (:func:`credential_echo.refuse_credential_echo`).
+
+    Every read masks a credential value as ``"***"`` plus its last four
+    characters (``"***"`` alone when it has eight or fewer). A client that
+    reads a target, edits it and writes the whole object back would otherwise
+    replace the real secret with its mask, and with a new ``base_url`` the
+    mask would also satisfy the secret check and send the last four
+    characters to the new host. So the mask is refused whether or not the
+    address moves.
+    """
+    refuse_credential_echo(creds, log_tag="SYNC", subject="Sync target")
 
 
 # ---------------------------------------------------------------------------
@@ -175,6 +279,9 @@ class SyncTargetResponse(BaseModel):
     # (``credentials_provisioned_at`` / ``destination_credential_observed_at``)
     # were dropped in migration 0047 along with the gate that read them.
     has_schedules_direct_password: bool = False
+    # Bead lpx5d: the base URL moved and no apply has been confirmed for the
+    # new destination yet, so no apply runs until an admin confirms one.
+    destination_unconfirmed: bool = False
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
 
@@ -215,6 +322,100 @@ def _encrypt_sd_password(value: Optional[str]) -> Optional[str]:
     if not value:
         return None
     return encrypt_credentials({SCHEDULES_DIRECT_PASSWORD_FIELD: value})
+
+
+def _base_url_moves(target: SyncTarget, req: "SyncTargetUpdate") -> bool:
+    """Whether ``req`` sends ``target`` to another destination (bead ev1y8)."""
+    return req.base_url is not None and destination_changed(
+        SYNC_TARGET_BASE_URL, req.base_url, target.base_url
+    )
+
+
+def _lock_secrets_as_read(db, target_id: int, credentials, sd_password) -> None:
+    """409 unless the stored secrets are still the ones the check read (bead ev1y8).
+
+    The secret check reads the row, then the update writes it, and SQLite
+    only takes its write lock at the first write. A concurrent update could
+    otherwise store a secret entered for the OLD address in between, and
+    this update would then commit the new address beside it. This no-op
+    write runs first, so it takes the write lock, and it matches only while
+    both secret columns hold what was read; no other writer can change them
+    until this transaction ends.
+    """
+    table = SyncTarget.__table__
+    result = db.execute(
+        update(table)
+        .where(table.c.id == target_id)
+        .where(table.c.credentials.is_not_distinct_from(credentials))
+        .where(table.c.schedules_direct_password.is_not_distinct_from(sd_password))
+        .values(credentials=table.c.credentials)
+    )
+    if result.rowcount != 1:
+        logger.warning(
+            "[SYNC] Sync target %s update refused: its secrets changed during the update",
+            target_id,
+        )
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "The sync target's stored credentials changed while this update was "
+                "being checked. Nothing was saved; reload the target and try again."
+            ),
+        )
+
+
+def _credential_label(stored) -> str:
+    """Operator words for stored credentials, with their verb (bead ev1y8)."""
+    if isinstance(stored, dict):
+        if "api_key" in stored:
+            return "API key is"
+        if "username" in stored or "password" in stored:
+            return "username and password are"
+    return "replica credentials are"
+
+
+def _require_secrets_for_new_base_url(target: SyncTarget, req: "SyncTargetUpdate") -> None:
+    """400 when ``req`` moves the base URL without the secrets stored for it.
+
+    Bead ev1y8, the rule bead ivxuv set for the Settings page. An omitted
+    ``credentials`` or ``schedules_direct_password`` keeps the stored one, so
+    without this check a request changing only ``base_url`` had the next sync
+    send the stored replica credentials and Schedules Direct password to the
+    new host. The comparison is :func:`routers.settings.destination_changed`
+    with :func:`routers.settings.sync_target_base_url_key`: another path,
+    scheme, userinfo, host or port is a move; trailing slashes and the case
+    of the scheme and host are not.
+
+    Sending a secret satisfies it: new ``credentials`` replace the stored dict
+    wholesale (``{}`` too, which leaves the target with none: nothing stored
+    is sent, and the next sync fails to sign in), and
+    ``schedules_direct_password`` replaces the stored one or, as an empty
+    string, removes it. Either way the stored value goes nowhere.
+    Credentials this key cannot decrypt count as stored (fail closed). Raises
+    before anything is written, naming every missing secret, never a value.
+    """
+    if not _base_url_moves(target, req):
+        return
+    missing = []
+    if req.credentials is None:
+        stored = decrypt_credentials(target.credentials) if target.credentials else {}
+        if not isinstance(stored, dict) or any(stored.values()):
+            missing.append(
+                f"The sync target's {_credential_label(stored)} required when changing "
+                "its base URL: send credentials with the new base_url"
+            )
+    if req.schedules_direct_password is None and target.schedules_direct_password:
+        missing.append(
+            "The Schedules Direct password is required when changing the sync target's "
+            "base URL: send schedules_direct_password with the new base_url, or an empty "
+            "string to remove it"
+        )
+    if missing:
+        logger.warning(
+            "[SYNC] Sync target %s update refused: %d secret(s) required for a changed base URL",
+            target.id, len(missing),
+        )
+        raise HTTPException(status_code=400, detail="; ".join(missing))
 
 
 def _decode_excluded_core_settings(raw) -> list[str]:
@@ -283,6 +484,7 @@ def _serialize(target: SyncTarget, plaintext_creds: Optional[dict] = None) -> di
     fail-soft (FERNET_KEY rotation) — falls back to the empty masked placeholder.
     """
     data = target.to_dict(mask_credentials=True)
+    data["base_url"] = redacted_base_url(target.base_url)
     # The column stores a JSON list; the read shape is a real list, always
     # present (bead …-10wnq). An operator surface should not have to tell
     # "excludes nothing" from "column never set".
@@ -294,7 +496,7 @@ def _serialize(target: SyncTarget, plaintext_creds: Optional[dict] = None) -> di
     else:
         decrypted = decrypt_credentials(target.credentials)
         if decrypted is None:
-            data["credentials"] = {"error": "Could not decrypt"}
+            data["credentials"] = {"error": UNREADABLE_CREDENTIALS_ERROR}
         else:
             data["credentials"] = _mask_credentials(decrypted)
     return data
@@ -319,7 +521,8 @@ def _ensure_sync_task_best_effort(target_id: int, target_name: str) -> None:
         ensure_sync_target_task(target_id, target_name)
     except Exception as e:
         logger.warning(
-            "[SYNC] Failed to register sync task for target %s: %s", target_id, e
+            "[SYNC] Failed to register sync task for target %s: %s",
+            target_id, redact_exception_text(e),
         )
 
 
@@ -331,7 +534,8 @@ def _remove_sync_task_best_effort(target_id: int) -> None:
         remove_sync_target_task(target_id)
     except Exception as e:
         logger.warning(
-            "[SYNC] Failed to remove sync task for target %s: %s", target_id, e
+            "[SYNC] Failed to remove sync task for target %s: %s",
+            target_id, redact_exception_text(e),
         )
 
 
@@ -402,6 +606,8 @@ async def create_sync_target(
     (``PATCH /api/settings/security``, which is what would widen
     ``ssrf_outbound_mode``) still refuses this principal.
     """
+    _refuse_masked_credentials(req.credentials)
+    _refuse_new_base_url_shape(req.base_url)
     db = get_session()
     try:
         existing = db.query(SyncTarget).filter(SyncTarget.name == req.name).first()
@@ -428,7 +634,7 @@ async def create_sync_target(
         db.commit()
         db.refresh(target)
 
-        journal.log_entry(
+        journaled = journal.log_entry(
             category="sync",
             action_type="create",
             entity_name=target.name,
@@ -437,13 +643,20 @@ async def create_sync_target(
         )
         logger.info("[SYNC] Created sync target id=%s name=%s", target.id, target.name)
         _ensure_sync_task_best_effort(target.id, target.name)
-        return _serialize(target, plaintext_creds=req.credentials)
+        return journal_residue.respond(
+            _serialize(target, plaintext_creds=req.credentials), [journaled],
+            context=f"create sync target {target.id}", log_tag="SYNC",
+        )
     except HTTPException:
         raise
     except Exception as e:
         db.rollback()
-        logger.warning("[SYNC] Failed to create sync target: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning("[SYNC] Failed to create sync target: %s", redact_exception(e))
+        # Fixed text: the exception can quote a credential (f88y3.21).
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to create sync target: %s" % exception_type_text(e),
+        )
     finally:
         db.close()
 
@@ -500,7 +713,8 @@ async def source_credential_needs(_admin=RequireAdminIfEnabled):
         ]
     except Exception as e:  # noqa: BLE001 — advisory only; never block creation
         logger.warning(
-            "[SYNC] Could not read local EPG sources for credential needs: %s", e
+            "[SYNC] Could not read local EPG sources for credential needs: %s",
+            redact_exception_text(e),
         )
     return {
         "needs_schedules_direct_password": bool(names),
@@ -545,6 +759,19 @@ async def update_sync_target(
         if not target:
             raise HTTPException(status_code=404, detail="Sync target not found")
 
+        # Bead g1aw4: the redacted read shape sent back means the stored URL.
+        req.base_url = _base_url_as_sent(target, req.base_url)
+        # Bead ev1y8: before any field is assigned, so a refusal writes nothing.
+        if req.credentials is not None:
+            _refuse_masked_credentials(req.credentials)
+        _require_secrets_for_new_base_url(target, req)
+        if req.base_url is not None and req.base_url != target.base_url:
+            _refuse_new_base_url_shape(req.base_url)
+        if _base_url_moves(target, req):
+            _lock_secrets_as_read(
+                db, target_id, target.credentials, target.schedules_direct_password
+            )
+
         if req.name is not None and req.name != target.name:
             clash = db.query(SyncTarget).filter(
                 SyncTarget.name == req.name, SyncTarget.id != target_id
@@ -553,6 +780,12 @@ async def update_sync_target(
                 raise HTTPException(status_code=409, detail=f"Sync target with name '{req.name}' already exists")
             target.name = req.name
 
+        if _base_url_moves(target, req):
+            # Bead lpx5d: the next apply would push every harvested provider
+            # credential to the new host, so the target waits for the same
+            # confirmed Apply a new target needs. Only a confirmed manual
+            # Apply clears it (tasks.dbas_sync); no edit here does.
+            target.destination_unconfirmed = True
         if req.base_url is not None:
             target.base_url = req.base_url
         if req.enabled is not None:
@@ -589,7 +822,7 @@ async def update_sync_target(
         db.commit()
         db.refresh(target)
 
-        journal.log_entry(
+        journaled = journal.log_entry(
             category="sync",
             action_type="update",
             entity_name=target.name,
@@ -601,18 +834,26 @@ async def update_sync_target(
         _ensure_sync_task_best_effort(target.id, target.name)
         # Mask the just-written plaintext when credentials were supplied; else
         # decrypt-and-mask the stored ciphertext.
-        return _serialize(target, plaintext_creds=req.credentials if req.credentials is not None else None)
+        return journal_residue.respond(
+            _serialize(target, plaintext_creds=req.credentials if req.credentials is not None else None),
+            [journaled], context=f"update sync target {target_id}", log_tag="SYNC",
+        )
     except HTTPException:
         raise
     except Exception as e:
         db.rollback()
-        logger.warning("[SYNC] Failed to update sync target %s: %s", target_id, e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning(
+            "[SYNC] Failed to update sync target %s: %s", target_id, redact_exception(e)
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to update sync target: %s" % exception_type_text(e),
+        )
     finally:
         db.close()
 
 
-@router.delete("/{target_id}", status_code=204)
+@router.delete("/{target_id}")
 async def delete_sync_target(
     target_id: int,
     _admin=RequireAdminIfEnabled,
@@ -622,6 +863,11 @@ async def delete_sync_target(
     bead 9kwzp.10 item 3. Same gate as its create/update siblings: deleting a
     target unregisters its ``dbas_sync_<id>`` task, silently ending the
     cross-instance push the operator configured. See :func:`create_sync_target`.
+
+    Answers ``200`` with ``{"journalRowsUnwritten": n}`` (bead hjtln.7, PO
+    decision 2026-11-29; it was a body-free ``204``). ``n`` is ``0`` normally
+    and ``1`` when the Journal row could not be written, which is also logged
+    at ERROR by identifier.
     """
     db = get_session()
     try:
@@ -633,7 +879,7 @@ async def delete_sync_target(
         db.delete(target)
         db.commit()
 
-        journal.log_entry(
+        journaled = journal.log_entry(
             category="sync",
             action_type="delete",
             entity_name=name,
@@ -642,11 +888,23 @@ async def delete_sync_target(
         )
         logger.info("[SYNC] Deleted sync target id=%s name=%s", target_id, name)
         _remove_sync_task_best_effort(target_id)
+        # Bead hjtln.7: the lost-row count rides on the 200 (ftidn contract);
+        # respond() also logs a lost row at ERROR by identifier.
+        return journal_residue.respond(
+            {}, [journaled],
+            context=f"delete sync target {target_id}",
+            log_tag="SYNC",
+        )
     except HTTPException:
         raise
     except Exception as e:
         db.rollback()
-        logger.warning("[SYNC] Failed to delete sync target %s: %s", target_id, e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning(
+            "[SYNC] Failed to delete sync target %s: %s", target_id, redact_exception(e)
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to delete sync target: %s" % exception_type_text(e),
+        )
     finally:
         db.close()

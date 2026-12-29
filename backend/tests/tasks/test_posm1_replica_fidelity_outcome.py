@@ -201,7 +201,7 @@ async def test_the_operator_line_and_the_outcome_agree_on_both_cycles(tmp_path):
     for _ in range(2):
         report = await harness.run(confirm_apply=True, ledger_dir=tmp_path)
         message = DbasSyncTask._summary_message(report, False, report.outcome.value)
-        assert "1 channel(s) restored without an EPG link" in message
+        assert "1 channel restored without an EPG link" in message
         assert "Sync success:" not in message
         assert "Sync completed_with_failures:" in message
 
@@ -296,6 +296,9 @@ def test_every_member_of_the_set_downgrades_an_apply_on_its_own(field):
     report = _apply(**{field: 1})
     assert report.delivery_shortfalls() == {field: 1}
     assert _outcome(report) == RestoreOutcome.COMPLETED_WITH_FAILURES
+
+
+assert RestoreReport.DELIVERY_SHORTFALL_FIELDS, "restore delivery-shortfall registry derived no cases"
 
 
 @pytest.mark.parametrize("field", list(RestoreReport.DELIVERY_SHORTFALL_FIELDS))

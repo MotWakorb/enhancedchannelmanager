@@ -1,0 +1,33 @@
+{
+  "name": "opentelemetry-api",
+  "version": "1.46.1",
+  "bead": "enhancedchannelmanager-gflo5.1",
+  "scope": "Public PyPI whole-wheel, RECORD/member and bundled notice verification. New pure-Python transitive dependency (required by fastapi 0.168.0) only; no native execution, source correspondence, advisory or whole-image acceptance claim.",
+  "pypi_metadata": {
+    "url": "https://pypi.org/pypi/opentelemetry-api/1.46.1/json",
+    "file": "opentelemetry-api-1.46.1.pypi.json",
+    "sha256": "0fcc205cbd6536a6fa297b27988f3fddf4bef527a42567bf8cf7b51e80f28845"
+  },
+  "wheel": {
+    "filename": "opentelemetry_api-1.46.1-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/f1/f0/20152aa78eaed1f3546b5ab5694084370244c562f930f74c4ad8a31170dd/opentelemetry_api-1.46.1-py3-none-any.whl",
+    "sha256": "d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5",
+    "bytes": 65371,
+    "root_is_purelib": true,
+    "tag": "py3-none-any",
+    "native_files": [],
+    "metadata_sha256": "265253ff457e475c90a949d147bf56ae10d17f96352562c7cfac9bb6a2784bf9"
+  },
+  "license": {
+    "expression": "Apache-2.0",
+    "wheel_path": "opentelemetry_api-1.46.1.dist-info/licenses/LICENSE",
+    "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+    "delivered_path": "artifact-index/musllinux/payloads/c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+    "retained_notice_path": "notices/wheels/opentelemetry_api-1.46.1.dist-info/licenses/LICENSE",
+    "equal_to_existing_retained_notices": [
+      "rust-crates/self_cell-1.3.0/LICENSE-APACHE",
+      "wheels/prometheus_client-0.26.0.dist-info/licenses/LICENSE"
+    ]
+  },
+  "historical_snapshot": "Adds a new pure-Python row; it replaces nothing. Its Apache-2.0 LICENSE bytes were already delivered as a content-addressed payload, so no new payload file is introduced. The GNU wheel selection and the historical x86 component snapshot never named this package."
+}

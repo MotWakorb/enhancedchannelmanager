@@ -10,17 +10,31 @@ import { logger } from '../utils/logger';
 export class HttpError extends Error {
   status: number;
   detail: unknown;
-  constructor(message: string, status: number, detail?: unknown) {
+  /** Raw ``Retry-After`` response header, when the server sent one. */
+  retryAfter: string | null;
+  constructor(message: string, status: number, detail?: unknown, retryAfter: string | null = null) {
     super(message);
     this.name = 'HttpError';
     this.status = status;
     this.detail = detail;
+    this.retryAfter = retryAfter;
   }
+}
+
+/** The ``{error: {code, message, details}}`` envelope some routes return as
+ *  ``detail`` (regex lint, normalization condition-type refusal). */
+function nestedErrorMessage(detail: unknown): string | null {
+  if (detail === null || typeof detail !== 'object') return null;
+  const error = (detail as Record<string, unknown>).error;
+  if (error === null || typeof error !== 'object') return null;
+  const message = (error as Record<string, unknown>).message;
+  return typeof message === 'string' ? message : null;
 }
 
 /** Extract a human-readable message from a FastAPI error detail field. */
 function extractDetail(detail: unknown): string {
   let msg: string;
+  const nested = nestedErrorMessage(detail);
   if (typeof detail === 'string') {
     msg = detail;
   } else if (Array.isArray(detail)) {
@@ -32,6 +46,8 @@ function extractDetail(detail: unknown): string {
     typeof (detail as Record<string, unknown>).message === 'string'
   ) {
     msg = (detail as Record<string, string>).message;
+  } else if (nested !== null) {
+    msg = nested;
   } else {
     msg = 'Request failed';
   }
@@ -50,7 +66,7 @@ async function httpErrorFromResponse(response: Response): Promise<HttpError> {
   } catch {
     // Response body isn't JSON or couldn't be parsed
   }
-  return new HttpError(message, response.status, detail);
+  return new HttpError(message, response.status, detail, response.headers.get('Retry-After'));
 }
 
 /**
@@ -189,6 +205,15 @@ export async function tryRefreshToken(): Promise<boolean> {
   return refreshPromise;
 }
 
+/**
+ * True when `error` is the rejection of a request its own caller cancelled:
+ * an AbortError, or any rejection once the request's signal has aborted
+ * (`controller.abort(reason)` rejects with `reason`, which need not be one).
+ */
+function isAbort(error: unknown, signal?: AbortSignal | null): boolean {
+  return (error instanceof Error && error.name === 'AbortError') || signal?.aborted === true;
+}
+
 /** Check if a URL is the refresh endpoint itself (to avoid infinite loops). */
 function isRefreshRequest(url: string): boolean {
   return url.includes('/auth/refresh');
@@ -257,6 +282,12 @@ export async function fetchJson<T>(url: string, options?: RequestInit, logPrefix
     logger.info(`${logPrefix} success: ${method} ${url} - ${response.status}`);
     return data;
   } catch (error) {
+    // An abort (unmount, a cancelled run) is expected, not a failure. The
+    // caller still sees the rejection (bead enhancedchannelmanager-4x5c9).
+    if (isAbort(error, options?.signal)) {
+      logger.debug(`${logPrefix} request aborted: ${method} ${url}`);
+      throw error;
+    }
     logger.exception(`${logPrefix} request failed: ${method} ${url}`, error as Error);
     throw error;
   }
@@ -307,7 +338,150 @@ export async function fetchText(url: string, options?: RequestInit, logPrefix = 
     logger.info(`${logPrefix} success: ${method} ${url} - ${response.status}`);
     return text;
   } catch (error) {
+    // An abort (unmount, a cancelled run) is expected, not a failure. The
+    // caller still sees the rejection (bead enhancedchannelmanager-4x5c9).
+    if (isAbort(error, options?.signal)) {
+      logger.debug(`${logPrefix} request aborted: ${method} ${url}`);
+      throw error;
+    }
     logger.exception(`${logPrefix} request failed: ${method} ${url}`, error as Error);
     throw error;
+  }
+}
+
+/** Longest refusal message fetchRefusalDetail returns, ellipsis included. */
+export const REFUSAL_DETAIL_MAX_LENGTH = 300;
+/** Most of an error body fetchRefusalDetail reads. An ECM refusal is far smaller. */
+const REFUSAL_BODY_MAX_BYTES = 8 * 1024;
+// eslint-disable-next-line no-control-regex -- matching control characters is the point: they are flattened to spaces
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]+/g;
+
+async function readBounded(response: Response, maxBytes: number): Promise<string | null> {
+  const reader = response.body?.getReader();
+  if (!reader) return null;
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) return null;
+      chunks.push(value);
+    }
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+/**
+ * The server's refusal message for a failed GET of `url`, or `null`.
+ *
+ * For a request made outside this client, such as the stream preview, which
+ * mpegts.js loads and reports by HTTP status alone (bead
+ * enhancedchannelmanager-6z7ws). Requests `url` again with the same
+ * credentials. A success response is abandoned unread; for a failure, only a
+ * string `detail` from a JSON body of at most 8 KiB is taken, with control
+ * characters flattened and the length bounded. Nothing else in the body, and
+ * never the URL, reaches the caller. Display the result as text.
+ */
+export async function fetchRefusalDetail(url: string): Promise<string | null> {
+  const controller = new AbortController();
+  try {
+    const response = await fetch(url, { credentials: 'include', signal: controller.signal });
+    if (response.ok || !(response.headers.get('Content-Type') ?? '').includes('application/json')) {
+      return null;
+    }
+    const text = await readBounded(response, REFUSAL_BODY_MAX_BYTES);
+    if (text === null) return null;
+    const body: unknown = JSON.parse(text);
+    const detail = body !== null && typeof body === 'object' ? (body as Record<string, unknown>).detail : undefined;
+    if (typeof detail !== 'string') return null;
+    const clean = detail.replace(CONTROL_CHARS_RE, ' ').replace(/\s+/g, ' ').trim();
+    if (!clean) return null;
+    return clean.length > REFUSAL_DETAIL_MAX_LENGTH
+      ? `${clean.slice(0, REFUSAL_DETAIL_MAX_LENGTH - 1)}…`
+      : clean;
+  } catch (error) {
+    logger.debug('fetchRefusalDetail: no refusal detail', error);
+    return null;
+  } finally {
+    // Never keep a response open: a preview that now succeeds would stream.
+    controller.abort();
+  }
+}
+
+/** Most retries fetchJsonRetrying503 makes after the first 503. */
+export const RETRY_503_MAX_RETRIES = 4;
+const RETRY_503_DEFAULT_SECONDS = 15;
+const RETRY_503_MIN_SECONDS = 1;
+const RETRY_503_MAX_SECONDS = 30;
+
+/**
+ * Delay before retrying a 503, from its ``Retry-After`` header: whole or
+ * decimal seconds, clamped to 1..30. Absent, negative or unparseable values
+ * (including the HTTP-date form) wait the 15s default.
+ */
+export function retryAfterDelayMs(header: string | null | undefined): number {
+  const trimmed = (header ?? '').trim();
+  const seconds = /^\d+(\.\d+)?$/.test(trimmed) ? Number(trimmed) : RETRY_503_DEFAULT_SECONDS;
+  const clamped = Math.min(RETRY_503_MAX_SECONDS, Math.max(RETRY_503_MIN_SECONDS, seconds));
+  return clamped * 1000;
+}
+
+function abortError(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
+}
+
+function waitOrAbort(ms: number, signal?: AbortSignal | null): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(abortError(signal));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(abortError(signal as AbortSignal));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/**
+ * fetchJson for a GET that the server may answer with 503 + ``Retry-After``
+ * while it computes a first result (bead enhancedchannelmanager-3s8xh.2:
+ * GET /api/stats/providers/stream-usage and GET /api/streams/stale-ids).
+ * A 503 is retried after its Retry-After delay (see retryAfterDelayMs), at
+ * most RETRY_503_MAX_RETRIES times; the last 503 is thrown as usual. No other
+ * status is retried here. Pass ``options.signal`` to cancel: an abort stops
+ * both the request and the wait, and rejects with the abort reason.
+ */
+export async function fetchJsonRetrying503<T>(
+  url: string,
+  options?: RequestInit,
+  logPrefix = 'API',
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fetchJson<T>(url, options, logPrefix);
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.status !== 503 || attempt >= RETRY_503_MAX_RETRIES) {
+        throw error;
+      }
+      const delayMs = retryAfterDelayMs(error.retryAfter);
+      logger.info(`${logPrefix} 503, retrying in ${delayMs}ms (${attempt + 1}/${RETRY_503_MAX_RETRIES}): ${url}`);
+      await waitOrAbort(delayMs, options?.signal);
+    }
   }
 }

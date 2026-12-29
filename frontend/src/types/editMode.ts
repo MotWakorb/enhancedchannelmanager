@@ -112,8 +112,20 @@ export type ApiCallSpec =
    * {@link ConcurrentNumberAcknowledgement}.
    */
   | { type: 'bulkAssignChannelNumbers'; channelIds: number[]; startingNumber?: number; acknowledgedConcurrentChanges?: ConcurrentNumberAcknowledgement[] }
-  | { type: 'createChannel'; name: string; channelNumber?: number; groupId?: number; newGroupName?: string; stagedGroupId?: number; logoId?: number; logoUrl?: string; tvgId?: string; tvcGuideStationId?: string; acknowledgedDuplicate?: DuplicateNumberAcknowledgement; expectedStreamIds?: number[] }
-  | { type: 'deleteChannel'; channelId: number }
+  /**
+   * `profileIntent` rides on the create so that Undo, Redo, Discard and a
+   * persisted-ledger restore carry it exactly as they carry the create. It is
+   * ECM bookkeeping and never part of the bulk-commit body.
+   */
+  | { type: 'createChannel'; name: string; channelNumber?: number; groupId?: number; newGroupName?: string; stagedGroupId?: number; logoId?: number; logoUrl?: string; tvgId?: string; tvcGuideStationId?: string; acknowledgedDuplicate?: DuplicateNumberAcknowledgement; expectedStreamIds?: number[]; profileIntent?: StagedProfileIntent }
+  /**
+   * `withGroupId`: the channel group whose deletion is the only reason to
+   * delete this channel ("Also delete the N channels", bead
+   * enhancedchannelmanager-hjtln.14). ECM only hides a group an M3U account is
+   * associated with, and then this delete must not happen, so Apply All and
+   * the server both refuse it.
+   */
+  | { type: 'deleteChannel'; channelId: number; withGroupId?: number }
   | { type: 'createGroup'; name: string; tempGroupId: number }
   | { type: 'deleteChannelGroup'; groupId: number }
   | { type: 'renameChannelGroup'; groupId: number; newName: string }
@@ -126,6 +138,21 @@ export type ApiCallSpec =
   | { type: 'setProfileMembership'; profileId: number; channelId: number; enabled: boolean }
   | { type: 'restoreChannelGroup'; groupId: number }
   | { type: 'clearStreamStats'; streamIds: number[] };
+
+/**
+ * Profile membership to apply to a staged create once it has a real id.
+ *
+ * `profileIds: []` is an explicit "no profiles" (disable in every profile),
+ * not an absence. The scope is the operator and Dispatcharr destination the
+ * selection was made against; Apply refuses a scope that is not the current
+ * one, and a restore withdraws it rather than carrying it into another scope.
+ * An undefined `destination` means the scope was already unknown at staging.
+ */
+export interface StagedProfileIntent {
+  profileIds: number[];
+  operator: string;
+  destination?: string;
+}
 
 /**
  * Working-copy representation of the staged operations whose effect does NOT
@@ -267,6 +294,57 @@ export interface EditModeSummary {
 /**
  * Core edit mode state
  */
+/**
+ * A checkpoint of the Edit Mode working copy (bead
+ * enhancedchannelmanager-62ja6).
+ *
+ * It captures what the operator was looking at in the staged working copy,
+ * and reverting to it stages the difference, so nothing reaches the server
+ * until Apply.
+ */
+export interface LocalSavePoint {
+  id: string;
+  name: string;
+  timestamp: number;
+  /** The captured fields (number, name, group, streams) of every channel shown. */
+  channelSnapshot: ChannelSnapshot[];
+  /**
+   * The staged operations at capture. Comparing them with the operations
+   * staged now tells which channels and fields THIS session changed since the
+   * checkpoint, which is all a revert may put back.
+   */
+  stagedOperations: StagedOperation[];
+}
+
+/** What a revert to a {@link LocalSavePoint} staged. */
+export interface LocalSavePointRevert {
+  /** How many captured channels had fields put back. */
+  channelsReverted: number;
+  /**
+   * Captured channels changed since the checkpoint that are no longer in the
+   * working copy (staged for deletion, or gone from the server), which a
+   * revert cannot bring back.
+   */
+  missingChannelIds: number[];
+  /**
+   * Captured channels that a create staged before the checkpoint made, gone
+   * because that create was undone since. Redo brings them back.
+   */
+  undoneCreateChannelIds: number[];
+  /**
+   * Channels staged for deletion at the checkpoint whose deletion was undone
+   * since. They are back in the working copy and a revert does not delete them
+   * again; Redo does.
+   */
+  undoneDeleteChannelIds: number[];
+  /**
+   * Captured channels whose checkpoint group no longer exists in the staged
+   * plan (a staged group since undone, or a group staged for deletion), so
+   * their group was left as it is.
+   */
+  skippedGroupChannelIds: number[];
+}
+
 export interface EditModeState {
   // Whether edit mode is active
   isActive: boolean;
@@ -316,6 +394,21 @@ export interface EditModeState {
     operations: StagedOperation[];
   } | null;
 
+  /**
+   * Checkpoints of the staged working copy taken in this session (bead
+   * enhancedchannelmanager-62ja6). Session-scoped like the undo stacks:
+   * entering, leaving, discarding and restoring a ledger all start with none.
+   */
+  savePoints: LocalSavePoint[];
+
+  /**
+   * Checkpoints dropped because the session was re-based on the server (a
+   * numbering reconcile, or an Apply that landed in part), not yet reported to
+   * the operator. Reported once nothing is committing, so a complete Apply,
+   * which ends the session, never reports it.
+   */
+  droppedSavePointCount: number;
+
   // NOTE: the groups this session will create are NOT held here. They are
   // derived from `stagedOperations` by `deriveStagedGroups`, alongside
   // `deriveStagedSideEffects`, `deletedGroupIds` and `renamedGroupNames`
@@ -330,21 +423,34 @@ export interface EditModeState {
 }
 
 /**
+ * Every `type` the bulk-commit endpoint puts in `validationIssues`.
+ *
+ * `duplicate_channel_number` and `invalid_channel_number` are raised by the
+ * final-state preflight (`channelNumberPlan.ts` in the browser,
+ * `backend/channel_number_plan.py` on the server) rather than by the
+ * per-operation checks, so they describe the COMBINED result of the staged
+ * plan rather than any one operation. `numbering_preflight_unavailable` means
+ * the server could not read the lineup, so that preflight did not run.
+ * `unverifiable_channel_number` is a WARNING: a range assignment sent with no
+ * starting number lets Dispatcharr choose, so its numbers could not be checked
+ * (bead `enhancedchannelmanager-oypsc`). The UI always sends a start, so only
+ * API callers see it.
+ */
+export type ValidationIssueType =
+  | 'missing_channel'
+  | 'missing_stream'
+  | 'invalid_operation'
+  | 'duplicate_channel_number'
+  | 'invalid_channel_number'
+  | 'numbering_preflight_unavailable'
+  | 'unverifiable_channel_number'
+  | 'group_delete_would_hide';
+
+/**
  * Validation issue found during pre-commit validation
  */
 export interface ValidationIssue {
-  /**
-   * The two numbering types are raised by the final-state preflight
-   * (`channelNumberPlan.ts` in the browser, `backend/channel_number_plan.py`
-   * on the server) rather than by the per-operation checks, so they describe
-   * the COMBINED result of the staged plan rather than any one operation.
-   */
-  type:
-    | 'missing_channel'
-    | 'missing_stream'
-    | 'invalid_operation'
-    | 'duplicate_channel_number'
-    | 'invalid_channel_number';
+  type: ValidationIssueType;
   severity: 'error' | 'warning';
   message: string;
   operationIndex?: number;
@@ -384,6 +490,16 @@ export interface CommitOptions {
   continueOnError?: boolean;
   /** Skip validation step (use when user already confirmed to proceed) */
   skipValidation?: boolean;
+  /**
+   * Synchronous handoff of confirmed creates, before any post-commit reads,
+   * with the staged profile intent of each create that carried one.
+   */
+  onCreatesCommitted?: (
+    tempIds: ReadonlyMap<number, number>,
+    binding: string | undefined,
+    profileAssignments: Array<{ channelId: number; channelName?: string; profileIds: number[] }>,
+  ) => void;
+  currentProfileDestination?: string;
 }
 
 /**
@@ -391,6 +507,13 @@ export interface CommitOptions {
  */
 export interface CommitResult {
   success: boolean;
+  keepEditing?: boolean;
+  /**
+   * Apply ended on a thrown error after work had landed, so the outcome of the
+   * last request is unknown: some operations still staged may already have
+   * been applied (bead hjtln.3, review S4).
+   */
+  outcomeUnknown?: boolean;
   operationsApplied: number;
   operationsFailed: number;
   errors: CommitError[];
@@ -414,6 +537,12 @@ export interface CommitResult {
    * rather than against a second read that may already have moved again.
    */
   serverChannels?: Channel[];
+}
+
+/** Options for {@link UseEditModeReturn.stageDeleteChannel}. */
+export interface StageDeleteChannelOptions {
+  /** The group delete this channel delete rides on (bead hjtln.14). */
+  withGroupId?: number;
 }
 
 /**
@@ -477,7 +606,7 @@ export interface UseEditModeReturn {
   stageRemoveStream: (channelId: number, streamId: number, description: string) => void;
   stageReorderStreams: (channelId: number, streamIds: number[], description: string) => void;
   stageBulkAssignNumbers: (channelIds: number[], startingNumber: number, description: string) => void;
-  stageCreateChannel: (name: string, channelNumber?: number, groupId?: number, newGroupName?: string, logoId?: number, logoUrl?: string, tvgId?: string, tvcGuideStationId?: string) => number; // returns temp ID
+  stageCreateChannel: (name: string, channelNumber?: number, groupId?: number, newGroupName?: string, logoId?: number, logoUrl?: string, tvgId?: string, tvcGuideStationId?: string, profileIntent?: StagedProfileIntent) => number; // returns temp ID
   stageCreateChannelWithStreams: (input: {
     name: string;
     streamIds: number[];
@@ -488,8 +617,9 @@ export interface UseEditModeReturn {
     logoUrl?: string;
     tvgId?: string;
     tvcGuideStationId?: string;
+    profileIntent?: StagedProfileIntent;
   }) => number;
-  stageDeleteChannel: (channelId: number, description: string) => void;
+  stageDeleteChannel: (channelId: number, description: string, options?: StageDeleteChannelOptions) => void;
   /**
    * Stage a new channel group. Returns the negative temp id the group is known
    * by until commit, so the caller can select it in the group filter or move
@@ -509,6 +639,19 @@ export interface UseEditModeReturn {
   // Local undo/redo (within edit session)
   localUndo: () => void;
   localRedo: () => void;
+
+  // Local checkpoints (within edit session, bead enhancedchannelmanager-62ja6)
+  localSavePoints: LocalSavePoint[];
+  /** Whether anything was staged or undone since the latest local checkpoint. */
+  localHasChangesSinceSavePoint: boolean;
+  localCreateSavePoint: (name?: string) => void;
+  /**
+   * Stage, as ONE undo step, whatever puts back to the checkpoint the fields
+   * this session changed since it. Writes nothing to the server. Null when
+   * this session holds no checkpoint with that id.
+   */
+  localRevertToSavePoint: (savePointId: string) => LocalSavePointRevert | null;
+  localDeleteSavePoint: (savePointId: string) => void;
 
   // Batch operations - groups multiple operations into a single undo entry
   startBatch: (description: string) => void;
@@ -603,6 +746,9 @@ export interface EditModeExitDialogProps {
  * operator needs to read.
  */
 export interface CommitFailure {
+  keepEditing?: boolean;
+  /** See {@link CommitResult.outcomeUnknown}. */
+  outcomeUnknown?: boolean;
   applied: number;
   failed: number;
   /** Deduplicated error lines, most useful first. */

@@ -3,13 +3,13 @@
 WHY THIS FILE EXISTS
 --------------------
 
-``main.AUTH_EXEMPT_PATHS`` is the entire authentication gate for ``/api/*``.
-``main.auth_middleware`` enforces on every ``/api/`` path EXCEPT the members of
-this set, and it is a membership test on the literal
-``request.url.path`` — there is no prefix logic, no router opt-in, and no
-second layer behind it for the routers that carry no route dependency of their
-own. Adding one line to that set makes one route anonymous to the whole
-internet-facing surface of the app.
+``main.AUTH_EXEMPT_PATHS`` pins the method-independent public paths.
+``main._is_auth_exempt_request`` also permits GET of the two generated XMLTV
+feed shapes (GH #1000). The registered-route inventory below pins that extra
+grant; ``integration/test_dummy_epg_feed_auth.py`` exercises real middleware,
+handlers, methods, redirects and near-matches with authentication enabled.
+There is no second auth layer for routers without their own dependency.
+Adding a path here exposes it to anyone who can reach ECM.
 
 Before this file, the gate was proved by exactly one test
 (``tests/routers/test_client_errors.py::test_missing_jwt_returns_401_when_auth_enabled``),
@@ -37,12 +37,12 @@ WHAT THIS FILE DOES NOT CLAIM
   both true — ``docs/auth_middleware.md`` documents what ``require_auth:
   false`` permits and the three identity primitives that stay gated even then
   (bead jy006).
-* Exemption from the MIDDLEWARE is not the same as being anonymous. Two
-  members of this set carry their own always-enforcing route dependency:
-  ``/api/auth/admin/settings`` (both verbs) uses ``auth.routes.require_admin``,
-  which chains ``get_current_user`` and therefore validates a token regardless
-  of ``require_auth``. ``test_exempt_paths_that_carry_their_own_dependency``
-  pins that, because reading the set alone would overstate the exposure.
+* Exemption from the MIDDLEWARE also skips the MCP service-principal
+  capability check that lives in it. ``/api/auth/admin/settings`` was exempt
+  while its route dependency demanded a token, so humans gained nothing from
+  the exemption and the sidecar credential gained the auth settings (bead
+  enhancedchannelmanager-04c0u.15). No exempt route consults a token now;
+  ``test_no_exempt_route_consults_a_token`` pins that.
 """
 import pytest
 
@@ -71,9 +71,7 @@ _TELEMETRY_INGEST = {
 }
 
 # The auth flow itself, which cannot require prior authentication without
-# being unusable. Note ``/api/auth/admin/settings`` is NOT anonymous despite
-# being here — see the module docstring and
-# ``test_exempt_paths_that_carry_their_own_dependency``.
+# being unusable.
 _AUTH_FLOW = {
     "/api/auth/login",
     "/api/auth/refresh",
@@ -85,7 +83,6 @@ _AUTH_FLOW = {
     "/api/auth/reset-password",
     "/api/auth/providers",
     "/api/auth/dispatcharr/login",
-    "/api/auth/admin/settings",
 }
 
 # OpenAPI documentation surfaces.
@@ -105,9 +102,9 @@ EXPECTED_AUTH_EXEMPT_PATHS = frozenset(
 # usually the person who just added the line, mid-change, not someone who came
 # here to read a doc.
 _REVIEW_CHECKLIST = """
-AUTH_EXEMPT_PATHS CHANGED. This set is the ENTIRE authentication gate for
-/api/*: main.auth_middleware enforces on every /api/ path except an exact
-string match against this set. A path added here is reachable by any
+AUTH_EXEMPT_PATHS CHANGED. This set exempts exact paths for ANY method.
+main._is_auth_exempt_request separately permits GET-only generated XMLTV feeds.
+A path added here is reachable by any
 unauthenticated caller that can open a socket to ECM — there is no second
 layer behind it unless that specific route carries its own dependency.
 
@@ -128,10 +125,11 @@ DO NOT just paste the new set in to make this pass. For each ADDED path:
      load balancer), not for paths that are merely inconvenient to.
   4. Is it rate-limited or bounded? An exempt POST is an unauthenticated write
      path.
-  5. Does the route carry its own auth dependency that still enforces?
-     If it does, say so in a comment beside it in main.py, the way
-     /api/auth/admin/settings is covered here — otherwise the next reader
-     will read the bare set and mis-assess the exposure.
+  5. Does the route carry its own auth dependency? Then it can authenticate
+     and does not need the exemption. Exempting it also skips the MCP
+     service-principal capability check in the middleware, which is how
+     /api/auth/admin/settings let the sidecar credential turn require_auth
+     off until bead enhancedchannelmanager-04c0u.15.
 
 For each REMOVED path: confirm the callers that relied on it now send
 credentials — a removal breaks anonymous clients (load balancers, the setup
@@ -154,6 +152,27 @@ def test_auth_exempt_paths_matches_the_reviewed_snapshot():
     )
 
 
+def test_method_specific_exemptions_cover_only_registered_xmltv_reads():
+    """Pin the additional public route inventory without matching source text."""
+    from route_resolution import iter_api_routes
+
+    from main import _is_auth_exempt_request, app
+
+    exposed = set()
+    for route in iter_api_routes(app.routes):
+        path = route.path_format.format(**{name: "1" for name in route.param_convertors})
+        if path in AUTH_EXEMPT_PATHS:
+            continue
+        for method in {"GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE", "TRACE"}:
+            if _is_auth_exempt_request(method, path):
+                exposed.add((method, route.path))
+
+    assert exposed == {
+        ("GET", "/api/dummy-epg/xmltv"),
+        ("GET", "/api/dummy-epg/xmltv/{profile_id}"),
+    }
+
+
 def test_every_exempt_path_is_an_api_path():
     """A non-``/api/`` entry would be dead weight that reads as a grant.
 
@@ -170,7 +189,7 @@ def test_every_exempt_path_is_an_api_path():
 
 
 def test_no_exempt_path_carries_a_trailing_slash_or_query():
-    """Membership is an exact match on ``request.url.path``.
+    """Path-only membership is an exact match on the decoded ASGI scope path.
 
     A trailing slash, a query string or a case variant silently exempts
     nothing, for the same reason as above. Pinned rather than assumed because
@@ -207,20 +226,19 @@ def test_snapshot_entries_are_named_one_at_a_time(path):
 # The set is not the whole story — pin the part that reading it would miss
 # ---------------------------------------------------------------------------
 
-def test_exempt_paths_that_carry_their_own_dependency():
-    """``/api/auth/admin/settings`` is middleware-exempt but NOT anonymous.
+def test_no_exempt_route_consults_a_token():
+    """No middleware-exempt route depends on ``get_current_user``.
 
-    Both verbs depend on ``auth.routes.require_admin``, which chains
-    ``get_current_user`` — a dependency with no ``require_auth`` short-circuit
-    of any kind, so it validates a token in every mode including auth-disabled.
-
-    Pinned because the exempt set read on its own overstates the exposure here,
-    and because the protection is one ``Depends`` away from being deleted by
-    someone who reads the exemption and concludes the route is meant to be
-    public. If this ever fails, the auth-settings surface — the route that
-    turns ``require_auth`` on and off — just became anonymous.
+    A route that consults a token can authenticate, so it does not need the
+    exemption, and the exemption used to skip the middleware's MCP
+    service-principal check. ``/api/auth/admin/settings`` was the one such
+    route: its ``auth.routes.require_admin`` dependency kept anonymous callers
+    out in every mode while the exemption let the sidecar credential in. The
+    sidecar check now runs ahead of the exemption and again inside
+    ``get_current_user`` (``tests/routers/test_mcp_sidecar_default_deny.py``);
+    this test keeps an exempt route from authenticating anyone.
     """
-    from fastapi.routing import APIRoute
+    from route_resolution import iter_api_routes
 
     from auth.dependencies import get_current_user
     from main import app
@@ -232,13 +250,12 @@ def test_exempt_paths_that_carry_their_own_dependency():
 
     guarded = {
         (method, route.path)
-        for route in app.routes
-        if isinstance(route, APIRoute)
+        for route in iter_api_routes(app.routes)
         for method in route.methods - {"HEAD", "OPTIONS"}
         if route.path in AUTH_EXEMPT_PATHS and _chains_get_current_user(route.dependant)
     }
 
-    assert guarded == {
-        ("GET", "/api/auth/admin/settings"),
-        ("PUT", "/api/auth/admin/settings"),
-    }, sorted(guarded)
+    assert guarded == set(), (
+        "These middleware-exempt routes consult a token, so they can "
+        f"authenticate and should not be exempt: {sorted(guarded)}"
+    )

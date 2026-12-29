@@ -7,6 +7,7 @@
  */
 import { fetchJson } from './httpClient';
 import type { CloudTarget } from '../types/cloudTargets';
+import type { JournalRowsUnwrittenResponse } from '../types/journal';
 
 const API_BASE = '/api/cloud-targets';
 const LOG_PREFIX = 'Cloud Targets API';
@@ -33,8 +34,9 @@ export async function updateCloudTarget(id: number, data: Partial<CloudTarget>):
   });
 }
 
-export async function deleteCloudTarget(id: number): Promise<void> {
-  await api<void>(`${API_BASE}/${id}`, { method: 'DELETE' });
+/** Answers 200 with `journalRowsUnwritten` (bead hjtln.7; it was a body-free 204). */
+export async function deleteCloudTarget(id: number): Promise<JournalRowsUnwrittenResponse> {
+  return api<JournalRowsUnwrittenResponse>(`${API_BASE}/${id}`, { method: 'DELETE' });
 }
 
 export async function testCloudTarget(id: number): Promise<{ success: boolean; message: string }> {

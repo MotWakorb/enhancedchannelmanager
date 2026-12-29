@@ -10,6 +10,8 @@ from datetime import datetime
 from typing import Optional
 
 from dispatcharr_client import get_client
+from log_utils import redact_exception, stored_exception_text
+from operator_names import UNNAMED_EPG_SOURCE, display_name
 from task_scheduler import TaskScheduler, TaskResult, ScheduleConfig, ScheduleType
 from task_registry import register_task
 
@@ -180,11 +182,14 @@ class DummyEPGRefreshTask(TaskScheduler):
             profile_count = await self._regenerate_xmltv()
             logger.info("[%s] Regenerated %s profiles", self.task_id, profile_count)
         except Exception as e:
-            logger.exception("[%s] Failed to regenerate XMLTV: %s", self.task_id, e)
+            logger.error(
+                "[%s] Failed to regenerate XMLTV: %s", self.task_id, redact_exception(e)
+            )
+            stored = stored_exception_text(e)
             return TaskResult(
                 success=False,
-                message=f"Failed to regenerate XMLTV: {e}",
-                error=str(e),
+                message=f"Failed to regenerate XMLTV: {stored}",
+                error=stored,
                 started_at=started_at,
                 completed_at=datetime.utcnow(),
             )
@@ -201,10 +206,15 @@ class DummyEPGRefreshTask(TaskScheduler):
         try:
             all_sources = await client.get_epg_sources()
         except Exception as e:
-            logger.exception("[%s] Failed to fetch EPG sources: %s", self.task_id, e)
+            logger.error(
+                "[%s] Failed to fetch EPG sources: %s", self.task_id, redact_exception(e)
+            )
             return TaskResult(
                 success=True,
-                message=f"Regenerated {profile_count} profiles, but failed to fetch Dispatcharr sources: {e}",
+                message=(
+                    f"Regenerated {profile_count} profiles, but failed to fetch "
+                    f"Dispatcharr sources: {stored_exception_text(e)}"
+                ),
                 started_at=started_at,
                 completed_at=datetime.utcnow(),
                 total_items=profile_count,
@@ -243,7 +253,8 @@ class DummyEPGRefreshTask(TaskScheduler):
                 break
 
             source_id = source["id"]
-            source_name = source.get("name", f"Source {source_id}")
+            # Operator-facing (progress, results): no ID number (ly1ns).
+            source_name = display_name(source, UNNAMED_EPG_SOURCE)
             self._set_progress(
                 current=i + 1,
                 current_item=f"Refreshing {source_name}...",
@@ -282,9 +293,12 @@ class DummyEPGRefreshTask(TaskScheduler):
                 refreshed.append(source_name)
                 self._increment_progress(success_count=1)
             except Exception as e:
-                logger.error("[%s] Failed to refresh %s: %s", self.task_id, source_name, e)
+                logger.error(
+                    "[%s] Failed to refresh %s: %s",
+                    self.task_id, source_name, redact_exception(e),
+                )
                 failed_count += 1
-                errors.append(f"{source_name}: {e}")
+                errors.append(f"{source_name}: {stored_exception_text(e)}")
                 self._increment_progress(failed_count=1)
 
         self._set_progress(

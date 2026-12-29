@@ -19,7 +19,7 @@
  * NOTE ON THE COUNT. The brief and the parent bead both say "62 dialogs".
  * 62 is the number of FILES that match the four dialog markers, and that
  * number is correct — `harnessCoverage.test.ts` re-derives it. But several of
- * those files contain more than one dialog (ChannelPipelineTab has nine,
+ * those files contain more than one dialog (ChannelPipelineTab had nine before its rollback confirm moved to RollbackConfirmDialog,
  * NormalizationEngineSection five) and one contains none of its own, so the
  * real dialog count is the length of this array — 83 at the first baseline
  * capture, 84 once epic enhancedchannelmanager-r93hq's numbering-conflict
@@ -94,11 +94,14 @@ export const DIALOG_CATALOG = [
   { id: 'stream-profiles-list', file: 'src/components/StreamProfilesListModal.tsx', label: 'Stream profiles list', status: 'stubbed', via: 'direct' },
   { id: 'type-to-confirm', file: 'src/components/TypeToConfirmDialog.tsx', label: 'Type-to-confirm', status: 'stubbed', via: 'direct' },
   { id: 'vlc-protocol-helper', file: 'src/components/VLCProtocolHelperModal.tsx', label: 'VLC protocol helper', status: 'stubbed', via: 'direct' },
+  { id: 'alert-method-editor', file: 'src/components/settings/AlertMethodModal.tsx', label: 'Alert method add / edit', status: 'stubbed', via: 'direct' },
+  { id: 'digest-group-picker', file: 'src/components/settings/DigestGroupPickerModal.tsx', label: 'M3U digest group picker', status: 'stubbed', via: 'direct' },
   { id: 'cloud-target-editor', file: 'src/components/settings/CloudTargetEditor.tsx', label: 'Cloud target editor', status: 'stubbed', via: 'direct' },
   { id: 'cp-bulk-rule-settings', file: 'src/components/channelPipeline/BulkRuleSettingsModal.tsx', label: 'Pipeline: bulk rule settings', status: 'stubbed', via: 'direct' },
   { id: 'cp-circuit-breaker-banner', file: 'src/components/channelPipeline/CircuitBreakerBanner.tsx', label: 'Pipeline: circuit-breaker banner (role=dialog)', status: 'stubbed', via: 'direct' },
   { id: 'cp-event-sync-autosync-fix', file: 'src/components/channelPipeline/EventSyncAutoSyncFixDialog.tsx', label: 'Pipeline: event-sync auto-sync fix', status: 'stubbed', via: 'direct' },
   { id: 'cp-event-sync-rule-editor', file: 'src/components/channelPipeline/EventSyncRuleEditor.tsx', label: 'Pipeline: event-sync rule editor', status: 'stubbed', via: 'direct' },
+  { id: 'cp-rollback-field-result', file: 'src/components/channelPipeline/RollbackFieldsResultDialog.tsx', label: 'Pipeline: rollback field results', status: 'stubbed', via: 'direct' },
   { id: 'cp-rule-builder', file: 'src/components/channelPipeline/RuleBuilder.tsx', label: 'Pipeline: rule builder', status: 'stubbed', via: 'direct' },
   { id: 'task-editor', file: 'src/components/TaskEditorModal.tsx', label: 'Task editor', status: 'stubbed', via: 'direct' },
   { id: 'task-schedule-add', file: 'src/components/TaskEditorModal.tsx', label: 'Task editor → add schedule', status: 'stubbed', via: 'host' },
@@ -107,6 +110,7 @@ export const DIALOG_CATALOG = [
   // ------------------------------------------------------------ host-driven
   { id: 'linked-accounts-link', file: 'src/components/settings/LinkedAccountsSection.tsx', label: 'Link identity provider', status: 'stubbed', via: 'host' },
   { id: 'cloud-targets-card-delete', file: 'src/components/settings/CloudTargetsCard.tsx', label: 'Cloud targets → delete confirm', status: 'stubbed', via: 'host' },
+  { id: 'sync-targets-card-delete', file: 'src/components/settings/SyncTargetsCard.tsx', label: 'Sync targets → delete confirm', status: 'stubbed', via: 'host' },
   { id: 'dummy-epg-delete-confirm', file: 'src/components/DummyEPGManagerSection.tsx', label: 'Dummy EPG → delete confirm', status: 'stubbed', via: 'host' },
   { id: 'dummy-epg-export', file: 'src/components/DummyEPGManagerSection.tsx', label: 'Dummy EPG → export', status: 'stubbed', via: 'host' },
   { id: 'dummy-epg-import-yaml', file: 'src/components/DummyEPGManagerSection.tsx', label: 'Dummy EPG → import YAML', status: 'stubbed', via: 'host' },
@@ -136,9 +140,14 @@ export const DIALOG_CATALOG = [
   { id: 'cp-export-dialog', file: 'src/components/channelPipeline/ChannelPipelineTab.tsx', label: 'Pipeline tab → export rules', status: 'stubbed', via: 'host' },
   { id: 'cp-execution-details', file: 'src/components/channelPipeline/ChannelPipelineTab.tsx', label: 'Pipeline tab → execution details', status: 'stubbed', via: 'host' },
   { id: 'cp-event-sync-run-confirm', file: 'src/components/channelPipeline/ChannelPipelineTab.tsx', label: 'Pipeline tab → event-sync run confirm', status: 'stubbed', via: 'host' },
-  { id: 'cp-rollback-confirm', file: 'src/components/channelPipeline/ChannelPipelineTab.tsx', label: 'Pipeline tab → rollback confirm', status: 'stubbed', via: 'host' },
+  { id: 'cp-event-sync-review-discard', file: 'src/components/channelPipeline/EventSyncReviewQueue.tsx', label: 'Event sync review → discard selected', status: 'stubbed', via: 'host' },
+  { id: 'cp-rollback-confirm', file: 'src/components/channelPipeline/RollbackConfirmDialog.tsx', label: 'Pipeline tab → rollback confirm', status: 'stubbed', via: 'host' },
   { id: 'cp-revert-confirm', file: 'src/components/channelPipeline/ChannelPipelineTab.tsx', label: 'Pipeline tab → undo this run confirm', status: 'stubbed', via: 'host' },
   { id: 'cp-revert-result', file: 'src/components/channelPipeline/ChannelPipelineTab.tsx', label: 'Pipeline tab → revert complete summary', status: 'stubbed', via: 'host' },
+
+  // --------------------------------------- host interaction not supported
+  { id: 'cp-yaml-delete', file: 'src/components/channelPipeline/PipelineYamlEditor.tsx', label: 'Pipeline YAML deletion confirmation', status: 'gap', via: 'host', reason: 'Requires editing a textarea before Save; this dev harness supports click/wait only. The real-API GH971 browser case renders and exercises this dialog without adding a new harness interaction API.' },
+  { id: 'cp-yaml-reload', file: 'src/components/channelPipeline/PipelineYamlEditor.tsx', label: 'Pipeline YAML dirty reload confirmation', status: 'gap', via: 'host', reason: 'Requires a dirty textarea before Reload; this dev harness supports click/wait only. PipelineYamlEditor component tests exercise the real dialog and preserve/cancel behavior.' },
 
   // --------------------------------------------------------- not a dialog
   { id: 'modal-overlay-base', file: 'src/components/ModalOverlay.tsx', label: 'ModalOverlay (shared wrapper, renders no dialog of its own)', status: 'gap', reason: 'Not a dialog. It is the shared overlay wrapper every other dialog composes; it contributes the .modal-overlay box and nothing else. Matched the marker scan because it names ModalOverlay. Measured indirectly by every stubbed entry above.', via: 'direct' },

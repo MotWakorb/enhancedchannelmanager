@@ -64,6 +64,12 @@ time.
 
 ## Setting up a fuzzy locals rule
 
+> **There is currently no web UI for scored fuzzy matching.** The rule editor's
+> **Loose name matching (legacy fuzzy)** toggle only restores the older fuzzy
+> cascade. There is currently no way to set the minimum score, the group
+> allowlist or the no-callsign opt-in from the web UI, which is why the steps
+> below name those rule settings directly.
+
 ### Step 1: identify your Local channel groups
 
 Go to **Channel Groups** and note the ID(s) of the groups that hold your local
@@ -178,8 +184,8 @@ Set `apply=true` to actually assign the best-scoring stream per channel. The
 `backfill` flag extends matching to channels that already have streams (default
 is channels with zero streams only).
 
-Both tools call `GET /api/channel-pipeline/fuzzy-preview` under the hood and
-inherit M1/M2 admission from the shared policy. They cannot see or assign
+Both tools use the same scoring and admission policy as the rule executor, so
+they inherit the M1/M2 admission rules. They cannot see or assign
 non-admissible pairs.
 
 ## Deep reference

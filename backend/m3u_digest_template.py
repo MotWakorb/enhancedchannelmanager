@@ -4,10 +4,38 @@ M3U Digest Email Template.
 HTML and plain text templates for M3U change digest emails.
 """
 from datetime import datetime
-from typing import List, Dict
+from typing import List, Dict, Mapping, Optional
 from collections import defaultdict
+from html import escape as _escape_html
 
+from discord_markdown import escape_markdown as _escape_discord
+from log_utils import redact_stored_credentials
 from models import M3UChangeLog
+from operator_names import usable_name
+
+# Section headings for an account with no usable name, and for one whose name
+# the digest could not read (the lookup failed, or the account is gone from
+# Dispatcharr). Operator-facing text never shows the account's ID number
+# (enhancedchannelmanager-ly1ns).
+UNNAMED_ACCOUNT_HEADING = "An M3U account with no name"
+UNREAD_ACCOUNT_HEADING = "An M3U account whose name ECM could not read"
+
+# Longest provider name (group or stream) shown in a Discord digest row, before
+# escaping. Escaping at most doubles it, so five names plus a group stay well
+# inside one 2000-character Discord message.
+_DISCORD_NAME_MAX_LEN = 100
+
+
+def _provider_text(value) -> str:
+    """A provider-supplied group or stream name, scrubbed of credentials.
+
+    Names come from the M3U provider and can hold a credential-bearing URL;
+    the digest is sent outside ECM (email, Discord), so every name goes
+    through :func:`log_utils.redact_stored_credentials` first, before escaping
+    and before any truncation, which could cut a credential past recognition
+    (enhancedchannelmanager-f88y3.26).
+    """
+    return redact_stored_credentials(str(value))
 
 
 class M3UDigestTemplate:
@@ -15,6 +43,23 @@ class M3UDigestTemplate:
     Template renderer for M3U change digest emails.
     Supports both HTML and plain text formats.
     """
+
+    def __init__(self, account_names: Optional[Mapping[int, Optional[str]]] = None):
+        """``account_names`` maps M3U account id to its Dispatcharr name.
+
+        ``None`` means the names could not be read. The ids stay in the
+        change rows; the rendered text shows only names.
+        """
+        self._account_names = account_names or {}
+
+    def _account_heading(self, account_id) -> str:
+        """Plain-text section heading for one account: its name, never its id."""
+        if account_id not in self._account_names:
+            return UNREAD_ACCOUNT_HEADING
+        name = usable_name(self._account_names[account_id])
+        if name is None:
+            return UNNAMED_ACCOUNT_HEADING
+        return f"M3U Account: {_provider_text(name)}"
 
     # Colors for different change types
     COLORS = {
@@ -244,30 +289,34 @@ class M3UDigestTemplate:
             for account_id, type_changes in by_account.items():
                 html += f"""
             <div class="account-section">
-                <div class="account-header">M3U Account #{account_id}</div>
+                <div class="account-header">{_escape_html(self._account_heading(account_id))}</div>
 """
                 for change_type, change_list in type_changes.items():
-                    label = self.LABELS.get(change_type, change_type)
+                    # Group and stream names come from M3U providers; every
+                    # interpolated value is escaped (quote=True) so it renders as text.
+                    label = _escape_html(self.LABELS.get(change_type, change_type))
                     html += f"""
                 <div class="change-group">
-                    <span class="change-type {change_type}">{label}</span>
+                    <span class="change-type {_escape_html(change_type)}">{label}</span>
                     <ul class="change-list">
 """
                     for change in change_list[:20]:  # Limit to 20 items per type
+                        count = _escape_html(str(change.count))
                         if change.group_name:
+                            group_name = _escape_html(_provider_text(change.group_name))
                             if change.change_type in ("group_added", "group_removed"):
-                                html += f'<li><strong>{change.group_name}</strong> <span class="stream-count">({change.count} streams)</span></li>\n'
+                                html += f'<li><strong>{group_name}</strong> <span class="stream-count">({count} streams)</span></li>\n'
                             else:
                                 stream_names = change.get_stream_names()
                                 if stream_names:
-                                    names_preview = ", ".join(stream_names[:3])
+                                    names_preview = ", ".join(_escape_html(_provider_text(n)) for n in stream_names[:3])
                                     if len(stream_names) > 3:
                                         names_preview += f" and {len(stream_names) - 3} more"
-                                    html += f'<li><strong>{change.group_name}</strong>: {change.count} streams <span class="stream-count">({names_preview})</span></li>\n'
+                                    html += f'<li><strong>{group_name}</strong>: {count} streams <span class="stream-count">({names_preview})</span></li>\n'
                                 else:
-                                    html += f'<li><strong>{change.group_name}</strong>: {change.count} streams</li>\n'
+                                    html += f'<li><strong>{group_name}</strong>: {count} streams</li>\n'
                         else:
-                            html += f'<li>{change.count} items</li>\n'
+                            html += f'<li>{count} items</li>\n'
 
                     if len(change_list) > 20:
                         html += f'<li><em>... and {len(change_list) - 20} more</em></li>\n'
@@ -325,7 +374,7 @@ class M3UDigestTemplate:
         if show_detailed_list:
             for account_id, type_changes in by_account.items():
                 lines.append("=" * 50)
-                lines.append(f"M3U ACCOUNT #{account_id}")
+                lines.append(self._account_heading(account_id))
                 lines.append("=" * 50)
 
                 for change_type, change_list in type_changes.items():
@@ -337,9 +386,9 @@ class M3UDigestTemplate:
                     for change in change_list[:20]:
                         if change.group_name:
                             if change.change_type in ("group_added", "group_removed"):
-                                lines.append(f"  * {change.group_name} ({change.count} streams)")
+                                lines.append(f"  * {_provider_text(change.group_name)} ({change.count} streams)")
                             else:
-                                lines.append(f"  * {change.group_name}: {change.count} streams")
+                                lines.append(f"  * {_provider_text(change.group_name)}: {change.count} streams")
                         else:
                             lines.append(f"  * {change.count} items")
 
@@ -355,6 +404,28 @@ class M3UDigestTemplate:
         ])
 
         return "\n".join(lines)
+
+    @staticmethod
+    def _split_section(type_header: str, rows: List[str], budget: int) -> List[str]:
+        """Split one change-type section at row boundaries.
+
+        A section that fits in ``budget`` comes back whole, so ordinary digests
+        render exactly as before. An oversized one becomes several sections,
+        each repeating ``type_header`` and each fitting in ``budget``.
+        Escaped names are length-bounded, so a single row always fits.
+        """
+        section = type_header + "".join(rows)
+        if len(section) <= budget:
+            return [section]
+        sections = []
+        current = type_header
+        for row in rows:
+            if current != type_header and len(current) + len(row) > budget:
+                sections.append(current)
+                current = type_header
+            current += row
+        sections.append(current)
+        return sections
 
     def render_discord(self, changes: List[M3UChangeLog], since: datetime, show_detailed_list: bool = True) -> List[str]:
         """
@@ -387,42 +458,50 @@ class M3UDigestTemplate:
         current_chunk = header
 
         for account_id, type_changes in by_account.items():
-            account_section = f"\n**M3U Account #{account_id}**\n"
+            account_heading = _escape_discord(self._account_heading(account_id), max_len=_DISCORD_NAME_MAX_LEN)
+            account_section = f"\n**{account_heading}**\n"
 
             for change_type, change_list in type_changes.items():
-                label = self.LABELS.get(change_type, change_type)
+                label = _escape_discord(self.LABELS.get(change_type, change_type))
                 emoji = "🟢" if "added" in change_type else "🔴"
 
                 type_header = f"\n{emoji} __{label}__\n"
-                type_content = ""
+                rows = []
 
                 for change in change_list[:15]:  # Limit per type for Discord
                     if change.group_name:
+                        # Group and stream names come from M3U providers; each
+                        # value is escaped so it renders as text, never as
+                        # markdown or a mention, and bounded so a row can't
+                        # outgrow a message.
+                        group_name = _escape_discord(_provider_text(change.group_name), max_len=_DISCORD_NAME_MAX_LEN)
                         if change.change_type in ("group_added", "group_removed"):
-                            type_content += f"• **{change.group_name}** ({change.count} streams)\n"
+                            rows.append(f"• **{group_name}** ({change.count} streams)\n")
                         else:
                             stream_names = change.get_stream_names()
                             if stream_names and len(stream_names) <= 5:
-                                names_str = ", ".join(stream_names)
-                                type_content += f"• **{change.group_name}**: {names_str}\n"
+                                names_str = ", ".join(
+                                    _escape_discord(_provider_text(n), max_len=_DISCORD_NAME_MAX_LEN) for n in stream_names
+                                )
+                                rows.append(f"• **{group_name}**: {names_str}\n")
                             else:
-                                type_content += f"• **{change.group_name}**: {change.count} streams\n"
+                                rows.append(f"• **{group_name}**: {change.count} streams\n")
                     else:
-                        type_content += f"• {change.count} items\n"
+                        rows.append(f"• {change.count} items\n")
 
                 if len(change_list) > 15:
-                    type_content += f"• _...and {len(change_list) - 15} more_\n"
+                    rows.append(f"• _...and {len(change_list) - 15} more_\n")
 
-                section = type_header + type_content
-
-                # Check if we need to start a new chunk
-                if len(current_chunk) + len(account_section) + len(section) > DISCORD_CHAR_LIMIT:
-                    chunks.append(current_chunk)
-                    current_chunk = f"**M3U Changes (continued)**\n{account_section}{section}"
-                else:
-                    if account_section not in current_chunk:
-                        current_chunk += account_section
-                    current_chunk += section
+                continued = f"**M3U Changes (continued)**\n{account_section}"
+                for section in self._split_section(type_header, rows, DISCORD_CHAR_LIMIT - len(continued)):
+                    # Check if we need to start a new chunk
+                    if len(current_chunk) + len(account_section) + len(section) > DISCORD_CHAR_LIMIT:
+                        chunks.append(current_chunk)
+                        current_chunk = continued + section
+                    else:
+                        if account_section not in current_chunk:
+                            current_chunk += account_section
+                        current_chunk += section
 
         # Add remaining content
         if current_chunk:

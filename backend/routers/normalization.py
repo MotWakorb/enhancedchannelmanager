@@ -9,29 +9,141 @@ import json
 import logging
 import re
 import time
+from contextlib import contextmanager
+from threading import RLock
 from typing import List, Literal, Optional
 
 import yaml
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import create_engine
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import NullPool
 
 import journal
+import journal_residue
 from auth import RequireAdminIfEnabled, ResolveIsMcpServicePrincipalIfEnabled
 from auth.routes import limiter
 from concurrency import run_cpu_bound
+from log_utils import (
+    redact_exception,
+    redact_exception_text,
+    stored_exception_text,
+)
 from config import get_settings
-from database import get_session
+from database import get_database_url, get_session
 from dispatcharr_client import get_client
 from regex_lint import (
     lint_conditions_json,
     lint_pattern,
     violations_to_http_detail,
 )
+from yaml_safety import (
+    IMPORT_MAX_CHARS,
+    IMPORT_MAX_NODES,
+    YamlSafetyError,
+    limit_message,
+    safe_load_bounded,
+    yaml_error_detail,
+)
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/normalization", tags=["Normalization"])
+
+# Every route that writes takes ``RequireAdminIfEnabled`` (bead
+# enhancedchannelmanager-f88y3.8; the mapping CRUD and apply-to-channels were
+# gated earlier). Reads, the export and the compute-only POSTs (``/test``,
+# ``/test-batch``, ``/normalize``, ``/mappings/resolve``) stay open to any
+# authenticated caller. The MCP service principal is admitted.
+
+# Serialize local mapping CRUD; generic readers do not take this lock.
+_mapping_lock = RLock()
+
+
+@contextmanager
+def _mapping_write_session():
+    # A generic StaticPool session must not see or roll back a mapping's
+    # uncommitted writes. NullPool closes this private connection on exit.
+    engine = create_engine(get_database_url(), poolclass=NullPool)
+    try:
+        with Session(engine, autoflush=False) as session:
+            yield session
+    finally:
+        engine.dispose()
+
+
+class ChannelNameMappingRequest(BaseModel):
+    preferred_name: str = Field(min_length=1, max_length=255)
+    aliases: list[str] = Field(max_length=1000)
+
+    @field_validator("preferred_name", "aliases")
+    @classmethod
+    def validate_names(cls, value):
+        names = [value] if isinstance(value, str) else value
+        for name in names:
+            if not name.strip() or len(name) > 255 or any(ord(c) < 32 for c in name):
+                raise ValueError("Names must be non-blank, single-line text of at most 255 characters")
+        return value
+
+
+@router.get("/mappings")
+def get_channel_name_mappings():
+    from models import ChannelNameMapping
+    with _mapping_lock, get_session() as session:
+        return {"mappings": [m.to_dict() for m in session.query(ChannelNameMapping).order_by(ChannelNameMapping.id).all()]}
+
+
+def _save_channel_name_mapping(request: ChannelNameMappingRequest, mapping_id: int | None = None):
+    from models import ChannelNameAlias, ChannelNameMapping
+    with _mapping_lock, _mapping_write_session() as session:
+        if mapping_id is not None:
+            # First acquire SQLite's writer lock and delete the CURRENT set,
+            # not an ORM collection that another writer may have replaced.
+            session.query(ChannelNameAlias).filter_by(mapping_id=mapping_id).delete(synchronize_session=False)
+        mapping = session.get(ChannelNameMapping, mapping_id) if mapping_id is not None else ChannelNameMapping()
+        if mapping is None:
+            raise HTTPException(404, "Mapping not found")
+        # Reserve the preferred identity as well, making repeated resolution stable.
+        names = {}
+        for name in [request.preferred_name, *request.aliases]:
+            names.setdefault(name.casefold(), name)
+        try:
+            mapping.preferred_name = request.preferred_name
+            session.add(mapping)
+            session.flush()
+            mapping.aliases = [ChannelNameAlias(name=name, match_key=key) for key, name in names.items()]
+            session.flush()
+            result = mapping.to_dict()
+            session.commit()
+            return result
+        except IntegrityError:
+            session.rollback()
+            raise HTTPException(409, "An alias or preferred name is already owned by another mapping")
+
+
+@router.post("/mappings", status_code=201)
+def create_channel_name_mapping(request: ChannelNameMappingRequest, _admin=RequireAdminIfEnabled):
+    return _save_channel_name_mapping(request)
+
+
+@router.put("/mappings/{mapping_id}")
+def update_channel_name_mapping(mapping_id: int, request: ChannelNameMappingRequest, _admin=RequireAdminIfEnabled):
+    return _save_channel_name_mapping(request, mapping_id)
+
+
+@router.delete("/mappings/{mapping_id}", status_code=204)
+def delete_channel_name_mapping(mapping_id: int, _admin=RequireAdminIfEnabled):
+    from models import ChannelNameAlias, ChannelNameMapping
+    with _mapping_lock, _mapping_write_session() as session:
+        session.query(ChannelNameAlias).filter_by(mapping_id=mapping_id).delete(synchronize_session=False)
+        mapping = session.get(ChannelNameMapping, mapping_id)
+        if mapping is None:
+            raise HTTPException(404, "Mapping not found")
+        session.delete(mapping)
+        session.commit()
 
 
 # Request models
@@ -108,6 +220,7 @@ class TestRuleRequest(BaseModel):
     condition_type: str
     condition_value: Optional[str] = None
     case_sensitive: bool = False
+    stop_processing: bool = False
     # Tag group condition
     tag_group_id: Optional[int] = None
     tag_match_position: Optional[str] = None  # 'prefix', 'suffix', or 'contains'
@@ -125,6 +238,15 @@ class TestRuleRequest(BaseModel):
 
 class TestRulesBatchRequest(BaseModel):
     texts: list[str]
+
+
+@router.post("/mappings/resolve")
+def resolve_channel_name_mappings(request: TestRulesBatchRequest):
+    from normalization_engine import get_normalization_engine
+    with get_session() as session:
+        engine = get_normalization_engine(session)
+        return {"results": [{"original": name, "preferred_name": engine.resolve_preferred_name(name)}
+                            for name in dict.fromkeys(request.texts)]}
 
 
 class ReorderRulesRequest(BaseModel):
@@ -174,7 +296,7 @@ async def get_all_normalization_rules():
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to get normalization rules")
+        logger.error("[NORMALIZE] Failed to get normalization rules: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -193,12 +315,14 @@ async def get_normalization_groups():
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to get normalization groups")
+        logger.error("[NORMALIZE] Failed to get normalization groups: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.post("/groups")
-async def create_normalization_group(request: CreateRuleGroupRequest):
+async def create_normalization_group(
+    request: CreateRuleGroupRequest, _admin=RequireAdminIfEnabled,
+):
     """Create a new normalization rule group."""
     logger.debug("[NORMALIZE] POST /groups - name=%s", request.name)
     try:
@@ -220,7 +344,7 @@ async def create_normalization_group(request: CreateRuleGroupRequest):
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to create normalization group")
+        logger.error("[NORMALIZE] Failed to create normalization group: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -251,12 +375,16 @@ async def get_normalization_group(group_id: int):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to get normalization group %s", group_id)
+        logger.error(
+            "[NORMALIZE] Failed to get normalization group %s: %s", group_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.patch("/groups/{group_id}")
-async def update_normalization_group(group_id: int, request: UpdateRuleGroupRequest):
+async def update_normalization_group(
+    group_id: int, request: UpdateRuleGroupRequest, _admin=RequireAdminIfEnabled,
+):
     """Update a normalization rule group."""
     logger.debug("[NORMALIZE] PATCH /groups/%s", group_id)
     try:
@@ -287,7 +415,9 @@ async def update_normalization_group(group_id: int, request: UpdateRuleGroupRequ
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to update normalization group %s", group_id)
+        logger.error(
+            "[NORMALIZE] Failed to update normalization group %s: %s", group_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -320,7 +450,7 @@ def _strip_normalization_group_ref(session, group_id: int) -> int:
 
 
 @router.delete("/groups/{group_id}")
-async def delete_normalization_group(group_id: int):
+async def delete_normalization_group(group_id: int, _admin=RequireAdminIfEnabled):
     """Delete a normalization rule group and all its rules."""
     logger.debug("[NORMALIZE] DELETE /groups/%s", group_id)
     try:
@@ -362,12 +492,16 @@ async def delete_normalization_group(group_id: int):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to delete normalization group %s", group_id)
+        logger.error(
+            "[NORMALIZE] Failed to delete normalization group %s: %s", group_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.post("/groups/reorder")
-async def reorder_normalization_groups(request: ReorderGroupsRequest):
+async def reorder_normalization_groups(
+    request: ReorderGroupsRequest, _admin=RequireAdminIfEnabled,
+):
     """Reorder normalization rule groups."""
     logger.debug("[NORMALIZE] POST /groups/reorder - count=%s", len(request.group_ids))
     try:
@@ -383,7 +517,7 @@ async def reorder_normalization_groups(request: ReorderGroupsRequest):
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to reorder normalization groups")
+        logger.error("[NORMALIZE] Failed to reorder normalization groups: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -406,7 +540,9 @@ async def get_normalization_rule(rule_id: int):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to get normalization rule %s", rule_id)
+        logger.error(
+            "[NORMALIZE] Failed to get normalization rule %s: %s", rule_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -439,12 +575,67 @@ def _lint_normalization_rule_request(request) -> None:
         )
 
 
+def _refuse_unevaluated_compound_conditions(request) -> None:
+    """Raise HTTP 422 if a compound condition uses a type the engine cannot evaluate.
+
+    The engine evaluates compound entries only for ``COMPOUND_CONDITION_TYPES``;
+    any other type never matches (and, negated, always matches), so storing it
+    produces a rule that silently does the wrong thing. Only conditions in the
+    request are checked: a PATCH that leaves ``conditions`` out keeps a row
+    stored before this check existed loading and behaving as it did.
+
+    The submitted type is not echoed into the message.
+    """
+    from normalization_engine import COMPOUND_CONDITION_TYPES
+
+    conditions = getattr(request, "conditions", None)
+    if not conditions:
+        return
+    details = []
+    for idx, cond in enumerate(conditions):
+        ctype = cond.get("type", "always")
+        if isinstance(ctype, str) and ctype in COMPOUND_CONDITION_TYPES:
+            continue
+        if ctype == "tag_group":
+            message = (
+                f"Condition {idx + 1}: Tag Group is not supported in compound "
+                "conditions. Use a simple Tag Group rule instead."
+            )
+        else:
+            message = (
+                f"Condition {idx + 1} has a type compound conditions do not "
+                "support."
+            )
+        message += " Allowed types: " + ", ".join(sorted(COMPOUND_CONDITION_TYPES)) + "."
+        details.append({
+            "field": f"conditions[{idx}].type",
+            "code": "UNSUPPORTED_CONDITION_TYPE",
+            "message": message,
+        })
+    if details:
+        logger.warning(
+            "[NORMALIZE] Rejected rule — %d unsupported compound condition type(s) at %s",
+            len(details),
+            [d["field"] for d in details],
+        )
+        raise HTTPException(status_code=422, detail={
+            "error": {
+                "code": "UNSUPPORTED_CONDITION_TYPE",
+                "message": details[0]["message"],
+                "details": details,
+            }
+        })
+
+
 @router.post("/rules")
-async def create_normalization_rule(request: CreateRuleRequest):
+async def create_normalization_rule(
+    request: CreateRuleRequest, _admin=RequireAdminIfEnabled,
+):
     """Create a new normalization rule."""
     logger.debug("[NORMALIZE] POST /rules - name=%s group_id=%s", request.name, request.group_id)
     try:
         from models import NormalizationRule, NormalizationRuleGroup
+        _refuse_unevaluated_compound_conditions(request)
         _lint_normalization_rule_request(request)
         session = get_session()
         try:
@@ -489,12 +680,14 @@ async def create_normalization_rule(request: CreateRuleRequest):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to create normalization rule")
+        logger.error("[NORMALIZE] Failed to create normalization rule: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.patch("/rules/{rule_id}")
-async def update_normalization_rule(rule_id: int, request: UpdateRuleRequest):
+async def update_normalization_rule(
+    rule_id: int, request: UpdateRuleRequest, _admin=RequireAdminIfEnabled,
+):
     """Update a normalization rule."""
     logger.debug("[NORMALIZE] PATCH /rules/%s", rule_id)
     try:
@@ -502,6 +695,7 @@ async def update_normalization_rule(rule_id: int, request: UpdateRuleRequest):
         # Lint any pattern-bearing fields on the update request. The helper
         # only lints what's actually supplied — PATCH semantics are
         # preserved (unset fields pass through unchanged).
+        _refuse_unevaluated_compound_conditions(request)
         _lint_normalization_rule_request(request)
         session = get_session()
         try:
@@ -555,12 +749,14 @@ async def update_normalization_rule(rule_id: int, request: UpdateRuleRequest):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to update normalization rule %s", rule_id)
+        logger.error(
+            "[NORMALIZE] Failed to update normalization rule %s: %s", rule_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.delete("/rules/{rule_id}")
-async def delete_normalization_rule(rule_id: int):
+async def delete_normalization_rule(rule_id: int, _admin=RequireAdminIfEnabled):
     """Delete a normalization rule."""
     logger.debug("[NORMALIZE] DELETE /rules/%s", rule_id)
     try:
@@ -582,12 +778,16 @@ async def delete_normalization_rule(rule_id: int):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to delete normalization rule %s", rule_id)
+        logger.error(
+            "[NORMALIZE] Failed to delete normalization rule %s: %s", rule_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.post("/groups/{group_id}/rules/reorder")
-async def reorder_normalization_rules(group_id: int, request: ReorderRulesRequest):
+async def reorder_normalization_rules(
+    group_id: int, request: ReorderRulesRequest, _admin=RequireAdminIfEnabled,
+):
     """Reorder normalization rules within a group."""
     logger.debug("[NORMALIZE] POST /groups/%s/rules/reorder - count=%s", group_id, len(request.rule_ids))
     try:
@@ -604,7 +804,9 @@ async def reorder_normalization_rules(group_id: int, request: ReorderRulesReques
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to reorder rules in group %s", group_id)
+        logger.error(
+            "[NORMALIZE] Failed to reorder rules in group %s: %s", group_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -633,12 +835,13 @@ async def test_normalization_rule(request: TestRuleRequest):
                 else_action_type=request.else_action_type,
                 else_action_value=request.else_action_value,
                 require_delimiter=request.require_delimiter,
+                stop_processing=request.stop_processing,
             )
             return result
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to test normalization rule")
+        logger.error("[NORMALIZE] Failed to test normalization rule: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -671,7 +874,7 @@ async def test_normalization_batch(request: Request, body: TestRulesBatchRequest
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to test normalization batch")
+        logger.error("[NORMALIZE] Failed to test normalization batch: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -695,7 +898,7 @@ async def normalize_text(request: TestRulesBatchRequest):
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to normalize texts")
+        logger.error("[NORMALIZE] Failed to normalize texts: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -787,7 +990,7 @@ async def get_normalization_rule_stats(limit: int = 500):
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to get rule stats")
+        logger.error("[NORMALIZE] Failed to get rule stats: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -804,12 +1007,14 @@ async def get_normalization_migration_status():
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to get migration status")
+        logger.error("[NORMALIZE] Failed to get migration status: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.post("/migration/run")
-async def run_normalization_migration(force: bool = False, migrate_settings: bool = True):
+async def run_normalization_migration(
+    force: bool = False, migrate_settings: bool = True, _admin=RequireAdminIfEnabled,
+):
     """Create demo normalization rules.
 
     Creates editable demo rules that are disabled by default. Users can enable
@@ -841,7 +1046,7 @@ async def run_normalization_migration(force: bool = False, migrate_settings: boo
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to create demo rules")
+        logger.error("[NORMALIZE] Failed to create demo rules: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -916,7 +1121,9 @@ async def export_normalization_rules():
 
                 export_data["normalization_rules"]["groups"].append(group_data)
 
-            yaml_content = yaml.dump(export_data, default_flow_style=False, sort_keys=False, allow_unicode=True)
+            # safe_dump: the import reads with the bounded safe loader, which
+            # refuses any !!python tag the full dumper could write (…-zmcuc).
+            yaml_content = yaml.safe_dump(export_data, default_flow_style=False, sort_keys=False, allow_unicode=True)
             return Response(
                 content=yaml_content,
                 media_type="application/x-yaml",
@@ -925,30 +1132,49 @@ async def export_normalization_rules():
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to export normalization rules")
+        logger.error("[NORMALIZE] Failed to export normalization rules: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
 class ImportRulesRequest(BaseModel):
-    yaml_content: str
+    yaml_content: str = Field(max_length=IMPORT_MAX_CHARS)
     overwrite: bool = False  # If true, delete existing non-builtin groups first
 
 
 @router.post("/import")
-async def import_normalization_rules(request: ImportRulesRequest):
+async def import_normalization_rules(
+    request: ImportRulesRequest, _admin=RequireAdminIfEnabled,
+):
     """Import normalization rules and groups from YAML."""
     logger.debug("[NORMALIZE] POST /import - overwrite=%s", request.overwrite)
     try:
-        data = yaml.safe_load(request.yaml_content)
+        # Off the event loop (bead yx2pn): the bounded parser is pure Python.
+        data = await asyncio.to_thread(
+            safe_load_bounded, request.yaml_content, max_nodes=IMPORT_MAX_NODES
+        )
+    except YamlSafetyError as e:
+        logger.warning("[NORMALIZE] Import refused: %s", redact_exception_text(e))
+        raise HTTPException(
+            status_code=400, detail=limit_message("Normalization import", "import", e)
+        )
     except yaml.YAMLError as e:
-        raise HTTPException(status_code=400, detail=f"Invalid YAML: {e}")
+        # Problem plus line and column only: the quoted snippet can carry a
+        # credential URL (enhancedchannelmanager-f88y3.5).
+        raise HTTPException(status_code=400, detail=yaml_error_detail(e))
 
-    if not data or "normalization_rules" not in data:
+    if not isinstance(data, dict) or "normalization_rules" not in data:
         raise HTTPException(status_code=400, detail="Missing 'normalization_rules' key in YAML")
 
     rules_data = data["normalization_rules"]
-    if "groups" not in rules_data:
+    if not isinstance(rules_data, dict) or "groups" not in rules_data:
         raise HTTPException(status_code=400, detail="Missing 'groups' key in normalization_rules")
+    if not isinstance(rules_data["groups"], list) or not all(
+        isinstance(group, dict) for group in rules_data["groups"]
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="'groups' in normalization_rules must be a list of mappings",
+        )
 
     try:
         from models import NormalizationRuleGroup, NormalizationRule, TagGroup
@@ -1049,8 +1275,12 @@ async def import_normalization_rules(request: ImportRulesRequest):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to import normalization rules")
-        raise HTTPException(status_code=500, detail=str(e))
+        # Scrubbed chain as a normal argument; never the raw traceback or
+        # str(e) as the detail (enhancedchannelmanager-f88y3.5, review F6).
+        logger.error(
+            "[NORMALIZE] Failed to import normalization rules: %s", redact_exception(e)
+        )
+        raise HTTPException(status_code=500, detail="Failed to import normalization rules.")
 
 
 # -----------------------------------------------------------------------------
@@ -1099,7 +1329,9 @@ async def _build_apply_diff(client, engine) -> list[dict]:
             if isinstance(g, dict) and g.get("id") is not None:
                 groups_by_id[g["id"]] = g.get("name") or ""
     except Exception as e:
-        logger.warning("[NORMALIZE] Failed to fetch channel groups for preview: %s", e)
+        logger.warning(
+            "[NORMALIZE] Failed to fetch channel groups for preview: %s", redact_exception_text(e)
+        )
 
     # Index current names so we can detect collisions when renaming.
     # Key: lower-cased name WITH number prefix so "107 | RTL" and "RTL" don't collide.
@@ -1119,10 +1351,11 @@ async def _build_apply_diff(client, engine) -> list[dict]:
             norm_result = engine.normalize(core)
         except Exception as e:
             logger.warning("[NORMALIZE] Normalization failed for channel %s '%s': %s",
-                           ch.get("id"), current_name, e)
+                           ch.get("id"), current_name, redact_exception_text(e))
             continue
 
-        normalized_core = (norm_result.normalized or core).strip()
+        # The engine owns cleanup; a matched stop preserves its exact output.
+        normalized_core = norm_result.normalized or core.strip()
         proposed_name = f"{prefix}{normalized_core}" if prefix else normalized_core
 
         # Skip rows where nothing would change
@@ -1219,7 +1452,10 @@ def _compute_rule_set_hash(engine) -> str:
         digest = hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
         return digest[:12]
     except Exception as e:
-        logger.warning("[NORMALIZE] Failed to compute rule-set hash for audit log: %s", e)
+        logger.warning(
+            "[NORMALIZE] Failed to compute rule-set hash for audit log: %s",
+            redact_exception_text(e),
+        )
         return "unknown"
 
 
@@ -1283,7 +1519,9 @@ async def apply_normalization_to_channels(
         except HTTPException:
             raise
         except Exception as e:
-            logger.exception("[NORMALIZE] Failed to compute apply-to-channels diff")
+            logger.error(
+                "[NORMALIZE] Failed to compute apply-to-channels diff: %s", redact_exception(e)
+            )
             raise HTTPException(status_code=500, detail="Internal server error")
 
         if dry_run:
@@ -1386,6 +1624,8 @@ async def apply_normalization_to_channels(
         merged: list[dict] = []
         skipped: list[dict] = []
         errors: list[dict] = []
+        # Every journal write's result, for journalRowsUnwritten (bead ftidn).
+        norm_journaled: list = []
 
         for channel_id, diff in diffs_by_id.items():
             requested = actions_by_id.get(channel_id)
@@ -1410,7 +1650,7 @@ async def apply_normalization_to_channels(
                 current_name = diff["current_name"]
                 try:
                     await client.update_channel(channel_id, {"name": new_name})
-                    journal.log_entry(
+                    norm_journaled.append(journal.log_entry(
                         category="channel",
                         action_type="rename",
                         entity_id=channel_id,
@@ -1419,7 +1659,7 @@ async def apply_normalization_to_channels(
                         before_value={"name": current_name},
                         after_value={"name": new_name},
                         user_initiated=True,
-                    )
+                    ))
                     renamed.append({
                         "channel_id": channel_id,
                         "old_name": current_name,
@@ -1428,8 +1668,11 @@ async def apply_normalization_to_channels(
                     logger.info("[NORMALIZE] Renamed channel id=%s '%s' -> '%s'",
                                 channel_id, current_name, new_name)
                 except Exception as e:
-                    logger.warning("[NORMALIZE] Failed to rename channel %s: %s", channel_id, e)
-                    errors.append({"channel_id": channel_id, "error": str(e)})
+                    logger.warning(
+                        "[NORMALIZE] Failed to rename channel %s: %s",
+                        channel_id, redact_exception(e),
+                    )
+                    errors.append({"channel_id": channel_id, "error": stored_exception_text(e)})
                 continue
 
             if action == "merge":
@@ -1449,8 +1692,8 @@ async def apply_normalization_to_channels(
                         target_channel = await client.get_channel(target_id)
                     except Exception as e:
                         logger.warning("[NORMALIZE] Failed to fetch channels for merge %s -> %s: %s",
-                                       channel_id, target_id, e)
-                        errors.append({"channel_id": channel_id, "error": str(e)})
+                                       channel_id, target_id, redact_exception(e))
+                        errors.append({"channel_id": channel_id, "error": stored_exception_text(e)})
                         continue
 
                 # Merge streams into target preserving order, deduping by id.
@@ -1469,11 +1712,11 @@ async def apply_normalization_to_channels(
                     await client.delete_channel(channel_id)
                 except Exception as e:
                     logger.warning("[NORMALIZE] Merge failed %s -> %s: %s",
-                                   channel_id, target_id, e)
-                    errors.append({"channel_id": channel_id, "error": str(e)})
+                                   channel_id, target_id, redact_exception(e))
+                    errors.append({"channel_id": channel_id, "error": stored_exception_text(e)})
                     continue
 
-                journal.log_entry(
+                norm_journaled.append(journal.log_entry(
                     category="channel",
                     action_type="merge",
                     entity_id=target_id,
@@ -1500,7 +1743,7 @@ async def apply_normalization_to_channels(
                         "deleted_source_id": channel_id,
                     },
                     user_initiated=True,
-                )
+                ))
                 merged.append({
                     "channel_id": channel_id,
                     "target_id": target_id,
@@ -1526,7 +1769,7 @@ async def apply_normalization_to_channels(
             except AttributeError:
                 pass
 
-        journal.log_entry(
+        norm_journaled.append(journal.log_entry(
             category="channel",
             action_type="bulk_apply_normalization",
             entity_name=actor_name,
@@ -1547,9 +1790,9 @@ async def apply_normalization_to_channels(
                 "errors": len(errors),
             },
             user_initiated=True,
-        )
+        ))
 
-        return {
+        return journal_residue.respond({
             "dry_run": False,
             "status": "completed",
             "renamed": renamed,
@@ -1557,7 +1800,7 @@ async def apply_normalization_to_channels(
             "skipped": skipped,
             "errors": errors,
             "rule_set_hash": rule_set_hash,
-        }
+        }, norm_journaled, context="normalization apply-to-channels", log_tag="NORMALIZATION")
     finally:
         if not dry_run and acquired:
             _APPLY_TO_CHANNELS_EXECUTE_LOCK.release()
@@ -1592,5 +1835,5 @@ async def get_normalization_lint_findings():
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to get lint findings: %s", e)
+        logger.error("[NORMALIZE] Failed to get lint findings: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")

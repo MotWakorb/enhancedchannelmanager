@@ -11,6 +11,7 @@ import * as api from '../services/api';
 import { useAsyncOperation } from '../hooks/useAsyncOperation';
 import { ModalOverlay } from './ModalOverlay';
 import { useOwnedDialog } from '../hooks/useOwnedDialog';
+import { useResetWhenChanged } from '../hooks/useResetWhenChanged';
 import { SubstitutionPairsEditor } from './SubstitutionPairsEditor';
 import { PatternBuilder } from './patternBuilder';
 import { VariantTabs } from './patternBuilder/VariantTabs';
@@ -126,7 +127,8 @@ export const DummyEPGProfileModal = memo(function DummyEPGProfileModal({
   onSave,
   importData,
 }: DummyEPGProfileModalProps) {
-  const { titleId, containerRef } = useOwnedDialog(isOpen);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const { titleId, containerRef } = useOwnedDialog(isOpen, nameInputRef);
   // Basic Info
   const [name, setName] = useState('');
   const [enabled, setEnabled] = useState(true);
@@ -223,8 +225,10 @@ export const DummyEPGProfileModal = memo(function DummyEPGProfileModal({
     }
   }, [isOpen]);
 
-  // Load profile data when modal opens
-  useEffect(() => {
+  // Load profile data when modal opens, during render: an effect ran after the
+  // form was on screen and wiped input given before it (bead e5inp).
+  // clearError only sets this component's own error state.
+  useResetWhenChanged([isOpen, profile, importData], () => {
     if (isOpen) {
       if (profile) {
         setName(profile.name);
@@ -346,7 +350,7 @@ export const DummyEPGProfileModal = memo(function DummyEPGProfileModal({
       setGroupSearchTerm('');
       clearError();
     }
-  }, [isOpen, profile, importData, clearError]);
+  });
 
   // Active variant helpers
   const activeVariant = variants[activeVariantIndex] || makeEmptyVariant();
@@ -524,11 +528,11 @@ export const DummyEPGProfileModal = memo(function DummyEPGProfileModal({
               <label htmlFor="depName">Name <span className="modal-required">*</span></label>
               <input
                 id="depName"
+                ref={nameInputRef}
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="My Sports EPG"
-                autoFocus
               />
             </div>
 

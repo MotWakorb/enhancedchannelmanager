@@ -211,7 +211,7 @@ def register(mcp: FastMCP):
             )
             # Relayed VERBATIM. This used to inject status='merged' whenever
             # the backend omitted the field. `AcceptOutcome` always carries it,
-            # and since the PO decision of 2026-08-16 it is not always
+            # and since the policy decision of 2026-08-16 it is not always
             # 'merged' — a merge ECM could not apply stays 'pending' in the
             # queue. A manufactured default would relabel exactly that outcome
             # as terminal, which is the false success claim bead

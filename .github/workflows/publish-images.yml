@@ -16,8 +16,24 @@ on:
         required: true
         type: boolean
 
+# Only runs that can publish may share a lane: `publish-images-dev:reusable`
+# for the reusable call from a dev push Tests run, `publish-images-main` for a
+# main workflow_run. Within a lane, cancel-in-progress keeps the newest
+# candidate. Each lane's predicate mirrors the `authorize` job's `if` below;
+# keep the two in step. Every other run skips at `authorize`, so it gets a lane
+# of its own (keyed by run id) and can never cancel a publisher.
+# workflow_run runs execute the default branch's copy of this file, which may
+# key its group as `publish-images-<branch>`. The reusable lane name therefore
+# contains `:`, which git forbids in ref names, so no branch-derived group can
+# equal it.
 concurrency:
-  group: publish-images-${{ inputs.candidate_branch || github.event.workflow_run.head_branch }}
+  group: >-
+    publish-images-${{
+    (inputs.tests_attested && inputs.candidate_branch == 'dev' && 'dev:reusable')
+    || (github.event_name == 'workflow_run'
+    && github.event.workflow_run.event == 'push'
+    && github.event.workflow_run.head_branch == 'main' && 'main')
+    || format('ineligible-{0}', github.run_id) }}
   cancel-in-progress: true
 
 env:
@@ -36,10 +52,17 @@ jobs:
       && github.event.workflow_run.event == 'push'
       && github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
+    # Above the 120-minute wait ceiling in the authorize step (bead xw7xh),
+    # with room for the final poll's API calls.
+    timeout-minutes: 135
     permissions:
       actions: read
       contents: read
     outputs:
+      # `true` only when every check passed. A stale candidate (the branch
+      # has moved on) ends this job green with `false` and a notice, and the
+      # publish jobs below skip on it; every other refusal fails this job.
+      publishable: ${{ steps.authorize.outputs.publishable }}
       sha: ${{ steps.authorize.outputs.sha }}
       branch: ${{ steps.authorize.outputs.branch }}
       build_run_id: ${{ steps.authorize.outputs.build_run_id }}
@@ -49,7 +72,7 @@ jobs:
       mcp_arm64: ${{ steps.authorize.outputs.mcp_arm64 }}
     steps:
       - name: Checkout candidate policy from the immutable revision
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ inputs.candidate_sha || github.event.workflow_run.head_sha }}
           fetch-depth: 1
@@ -65,29 +88,159 @@ jobs:
           TRIGGER: ${{ toJSON(github.event.workflow_run) }}
         run: |
           set -euo pipefail
-          branch_sha=$(gh api "repos/$REPO/git/ref/heads/$BRANCH" --jq '.object.sha')
-          if test "$branch_sha" != "$SHA"; then
-            echo "::error::Candidate $SHA is stale; refs/heads/$BRANCH is $branch_sha"
-            exit 1
+          # Read-only API calls retry a transient failure, so one 5xx cannot
+          # end a two-hour wait. Three failures in a row still refuse: the
+          # failed assignment exits under `set -e`.
+          gh_read() {
+            local try output
+            for try in 1 2 3; do
+              if output=$(gh "$@"); then
+                printf '%s\n' "$output"
+                return 0
+              fi
+              if test "$try" -lt 3; then
+                echo "gh $* failed (try $try of 3); retrying" >&2
+                sleep 5
+              fi
+            done
+            echo "::error::Refusing publication of $SHA: gh $* failed 3 times" >&2
+            return 1
+          }
+          # A stale candidate is not a failure: two merges landed close
+          # together, and the newer commit's own run publishes. Skip with a
+          # notice and `publishable=false`, so the publish jobs do not run and
+          # this check is not painted red. Nothing else takes this exit.
+          skip_stale() {
+            echo "::notice title=Publication skipped: stale candidate::Candidate $SHA is stale; refs/heads/$BRANCH is $1. The newer commit's own run publishes it."
+            echo "**Publication skipped**: candidate \`$SHA\` is stale; \`refs/heads/$BRANCH\` is \`$1\`." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            echo "publishable=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          # The candidate is current when the branch head is the candidate,
+          # or, on dev only, when every change after it is documentation
+          # (bead enhancedchannelmanager-fapr2). A docs-only merge builds and
+          # publishes nothing, so without that case a docs-only merge landing
+          # during this wait left the code merge before it unpublished.
+          # scripts/image_publish_policy.py judges the compare API's answer
+          # (strict ancestor, complete file set, the changed-path classifier's
+          # own verdict) and re-judges it in the publish decision below.
+          # Sets head_current (true|false) and successor_args, the evidence
+          # the decision needs. Every doubt the policy raises about a compare
+          # it could read leaves head_current=false: the candidate skips as
+          # stale, never publishes. A compare that cannot be fetched or parsed
+          # in 3 tries is not such a doubt: the head may well be docs-only,
+          # and a docs-only merge never runs the publisher, so a stale skip's
+          # "the newer commit's own run publishes it" would be false and :dev
+          # would stay behind unseen. That fails the run as an API failure
+          # (bead enhancedchannelmanager-748v0), at whichever check it happens
+          # (before the wait, at a poll, or after the decision); a rerun is
+          # cheap and safe. The answer for two fixed SHAs cannot change, so a
+          # head already judged is not fetched again.
+          checked_head=""
+          head_current=false
+          successor_args=()
+          compare_count=0
+          check_head() {
+            local head="$1" try compare fetched
+            if test "$head" = "$checked_head"; then
+              return 0
+            fi
+            checked_head="$head"
+            head_current=false
+            successor_args=()
+            if test "$head" = "$SHA"; then
+              head_current=true
+            elif test "$BRANCH" = dev && [[ "$head" =~ ^[0-9a-f]{40}$ ]]; then
+              # Only a full commit SHA reaches the API path below.
+              compare_count=$((compare_count + 1))
+              compare="$RUNNER_TEMP/successor-compare-$compare_count.json"
+              fetched=false
+              for try in 1 2 3; do
+                # Every page as one JSON array, written as-is: the runner's gh
+                # refuses --slurp with --jq or --template (bead nd06f), so no
+                # filter is passed here; the policy script judges the file.
+                # Output that is not exactly one JSON array (truncated, an
+                # error page, empty) is a failed try, not an answer.
+                if gh api --paginate --slurp "repos/$REPO/compare/$SHA...$head?per_page=100" > "$compare" \
+                  && jq -se 'length == 1 and (.[0] | type) == "array"' "$compare" > /dev/null 2>&1; then
+                  fetched=true
+                  break
+                fi
+                rm -f "$compare"
+                if test "$try" -lt 3; then
+                  echo "gh compare $SHA...$head failed (try $try of 3); retrying" >&2
+                  sleep 5
+                fi
+              done
+              if test "$fetched" != true; then
+                echo "::error::Refusing publication of $SHA: the compare API call $SHA...$head for refs/heads/$BRANCH failed 3 times; this is an API failure, not a stale candidate and not a policy refusal. Rerun this workflow."
+                exit 1
+              fi
+              if python scripts/image_publish_policy.py docs-only-successor \
+                --branch "$BRANCH" --candidate "$SHA" --head "$head" --compare "$compare"; then
+                head_current=true
+                successor_args=(--successor-compare "$compare")
+              fi
+            fi
+          }
+          branch_sha=$(gh_read api "repos/$REPO/git/ref/heads/$BRANCH" --jq '.object.sha')
+          check_head "$branch_sha"
+          if test "$head_current" != true; then
+            skip_stale "$branch_sha"
           fi
           # On dev, this reusable workflow is called only after every Tests job
           # succeeds. The Tests run itself is still in progress until this call
           # returns, so add that trusted caller attestation to the API evidence.
           # Build may still be finishing; wait here, after verification images
           # and scans have already run, rather than suppressing those jobs.
-          for attempt in $(seq 1 60); do
-            branch_sha=$(gh api "repos/$REPO/git/ref/heads/$BRANCH" --jq '.object.sha')
-            if test "$branch_sha" != "$SHA"; then
-              echo "::error::Candidate became stale while awaiting verification"
-              exit 1
+          #
+          # The wait ends when every required run for this exact SHA reaches a
+          # terminal state, not after a fixed poll count. A fixed 30-minute
+          # budget expired before dev Builds did (median 59 min, max 76;
+          # bead enhancedchannelmanager-xw7xh). It stays fail-closed:
+          #   - a required run that completed without `success` (failure,
+          #     cancelled, timed_out, ...) refuses at once;
+          #   - no Build run for the SHA refuses after a short grace;
+          #   - completed, successful runs whose evidence the policy still
+          #     denies (wrong SHA, wrong attestation) refuse after 3 checks;
+          #   - a run still in progress past the ceiling refuses;
+          #   - the branch moving to a head the check above does not accept
+          #     skips (not fails) on the next poll, and once more after the
+          #     wait, as the stale check above does.
+          # The job's timeout-minutes sits above the ceiling, so the ceiling's
+          # named error, not a job timeout, is what an overrun reports.
+          ceiling_minutes=120
+          deadline=$(( $(date +%s) + ceiling_minutes * 60 ))
+          missing_build_limit=10
+          missing_build=0
+          denials=0
+          attempt=0
+          while true; do
+            attempt=$((attempt + 1))
+            branch_sha=$(gh_read api "repos/$REPO/git/ref/heads/$BRANCH" --jq '.object.sha')
+            check_head "$branch_sha"
+            if test "$head_current" != true; then
+              echo "Candidate became stale while awaiting verification"
+              skip_stale "$branch_sha"
             fi
-            runs=$(gh api --paginate "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" \
-              --jq '.workflow_runs' | jq -sc 'add // []')
+            pages=$(gh_read api --paginate "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" \
+              --jq '.workflow_runs')
+            # Keep only this repository's push runs on the branch before any
+            # "latest" is chosen: the API also lists a fork pull request's runs
+            # of the same commit, and one of those (say, awaiting approval)
+            # must not shadow the push Build. The policy script filters the
+            # same way; no eligible Build still refuses.
+            runs=$(jq -sc --arg branch "$BRANCH" --arg repo "$REPO" 'add // []
+                | map(select((.name == "Tests" or .name == "Build and Push Docker Image")
+                  and .event == "push" and .head_branch == $branch
+                  and (.head_repository | type) == "object"
+                  and .head_repository.full_name == $repo))' <<<"$pages")
             if test "$TESTS_ATTESTED" = true; then
-              test_run=$(jq -nc --arg sha "$SHA" --arg branch "$BRANCH" \
+              test_run=$(jq -nc --arg sha "$SHA" --arg branch "$BRANCH" --arg repo "$REPO" \
                 '{id: 0, name: "Tests", head_sha: $sha, head_branch: $branch,
                   event: "push", status: "completed", conclusion: "success",
-                  run_number: 2147483647, run_attempt: 1}')
+                  run_number: 2147483647, run_attempt: 1,
+                  head_repository: {full_name: $repo}}')
               runs=$(jq -nc --argjson runs "$runs" --argjson test "$test_run" \
                 '$runs + [$test]')
               trigger="$test_run"
@@ -96,37 +249,95 @@ jobs:
             fi
             build_run_id=$(jq '[.[] | select(.name == "Build and Push Docker Image")]
               | sort_by([.run_number, .run_attempt, .id]) | last | .id // empty' <<<"$runs")
+            # The latest run of each required workflow, selected exactly as
+            # build_run_id above and the policy script select it.
+            latest=$(jq -c 'group_by(.name)
+              | map(sort_by([.run_number, .run_attempt, .id]) | last)' <<<"$runs")
+            unsuccessful=$(jq -r 'map(select(.status == "completed"
+              and .conclusion != "success")
+              | "\(.name) run \(.id) concluded \(.conclusion)") | join("; ")' <<<"$latest")
+            pending=$(jq -r 'map(select(.status != "completed")
+              | "\(.name) run \(.id) is \(.status)") | join("; ")' <<<"$latest")
+            if test -n "$unsuccessful"; then
+              echo "::error::Refusing publication of $SHA: latest $unsuccessful"
+              exit 1
+            fi
             if test -z "$build_run_id"; then
-              decision=""
-            elif gh run download "$build_run_id" --repo "$REPO" \
-              --name verified-image-candidates --dir "/tmp/candidate-attestation-$attempt" 2>/dev/null \
-              && decision=$(python scripts/image_publish_policy.py \
-              --trigger "$trigger" --branch-sha "$branch_sha" --runs "$runs"); then
-              attestation=$(cat "/tmp/candidate-attestation-$attempt/candidate-attestation.json")
+              missing_build=$((missing_build + 1))
+              if test "$missing_build" -ge "$missing_build_limit"; then
+                echo "::error::Refusing publication of $SHA: no Build run exists for it"
+                exit 1
+              fi
+              echo "No Build run for $SHA yet (check $missing_build/$missing_build_limit)"
+            elif test -n "$pending"; then
+              echo "Waiting for terminal runs: $pending"
+            else
+              # Every required run completed successfully: decide now. The run
+              # evidence is checked before the artifact is downloaded, so an
+              # ineligible run's artifact never reaches disk.
               if decision=$(python scripts/image_publish_policy.py \
                 --trigger "$trigger" --branch-sha "$branch_sha" --runs "$runs" \
-                --build-run-id "$build_run_id" --attestation "$attestation"); then
-                break
+                --repository "$REPO" "${successor_args[@]}") \
+                && gh run download "$build_run_id" --repo "$REPO" \
+                --name verified-image-candidates --dir "$RUNNER_TEMP/candidate-attestation-$attempt" 2>/dev/null; then
+                attestation=$(cat "$RUNNER_TEMP/candidate-attestation-$attempt/candidate-attestation.json")
+                if decision=$(python scripts/image_publish_policy.py \
+                  --trigger "$trigger" --branch-sha "$branch_sha" --runs "$runs" \
+                  --repository "$REPO" "${successor_args[@]}" \
+                  --build-run-id "$build_run_id" --attestation "$attestation"); then
+                  break
+                fi
+              fi
+              denials=$((denials + 1))
+              if test "$denials" -ge 3; then
+                echo "::error::Refusing publication of $SHA: the completed runs' evidence was denied $denials times"
+                exit 1
               fi
             fi
-            if test "$attempt" = 60; then
-              echo "::error::Exact-SHA publication authorization did not become green"
+            if test "$(date +%s)" -ge "$deadline"; then
+              echo "::error::Exact-SHA publication authorization did not become green within $ceiling_minutes minutes: ${pending:-no Build run}"
               exit 1
             fi
             sleep 30
           done
-          test "$(jq -r '.sha' <<<"$decision")" = "$SHA"
-          test "$(jq -r '.branch' <<<"$decision")" = "$BRANCH"
-          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
-          echo "build_run_id=$(jq -r '.build_run_id' <<<"$decision")" >> "$GITHUB_OUTPUT"
-          for name in ecm_amd64 ecm_arm64 mcp_amd64 mcp_arm64; do
-            echo "$name=$(jq -r --arg name "$name" '.digests[$name]' <<<"$decision")" >> "$GITHUB_OUTPUT"
-          done
+          # The head may have moved while the decision was made: hold it to
+          # the same rule once more before any output is written.
+          branch_sha=$(gh_read api "repos/$REPO/git/ref/heads/$BRANCH" --jq '.object.sha')
+          check_head "$branch_sha"
+          if test "$head_current" != true; then
+            echo "Candidate became stale after verification"
+            skip_stale "$branch_sha"
+          fi
+          if test "$branch_sha" != "$SHA"; then
+            echo "::notice title=Publishing past documentation-only commits::Candidate $SHA is published although refs/heads/$BRANCH is $branch_sha: every change after it is documentation. The image, its tags and its labels are the candidate's."
+            echo "**Publishing past documentation-only commits**: candidate \`$SHA\`; \`refs/heads/$BRANCH\` is \`$branch_sha\`." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          fi
+          # The policy decision must be for this exact candidate. Name both
+          # values on a mismatch: a bare `test` would end the step silently.
+          decided_sha=$(jq -r '.sha' <<<"$decision")
+          decided_branch=$(jq -r '.branch' <<<"$decision")
+          if test "$decided_sha" != "$SHA"; then
+            echo "::error::Refusing publication of $SHA: the policy decision is for commit '$decided_sha'"
+            exit 1
+          fi
+          if test "$decided_branch" != "$BRANCH"; then
+            echo "::error::Refusing publication of $SHA: the policy decision is for branch '$decided_branch', not '$BRANCH'"
+            exit 1
+          fi
+          {
+            echo "publishable=true"
+            echo "sha=$SHA"
+            echo "branch=$BRANCH"
+            echo "build_run_id=$(jq -r '.build_run_id' <<<"$decision")"
+            for name in ecm_amd64 ecm_arm64 mcp_amd64 mcp_arm64; do
+              echo "$name=$(jq -r --arg name "$name" '.digests[$name]' <<<"$decision")"
+            done
+          } >> "$GITHUB_OUTPUT"
 
   publish-amd64:
     name: Publish Images (AMD64)
     needs: [authorize]
+    if: needs.authorize.outputs.publishable == 'true'
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -136,15 +347,21 @@ jobs:
       ecm_digest: ${{ steps.promote.outputs.ecm_digest }}
       mcp_digest: ${{ steps.promote.outputs.mcp_digest }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.authorize.outputs.sha }}
-      - name: Download exact verified OCI candidates
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh run download '${{ needs.authorize.outputs.build_run_id }}' --repo "$GITHUB_REPOSITORY" --name ecm-amd64-candidate --dir /tmp/candidates
-          gh run download '${{ needs.authorize.outputs.build_run_id }}' --repo "$GITHUB_REPOSITORY" --name mcp-amd64-candidate --dir /tmp/candidates
+      - name: Download the exact verified ECM candidate
+        uses: ./.github/actions/fetch-candidate
+        with:
+          name: ecm-amd64-candidate
+          path: /tmp/candidates
+          run-id: ${{ needs.authorize.outputs.build_run_id }}
+      - name: Download the exact verified MCP candidate
+        uses: ./.github/actions/fetch-candidate
+        with:
+          name: mcp-amd64-candidate
+          path: /tmp/candidates
+          run-id: ${{ needs.authorize.outputs.build_run_id }}
       - name: Verify and promote exact candidates
         id: promote
         env:
@@ -181,6 +398,7 @@ jobs:
   publish-arm64:
     name: Publish Images (ARM64)
     needs: [authorize]
+    if: needs.authorize.outputs.publishable == 'true'
     runs-on: ubuntu-24.04-arm
     permissions:
       actions: read
@@ -190,15 +408,21 @@ jobs:
       ecm_digest: ${{ steps.promote.outputs.ecm_digest }}
       mcp_digest: ${{ steps.promote.outputs.mcp_digest }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.authorize.outputs.sha }}
-      - name: Download exact verified OCI candidates
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh run download '${{ needs.authorize.outputs.build_run_id }}' --repo "$GITHUB_REPOSITORY" --name ecm-arm64-candidate --dir /tmp/candidates
-          gh run download '${{ needs.authorize.outputs.build_run_id }}' --repo "$GITHUB_REPOSITORY" --name mcp-arm64-candidate --dir /tmp/candidates
+      - name: Download the exact verified ECM candidate
+        uses: ./.github/actions/fetch-candidate
+        with:
+          name: ecm-arm64-candidate
+          path: /tmp/candidates
+          run-id: ${{ needs.authorize.outputs.build_run_id }}
+      - name: Download the exact verified MCP candidate
+        uses: ./.github/actions/fetch-candidate
+        with:
+          name: mcp-arm64-candidate
+          path: /tmp/candidates
+          run-id: ${{ needs.authorize.outputs.build_run_id }}
       - name: Verify and promote exact candidates
         id: promote
         env:
@@ -235,16 +459,22 @@ jobs:
   publish-manifests:
     name: Publish Verified Multi-Arch Manifests
     needs: [authorize, publish-amd64, publish-arm64]
+    if: needs.authorize.outputs.publishable == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.authorize.outputs.sha }}
-      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v4
-      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}

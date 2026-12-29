@@ -13,14 +13,14 @@
  * than only through the staging callback.
  *
  * Also covers the probe immediacy statement. Probing writes stream stats the
- * instant it finishes while CLEARING the same data stages; per the PO's
- * 2026-08-15 decision probing stays immediate — a probe result staged and
+ * instant it finishes while CLEARING the same data stages; per the policy decision of
+ * 2026-08-15 probing stays immediate — a probe result staged and
  * applied forty minutes later would be worse than none — so Edit Mode's rule is
  * met by saying so at the point of action, without a mandatory acknowledgement
  * on a routine diagnostic.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ChannelsPane } from './ChannelsPane';
 import { NotificationProvider } from '../contexts/NotificationContext';
@@ -97,11 +97,8 @@ function paneProps(rec: Recorder, overrides: Record<string, unknown>) {
     providers: [],
     selectedChannelId: CHANNEL_ID,
     onChannelSelect: vi.fn(),
-    onChannelUpdate: vi.fn(),
     onChannelDrop: vi.fn(),
     onBulkStreamDrop: vi.fn(),
-    onChannelReorder: vi.fn(),
-    onCreateChannel: vi.fn(),
     onDeleteChannel: vi.fn(),
     searchTerm: '',
     onSearchChange: vi.fn(),
@@ -162,6 +159,29 @@ afterEach(() => {
 });
 
 describe('clearing probe stats from the stream row', () => {
+  it('describes the staged clear by stream name, or in words for a nameless stream, never a stream id', async () => {
+    const user = userEvent.setup();
+    const descriptions: string[] = [];
+    const onStage = (_ids: number[], description?: string) => { descriptions.push(description ?? ''); };
+
+    renderPane({ onStageClearStreamStats: onStage });
+    await expandGroup(user);
+    await user.click(await screen.findByRole('button', { name: 'Reset probe status' }));
+    cleanup();
+
+    renderPane({
+      onStageClearStreamStats: onStage,
+      streams: [{ ...STREAM, name: '' }],
+    });
+    await expandGroup(user);
+    await user.click(await screen.findByRole('button', { name: 'Reset probe status' }));
+
+    expect(descriptions).toEqual([
+      'Clear probe stats for "Stream A"',
+      'Clear probe stats for "a stream whose name ECM could not read"',
+    ]);
+  });
+
   it('stages the clear instead of writing it, from the affordance itself', async () => {
     const user = userEvent.setup();
     const { rec } = renderPane();

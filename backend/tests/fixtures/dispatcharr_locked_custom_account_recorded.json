@@ -1,0 +1,398 @@
+{
+ "capture": {
+  "source": "Live reads and writes against a disposable Dispatcharr 0.35.1 container (zz-throwaway) seeded with synthetic data only: one M3U account serving a 4-stream synthetic playlist from a sibling container, two channel groups created through POST /api/channels/groups/, and two channels created through POST /api/channels/channels/ (one in an API-created group, one in the provider group 'Synth Sports'). Bead enhancedchannelmanager-dfg1k.",
+  "fixture_kind": "literal slice of real responses",
+  "literal_raw_capture": true,
+  "captured_at": "2026-12-25",
+  "dispatcharr_version": "0.35.1",
+  "image": "ghcr.io/dispatcharr/dispatcharr@sha256:0885574e929b77e7b7d2f5ab9715b0b731dc84757411a9543aeb6acef35673f5",
+  "version_response": {
+   "version": "0.35.1",
+   "timestamp": null
+  },
+  "redaction": "Nothing was edited. Every value is synthetic; the accounts carry no credentials (username null, password empty).",
+  "why": "Pins the locked 'custom' account (0.33+): GET /api/m3u/accounts/ returns it with locked=true and, from first boot, the lowest id. Groups created through the API, and any group given a channel that is not auto_created, gain a channel_groups row on it. Groups 2 and 3 below hold rows on both the locked account and the provider, all with auto_channel_sync off, so a 'lowest m3u_account_id wins' collapse picks the locked row. PATCH/PUT/DELETE on the locked account return 400; its group-settings PATCH returns 200 and its refresh 202, so ECM, not Dispatcharr, must keep writes off it. Two refreshes requested on the locked account during this capture left it with status 'error' and last_message 'No M3U source available (missing URL and file)', as the accounts_response shows.",
+  "provider_deleted_note": "Earlier in the same session the first provider account (id 2) was deleted; its groups 1, 3 and 4 survived as unassociated groups, and group 2 ('Synth News', no streams or channels by then) kept only its locked-account row. Group 6 is an empty API-created group."
+ },
+ "accounts_response": {
+  "path": "/api/m3u/accounts/",
+  "status_code": 200,
+  "body": [
+   {
+    "id": 1,
+    "name": "custom",
+    "server_url": null,
+    "file_path": null,
+    "server_group": null,
+    "max_streams": 0,
+    "is_active": true,
+    "created_at": "2026-12-25T20:11:43.678270Z",
+    "updated_at": "2026-12-25T20:11:43.678281Z",
+    "filters": [],
+    "user_agent": null,
+    "profiles": [
+     {
+      "id": 1,
+      "name": "custom Default",
+      "max_streams": 0,
+      "is_active": true,
+      "is_default": true,
+      "current_viewers": 0,
+      "search_pattern": "^(.*)$",
+      "replace_pattern": "$1",
+      "custom_properties": {},
+      "exp_date": null,
+      "account": {
+       "id": 1,
+       "name": "custom",
+       "account_type": "STD",
+       "is_xtream_codes": false
+      }
+     }
+    ],
+    "locked": true,
+    "channel_groups": [
+     {
+      "channel_group": 5,
+      "enabled": true,
+      "auto_channel_sync": false,
+      "auto_sync_channel_start": null,
+      "auto_sync_channel_end": null,
+      "custom_properties": {},
+      "is_stale": false,
+      "last_seen": "2026-12-25T20:14:12.766526Z",
+      "stream_count": 1
+     },
+     {
+      "channel_group": 2,
+      "enabled": true,
+      "auto_channel_sync": false,
+      "auto_sync_channel_start": null,
+      "auto_sync_channel_end": null,
+      "custom_properties": {},
+      "is_stale": false,
+      "last_seen": "2026-12-25T20:14:23.422933Z",
+      "stream_count": 0
+     },
+     {
+      "channel_group": 6,
+      "enabled": true,
+      "auto_channel_sync": false,
+      "auto_sync_channel_start": null,
+      "auto_sync_channel_end": null,
+      "custom_properties": {},
+      "is_stale": false,
+      "last_seen": "2026-12-25T20:14:44.845654Z",
+      "stream_count": 0
+     },
+     {
+      "channel_group": 3,
+      "enabled": true,
+      "auto_channel_sync": false,
+      "auto_sync_channel_start": null,
+      "auto_sync_channel_end": null,
+      "custom_properties": {},
+      "is_stale": false,
+      "last_seen": "2026-12-25T20:20:09.390722Z",
+      "stream_count": 0
+     }
+    ],
+    "refresh_interval": 24,
+    "cron_expression": "",
+    "custom_properties": null,
+    "account_type": "STD",
+    "username": null,
+    "stale_stream_days": 7,
+    "priority": 0,
+    "status": "error",
+    "last_message": "No M3U source available (missing URL and file)",
+    "earliest_expiration": null,
+    "all_expirations": [],
+    "password": "",
+    "enable_vod": false,
+    "auto_enable_new_groups_live": true,
+    "auto_enable_new_groups_vod": true,
+    "auto_enable_new_groups_series": true,
+    "hash_key": null,
+    "exp_date": null
+   },
+   {
+    "id": 3,
+    "name": "zz-synth-b",
+    "server_url": "http://zz-throwaway-dc5-files:8000/synthetic.m3u",
+    "file_path": null,
+    "server_group": null,
+    "max_streams": 0,
+    "is_active": true,
+    "created_at": "2026-12-25T20:19:58.106172Z",
+    "updated_at": "2026-12-25T20:20:00.409925Z",
+    "filters": [],
+    "user_agent": null,
+    "profiles": [
+     {
+      "id": 3,
+      "name": "zz-synth-b Default",
+      "max_streams": 0,
+      "is_active": true,
+      "is_default": true,
+      "current_viewers": 0,
+      "search_pattern": "^(.*)$",
+      "replace_pattern": "$1",
+      "custom_properties": {},
+      "exp_date": null,
+      "account": {
+       "id": 3,
+       "name": "zz-synth-b",
+       "account_type": "STD",
+       "is_xtream_codes": false
+      }
+     }
+    ],
+    "locked": false,
+    "channel_groups": [
+     {
+      "channel_group": 1,
+      "enabled": true,
+      "auto_channel_sync": false,
+      "auto_sync_channel_start": null,
+      "auto_sync_channel_end": null,
+      "custom_properties": {},
+      "is_stale": true,
+      "last_seen": "2026-12-25T20:19:58.137071Z",
+      "stream_count": 0
+     },
+     {
+      "channel_group": 2,
+      "enabled": true,
+      "auto_channel_sync": false,
+      "auto_sync_channel_start": null,
+      "auto_sync_channel_end": null,
+      "custom_properties": {},
+      "is_stale": true,
+      "last_seen": "2026-12-25T20:19:58.137071Z",
+      "stream_count": 2
+     },
+     {
+      "channel_group": 3,
+      "enabled": true,
+      "auto_channel_sync": false,
+      "auto_sync_channel_start": null,
+      "auto_sync_channel_end": null,
+      "custom_properties": {},
+      "is_stale": true,
+      "last_seen": "2026-12-25T20:19:58.137071Z",
+      "stream_count": 1
+     },
+     {
+      "channel_group": 4,
+      "enabled": true,
+      "auto_channel_sync": false,
+      "auto_sync_channel_start": null,
+      "auto_sync_channel_end": null,
+      "custom_properties": {},
+      "is_stale": true,
+      "last_seen": "2026-12-25T20:19:58.137071Z",
+      "stream_count": 1
+     }
+    ],
+    "refresh_interval": 0,
+    "cron_expression": "",
+    "custom_properties": {
+     "enable_vod": false,
+     "auto_enable_new_groups_vod": true,
+     "auto_enable_new_groups_live": true,
+     "auto_enable_new_groups_series": true
+    },
+    "account_type": "STD",
+    "username": null,
+    "stale_stream_days": 7,
+    "priority": 0,
+    "status": "success",
+    "last_message": "Processing completed in 0.3 seconds. Streams: 4 created, 0 updated, 0 marked stale, 0 removed. Total processed: 4.",
+    "earliest_expiration": null,
+    "all_expirations": [],
+    "password": "",
+    "enable_vod": false,
+    "auto_enable_new_groups_live": true,
+    "auto_enable_new_groups_vod": true,
+    "auto_enable_new_groups_series": true,
+    "hash_key": null,
+    "exp_date": null
+   }
+  ]
+ },
+ "groups_response": {
+  "path": "/api/channels/groups/",
+  "status_code": 200,
+  "body": [
+   {
+    "id": 1,
+    "name": "Default Group",
+    "sort_order": null,
+    "min_channel_number": null,
+    "channel_count": 0,
+    "is_custom": false,
+    "m3u_account_count": 1,
+    "m3u_accounts": [
+     {
+      "channel_group": 1,
+      "enabled": true,
+      "auto_channel_sync": false,
+      "auto_sync_channel_start": null,
+      "auto_sync_channel_end": null,
+      "custom_properties": {},
+      "is_stale": true,
+      "last_seen": "2026-12-25T20:19:58.137071Z",
+      "stream_count": 0
+     }
+    ]
+   },
+   {
+    "id": 2,
+    "name": "Synth News",
+    "sort_order": null,
+    "min_channel_number": null,
+    "channel_count": 0,
+    "is_custom": true,
+    "m3u_account_count": 1,
+    "m3u_accounts": [
+     {
+      "channel_group": 2,
+      "enabled": true,
+      "auto_channel_sync": false,
+      "auto_sync_channel_start": null,
+      "auto_sync_channel_end": null,
+      "custom_properties": {},
+      "is_stale": true,
+      "last_seen": "2026-12-25T20:19:58.137071Z",
+      "stream_count": 2
+     }
+    ]
+   },
+   {
+    "id": 3,
+    "name": "Synth Sports",
+    "sort_order": null,
+    "min_channel_number": 301.0,
+    "channel_count": 1,
+    "is_custom": true,
+    "m3u_account_count": 1,
+    "m3u_accounts": [
+     {
+      "channel_group": 3,
+      "enabled": true,
+      "auto_channel_sync": false,
+      "auto_sync_channel_start": null,
+      "auto_sync_channel_end": null,
+      "custom_properties": {},
+      "is_stale": true,
+      "last_seen": "2026-12-25T20:19:58.137071Z",
+      "stream_count": 1
+     }
+    ]
+   },
+   {
+    "id": 4,
+    "name": "Synth Movies",
+    "sort_order": null,
+    "min_channel_number": null,
+    "channel_count": 0,
+    "is_custom": false,
+    "m3u_account_count": 1,
+    "m3u_accounts": [
+     {
+      "channel_group": 4,
+      "enabled": true,
+      "auto_channel_sync": false,
+      "auto_sync_channel_start": null,
+      "auto_sync_channel_end": null,
+      "custom_properties": {},
+      "is_stale": true,
+      "last_seen": "2026-12-25T20:19:58.137071Z",
+      "stream_count": 1
+     }
+    ]
+   },
+   {
+    "id": 5,
+    "name": "zz-manual-empty",
+    "sort_order": null,
+    "min_channel_number": 201.0,
+    "channel_count": 2,
+    "is_custom": true,
+    "m3u_account_count": 0,
+    "m3u_accounts": []
+   },
+   {
+    "id": 6,
+    "name": "zz-manual-empty-2",
+    "sort_order": null,
+    "min_channel_number": null,
+    "channel_count": 0,
+    "is_custom": true,
+    "m3u_account_count": 0,
+    "m3u_accounts": []
+   }
+  ]
+ },
+ "locked_account_writes": [
+  {
+   "method": "PATCH",
+   "path": "/api/m3u/accounts/1/",
+   "request": {
+    "is_active": true
+   },
+   "status": 400,
+   "body": {
+    "error": "Cannot modify or delete a locked M3U account"
+   }
+  },
+  {
+   "method": "PUT",
+   "path": "/api/m3u/accounts/1/",
+   "request": {
+    "name": "custom"
+   },
+   "status": 400,
+   "body": {
+    "error": "Cannot modify or delete a locked M3U account"
+   }
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/m3u/accounts/1/",
+   "request": null,
+   "status": 400,
+   "body": {
+    "error": "Cannot modify or delete a locked M3U account"
+   }
+  },
+  {
+   "method": "PATCH",
+   "path": "/api/m3u/accounts/1/group-settings/",
+   "request": {
+    "group_settings": [
+     {
+      "channel_group": 3,
+      "enabled": true,
+      "auto_channel_sync": false
+     }
+    ]
+   },
+   "status": 200,
+   "body": {
+    "message": "Group settings updated successfully"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/api/m3u/refresh/1/",
+   "request": null,
+   "status": 202,
+   "body": {
+    "success": true,
+    "message": "M3U account 1 refresh initiated."
+   }
+  }
+ ]
+}

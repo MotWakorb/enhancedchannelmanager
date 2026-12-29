@@ -152,6 +152,105 @@ describe('ConditionEditor', () => {
     });
   });
 
+  describe('channel_in_group (GH856)', () => {
+    beforeAll(() => {
+      // jsdom omits scrolling; CustomSelect scrolls the highlighted search result.
+      Element.prototype.scrollIntoView = vi.fn();
+    });
+
+    it('selects a channel group by name, emits an integer ID, and reloads its label', async () => {
+      const user = userEvent.setup();
+      const onChange = vi.fn();
+      server.use(http.get('/api/channel-groups', () => HttpResponse.json([
+        { id: 42, name: 'Sports', channel_count: 2 },
+        { id: 43, name: 'News', channel_count: 1 },
+      ])));
+      const props = { onChange, onRemove: vi.fn() };
+      const { container, rerender } = render(
+        <ConditionEditor {...props} condition={{ type: 'always', connector: 'or' }} />
+      );
+
+      await user.click(screen.getByText('Always'));
+      await user.click(screen.getByText('Channel Group'));
+      expect(onChange).toHaveBeenLastCalledWith({ type: 'channel_in_group', value: '', connector: 'or' });
+      rerender(<ConditionEditor {...props} condition={onChange.mock.lastCall![0]} showValidation />);
+      expect(screen.getByRole('alert')).toHaveTextContent('Value is required');
+
+      const trigger = container.querySelector('.condition-value-select button');
+      expect(trigger).toBeTruthy();
+      await user.click(trigger!);
+      await user.type(screen.getByPlaceholderText('Search...'), 'Sports');
+      await user.click(await screen.findByText('Sports (2)'));
+      expect(onChange).toHaveBeenLastCalledWith({ type: 'channel_in_group', value: 42, connector: 'or' });
+
+      const persisted = JSON.parse(JSON.stringify(onChange.mock.lastCall![0]));
+      rerender(<ConditionEditor {...props} condition={persisted} showValidation />);
+      expect(screen.getByText('Sports (2)')).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      await user.click(container.querySelector('.condition-value-select button')!);
+      await user.click(await screen.findByText('News (1)'));
+      expect(onChange).toHaveBeenLastCalledWith({ type: 'channel_in_group', value: 43, connector: 'or' });
+    });
+  });
+
+  describe('provider_is (M3U account dropdown)', () => {
+    // Policy decision of 2026-08-19 (bead 6qvts): Dispatcharr's internal "custom"
+    // account is filtered from every list/select surface, including this one.
+    it('omits the internal "custom" account from the provider options', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.get('/api/providers', () =>
+          HttpResponse.json([
+            { id: 1, name: 'custom' },
+            { id: 2, name: 'Real Provider' },
+          ])
+        )
+      );
+
+      const { container } = render(
+        <ConditionEditor
+          condition={{ type: 'provider_is', value: '' }}
+          onChange={vi.fn()}
+          onRemove={vi.fn()}
+        />
+      );
+
+      await user.click(container.querySelector('.condition-value-select button')!);
+      expect(await screen.findByText('Real Provider')).toBeInTheDocument();
+      expect(screen.queryByText('custom')).not.toBeInTheDocument();
+      expect(screen.queryByText('custom (internal)')).not.toBeInTheDocument();
+    });
+
+    // Review S5: a saved rule that already targets the hidden account must
+    // show it, labelled, rather than a blank "Select...".
+    it('keeps a saved "custom" provider visible, labelled as internal', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.get('/api/providers', () =>
+          HttpResponse.json([
+            { id: 1, name: 'custom' },
+            { id: 2, name: 'Real Provider' },
+          ])
+        )
+      );
+
+      const { container } = render(
+        <ConditionEditor
+          condition={{ type: 'provider_is', value: 1 }}
+          onChange={vi.fn()}
+          onRemove={vi.fn()}
+        />
+      );
+
+      const trigger = container.querySelector('.condition-value-select button') as HTMLElement;
+      await waitFor(() => expect(trigger).toHaveTextContent('custom (internal)'));
+      await user.click(trigger);
+      const listbox = await screen.findByRole('listbox');
+      const options = Array.from(listbox.querySelectorAll('[role="option"]')).map((o) => o.textContent?.trim());
+      expect(options).toEqual(['custom (internal)', 'Real Provider']);
+    });
+  });
+
   describe('stream_group_is (provider group dropdown)', () => {
     it('parses a stream_group_is condition to the Stream Group Is field with Is operator', () => {
       render(

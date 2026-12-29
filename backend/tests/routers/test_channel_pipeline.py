@@ -12,6 +12,11 @@ from datetime import date, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from models import ChannelPipelineRule, ChannelPipelineExecution, NormalizationRuleGroup
+from routers.channel_pipeline import (
+    BulkUpdateChannelPipelineRulesRequest,
+    CreateChannelPipelineRuleRequest,
+    UpdateChannelPipelineRuleRequest,
+)
 
 
 def _create_normalization_group(session, **overrides):
@@ -76,6 +81,288 @@ def _create_execution(session, **overrides):
     return execution
 
 
+@pytest.mark.parametrize("value", [[True, 2], ["1", 2], [1.0, 2]])
+@pytest.mark.parametrize(
+    "model,payload",
+    [
+        (CreateChannelPipelineRuleRequest, {
+            "name": "Strict providers", "conditions": [], "actions": [],
+        }),
+        (UpdateChannelPipelineRuleRequest, {}),
+        (BulkUpdateChannelPipelineRulesRequest, {"rule_ids": [1]}),
+    ],
+)
+def test_request_models_reject_coerced_required_provider_ids(model, payload, value):
+    with pytest.raises(ValueError):
+        model(**payload, required_provider_ids=value)
+
+
+class TestDuplicateTargetingGH969:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("scope,pin,manual,fold,providers,target", [
+        (True, 42, True, True, [1, 2], 43),
+        (False, None, False, False, [], None),
+        (True, None, False, False, [], 43),
+    ])
+    async def test_create_and_duplicate_preserve_targeting(
+        self, async_client, test_session, scope, pin, manual, fold, providers, target
+    ):
+        targeting = {
+            "match_scope_target_group": scope, "match_scope_group_id": pin,
+            "allow_manual_channel_merge": manual, "fold_match_key": fold,
+            "required_provider_ids": providers, "target_group_id": target,
+            "m3u_account_id": 1,
+        }
+        payload = {
+            "name": "Targeted", "enabled": True,
+            "conditions": [{"type": "stream_name_contains", "value": "Sports"}],
+            "actions": [{"type": "create_channel", "name_template": "{stream_name}",
+                         "group_id": 43}],
+            **targeting,
+        }
+        client = MagicMock()
+        client.get_m3u_accounts = AsyncMock(return_value=[{"id": 1}, {"id": 2}])
+        with patch("routers.channel_pipeline.journal"), patch(
+            "routers.channel_pipeline.get_client", return_value=client
+        ):
+            created = await async_client.post("/api/auto-creation/rules", json=payload)
+            assert created.status_code == 200, created.text
+            source = created.json()
+            original = test_session.get(ChannelPipelineRule, source["id"])
+            original.set_managed_channel_ids([123])
+            original.match_count = 9
+            original.last_run_at = datetime(2026, 1, 1)
+            test_session.commit()
+            source = (await async_client.get(f'/api/auto-creation/rules/{source["id"]}')).json()
+            execution = _create_execution(test_session, rule_id=source["id"])
+            copied = await async_client.post(f'/api/auto-creation/rules/{source["id"]}/duplicate')
+        assert copied.status_code == 200, copied.text
+        clone = copied.json()
+        assert clone["id"] != source["id"]
+        assert clone["name"] == "Targeted (Copy)"
+        assert clone["enabled"] is False
+        for rule_id in [source["id"], clone["id"]]:
+            loaded = await async_client.get(f"/api/auto-creation/rules/{rule_id}")
+            assert loaded.status_code == 200
+            for key, value in targeting.items():
+                assert loaded.json()[key] == value
+            assert loaded.json()["actions"] == payload["actions"]
+            test_session.expire_all()
+            persisted = test_session.get(ChannelPipelineRule, rule_id).to_dict()
+            for key, value in targeting.items():
+                assert persisted[key] == value
+        assert (await async_client.get(f'/api/auto-creation/rules/{source["id"]}')).json() == source
+        assert test_session.get(ChannelPipelineExecution, execution.id).rule_id == source["id"]
+        assert test_session.query(ChannelPipelineExecution).filter_by(rule_id=clone["id"]).count() == 0
+        assert clone["match_count"] == 0
+        assert clone["last_run_at"] is None
+        assert test_session.get(ChannelPipelineRule, clone["id"]).get_managed_channel_ids() == []
+        assert test_session.get(ChannelPipelineRule, source["id"]).get_managed_channel_ids() == [123]
+
+    @pytest.mark.asyncio
+    async def test_omitted_create_targeting_retains_defaults(self, async_client):
+        with patch("routers.channel_pipeline.journal"):
+            created = await async_client.post("/api/auto-creation/rules", json={
+                "name": "Defaults",
+                "conditions": [{"type": "stream_name_contains", "value": "Sports"}],
+                "actions": [{"type": "create_channel", "name_template": "{stream_name}"}],
+            })
+        assert created.status_code == 200, created.text
+        loaded = await async_client.get(f'/api/auto-creation/rules/{created.json()["id"]}')
+        assert loaded.status_code == 200
+        for key, value in {
+            "match_scope_target_group": True, "match_scope_group_id": None,
+            "allow_manual_channel_merge": False, "fold_match_key": False,
+            "required_provider_ids": [], "target_group_id": None,
+        }.items():
+            assert loaded.json()[key] == value
+
+
+class TestChannelGroupConditionGH856:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("value", ["Sports", "42", "", None])
+    async def test_rejects_text_group_values_with_integer_id_error(self, async_client, value):
+        response = await async_client.post("/api/auto-creation/rules", json={
+            "name": "Channel group",
+            "conditions": [{"type": "channel_in_group", "value": value}],
+            "actions": [{"type": "log_match", "message": "Group matched"}],
+        })
+
+        assert response.status_code == 400
+        assert response.json()["detail"]["errors"] == [
+            "conditions[0]: channel_in_group requires a group ID (integer)"
+        ]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("dry_run", [True, False], ids=["preview", "live"])
+    async def test_persisted_group_id_matches_assigned_channels(
+        self, async_client, test_session, test_engine, dry_run
+    ):
+        from sqlalchemy.orm import sessionmaker
+        from channel_pipeline_engine import ChannelPipelineEngine
+
+        condition = {"type": "channel_in_group", "value": 42}
+        with patch("routers.channel_pipeline.journal"):
+            created = await async_client.post("/api/auto-creation/rules", json={
+                "name": "Channel group",
+                "conditions": [condition],
+                "actions": [{"type": "log_match", "message": "Group matched"}],
+            })
+        assert created.status_code == 200, created.text
+        rule_id = created.json()["id"]
+        test_session.expire_all()
+        assert test_session.get(ChannelPipelineRule, rule_id).get_conditions() == [condition]
+        loaded = await async_client.get(f"/api/auto-creation/rules/{rule_id}")
+        assert loaded.status_code == 200
+        assert loaded.json()["conditions"] == [condition]
+
+        client = MagicMock()
+        client.get_channels = AsyncMock(return_value={"count": 2, "results": [
+            {"id": 10, "name": "Sports Channel", "channel_group_id": 42, "streams": [101]},
+            {"id": 11, "name": "News Channel", "channel_group_id": 43, "streams": [102]},
+        ]})
+        client.get_channel_groups = AsyncMock(return_value=[
+            {"id": 42, "name": "Sports"}, {"id": 43, "name": "News"},
+        ])
+        client.get_m3u_accounts = AsyncMock(return_value=[{"id": 1, "name": "Provider"}])
+        client.get_streams = AsyncMock(return_value={"count": 3, "results": [
+            {"id": 101, "name": "Assigned Sports", "group_title": "Other"},
+            {"id": 102, "name": "Assigned News", "group_title": "Sports"},
+            {"id": 103, "name": "Unassigned", "group_title": "Sports"},
+        ]})
+        engine = ChannelPipelineEngine(client)
+        with patch("channel_pipeline_engine.get_session", sessionmaker(bind=test_engine)):
+            result = await engine.run_pipeline(dry_run=dry_run)
+
+        assert result["success"] is True, result
+        assert result["streams_evaluated"] == 3
+        assert result["streams_matched"] == 1
+        assert result["mode"] == ("dry_run" if dry_run else "execute")
+        matched = [entry for entry in result["execution_log"] if entry.get("actions_executed")]
+        assert [entry["stream_id"] for entry in matched] == [101]
+        assert matched[0]["actions_executed"][0]["success"] is True
+        if dry_run:
+            assert [entry["stream_id"] for entry in result["dry_run_results"]] == [101]
+        assert all(call[0].startswith("get_") for call in client.mock_calls)
+
+
+class TestMergeScopeGH970:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("initial_scope", [None, False, True])
+    async def test_false_survives_create_update_and_reopen(
+        self, async_client, test_session, initial_scope
+    ):
+        payload = {
+            "name": "GH970",
+            "conditions": [{"type": "always"}],
+            "actions": [{"type": "create_channel", "group_id": 42, "if_exists": "merge"}],
+            "match_scope_group_id": 42,
+        }
+        if initial_scope is not None:
+            payload["match_scope_target_group"] = initial_scope
+        with patch("routers.channel_pipeline.journal"):
+            created = await async_client.post("/api/channel-pipeline/rules", json=payload)
+            assert created.status_code == 200, created.text
+            rule_id = created.json()["id"]
+            expected = True if initial_scope is None else initial_scope
+            assert created.json()["match_scope_target_group"] is expected
+            test_session.expire_all()
+            assert test_session.get(ChannelPipelineRule, rule_id).match_scope_target_group is expected
+
+            # The editor clears the pin when scope is switched off.
+            updated = await async_client.put(f"/api/channel-pipeline/rules/{rule_id}", json={
+                "match_scope_target_group": False, "match_scope_group_id": None,
+            })
+            assert updated.status_code == 200, updated.text
+            assert updated.json()["match_scope_target_group"] is False
+            renamed = await async_client.put(f"/api/channel-pipeline/rules/{rule_id}", json={"name": "Renamed"})
+            assert renamed.status_code == 200, renamed.text
+
+        test_session.expire_all()
+        persisted = test_session.get(ChannelPipelineRule, rule_id)
+        assert persisted.match_scope_target_group is False
+        assert persisted.match_scope_group_id is None
+        loaded = await async_client.get(f"/api/channel-pipeline/rules/{rule_id}")
+        assert loaded.status_code == 200
+        assert loaded.json()["match_scope_target_group"] is False
+        assert loaded.json()["match_scope_group_id"] is None
+        assert loaded.json()["actions"] == payload["actions"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("dry_run", [True, False], ids=["preview", "live"])
+    @pytest.mark.parametrize("scope,pin,merges", [
+        (None, None, False), (True, None, False),
+        (False, None, True), (False, 42, True), (True, 43, True),
+    ])
+    async def test_persisted_scope_controls_pipeline_lookup(
+        self, async_client, test_session, test_engine, dry_run, scope, pin, merges
+    ):
+        from sqlalchemy.orm import sessionmaker
+        from channel_pipeline_engine import ChannelPipelineEngine
+
+        payload = {
+            "name": "GH970 merge", "conditions": [{"type": "always"}],
+            "actions": [{"type": "create_channel", "name_template": "{stream_name}",
+                         "group_id": 42, "if_exists": "merge"}],
+            "match_scope_group_id": pin, "orphan_action": "none",
+        }
+        if scope is not None:
+            payload["match_scope_target_group"] = True
+        with patch("routers.channel_pipeline.journal"):
+            created = await async_client.post("/api/channel-pipeline/rules", json=payload)
+            assert created.status_code == 200, created.text
+            if scope is False:
+                updated = await async_client.put(
+                    f"/api/channel-pipeline/rules/{created.json()['id']}",
+                    json={"match_scope_target_group": False},
+                )
+                assert updated.status_code == 200, updated.text
+        test_session.expire_all()
+        persisted = test_session.get(ChannelPipelineRule, created.json()["id"])
+        assert persisted.match_scope_target_group is (True if scope is None else scope)
+        assert persisted.match_scope_group_id == pin
+
+        channel = {"id": 10, "name": "ESPN", "channel_group_id": 43,
+                   "channel_number": 100, "streams": [100], "auto_created": True}
+        client = MagicMock()
+        client.get_channels = AsyncMock(return_value={"count": 1, "results": [channel]})
+        client.get_channel = AsyncMock(return_value=channel)
+        client.get_channel_groups = AsyncMock(return_value=[
+            {"id": 42, "name": "Target"}, {"id": 43, "name": "Other"},
+        ])
+        client.get_m3u_accounts = AsyncMock(return_value=[{"id": 1, "name": "Provider"}])
+        client.get_streams = AsyncMock(return_value={"count": 1, "results": [
+            {"id": 101, "name": "ESPN", "m3u_account": 1},
+        ]})
+        client.create_channel = AsyncMock(side_effect=lambda data: {"id": 20, **data})
+        client.update_channel = AsyncMock(return_value={**channel, "streams": [100, 101]})
+        engine = ChannelPipelineEngine(client)
+        with patch("channel_pipeline_engine.get_session", sessionmaker(bind=test_engine)):
+            result = await engine.run_pipeline(dry_run=dry_run)
+
+        assert result["success"] is True, result
+        assert result["streams_matched"] == 1
+        assert result["channels_created"] == (0 if merges else 1)
+        assert result["streams_merged"] == (1 if merges else 0)
+        entries = [entry for entry in result["execution_log"] if entry.get("actions_executed")]
+        action = entries[0]["actions_executed"][0]
+        assert action["success"] is True, action
+        if merges:
+            assert action["entity_id"] == 10
+        elif not dry_run:
+            assert action["entity_id"] == 20
+        if dry_run:
+            client.create_channel.assert_not_awaited()
+            client.update_channel.assert_not_awaited()
+        elif merges:
+            client.create_channel.assert_not_awaited()
+            client.update_channel.assert_awaited_with(10, {"streams": [100, 101]})
+        else:
+            client.create_channel.assert_awaited_once()
+            assert client.create_channel.call_args.args[0]["channel_group_id"] == 42
+            client.update_channel.assert_not_awaited()
+
+
 class TestGetChannelPipelineRules:
     """Tests for GET /api/auto-creation/rules."""
 
@@ -98,6 +385,17 @@ class TestGetChannelPipelineRules:
         assert len(rules) == 2
         assert rules[0]["name"] == "First"
         assert rules[1]["name"] == "Second"
+
+    @pytest.mark.asyncio
+    async def test_malformed_required_provider_state_does_not_break_rule_reads(
+        self, async_client, test_session
+    ):
+        _create_rule(test_session, name="Malformed", required_provider_ids="{}")
+
+        response = await async_client.get("/api/auto-creation/rules")
+
+        assert response.status_code == 200
+        assert response.json()["rules"][0]["required_provider_ids"] == []
 
 
 class TestGetChannelPipelineRule:
@@ -139,6 +437,67 @@ class TestCreateChannelPipelineRule:
         data = response.json()
         assert data["name"] == "New Rule"
         assert data["enabled"] is True
+
+    @pytest.mark.asyncio
+    async def test_round_trips_required_provider_ids(self, async_client):
+        provider_client = MagicMock()
+        provider_client.get_m3u_accounts = AsyncMock(return_value=[
+            {"id": 11, "name": "Primary"},
+            {"id": 22, "name": "Backup"},
+        ])
+        with patch("routers.channel_pipeline.get_client", return_value=provider_client), \
+             patch("channel_pipeline_schema.validate_rule", return_value={"valid": True, "errors": []}), \
+             patch("routers.channel_pipeline.journal"):
+            response = await async_client.post("/api/auto-creation/rules", json={
+                "name": "Redundant sports",
+                "conditions": [{"type": "always"}],
+                "actions": [{"type": "create_channel", "name_template": "{stream_name}"}],
+                "required_provider_ids": [22, 11, 22],
+            })
+
+        assert response.status_code == 200, response.text
+        assert response.json()["required_provider_ids"] == [11, 22]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("value", "expected_status"),
+        [([11], 422), ([11, "bad"], 422), ([11, 999], 422)],
+        ids=["fewer-than-two", "malformed", "missing-reference"],
+    )
+    async def test_rejects_invalid_required_provider_ids(
+        self, async_client, value, expected_status
+    ):
+        provider_client = MagicMock()
+        provider_client.get_m3u_accounts = AsyncMock(return_value=[
+            {"id": 11, "name": "Primary"},
+            {"id": 22, "name": "Backup"},
+        ])
+        with patch("routers.channel_pipeline.get_client", return_value=provider_client):
+            response = await async_client.post("/api/auto-creation/rules", json={
+                "name": "Invalid coverage",
+                "conditions": [{"type": "always"}],
+                "actions": [{"type": "create_channel", "name_template": "{stream_name}"}],
+                "required_provider_ids": value,
+            })
+
+        assert response.status_code == expected_status
+        if value == [11, 999]:
+            assert response.json()["detail"]["invalid_required_provider_ids"] == [999]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("value", [[True, 2], ["1", 2], [1.0, 2]])
+    async def test_rejects_coerced_required_provider_ids_without_creating(
+        self, async_client, test_session, value
+    ):
+        response = await async_client.post("/api/auto-creation/rules", json={
+            "name": "Coerced coverage",
+            "conditions": [{"type": "always"}],
+            "actions": [{"type": "skip"}],
+            "required_provider_ids": value,
+        })
+
+        assert response.status_code == 422
+        assert test_session.query(ChannelPipelineRule).count() == 0
 
     @pytest.mark.asyncio
     async def test_round_trips_active_date_window(self, async_client):
@@ -291,6 +650,50 @@ class TestUpdateChannelPipelineRule:
 
         assert response.status_code == 200
         assert response.json()["name"] == "New Name"
+
+    @pytest.mark.asyncio
+    async def test_updates_and_clears_required_provider_ids(
+        self, async_client, test_session
+    ):
+        rule = _create_rule(test_session, name="Coverage update")
+        provider_client = MagicMock()
+        provider_client.get_m3u_accounts = AsyncMock(return_value=[
+            {"id": 11, "name": "Primary"},
+            {"id": 22, "name": "Backup"},
+        ])
+        with patch("routers.channel_pipeline.get_client", return_value=provider_client), \
+             patch("routers.channel_pipeline.journal"):
+            updated = await async_client.put(
+                f"/api/auto-creation/rules/{rule.id}",
+                json={"required_provider_ids": [22, 11]},
+            )
+            cleared = await async_client.put(
+                f"/api/auto-creation/rules/{rule.id}",
+                json={"required_provider_ids": []},
+            )
+
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["required_provider_ids"] == [11, 22]
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["required_provider_ids"] == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("value", [[True, 2], ["1", 2], [1.0, 2]])
+    async def test_rejects_coerced_required_providers_atomically(
+        self, async_client, test_session, value
+    ):
+        rule = _create_rule(test_session, name="Unchanged", enabled=False)
+
+        response = await async_client.put(
+            f"/api/auto-creation/rules/{rule.id}",
+            json={"name": "Mutated", "enabled": True, "required_provider_ids": value},
+        )
+
+        assert response.status_code == 422
+        test_session.expire_all()
+        stored = test_session.get(ChannelPipelineRule, rule.id)
+        assert stored.name == "Unchanged"
+        assert stored.enabled is False
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -717,6 +1120,93 @@ class TestBulkUpdateChannelPipelineRules:
     """Tests for POST /api/auto-creation/rules/bulk-update."""
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("sort_patch", [
+        {"sort_field": None, "sort_order": "asc", "sort_regex": None},
+        {"sort_field": "group_name", "sort_order": "desc"},
+        {"orphan_action": "none"},
+    ])
+    async def test_gh968_sort_patch_persists_without_changing_untouched_fields(
+        self, async_client, test_session, sort_patch
+    ):
+        from models import JournalEntry
+
+        rules = [
+            _create_rule(
+                test_session, name=f"GH968 {index}", sort_field=sort_field,
+                stream_sort_field="quality", probe_on_sort=True,
+                skip_struck_streams=True,
+            )
+            for index, sort_field in enumerate(["stream_name", "quality", "provider_order"])
+        ]
+        before = {rule.id: rule.to_dict() for rule in rules}
+        ids = [rule.id for rule in rules[:2]]
+        history = _create_execution(test_session, rule_id=ids[0])
+        history_before = history.to_dict()
+
+        response = await async_client.post(
+            "/api/channel-pipeline/rules/bulk-update",
+            json={"rule_ids": ids, **sort_patch},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["updated_count"] == 2
+        expected_sort = {
+            rid: sort_patch.get("sort_field", before[rid]["sort_field"])
+            for rid in ids
+        }
+        assert {r["id"]: r["sort_field"] for r in response.json()["rules"]} == expected_sort
+
+        test_session.expire_all()
+        for rule in rules:
+            reopened = await async_client.get(f"/api/channel-pipeline/rules/{rule.id}")
+            assert reopened.status_code == 200
+            expected = {**before[rule.id], **(sort_patch if rule.id in ids else {})}
+            for field, value in expected.items():
+                if field != "updated_at":
+                    assert reopened.json()[field] == value, field
+            assert test_session.get(ChannelPipelineRule, rule.id).sort_field == expected["sort_field"]
+        assert test_session.get(ChannelPipelineExecution, history.id).to_dict() == history_before
+
+        entries = test_session.query(JournalEntry).filter_by(action_type="bulk_update").all()
+        assert {entry.entity_id for entry in entries} == set(ids)
+        assert len({entry.batch_id for entry in entries}) == 1
+        for entry in entries:
+            changed = {
+                key: value for key, value in sort_patch.items()
+                if before[entry.entity_id][key] != value
+            }
+            assert json.loads(entry.before_value) == {
+                key: before[entry.entity_id][key] for key in changed
+            }
+            assert json.loads(entry.after_value) == changed
+
+        # Repeating the same choice is a no-op, not another history action.
+        repeated = await async_client.post(
+            "/api/channel-pipeline/rules/bulk-update",
+            json={"rule_ids": ids, **sort_patch},
+        )
+        assert repeated.status_code == 200
+        assert test_session.query(JournalEntry).filter_by(action_type="bulk_update").count() == 2
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("sort_patch,expected", [
+        ({"sort_field": None}, None),
+        ({"sort_field": ""}, None),
+        ({"name": "Renamed"}, "stream_name"),
+    ])
+    async def test_gh968_shared_single_update_sort_presence(
+        self, async_client, test_session, sort_patch, expected
+    ):
+        rule = _create_rule(test_session, sort_field="stream_name")
+        response = await async_client.put(
+            f"/api/channel-pipeline/rules/{rule.id}", json=sort_patch,
+        )
+        assert response.status_code == 200, response.text
+        reopened = await async_client.get(f"/api/channel-pipeline/rules/{rule.id}")
+        assert reopened.json()["sort_field"] == expected
+        test_session.expire_all()
+        assert test_session.get(ChannelPipelineRule, rule.id).sort_field == expected
+
+    @pytest.mark.asyncio
     async def test_updates_multiple_rules(self, async_client, test_session):
         """Applies the same scalar updates to several rules."""
         r1 = _create_rule(test_session, name="BulkA", run_on_refresh=False, orphan_action="delete")
@@ -736,6 +1226,84 @@ class TestBulkUpdateChannelPipelineRules:
         assert test_session.query(ChannelPipelineRule).get(r1.id).run_on_refresh is True
         assert test_session.query(ChannelPipelineRule).get(r1.id).orphan_action == "none"
         assert test_session.query(ChannelPipelineRule).get(r2.id).run_on_refresh is True
+
+    @pytest.mark.asyncio
+    async def test_updates_required_providers_for_all_rules(self, async_client, test_session):
+        r1 = _create_rule(test_session, name="Bulk providers A")
+        r2 = _create_rule(test_session, name="Bulk providers B")
+        provider_client = MagicMock()
+        provider_client.get_m3u_accounts = AsyncMock(return_value=[
+            {"id": 11, "name": "Primary"},
+            {"id": 22, "name": "Backup"},
+        ])
+
+        with patch("routers.channel_pipeline.get_client", return_value=provider_client), \
+             patch("routers.channel_pipeline.journal"):
+            response = await async_client.post(
+                "/api/auto-creation/rules/bulk-update",
+                json={
+                    "rule_ids": [r1.id, r2.id],
+                    "required_provider_ids": [22, 11],
+                },
+            )
+
+        assert response.status_code == 200, response.text
+        test_session.expire_all()
+        assert test_session.get(ChannelPipelineRule, r1.id).get_required_provider_ids() == [11, 22]
+        assert test_session.get(ChannelPipelineRule, r2.id).get_required_provider_ids() == [11, 22]
+
+    @pytest.mark.asyncio
+    async def test_rejects_missing_bulk_required_provider_before_any_mutation(
+        self, async_client, test_session
+    ):
+        r1 = _create_rule(test_session, name="Bulk invalid provider A", enabled=False)
+        r2 = _create_rule(test_session, name="Bulk invalid provider B", enabled=False)
+        provider_client = MagicMock()
+        provider_client.get_m3u_accounts = AsyncMock(return_value=[
+            {"id": 11, "name": "Primary"},
+            {"id": 22, "name": "Backup"},
+        ])
+        mock_journal = MagicMock()
+
+        with patch("routers.channel_pipeline.get_client", return_value=provider_client), \
+             patch("routers.channel_pipeline.journal", mock_journal):
+            response = await async_client.post(
+                "/api/auto-creation/rules/bulk-update",
+                json={
+                    "rule_ids": [r1.id, r2.id],
+                    "required_provider_ids": [11, 999],
+                    "enabled": True,
+                },
+            )
+
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"]["invalid_required_provider_ids"] == [999]
+        assert mock_journal.log_entry.call_count == 0
+        test_session.expire_all()
+        assert test_session.get(ChannelPipelineRule, r1.id).enabled is False
+        assert test_session.get(ChannelPipelineRule, r2.id).enabled is False
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("value", [[True, 2], ["1", 2], [1.0, 2]])
+    async def test_rejects_coerced_required_providers_atomically(
+        self, async_client, test_session, value
+    ):
+        r1 = _create_rule(test_session, name="Bulk strict A", enabled=False)
+        r2 = _create_rule(test_session, name="Bulk strict B", enabled=False)
+
+        response = await async_client.post(
+            "/api/auto-creation/rules/bulk-update",
+            json={
+                "rule_ids": [r1.id, r2.id],
+                "enabled": True,
+                "required_provider_ids": value,
+            },
+        )
+
+        assert response.status_code == 422
+        test_session.expire_all()
+        assert test_session.get(ChannelPipelineRule, r1.id).enabled is False
+        assert test_session.get(ChannelPipelineRule, r2.id).enabled is False
 
     @pytest.mark.asyncio
     async def test_clears_windows_and_rejects_atomically(self, async_client, test_session):
@@ -1498,6 +2066,171 @@ class TestRunAutoCreationPipeline:
             await _asyncio.sleep(0)
 
 
+class TestRunSelectedChannelPipelineRules:
+    """Tests for the strict, atomic selected-rule run endpoint."""
+
+    @pytest.mark.asyncio
+    async def test_rejects_empty_and_duplicate_rule_ids(self, async_client):
+        empty = await async_client.post(
+            "/api/channel-pipeline/run-selected", json={"rule_ids": []}
+        )
+        duplicate = await async_client.post(
+            "/api/channel-pipeline/run-selected", json={"rule_ids": [7, 7]}
+        )
+
+        assert empty.status_code == 400
+        assert empty.json()["detail"]["code"] == "empty_rule_selection"
+        assert duplicate.status_code == 400
+        assert duplicate.json()["detail"]["code"] == "duplicate_rule_ids"
+
+    @pytest.mark.asyncio
+    async def test_rejects_unknown_rule_without_enqueuing(self, async_client):
+        response = await async_client.post(
+            "/api/channel-pipeline/run-selected", json={"rule_ids": [99999]}
+        )
+
+        assert response.status_code == 404
+        assert response.json()["detail"] == {
+            "code": "unknown_rule_ids",
+            "message": "Selected rules were not found",
+            "rule_ids": [99999],
+        }
+
+    @pytest.mark.asyncio
+    async def test_rejects_entire_partially_eligible_selection(
+        self, async_client, test_session
+    ):
+        enabled = _create_rule(test_session, name="Runnable", priority=2)
+        disabled = _create_rule(
+            test_session, name="Disabled", priority=1, enabled=False
+        )
+        inactive = _create_rule(
+            test_session,
+            name="Not started",
+            priority=3,
+            active_from=date(2099, 1, 1),
+        )
+
+        response = await async_client.post(
+            "/api/channel-pipeline/run-selected",
+            json={"rule_ids": [enabled.id, disabled.id, inactive.id]},
+        )
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == {
+            "code": "selected_rules_not_runnable",
+            "message": "Every selected rule must be runnable",
+            "issues": [
+                {"rule_id": disabled.id, "rule_name": "Disabled", "reason": "disabled"},
+                {"rule_id": inactive.id, "rule_name": "Not started", "reason": "inactive"},
+            ],
+        }
+        assert test_session.query(ChannelPipelineExecution).count() == 0
+
+    @pytest.mark.asyncio
+    async def test_rejects_invalid_stored_rule(self, async_client, test_session):
+        invalid = _create_rule(
+            test_session,
+            name="Invalid stored rule",
+            conditions=json.dumps([{"type": "not_a_condition"}]),
+            actions=json.dumps([]),
+        )
+
+        response = await async_client.post(
+            "/api/channel-pipeline/run-selected", json={"rule_ids": [invalid.id]}
+        )
+
+        assert response.status_code == 409
+        detail = response.json()["detail"]
+        assert detail["code"] == "selected_rules_not_runnable"
+        assert detail["issues"][0]["rule_id"] == invalid.id
+        assert detail["issues"][0]["reason"] == "invalid"
+        assert detail["issues"][0]["errors"]
+
+    @pytest.mark.asyncio
+    async def test_rejects_event_sync_rule_disabled_in_nested_config(
+        self, async_client, test_session
+    ):
+        from tests.event_sync_fixtures import event_sync_config
+
+        config = event_sync_config()
+        config["enabled"] = False
+        nested_disabled = _create_rule(
+            test_session,
+            name="Nested disabled",
+            event_sync_config=json.dumps(config),
+        )
+
+        response = await async_client.post(
+            "/api/channel-pipeline/run-selected",
+            json={"rule_ids": [nested_disabled.id]},
+        )
+
+        assert response.status_code == 409
+        assert response.json()["detail"]["issues"] == [{
+            "rule_id": nested_disabled.id,
+            "rule_name": "Nested disabled",
+            "reason": "disabled",
+        }]
+        assert test_session.query(ChannelPipelineExecution).count() == 0
+
+    @pytest.mark.asyncio
+    async def test_enqueues_exact_selection_in_canonical_order_and_records_scope(
+        self, async_client, test_session
+    ):
+        import asyncio as _asyncio
+
+        later = _create_rule(test_session, name="Later", priority=20)
+        first = _create_rule(test_session, name="First", priority=10)
+        unselected = _create_rule(test_session, name="Unselected", priority=0)
+        gate = _asyncio.Event()
+
+        async def slow_run_pipeline(*args, **kwargs):
+            await gate.wait()
+            return {"success": True}
+
+        mock_engine = AsyncMock()
+        mock_engine.run_pipeline = AsyncMock(side_effect=slow_run_pipeline)
+        with patch(
+            "channel_pipeline_engine.get_channel_pipeline_engine",
+            return_value=mock_engine,
+        ):
+            response = await async_client.post(
+                "/api/channel-pipeline/run-selected",
+                json={"rule_ids": [later.id, first.id], "dry_run": False},
+            )
+
+        assert response.status_code == 202, response.text
+        execution_id = response.json()["execution_id"]
+        call = mock_engine.run_pipeline.call_args.kwargs
+        assert call["rule_ids"] == [first.id, later.id]
+        assert call["require_all_rule_ids"] is True
+        assert unselected.id not in call["rule_ids"]
+
+        test_session.expire_all()
+        execution = test_session.get(ChannelPipelineExecution, execution_id)
+        assert execution.to_dict()["run_scope"] == "selected"
+        assert execution.to_dict()["selected_rule_ids"] == [first.id, later.id]
+        assert execution.to_dict()["selected_rule_outcomes"] == [
+            {
+                "rule_id": first.id,
+                "rule_name": "First",
+                "rule_kind": "standard",
+                "status": "pending",
+            },
+            {
+                "rule_id": later.id,
+                "rule_name": "Later",
+                "rule_kind": "standard",
+                "status": "pending",
+            },
+        ]
+
+        gate.set()
+        for _ in range(20):
+            await _asyncio.sleep(0)
+
+
 class TestRunChannelPipelineRule:
     """Tests for POST /api/auto-creation/rules/{rule_id}/run (background-task pattern)."""
 
@@ -1613,6 +2346,43 @@ class TestGetExecutions:
         assert len(data["executions"]) == 2
 
     @pytest.mark.asyncio
+    async def test_pagination_is_stable_when_start_times_tie(self, async_client, test_session):
+        started_at = datetime(2026, 9, 2, 12, 0, 0)
+        executions = [
+            _create_execution(test_session, started_at=started_at)
+            for _ in range(4)
+        ]
+
+        first_page = await async_client.get(
+            "/api/auto-creation/executions", params={"limit": 2, "offset": 0}
+        )
+        second_page = await async_client.get(
+            "/api/auto-creation/executions", params={"limit": 2, "offset": 2}
+        )
+
+        assert first_page.status_code == 200
+        assert second_page.status_code == 200
+        assert [item["id"] for item in first_page.json()["executions"]] == [
+            executions[3].id,
+            executions[2].id,
+        ]
+        assert [item["id"] for item in second_page.json()["executions"]] == [
+            executions[1].id,
+            executions[0].id,
+        ]
+
+    @pytest.mark.asyncio
+    async def test_unfiltered_history_is_bounded(self, async_client, test_session):
+        for _ in range(51):
+            _create_execution(test_session)
+
+        response = await async_client.get("/api/auto-creation/executions")
+
+        assert response.status_code == 200
+        assert response.json()["total"] == 51
+        assert len(response.json()["executions"]) == 50
+
+    @pytest.mark.asyncio
     async def test_has_snapshot_flag(self, async_client, test_session):
         """Each execution carries a derived has_snapshot boolean (ADR-010 §D6):
         true for executions that have an ChannelPipelineSnapshot row, false
@@ -1703,6 +2473,140 @@ class TestGetExecution:
         data = response.json()
         assert data["status"] == "completed"
         assert "conflicts" in data
+
+    @pytest.mark.asyncio
+    async def test_filters_stored_log_before_response_limit(self, async_client, test_session):
+        """A match after the former 500-entry response window remains searchable."""
+        execution = _create_execution(test_session, mode="dry_run")
+        execution.set_execution_log([
+            {
+                "stream_id": index,
+                "stream_name": f"Recent stream {index}",
+                "actions_executed": [{
+                    "type": "skip",
+                    "description": "Stream skipped",
+                    "success": True,
+                }],
+            }
+            for index in range(500)
+        ] + [{
+            "stream_id": 501,
+            "stream_name": "Older %_ needle stream",
+            "actions_executed": [{
+                "type": "merge_stream",
+                "description": "Merged into channel",
+                "success": False,
+            }],
+        }])
+        test_session.commit()
+
+        response = await async_client.get(
+            f"/api/auto-creation/executions/{execution.id}",
+            params={
+                "include_log": "true",
+                "log_search": "%_ NEEDLE",
+                "log_categories": "merged,errors",
+            },
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert [entry["stream_id"] for entry in data["execution_log"]] == [501]
+        assert data["execution_log_total"] == 501
+        assert data["execution_log_filtered_total"] == 1
+        assert data["execution_log_limit"] == 500
+        assert data["execution_log_offset"] == 0
+        assert data["execution_log_filter_counts"]["skipped"] == 500
+        assert data["execution_log_filter_counts"]["merged"] == 1
+        assert data["execution_log_filter_counts"]["errors"] == 1
+
+    @pytest.mark.asyncio
+    async def test_unfiltered_stored_log_respects_response_limit(
+        self, async_client, test_session
+    ):
+        execution = _create_execution(test_session)
+        execution.set_execution_log([
+            {
+                "stream_id": index,
+                "stream_name": f"Stream {index}",
+                "actions_executed": [{"type": "skip", "success": True}],
+            }
+            for index in range(501)
+        ])
+        test_session.commit()
+
+        response = await async_client.get(
+            f"/api/auto-creation/executions/{execution.id}",
+            params={"include_log": "true"},
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert len(data["execution_log"]) == 500
+        assert data["execution_log_total"] == 501
+        assert data["execution_log_filtered_total"] == 501
+        assert data["execution_log_limit"] == 500
+        assert data["execution_log_offset"] == 0
+
+    @pytest.mark.asyncio
+    async def test_log_category_filters_use_or_semantics(self, async_client, test_session):
+        execution = _create_execution(test_session)
+        execution.set_execution_log([
+            {
+                "stream_id": 1,
+                "stream_name": "Created",
+                "actions_executed": [{"type": "create_channel", "success": True}],
+            },
+            {
+                "stream_id": 2,
+                "stream_name": "Assigned",
+                "actions_executed": [{"type": "assign_epg", "success": True}],
+            },
+            {
+                "stream_id": 3,
+                "stream_name": "Uncategorized",
+                "actions_executed": [{"type": "log_match", "success": True}],
+            },
+        ])
+        test_session.commit()
+
+        response = await async_client.get(
+            f"/api/auto-creation/executions/{execution.id}",
+            params={
+                "include_log": "true",
+                "log_categories": "assigned,created",
+                "log_limit": 1,
+                "log_offset": 1,
+            },
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["execution_log_filtered_total"] == 2
+        assert [entry["stream_id"] for entry in data["execution_log"]] == [2]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("params", "expected_status"),
+        [
+            ({"include_log": "true", "log_categories": "created,unknown"}, 422),
+            ({"include_log": "true", "log_limit": 501}, 422),
+            ({"include_log": "true", "log_limit": 0}, 422),
+            ({"include_log": "true", "log_offset": -1}, 422),
+            ({"include_log": "true", "log_search": "x" * 201}, 422),
+        ],
+    )
+    async def test_rejects_invalid_log_filter_queries(
+        self, async_client, test_session, params, expected_status
+    ):
+        execution = _create_execution(test_session)
+
+        response = await async_client.get(
+            f"/api/auto-creation/executions/{execution.id}",
+            params=params,
+        )
+
+        assert response.status_code == expected_status
 
     @pytest.mark.asyncio
     async def test_returns_404(self, async_client):
@@ -1806,6 +2710,203 @@ class TestRollbackExecution:
         assert response.status_code == 400
 
     @pytest.mark.asyncio
+    async def test_numbers_left_as_found_are_reported_and_journaled(self, async_client):
+        """Bead wbqlf: the skip list reaches the caller and the journal says so."""
+        skipped = [{
+            "channelId": 3, "channelName": "CNN", "previousNumber": 7,
+            "baselineNumber": 120, "serverNumber": 555, "reason": "changed_since_run",
+        }]
+        mock_engine = AsyncMock()
+        mock_engine.rollback_execution.return_value = {
+            "success": True, "rule_name": "Sports Rule",
+            "entities_removed": 0, "entities_restored": 0,
+            "skipped_number_restores": skipped,
+        }
+        with patch("channel_pipeline_engine.get_channel_pipeline_engine", return_value=mock_engine), \
+             patch("routers.channel_pipeline.journal") as journal_mock:
+            response = await async_client.post("/api/auto-creation/executions/1/rollback")
+        assert response.status_code == 200
+        assert response.json()["skipped_number_restores"] == skipped
+        description = journal_mock.log_entry.call_args.kwargs["description"]
+        assert description.endswith(", left 1 channel number(s) as found")
+
+    @pytest.mark.asyncio
+    async def test_field_overwrites_and_skips_are_reported_and_journaled(self, async_client):
+        """Bead hjtln.30: both field lists reach the caller and the journal."""
+        overwritten = [{
+            "channelId": 3, "channelName": "CNN", "field": "tvg_id",
+            "replacedValue": "mine", "restoredValue": "a", "runValue": "b",
+            "reason": "changed_since_run",
+        }]
+        skipped = [{
+            "channelId": 4, "channelName": "BBC", "field": "logo_id",
+            "previousValue": 5, "reason": "channel_deleted",
+        }]
+        mock_engine = AsyncMock()
+        mock_engine.rollback_execution.return_value = {
+            "success": True, "rule_name": "Sports Rule",
+            "entities_removed": 0, "entities_restored": 2,
+            "skipped_number_restores": [],
+            "overwritten_field_changes": overwritten,
+            "skipped_field_restores": skipped,
+        }
+        with patch("channel_pipeline_engine.get_channel_pipeline_engine", return_value=mock_engine), \
+             patch("routers.channel_pipeline.journal") as journal_mock:
+            response = await async_client.post("/api/auto-creation/executions/1/rollback")
+        assert response.status_code == 200
+        assert response.json()["overwritten_field_changes"] == overwritten
+        assert response.json()["skipped_field_restores"] == skipped
+        description = journal_mock.log_entry.call_args.kwargs["description"]
+        assert description.endswith(
+            ", overwrote 1 later field change(s), could not restore 1 field(s)"
+        )
+
+    @pytest.mark.asyncio
+    async def test_restored_numbers_another_channel_uses_are_reported_and_journaled(self, async_client):
+        """Bead 96wbv: one channel whose restored number two other channels
+        use is counted once."""
+        collisions = [
+            {"channelId": 3, "channelName": "CNN", "number": 105,
+             "otherChannelId": 8, "otherChannelName": "ESPN"},
+            {"channelId": 3, "channelName": "CNN", "number": 105,
+             "otherChannelId": 9, "otherChannelName": "TNT"},
+        ]
+        mock_engine = AsyncMock()
+        mock_engine.rollback_execution.return_value = {
+            "success": True, "rule_name": "Sports Rule",
+            "entities_removed": 0, "entities_restored": 1,
+            "skipped_number_restores": [],
+            "overwritten_field_changes": [],
+            "skipped_field_restores": [],
+            "number_collisions": collisions,
+            "number_collisions_checked": True,
+        }
+        with patch("channel_pipeline_engine.get_channel_pipeline_engine", return_value=mock_engine), \
+             patch("routers.channel_pipeline.journal") as journal_mock:
+            response = await async_client.post("/api/auto-creation/executions/1/rollback")
+        assert response.status_code == 200
+        assert response.json()["number_collisions"] == collisions
+        description = journal_mock.log_entry.call_args.kwargs["description"]
+        assert description.endswith(
+            ", restored 1 channel number(s) another channel also uses"
+        )
+
+    @pytest.mark.asyncio
+    async def test_replaced_stream_lists_are_reported_and_journaled(self, async_client):
+        """Review M1 (round 1): a run that merged nothing has its recorded
+        stream lists written back; each list that changed is counted."""
+        changes = [{
+            "channelId": 3, "channelName": "CNN", "removedStreams": [{"id": 12}],
+            "restoredStreams": [], "orderOnly": False,
+        }]
+        mock_engine = AsyncMock()
+        mock_engine.rollback_execution.return_value = {
+            "success": True, "rule_name": "Sports Rule",
+            "entities_removed": 0, "entities_restored": 1,
+            "skipped_number_restores": [], "overwritten_field_changes": [],
+            "skipped_field_restores": [], "stream_list_changes": changes,
+        }
+        with patch("channel_pipeline_engine.get_channel_pipeline_engine", return_value=mock_engine), \
+             patch("routers.channel_pipeline.journal") as journal_mock:
+            response = await async_client.post("/api/auto-creation/executions/1/rollback")
+        assert response.status_code == 200
+        assert response.json()["stream_list_changes"] == changes
+        description = journal_mock.log_entry.call_args.kwargs["description"]
+        assert description.endswith(", replaced 1 channel stream list(s) that had changed")
+
+    @pytest.mark.asyncio
+    async def test_streams_not_put_back_are_reported_and_journaled(self, async_client):
+        """Bead hjtln.9: removed streams the rollback could not put back reach
+        the caller and the journal."""
+        not_restored = [{
+            "channelId": 3, "channelName": "CNN", "streamId": 30, "reason": "stream_deleted",
+        }]
+        mock_engine = AsyncMock()
+        mock_engine.rollback_execution.return_value = {
+            "success": True, "rule_name": "Sports Rule",
+            "entities_removed": 0, "entities_restored": 1,
+            "skipped_number_restores": [],
+            "streams_not_restored": not_restored,
+        }
+        with patch("channel_pipeline_engine.get_channel_pipeline_engine", return_value=mock_engine), \
+             patch("routers.channel_pipeline.journal") as journal_mock:
+            response = await async_client.post("/api/auto-creation/executions/1/rollback")
+        assert response.status_code == 200
+        assert response.json()["streams_not_restored"] == not_restored
+        description = journal_mock.log_entry.call_args.kwargs["description"]
+        assert description.endswith(", could not put back 1 removed stream(s)")
+
+    @pytest.mark.asyncio
+    async def test_an_incomplete_rollback_returns_200_with_what_was_not_reverted(self, async_client):
+        """Bead hjtln.17: a rollback whose writes failed is left retryable.
+        The caller gets the lists, not a bare 400, and the journal says the
+        rollback was partial."""
+        not_reverted = [
+            {"channelId": 3, "channelName": "CNN", "streamId": 20, "reason": "restore_failed"},
+            {"channelId": 3, "channelName": "CNN", "streamId": 40, "reason": "remove_failed"},
+        ]
+        entities = [{"entityType": "channel", "entityId": 900,
+                     "entityName": "New", "reason": "delete_failed"}]
+        mock_engine = AsyncMock()
+        mock_engine.rollback_execution.return_value = {
+            "success": False, "retryable": True, "error": "Rollback of execution 1 is incomplete",
+            "rule_name": "Sports Rule", "entities_removed": 0, "entities_restored": 0,
+            "skipped_number_restores": [], "streams_not_restored": not_reverted,
+            "entities_not_reverted": entities,
+        }
+        with patch("channel_pipeline_engine.get_channel_pipeline_engine", return_value=mock_engine), \
+             patch("routers.channel_pipeline.journal") as journal_mock:
+            response = await async_client.post("/api/auto-creation/executions/1/rollback")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["success"] is False
+        assert body["retryable"] is True
+        assert body["streams_not_restored"] == not_reverted
+        assert body["entities_not_reverted"] == entities
+        description = journal_mock.log_entry.call_args.kwargs["description"]
+        assert description == (
+            "Partially rolled back 'Sports Rule': removed 0 channel(s), restored 0 entities"
+            ", could not put back 1 removed stream(s)"
+            ", could not take off 1 added stream(s)"
+            ", could not revert 1 channel(s) or group(s); retry the rollback"
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_refused_removal_is_journaled_as_not_taken_off(self, async_client):
+        """DI-6 review F-2: a refused write finishes the rollback; the journal
+        still counts the added stream left on the channel."""
+        mock_engine = AsyncMock()
+        mock_engine.rollback_execution.return_value = {
+            "success": True, "rule_name": "Sports Rule",
+            "entities_removed": 0, "entities_restored": 0,
+            "skipped_number_restores": [], "entities_not_reverted": [],
+            "streams_not_restored": [{
+                "channelId": 3, "channelName": "CNN", "streamId": 40,
+                "reason": "remove_rejected", "statusCode": 422,
+            }],
+        }
+        with patch("channel_pipeline_engine.get_channel_pipeline_engine", return_value=mock_engine), \
+             patch("routers.channel_pipeline.journal") as journal_mock:
+            response = await async_client.post("/api/auto-creation/executions/1/rollback")
+        assert response.status_code == 200
+        description = journal_mock.log_entry.call_args.kwargs["description"]
+        assert description == (
+            "Rolled back 'Sports Rule': removed 0 channel(s), restored 0 entities"
+            ", could not take off 1 added stream(s)"
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_failed_cleanup_rollback_still_returns_400(self, async_client):
+        """A failure that is not marked retryable keeps its 400, even with a count."""
+        mock_engine = AsyncMock()
+        mock_engine.rollback_execution.return_value = {
+            "success": False, "error": "cleanup_rollback_failed", "entities_restored": 1,
+        }
+        with patch("channel_pipeline_engine.get_channel_pipeline_engine", return_value=mock_engine):
+            response = await async_client.post("/api/auto-creation/executions/1/rollback")
+        assert response.status_code == 400
+
+    @pytest.mark.asyncio
     async def test_legacy_path_needs_no_confirm(self, async_client):
         """uc51o.5: a no-snapshot run is rolled back without confirm (byte-compat).
         The endpoint passes confirm=False through to the engine."""
@@ -1890,6 +2991,46 @@ class TestRollbackExecution:
         assert data["success"] is False
         assert data["restored_channels"] == 4
         assert len(data["failed_channels"]) == 1
+
+
+class TestRollbackPreview:
+    """Tests for GET /api/channel-pipeline/executions/{id}/rollback-preview
+    (bead hjtln.30)."""
+
+    @pytest.mark.asyncio
+    async def test_returns_the_engine_preview_and_journals_nothing(self, async_client):
+        preview = {
+            "success": True, "execution_id": 1, "field_restores_checked": True,
+            "overwritten_field_changes": [{
+                "channelId": 3, "channelName": "CNN", "field": "tvg_id",
+                "replacedValue": "mine", "restoredValue": "a", "reason": "changed_since_run",
+            }],
+            "skipped_field_restores": [],
+        }
+        mock_engine = AsyncMock()
+        mock_engine.preview_rollback.return_value = preview
+        with patch("channel_pipeline_engine.get_channel_pipeline_engine", return_value=mock_engine), \
+             patch("routers.channel_pipeline.journal") as journal_mock:
+            response = await async_client.get(
+                "/api/channel-pipeline/executions/1/rollback-preview"
+            )
+        assert response.status_code == 200
+        assert response.json() == preview
+        mock_engine.preview_rollback.assert_awaited_once_with(1)
+        mock_engine.rollback_execution.assert_not_called()
+        journal_mock.log_entry.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_an_unknown_execution_is_404(self, async_client):
+        mock_engine = AsyncMock()
+        mock_engine.preview_rollback.return_value = {
+            "success": False, "error": "Execution not found",
+        }
+        with patch("channel_pipeline_engine.get_channel_pipeline_engine", return_value=mock_engine):
+            response = await async_client.get(
+                "/api/channel-pipeline/executions/9/rollback-preview"
+            )
+        assert response.status_code == 404
 
 
 class TestRestoreSnapshot:
@@ -1990,6 +3131,153 @@ class TestRestoreSnapshot:
         assert len(data["failed_channels"]) == 1
         assert data["failed_channels"][0]["id"] == 11
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("path", "prefix"), [
+        ("restore-snapshot", "Restored snapshot for 'Sports Rule'"),
+        ("rollback", "Rolled back 'Sports Rule' via snapshot restore"),
+    ])
+    async def test_a_channel_deleted_since_the_run_is_returned_and_journaled_as_skipped(
+        self, async_client, path, prefix,
+    ):
+        """Bead hjtln.36: a snapshot channel deleted since the run is listed
+        in ``skipped_channels`` and named in the journal line, on a restore
+        that otherwise succeeded."""
+        skipped = [{"id": 11, "name": "GONE", "reason": "channel_deleted", "statusCode": 404}]
+        mock_engine = AsyncMock()
+        engine_result = {
+            "success": True,
+            "execution_id": 1,
+            "rule_name": "Sports Rule",
+            "removed_channels": 1,
+            "restored_channels": 4,
+            "skipped_channels": skipped,
+            "failed_channels": [],
+        }
+        mock_engine.restore_snapshot.return_value = engine_result
+        mock_engine.rollback_execution.return_value = engine_result
+        with patch("channel_pipeline_engine.get_channel_pipeline_engine", return_value=mock_engine), \
+             patch("routers.channel_pipeline.journal") as mock_journal:
+            response = await async_client.post(
+                f"/api/auto-creation/executions/1/{path}?confirm=true"
+            )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["success"] is True
+        assert data["skipped_channels"] == skipped
+        assert mock_journal.log_entry.call_args.kwargs["description"] == (
+            f"{prefix}: removed 1 created channel(s), restored 4 channel(s), "
+            f"skipped 1 not found since the run (channels 11)"
+        )
+
+    @pytest.mark.asyncio
+    async def test_the_journal_names_the_first_20_skipped_channels_and_counts_the_rest(
+        self, async_client,
+    ):
+        skipped = [
+            {"id": 100 + n, "name": f"ch-{n}", "reason": "channel_deleted", "statusCode": 404}
+            for n in range(23)
+        ]
+        mock_engine = AsyncMock()
+        mock_engine.restore_snapshot.return_value = {
+            "success": True,
+            "execution_id": 1,
+            "rule_name": "Sports Rule",
+            "removed_channels": 0,
+            "restored_channels": 2,
+            "skipped_channels": skipped,
+            "failed_channels": [],
+        }
+        with patch("channel_pipeline_engine.get_channel_pipeline_engine", return_value=mock_engine), \
+             patch("routers.channel_pipeline.journal") as mock_journal:
+            response = await async_client.post(
+                "/api/auto-creation/executions/1/restore-snapshot?confirm=true"
+            )
+        assert response.status_code == 200
+        named = ", ".join(str(100 + n) for n in range(20))
+        assert mock_journal.log_entry.call_args.kwargs["description"] == (
+            "Restored snapshot for 'Sports Rule': removed 0 created channel(s), "
+            f"restored 2 channel(s), skipped 23 not found since the run "
+            f"(channels {named} and 3 more)"
+        )
+
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("path", "prefix"), [
+        ("restore-snapshot", "Restored snapshot for 'Sports Rule'"),
+        ("rollback", "Rolled back 'Sports Rule' via snapshot restore"),
+    ])
+    async def test_dropped_references_are_returned_and_journaled(
+        self, async_client, path, prefix,
+    ):
+        """Bead hjtln.38: references a restore left out because Dispatcharr no
+        longer has them are returned in ``dropped_references`` and named in
+        the journal line."""
+        dropped = [
+            {"id": 3, "name": "ch-3", "field": "streams", "referenceId": 30,
+             "reason": "stream_deleted", "result": "removed"},
+            {"id": 4, "name": "ch-4", "field": "channel_group_id", "referenceId": 5,
+             "reason": "group_deleted", "result": "kept_current"},
+            {"id": 4, "name": "ch-4", "field": "epg_data_id", "referenceId": 9,
+             "reason": "epg_deleted", "result": "set_to_none"},
+        ]
+        mock_engine = AsyncMock()
+        engine_result = {
+            "success": True,
+            "execution_id": 1,
+            "rule_name": "Sports Rule",
+            "removed_channels": 0,
+            "restored_channels": 2,
+            "skipped_channels": [],
+            "dropped_references": dropped,
+            "failed_channels": [],
+        }
+        mock_engine.restore_snapshot.return_value = engine_result
+        mock_engine.rollback_execution.return_value = engine_result
+        with patch("channel_pipeline_engine.get_channel_pipeline_engine", return_value=mock_engine), \
+             patch("routers.channel_pipeline.journal") as mock_journal:
+            response = await async_client.post(
+                f"/api/auto-creation/executions/1/{path}?confirm=true"
+            )
+        assert response.status_code == 200
+        assert response.json()["dropped_references"] == dropped
+        assert mock_journal.log_entry.call_args.kwargs["description"] == (
+            f"{prefix}: removed 0 created channel(s), restored 2 channel(s), "
+            f"dropped 3 reference(s) no longer in Dispatcharr "
+            f"(channel 3 stream 30 removed, channel 4 group 5 kept as current, "
+            f"channel 4 EPG entry 9 set to none)"
+        )
+
+    @pytest.mark.asyncio
+    async def test_the_journal_names_the_first_20_dropped_references(self, async_client):
+        dropped = [
+            {"id": 3, "name": "ch-3", "field": "streams", "referenceId": 100 + n,
+             "reason": "stream_deleted", "result": "removed"}
+            for n in range(22)
+        ]
+        mock_engine = AsyncMock()
+        mock_engine.restore_snapshot.return_value = {
+            "success": True,
+            "execution_id": 1,
+            "rule_name": "Sports Rule",
+            "removed_channels": 0,
+            "restored_channels": 1,
+            "skipped_channels": [],
+            "dropped_references": dropped,
+            "failed_channels": [],
+        }
+        with patch("channel_pipeline_engine.get_channel_pipeline_engine", return_value=mock_engine), \
+             patch("routers.channel_pipeline.journal") as mock_journal:
+            response = await async_client.post(
+                "/api/auto-creation/executions/1/restore-snapshot?confirm=true"
+            )
+        assert response.status_code == 200
+        named = ", ".join(f"channel 3 stream {100 + n} removed" for n in range(20))
+        assert mock_journal.log_entry.call_args.kwargs["description"] == (
+            "Restored snapshot for 'Sports Rule': removed 0 created channel(s), "
+            f"restored 1 channel(s), dropped 22 reference(s) no longer in "
+            f"Dispatcharr ({named} and 2 more)"
+        )
+
 
 class TestExportYAML:
     """Tests for GET /api/auto-creation/export/yaml."""
@@ -2027,6 +3315,38 @@ class TestExportYAML:
         assert by_name["Seasonal"]["active_until"] == "2027-02-15"
         assert by_name["Always"]["active_from"] is None
         assert by_name["Always"]["active_until"] is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("accounts", "expected_names"),
+        [
+            (RuntimeError("lookup unavailable"), []),
+            ([{"id": 11, "name": "Primary"}], []),
+        ],
+        ids=["lookup-failure", "partial-map"],
+    )
+    async def test_required_provider_names_are_only_exported_when_complete(
+        self, async_client, test_session, accounts, expected_names
+    ):
+        import yaml
+
+        _create_rule(
+            test_session, name="Portable only with complete names",
+            required_provider_ids=json.dumps([11, 22]),
+        )
+        mock_client = AsyncMock()
+        mock_client.get_channel_groups.return_value = []
+        if isinstance(accounts, Exception):
+            mock_client.get_m3u_accounts.side_effect = accounts
+        else:
+            mock_client.get_m3u_accounts.return_value = accounts
+
+        with patch("routers.channel_pipeline.get_client", return_value=mock_client):
+            response = await async_client.get("/api/auto-creation/export/yaml")
+
+        rule = yaml.safe_load(response.text)["rules"][0]
+        assert rule["required_provider_ids"] == [11, 22]
+        assert rule["required_provider_names"] == expected_names
 
 
 class TestImportYAML:
@@ -2123,6 +3443,239 @@ class TestImportYAML:
         ).one()
         assert target.active_from == date(2026, 9, 1)
         assert target.active_until == date(2027, 2, 15)
+
+    @pytest.mark.asyncio
+    async def test_export_import_round_trip_preserves_required_provider_ids_and_names(
+        self, async_client, test_session
+    ):
+        import yaml
+
+        source = _create_rule(
+            test_session,
+            name="Coverage source",
+            required_provider_ids=json.dumps([11, 22]),
+        )
+        mock_client = AsyncMock()
+        mock_client.get_channel_groups.return_value = []
+        mock_client.get_m3u_accounts.return_value = [
+            {"id": 11, "name": "Primary"},
+            {"id": 22, "name": "Backup"},
+        ]
+        with patch("routers.channel_pipeline.get_client", return_value=mock_client):
+            exported = await async_client.get("/api/auto-creation/export/yaml")
+
+        document = yaml.safe_load(exported.text)
+        exported_rule = document["rules"][0]
+        assert exported_rule["required_provider_ids"] == [11, 22]
+        assert exported_rule["required_provider_names"] == ["Primary", "Backup"]
+        exported_rule["name"] = "Coverage target"
+        test_session.delete(source)
+        test_session.commit()
+
+        with patch("routers.channel_pipeline.get_client", return_value=mock_client), \
+             patch("channel_pipeline_schema.validate_rule", return_value={"valid": True, "errors": []}), \
+             patch("routers.channel_pipeline.journal"):
+            imported = await async_client.post("/api/auto-creation/import/yaml", json={
+                "yaml_content": yaml.safe_dump(document, sort_keys=False),
+            })
+
+        assert imported.status_code == 200, imported.text
+        assert imported.json()["errors"] == []
+        test_session.expire_all()
+        target = test_session.query(ChannelPipelineRule).filter_by(name="Coverage target").one()
+        assert target.get_required_provider_ids() == [11, 22]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("stored", ["{}", "not-json", "[11]"])
+    async def test_malformed_stored_coverage_exports_without_becoming_unconfigured(
+        self, async_client, test_session, stored
+    ):
+        import yaml
+
+        source = _create_rule(
+            test_session, name="Malformed coverage source",
+            required_provider_ids=stored,
+        )
+        mock_client = AsyncMock()
+        mock_client.get_channel_groups.return_value = []
+        mock_client.get_m3u_accounts.return_value = [
+            {"id": 11, "name": "Primary"},
+            {"id": 22, "name": "Backup"},
+        ]
+        with patch("routers.channel_pipeline.get_client", return_value=mock_client):
+            exported = await async_client.get("/api/auto-creation/export/yaml")
+
+        document = yaml.safe_load(exported.text)
+        document["rules"][0]["name"] = "Malformed coverage target"
+        test_session.delete(source)
+        test_session.commit()
+        with patch("routers.channel_pipeline.get_client", return_value=mock_client):
+            imported = await async_client.post(
+                "/api/auto-creation/import/yaml",
+                json={"yaml_content": yaml.safe_dump(document, sort_keys=False)},
+            )
+
+        assert imported.status_code == 200
+        assert imported.json()["imported"] == []
+        assert "required_provider_ids" in imported.json()["errors"][0]["errors"][0]
+        assert test_session.query(ChannelPipelineRule).filter_by(
+            name="Malformed coverage target"
+        ).one_or_none() is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("coverage", [pytest.param("absent"), None, []])
+    async def test_yaml_import_absent_or_explicit_empty_coverage_clears_configuration(
+        self, async_client, test_session, coverage
+    ):
+        import yaml
+
+        rule_data = {
+            "name": f"Cleared coverage {coverage}",
+            "conditions": [{"type": "always"}],
+            "actions": [{"type": "skip"}],
+        }
+        if coverage != "absent":
+            rule_data["required_provider_ids"] = coverage
+        mock_client = AsyncMock()
+        mock_client.get_channel_groups.return_value = []
+        mock_client.get_m3u_accounts.return_value = []
+        with patch("routers.channel_pipeline.get_client", return_value=mock_client), \
+             patch("channel_pipeline_schema.validate_rule", return_value={"valid": True, "errors": []}), \
+             patch("routers.channel_pipeline.journal"):
+            response = await async_client.post(
+                "/api/auto-creation/import/yaml",
+                json={"yaml_content": yaml.safe_dump({"rules": [rule_data]})},
+            )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["errors"] == []
+        stored = test_session.query(ChannelPipelineRule).filter_by(
+            name=rule_data["name"]
+        ).one()
+        assert stored.required_provider_ids is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("accounts", [
+        RuntimeError("lookup unavailable"),
+        [{"id": 11, "name": "Primary"}],
+    ], ids=["lookup-failure", "partial-map"])
+    async def test_non_authoritative_names_round_trip_by_id_after_lookup_recovers(
+        self, async_client, test_session, accounts
+    ):
+        import yaml
+
+        source = _create_rule(
+            test_session, name="Same-install coverage source",
+            required_provider_ids=json.dumps([11, 22]),
+        )
+        source_client = AsyncMock()
+        source_client.get_channel_groups.return_value = []
+        if isinstance(accounts, Exception):
+            source_client.get_m3u_accounts.side_effect = accounts
+        else:
+            source_client.get_m3u_accounts.return_value = accounts
+        with patch("routers.channel_pipeline.get_client", return_value=source_client):
+            exported = await async_client.get("/api/auto-creation/export/yaml")
+
+        document = yaml.safe_load(exported.text)
+        assert document["rules"][0]["required_provider_names"] == []
+        document["rules"][0]["name"] = "Same-install coverage target"
+        test_session.delete(source)
+        test_session.commit()
+        recovered_client = AsyncMock()
+        recovered_client.get_channel_groups.return_value = []
+        recovered_client.get_m3u_accounts.return_value = [
+            {"id": 11, "name": "Primary"},
+            {"id": 22, "name": "Backup"},
+        ]
+        with patch("routers.channel_pipeline.get_client", return_value=recovered_client), \
+             patch("channel_pipeline_schema.validate_rule", return_value={"valid": True, "errors": []}), \
+             patch("routers.channel_pipeline.journal"):
+            imported = await async_client.post(
+                "/api/auto-creation/import/yaml",
+                json={"yaml_content": yaml.safe_dump(document, sort_keys=False)},
+            )
+
+        assert imported.json()["errors"] == []
+        target = test_session.query(ChannelPipelineRule).filter_by(
+            name="Same-install coverage target"
+        ).one()
+        assert target.get_required_provider_ids() == [11, 22]
+
+    @pytest.mark.asyncio
+    async def test_exported_required_provider_names_resolve_across_installation_ids(
+        self, async_client, test_session
+    ):
+        import yaml
+
+        source = _create_rule(
+            test_session,
+            name="Portable coverage source",
+            required_provider_ids=json.dumps([11, 22]),
+        )
+        source_client = AsyncMock()
+        source_client.get_channel_groups.return_value = []
+        source_client.get_m3u_accounts.return_value = [
+            {"id": 11, "name": "Primary"},
+            {"id": 22, "name": "Backup"},
+        ]
+        with patch("routers.channel_pipeline.get_client", return_value=source_client):
+            exported = await async_client.get("/api/auto-creation/export/yaml")
+
+        document = yaml.safe_load(exported.text)
+        document["rules"][0]["name"] = "Portable coverage target"
+        test_session.delete(source)
+        test_session.commit()
+        target_client = AsyncMock()
+        target_client.get_channel_groups.return_value = []
+        target_client.get_m3u_accounts.return_value = [
+            {"id": 101, "name": "Primary"},
+            {"id": 202, "name": "Backup"},
+        ]
+
+        with patch("routers.channel_pipeline.get_client", return_value=target_client), \
+             patch("routers.channel_pipeline.journal"):
+            imported = await async_client.post(
+                "/api/auto-creation/import/yaml",
+                json={"yaml_content": yaml.safe_dump(document, sort_keys=False)},
+            )
+
+        assert imported.status_code == 200, imported.text
+        assert imported.json()["errors"] == []
+        test_session.expire_all()
+        target = test_session.query(ChannelPipelineRule).filter_by(
+            name="Portable coverage target"
+        ).one()
+        assert target.get_required_provider_ids() == [101, 202]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("value", [{}, False, 0, ""])
+    async def test_yaml_import_rejects_explicit_malformed_required_providers(
+        self, async_client, value
+    ):
+        import yaml
+
+        document = {
+            "rules": [{
+                "name": "Malformed coverage import",
+                "conditions": [{"type": "always"}],
+                "actions": [{"type": "skip"}],
+                "required_provider_ids": value,
+            }]
+        }
+        mock_client = AsyncMock()
+        mock_client.get_channel_groups.return_value = []
+        mock_client.get_m3u_accounts.return_value = []
+
+        with patch("routers.channel_pipeline.get_client", return_value=mock_client):
+            response = await async_client.post(
+                "/api/auto-creation/import/yaml",
+                json={"yaml_content": yaml.safe_dump(document, sort_keys=False)},
+            )
+
+        assert response.status_code == 200
+        assert response.json()["imported"] == []
+        assert "required_provider_ids" in response.json()["errors"][0]["errors"][0]
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -2289,6 +3842,20 @@ class TestGetActionSchema:
         assert "create_channel" in types
         assert "skip" in types
 
+    @pytest.mark.asyncio
+    async def test_profile_unassignment_contract_is_explicit(self, async_client):
+        response = await async_client.get("/api/auto-creation/schema/actions")
+
+        actions = {action["type"]: action for action in response.json()["actions"]}
+        assert actions["unassign_profile"]["params"]["target"] == {
+            "type": "string",
+            "enum": ["selected", "all"],
+            "default": "selected",
+            "description": "Remove only the selected profile, or explicitly remove any assigned stream profile",
+        }
+        assert actions["unassign_channel_profile"]["params"]["target"]["enum"] == ["selected", "all"]
+        assert actions["unassign_channel_profile"]["params"]["channel_profile_ids"]["required_when"] == "target=selected"
+
 
 class TestGetTemplateVariables:
     """Tests for GET /api/auto-creation/schema/template-variables."""
@@ -2309,15 +3876,34 @@ class TestDebugBundle:
     """Tests for POST /api/auto-creation/debug-bundle and GET /{job_id} (bd-cns7j 202+poll)."""
 
     @pytest.fixture(autouse=True)
-    def _clear_jobs(self, debug_bundle_admin):
+    async def _clear_jobs(self, debug_bundle_admin, tmp_path, monkeypatch):
         # Each test starts with an empty job dict so state never leaks across
         # tests (the dict is module-level by design so the in-memory job
         # lookup survives between requests within a single process).
+        #
+        # Bundles are written to tmp_path, never the system temp directory,
+        # and a test must leave none behind once its jobs and workers are gone
+        # (bead pdkke: hundreds of /tmp/ecm-debug-bundle-*.tar.gz piled up).
+        import asyncio as _asyncio
+        import os as _os
+        import tempfile as _tempfile
         from routers import channel_pipeline as router_module
 
+        bundle_dir = tmp_path / "debug-bundle-tmp"
+        bundle_dir.mkdir()
+        monkeypatch.setattr(_tempfile, "tempdir", str(bundle_dir))
         router_module._clear_debug_bundle_jobs_for_tests()
         yield
+        workers = [
+            t for t in router_module._BACKGROUND_TASKS
+            if t.get_name().startswith("debug-bundle-")
+        ]
+        for task in workers:
+            task.cancel()
+        await _asyncio.gather(*workers, return_exceptions=True)
         router_module._clear_debug_bundle_jobs_for_tests()
+        left = [n for n in _os.listdir(bundle_dir) if n.startswith("ecm-debug-bundle-")]
+        assert left == [], f"debug bundle artifacts left behind: {left}"
 
     @pytest.mark.asyncio
     async def test_post_returns_202_and_job_id(self, async_client):
@@ -2615,10 +4201,30 @@ class TestDebugBundle:
         async def fast_build():
             return ("ecm-debug-bundle.tar.gz", b"fake")
 
+        # The TTL clock starts at completion, not at the POST: the worker
+        # persists the artifact with an fsync in a worker thread
+        # (_persist_debug_bundle via asyncio.to_thread) and only then sets
+        # completed_at and arms the call_later expiry. On a loaded runner that
+        # fsync alone took 60-70ms, so a fixed sleep(0.08) after the POST could
+        # end before the 0.02s timer was even due (bead d8rhw). Wait for each
+        # lifecycle event instead, with a deadline far above any real latency.
+        # Nothing here sends another request, so removal can only come from
+        # the autonomous expiry timer.
         with patch("routers.channel_pipeline._build_debug_bundle", side_effect=fast_build):
             response = await async_client.post("/api/auto-creation/debug-bundle")
             job_id = response.json()["job_id"]
-            await _asyncio.sleep(0.08)
+            job = router_module._DEBUG_BUNDLE_JOBS[job_id]
+            loop = _asyncio.get_running_loop()
+            deadline = loop.time() + 10.0
+            while job.status == "running":
+                if loop.time() >= deadline:
+                    pytest.fail("debug bundle job never reached a terminal status")
+                await _asyncio.sleep(0.005)
+            assert job.status == "completed", job.error
+            while job_id in router_module._DEBUG_BUNDLE_JOBS:
+                if loop.time() >= deadline:
+                    pytest.fail("terminal debug bundle job was never expired")
+                await _asyncio.sleep(0.005)
 
         assert job_id not in router_module._DEBUG_BUNDLE_JOBS
 
@@ -2636,20 +4242,34 @@ class TestDebugBundle:
         async def fast_build():
             return ("ecm-debug-bundle.tar.gz", b"private-artifact")
 
+        # Same lifecycle as test_terminal_job_expires_without_a_later_post:
+        # the artifact appears only after a threaded fsync, and the TTL runs
+        # from completion. Poll each event against one generous deadline
+        # rather than relying on a fixed sleep margin (bead d8rhw).
         with patch("routers.channel_pipeline._build_debug_bundle", side_effect=fast_build):
             response = await async_client.post("/api/auto-creation/debug-bundle")
             job_id = response.json()["job_id"]
-            for _ in range(100):
+            loop = _asyncio.get_running_loop()
+            deadline = loop.time() + 10.0
+            while True:
                 job = router_module._DEBUG_BUNDLE_JOBS.get(job_id)
                 if job is not None and job.artifact_path is not None:
                     artifact_path = job.artifact_path
                     break
+                if job is None or job.status != "running":
+                    pytest.fail("completed artifact was not persisted")
+                if loop.time() >= deadline:
+                    pytest.fail("debug bundle job never persisted its artifact")
                 await _asyncio.sleep(0.005)
-            else:
-                pytest.fail("completed artifact was not persisted")
             assert artifact_path is not None
             assert _os.path.isfile(artifact_path)
-            await _asyncio.sleep(0.2)
+            while (
+                job_id in router_module._DEBUG_BUNDLE_JOBS
+                or _os.path.exists(artifact_path)
+            ):
+                if loop.time() >= deadline:
+                    pytest.fail("expired debug bundle job or artifact was not removed")
+                await _asyncio.sleep(0.005)
 
         assert job_id not in router_module._DEBUG_BUNDLE_JOBS
         assert artifact_path is not None
@@ -3034,6 +4654,11 @@ class TestDebugBundleEventSyncMatching:
         # bead yjchp: the refresh-trigger opt-in is exported — "why didn't
         # this rule fire on refresh" is diagnosable from the bundle alone.
         assert controls["auto_run"] is False
+        # bead g73sm: the EFFECTIVE master-stream pin (absent key follows
+        # parse_master_from_stream, off in this fixture) plus whether it
+        # was set explicitly.
+        assert controls["pin_master_stream_first"] is False
+        assert controls["pin_master_stream_first_explicit"] is False
 
         # bead yjchp: per-rule pre-flight status (the unattended run gates
         # on exactly this check). The fixture settings are all correct.
@@ -4200,7 +5825,13 @@ rules:
       - type: create_channel
         name_template: "{stream_name}"
 """
-        with patch("channel_pipeline_schema.validate_rule", return_value={"valid": True, "errors": []}), \
+        # The import resolves group and provider names through Dispatcharr;
+        # mock it as TestImportYAML does so the test never looks a name up.
+        mock_client = AsyncMock()
+        mock_client.get_channel_groups.return_value = []
+        mock_client.get_m3u_accounts.return_value = []
+        with patch("routers.channel_pipeline.get_client", return_value=mock_client), \
+             patch("channel_pipeline_schema.validate_rule", return_value={"valid": True, "errors": []}), \
              patch("routers.channel_pipeline.journal"):
             response = await async_client.post("/api/auto-creation/import/yaml", json={
                 "yaml_content": yaml_content,
@@ -4211,3 +5842,75 @@ rules:
         by_name = {r["name"]: r for r in rules}
         assert by_name["Imported Folded Rule"]["fold_match_key"] is True
         assert by_name["Imported Legacy Rule"]["fold_match_key"] is False
+
+
+class TestCommitPartialFailureGH1009:
+    """A partial planned-run replay is an application-level failure, not a 502.
+
+    The handler is invoked directly (as ``test_event_sync_cleanup`` does) so
+    the assertion is on the router's own contract, independent of middleware.
+    """
+
+    @pytest.mark.asyncio
+    async def test_partial_replay_returns_424_with_applied_and_not_applied(self, test_engine):
+        from fastapi import HTTPException
+        from sqlalchemy.orm import sessionmaker
+        from routers import channel_pipeline as router
+        from services import mutation_plan_store as store
+        from services.mutation_plan_store import canonical_hash
+        from services.pipeline_write_plan import PartialReplayError
+
+        payload = {
+            "request": {"m3u_account_ids": None, "rule_ids": [7]},
+            "result": {"event_sync": [], "planned_review_candidates": [], "execution_log": []},
+            "write_plan": {
+                "writes": [
+                    {"method": "update_channel", "args": [7, {"name": "A"}], "kwargs": {}, "event_sync": None},
+                    {"method": "delete_channel", "args": [8], "kwargs": {}, "event_sync": None},
+                ],
+                "channel_preconditions": {}, "group_preconditions": {}, "profile_preconditions": {},
+            },
+            "snapshot": [],
+        }
+        fresh_store = store.MutationPlanStore()
+        plan = fresh_store.create(
+            "channel_pipeline", payload, canonical_hash(router._canonical_pipeline_decision(payload)),
+        )
+        failure = PartialReplayError(
+            0, [], [], failed_write="update_channel:7",
+            not_applied=["delete_channel:8"], pre_mutation=True,
+            failed_outcome="rejected",
+        )
+        marked: dict = {}
+
+        def capture_failed(execution_id, error, *, partial_replay=None):
+            marked["execution_id"] = execution_id
+            marked["partial_replay"] = partial_replay
+
+        with patch.object(store, "mutation_plan_store", fresh_store),              patch.object(router, "_ensure_engine", AsyncMock(return_value=MagicMock(client=object()))),              patch.object(router, "_compute_pipeline_plan_payload", AsyncMock(return_value=payload)),              patch("services.pipeline_write_plan.validate_read_set", AsyncMock()),              patch("services.pipeline_write_plan.replay_write_plan", AsyncMock(side_effect=failure)),              patch.object(router, "_mark_execution_failed", side_effect=capture_failed),              patch.object(router, "get_session", sessionmaker(bind=test_engine)):
+            with pytest.raises(HTTPException) as error:
+                await router.commit_auto_creation_pipeline(
+                    router.CommitPipelinePlanRequest(
+                        plan_id=plan.plan_id, plan_hash=plan.payload_hash, phase="execute",
+                    ),
+                    _admin=None,
+                )
+
+        assert error.value.status_code == 424
+        detail = error.value.detail
+        assert detail["message"] == "pipeline replay partially failed"
+        assert isinstance(detail["execution_id"], int)
+        assert detail["failed_index"] == 0
+        assert detail["failed_write"] == "update_channel:7"
+        assert detail["pre_mutation"] is True
+        assert detail["failed_outcome"] == "rejected"
+        assert detail["completed_writes"] == []
+        # The failed write is classified by failed_outcome, never listed as
+        # "not applied": only the writes after it were never attempted.
+        assert detail["not_applied"] == ["delete_channel:8"]
+        assert detail["compensation_errors"] == []
+        assert marked["execution_id"] == detail["execution_id"]
+        assert marked["partial_replay"]["failed_write"] == "update_channel:7"
+        assert marked["partial_replay"]["failed_outcome"] == "rejected"
+        assert marked["partial_replay"]["not_applied"] == ["delete_channel:8"]
+        assert marked["partial_replay"]["pre_mutation"] is True

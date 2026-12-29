@@ -1,0 +1,36 @@
+name: Fetch image candidate
+description: >-
+  Download an image candidate artifact (ecm-/mcp-<arch>-candidate), check it
+  against the size and SHA-256 digest the artifact service recorded at upload,
+  retry a short or corrupted download with a fresh request, and extract its one
+  OCI archive into `path`. Replaces actions/download-artifact for candidates
+  (bead enhancedchannelmanager-wf6dq.30): the pinned v5 step concluded success
+  on a download cut short by a connection reset, and only warns on a digest
+  mismatch. See scripts/candidate_download.py. The calling job must check out
+  the repository first and grant `actions: read`.
+inputs:
+  name:
+    description: The candidate artifact name, e.g. ecm-amd64-candidate.
+    required: true
+  path:
+    description: Directory that receives the archive, e.g. /tmp for /tmp/ecm-amd64.oci.tar.
+    required: true
+  run-id:
+    description: The workflow run holding the artifact. Defaults to the current run.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Download the candidate and check it arrived whole
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CANDIDATE_NAME: ${{ inputs.name }}
+        CANDIDATE_DIR: ${{ inputs.path }}
+        CANDIDATE_RUN_ID: ${{ inputs.run-id || github.run_id }}
+      run: >-
+        python3 "$GITHUB_WORKSPACE/scripts/candidate_download.py" fetch
+        --name "$CANDIDATE_NAME"
+        --dir "$CANDIDATE_DIR"
+        --run-id "$CANDIDATE_RUN_ID"

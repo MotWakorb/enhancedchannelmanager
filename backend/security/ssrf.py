@@ -24,18 +24,36 @@ Design (per §9.4)
 * **Scheme allowlist** — only ``http`` / ``https``.
 * **Always-on denylist** (BOTH modes, no opt-out, no settings key, no
   allowlist): ``0.0.0.0/8``, ``169.254.0.0/16`` (incl. IMDS ``169.254.169.254``),
-  ``::``, ``fc00::/7`` (ULA),
-  ``fe80::/10`` (link-local), ``fec0::/10`` (site-local), IPv4-mapped IPv6
-  ``::ffff:0:0/96`` (unwrapped + re-checked against the v4 rules), multicast
-  (``224.0.0.0/4`` / ``ff00::/8``). Backed by the stdlib ``ipaddress``
+  ``::``, the cloud metadata addresses inside ULA (the AWS instance-service
+  range ``fd00:ec2::/32``, bead ws3fa; GCP ``fd20:ce::254``, Scaleway
+  ``fd00:42::42``, Oracle Cloud ``fd00:c1::a9fe:a9fe``, exact /128s; bead
+  m1s9w), NAT64 ``64:ff9b::/96`` and ``64:ff9b:1::/48`` and Teredo
+  ``2001::/32`` (bead ptzqs), ``fe80::/10`` (link-local), ``fec0::/10`` (site-local), IPv4-mapped IPv6
+  ``::ffff:0:0/96`` (unwrapped + re-checked against the v4 rules),
+  IPv4-compatible ``::/96`` other than ``::1`` (denied whole, bead wntmc), multicast
+  (``224.0.0.0/4`` / ``ff00::/8``), and three cloud host-service addresses
+  outside ``169.254/16`` (bead v4ed6): ``100.100.100.200/32`` (Alibaba Cloud
+  ECS metadata, inside the ``100.64/10`` LAN band), ``168.63.129.16/32``
+  (Azure WireServer, a public address) and ``192.0.0.192/32`` (Oracle Cloud
+  Classic metadata). These are exact /32s: Tailscale peers and its MagicDNS
+  resolver (``100.100.100.100``) live in ``100.64/10``, so the range keeps
+  following the toggle. Backed by the stdlib ``ipaddress``
   ``is_private`` / ``is_reserved`` / ``is_loopback`` / ``is_link_local`` /
   ``is_multicast`` properties as a **fail-closed backstop** so a future special
   range we did not enumerate is still denied.
 * **Wizard-toggled band** — RFC1918 (``10/8``, ``172.16/12``, ``192.168/16``),
-  RFC 6598 Shared Address Space (``100.64/10``), and loopback
-  (``127.0.0.0/8`` and ``::1``) are ALLOWED in LAN-friendly
-  (default) and REJECTED in public-only. IPv6 unique-local ``fc00::/7`` is
-  *always* denied — there is no LAN IPv6 ULA carve-out in §9.4.
+  RFC 6598 Shared Address Space (``100.64/10``, less the always-on
+  ``100.100.100.200``), loopback (``127.0.0.0/8`` and ``::1``) and IPv6
+  unique-local ``fc00::/7`` (less the metadata /128s above) are ALLOWED in
+  LAN-friendly (default) and REJECTED in public-only.
+
+  Policy: ULA follows the toggle (bead m1s9w), a deliberate change from
+  §9.4, which listed ``fc00::/7`` as always-on. ULA is the IPv6
+  counterpart of RFC1918: a Docker network with ``enable_ipv6`` on an
+  ``fd00::/8`` subnet answers a service name with an RFC1918 A record and a
+  ULA AAAA record, and with reject-if-any-record-denied an always-on ULA
+  refused the whole answer, cutting ECM off from Dispatcharr and the media
+  servers there.
 
   ``::1`` sits in the toggled band, not the always-on list (GH #754, bead
   ``0yh70``). §9.4 item 2 is self-contradictory on this point — its always-on
@@ -48,44 +66,45 @@ Design (per §9.4)
   to BOTH ``::1`` and ``127.0.0.1``, so with reject-if-any-record-denied
   (below) an always-on ``::1`` makes ``http://localhost:<port>`` unusable in
   LAN-friendly mode on every container that is not ``network_mode: host``.
-  ULA / link-local / site-local are NOT part of that carve-out: those address
-  a *different* host on the network, not this one.
+  Link-local and site-local are NOT part of the toggled band.
 * **Resolve-then-connect-by-IP** — resolve the hostname ONCE, validate EVERY A
   and AAAA record (any denied → reject the whole request), and return the
   validated IP so the caller connects by IP with the hostname preserved for
   TLS SNI / ``Host:``. There is no second DNS lookup between validate and
   connect.
-* **Fail-closed** — DNS failure, empty resolution, or any ambiguity REJECTS
-  (unlike the media-server validator in ``routers/settings.py`` which fails
-  open; migrating those callers onto this module is a deliberate follow-up, NOT
-  done here).
+* **Fail-closed** — DNS failure, empty resolution, or any ambiguity REJECTS.
+  The Save-time base-URL check in ``routers/settings.py`` deliberately lets an
+  unresolvable name through; the Emby, Plex and Jellyfin clients then fail
+  closed per request through ``security.stream_outbound.SSRFPinnedTransport``
+  (bead cl8z5).
 * **Redirect re-validation** — :func:`validate_redirect` re-runs the full check
   on a redirect target, rejects ``https → http`` downgrades, and
   :func:`check_redirect_depth` caps the chain at :data:`MAX_REDIRECTS`.
 
-Scheme-downgrade scope (bead ``enhancedchannelmanager-iyvl9``)
+Scheme-downgrade scope (beads ``iyvl9`` and ``yz6rv``)
 -------------------------------------------------------------
 The ``https → http`` refusal is the DEFAULT for every outbound path and stays
-that way. Exactly one caller may opt out: the stream-probe path, via the
+that way. Provider-media probes and direct stream previews may opt out via the
 explicit :class:`SchemeDowngrade` parameter on :func:`validate_redirect`
-(``SchemeDowngrade.ALLOW_STREAM_PROBE``). It is a per-call argument on purpose —
+(``ALLOW_STREAM_PROBE`` / ``ALLOW_STREAM_PREVIEW``). It is a per-call argument:
 not a global flag, not a settings key, not an environment variable — so that
 reading :func:`validate_redirect` tells you who is allowed to downgrade, and so
 that ``grep -rn ALLOW_STREAM_PROBE`` enumerates every site that does.
 
-Why the probe path and nothing else: XC providers routinely 302 an
+Why provider media: XC providers routinely 302 an
 ``https://<portal>/live/<user>/<pass>/<id>.ts`` request onto a plain-HTTP edge
 node, and they serve the video over HTTP at that edge regardless. Playback is
-already unencrypted in transit, and the redirect target's path is an opaque
-token carrying no credentials, so refusing the hop buys no confidentiality — it
-only costs the operator the ability to learn whether a stream works. Every other
+unencrypted on that hop. The scoped policy permits this provider behavior; it
+does not promise that arbitrary redirect paths contain no credentials. Every other
 outbound destination (cloud backup targets, EPG sources, a second Dispatcharr
 instance) is a credentialed API where a downgrade IS a real loss, so those keep
 the refusal.
 
 The relaxation is narrow in a second sense: it waives ONLY the scheme-downgrade
 clause. The denylist, resolve-then-connect-by-IP, redirect depth capping and
-origin pinning all still apply to the probe path unchanged.
+origin pinning still apply. The authenticated Dispatcharr channel proxy retains
+REFUSE. Tests: ``tests/security/test_preview_provider_policy.py`` and
+``tests/security/test_probe_scheme_downgrade.py``.
 
 Seam for bead .8
 ----------------
@@ -107,9 +126,9 @@ from __future__ import annotations
 import ipaddress
 import logging
 import socket
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
-from typing import Optional, Union
+from typing import Callable, Optional, Union
 from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
@@ -157,13 +176,13 @@ class SchemeDowngrade(str, Enum):
     """
 
     #: Refuse the downgrade. The default, and the policy for EVERY outbound
-    #: path other than the stream probe.
+    #: path other than explicitly opted-in provider media.
     REFUSE = "refuse"
     #: Follow the downgrade. Reserved for the stream-probe path (ffprobe /
-    #: bitrate measurement / black-screen detection), where the provider serves
-    #: the media over plain HTTP anyway and the redirect target carries no
-    #: credentials. See the module docstring for the full rationale.
+    #: bitrate measurement / black-screen detection). See the module docstring.
     ALLOW_STREAM_PROBE = "allow_stream_probe"
+    #: Provider-media preview only; never the authenticated Dispatcharr channel proxy.
+    ALLOW_STREAM_PREVIEW = "allow_stream_preview"
 
 
 class SSRFError(Exception):
@@ -192,6 +211,9 @@ class ResolvedTarget:
     port: int
     ip: _IPAddress
     url: str
+    #: Every checked record of the lookup (unwrapped), ``ip`` first. Empty
+    #: for a target built elsewhere; then only ``ip`` is known.
+    records: tuple = field(default=(), compare=False, repr=False)
 
     @property
     def host_header(self) -> str:
@@ -210,14 +232,44 @@ _ALWAYS_ON_V4 = tuple(ipaddress.ip_network(c) for c in (
     "0.0.0.0/8",            # "this" network / wildcard
     "169.254.0.0/16",      # link-local (incl. IMDS 169.254.169.254)
     "224.0.0.0/4",         # multicast
+    # Cloud host-service addresses outside 169.254/16 (bead v4ed6). Exact /32s
+    # only: 100.100.100.200 sits in 100.64/10, the LAN band, where Tailscale
+    # peers and its MagicDNS resolver (100.100.100.100) live, so the range
+    # itself must keep following the toggle.
+    "100.100.100.200/32",  # Alibaba Cloud ECS metadata (RAM-role STS credentials)
+    "168.63.129.16/32",    # Azure WireServer (a public address: allowed in both modes before)
+    "192.0.0.192/32",      # Oracle Cloud Classic metadata (also caught by the not-global backstop)
 ))
 _ALWAYS_ON_V6 = tuple(ipaddress.ip_network(c) for c in (
     "::/128",              # unspecified
-    "fc00::/7",            # unique-local (ULA) — a DIFFERENT host, not this one
+    # Cloud metadata services inside fc00::/7. ULA itself is the LAN band
+    # (bead m1s9w); these exact /128s keep the metadata services denied in
+    # both modes, as they were while the whole of fc00::/7 was.
+    # AWS instance services over IPv6 (bead ws3fa): IMDS ::254, Route 53
+    # Resolver ::253, Time Sync ::123, EKS Pod Identity ::23. The whole /32,
+    # so a later AWS service address there is covered; AWS reserves fd00::/16.
+    "fd00:ec2::/32",
+    "fd20:ce::254/128",    # GCP metadata over IPv6
+    "fd00:42::42/128",     # Scaleway metadata over IPv6
+    "fd00:c1::a9fe:a9fe/128",  # Oracle Cloud (OCI) IMDS over IPv6 (cloud-init DataSourceOracle)
+    # NAT64 and Teredo (bead ptzqs). The stdlib refused these only by its
+    # is_reserved / is_global tables. Denied whole, not by the embedded IPv4
+    # address: a NAT64 gateway decides where 64:ff9b::a9fe:a9fe goes, the
+    # RFC 8215 prefix embeds IPv4 at an operator-chosen length, and nothing
+    # ECM talks to is served from a Teredo address.
+    "64:ff9b::/96",        # NAT64 well-known prefix (RFC 6052)
+    "64:ff9b:1::/48",      # NAT64 local-use prefix (RFC 8215)
+    "2001::/32",           # Teredo (RFC 4380)
     "fe80::/10",           # link-local
     "fec0::/10",           # site-local (deprecated, still denied)
     "ff00::/8",            # multicast
 ))
+# IPv4-compatible IPv6, ``::a.b.c.d`` (RFC 4291 section 2.5.5.1, deprecated;
+# bead wntmc). Denied whole in both modes, not unwrapped or judged by the IPv4
+# address it carries: nothing ECM talks to is addressed that way. It cannot sit
+# on _ALWAYS_ON_V6 because it contains ``::1``, the loopback band, so
+# _is_always_on_denied checks it after the toggled band.
+_IPV4_COMPATIBLE_V6 = ipaddress.ip_network("::/96")
 
 # ---------------------------------------------------------------------------
 # Wizard-toggled band — ALLOWED in LAN-friendly, DENIED in public-only.
@@ -233,8 +285,11 @@ _TOGGLED_V4 = tuple(ipaddress.ip_network(c) for c in (
 _TOGGLED_V6 = tuple(ipaddress.ip_network(c) for c in (
     # The v6 equivalent of 127.0.0.0/8 — same trust domain, so it follows the
     # same toggle (GH #754 / bead 0yh70; rationale in the module docstring).
-    # NOTE: this is the ONLY v6 carve-out. fc00::/7 stays always-on denied.
     "::1/128",
+    # Unique-local (ULA), the v6 counterpart of RFC1918 (bead m1s9w): a Docker
+    # network with IPv6 on answers a service name with an RFC1918 A and a ULA
+    # AAAA. Link-local fe80::/10 and site-local fec0::/10 stay always-on.
+    "fc00::/7",
 ))
 
 
@@ -268,12 +323,15 @@ def _is_always_on_denied(ip: _IPAddress) -> bool:
     if _in_any(ip, _ALWAYS_ON_V6):
         return True
     if _in_any(ip, _TOGGLED_V6):
-        # ``::1`` — the mode decides in _ip_allowed, not here. This early
-        # return is load-bearing: ``::1`` IS IETF-reserved, so the is_reserved
-        # backstop below would otherwise deny it unconditionally and silently
-        # re-create GH #754 (the v4 branch needs no equivalent — 127.0.0.0/8
-        # is not is_reserved).
+        # ``::1`` and ULA — the mode decides in _ip_allowed, not here. This
+        # early return is load-bearing: ``::1`` IS IETF-reserved, so the
+        # is_reserved backstop below would otherwise deny it unconditionally
+        # and silently re-create GH #754 (the v4 branch needs no equivalent —
+        # 127.0.0.0/8 is not is_reserved). The metadata /128s inside ULA are
+        # checked above, before this.
         return False
+    if ip in _IPV4_COMPATIBLE_V6:
+        return True
     # Backstop — NOT is_loopback: ``::1`` is the toggled band (see docstring).
     if ip.is_link_local or ip.is_multicast or ip.is_unspecified:
         return True
@@ -285,29 +343,39 @@ def _is_always_on_denied(ip: _IPAddress) -> bool:
 
 
 def _is_toggled_band(ip: _IPAddress) -> bool:
-    """RFC1918, RFC 6598, and loopback — the LAN-friendly policy band."""
+    """RFC1918, RFC 6598, loopback and IPv6 ULA — the LAN-friendly policy band."""
     if ip.version == 4:
         return _in_any(ip, _TOGGLED_V4)
-    # The only v6 member is ``::1`` (GH #754 / bead 0yh70). There is still no
-    # LAN IPv6 *network* carve-out — ULA / link-local stay always-on denied.
-    # (IPv4-mapped IPv6 is unwrapped before we ever reach here.)
+    # ``::1`` (GH #754 / bead 0yh70) and ULA ``fc00::/7`` (bead m1s9w).
+    # Link-local / site-local stay always-on denied. (IPv4-mapped IPv6 is
+    # unwrapped before we ever reach here.)
     return _in_any(ip, _TOGGLED_V6)
+
+
+def is_lan_band(ip: _IPAddress) -> bool:
+    """True for the band ``public_only`` toggles off: RFC1918, ``100.64/10``,
+    loopback and IPv6 unique-local ``fc00::/7``.
+
+    An IPv4-mapped IPv6 address is judged by the IPv4 address it carries.
+    """
+    return _is_toggled_band(_unwrap_mapped(ip))
 
 
 def _unwrap_mapped(ip: _IPAddress) -> _IPAddress:
     """Unwrap an IPv4-mapped IPv6 address (``::ffff:a.b.c.d``) to the v4 form.
 
     §9.4 item 2: ``::ffff:0:0/96`` must be unwrapped and re-checked against the
-    IPv4 rules so ``::ffff:169.254.169.254`` is caught. Also unwraps the rarer
-    IPv4-compatible (deprecated) ``::a.b.c.d`` and 6to4 ``2002::/16`` mappings.
+    IPv4 rules so ``::ffff:169.254.169.254`` is caught. A 6to4 ``2002::/16``
+    address is unwrapped to the IPv4 address it embeds too.
+
+    The deprecated IPv4-compatible form ``::a.b.c.d`` is NOT unwrapped: it is
+    denied whole, in both modes, by :data:`_IPV4_COMPATIBLE_V6` (bead wntmc).
     """
     if ip.version != 6:
         return ip
     mapped = getattr(ip, "ipv4_mapped", None)
     if mapped is not None:
         return mapped
-    # IPv4-compatible (deprecated) ::a.b.c.d — ipaddress exposes ipv4_mapped only
-    # for the ::ffff:0:0/96 block, so handle the compat block defensively.
     sixto4 = getattr(ip, "sixtofour", None)
     if sixto4 is not None:
         return sixto4
@@ -345,6 +413,294 @@ def _ip_allowed(ip: _IPAddress, mode: SSRFMode) -> bool:
     return True
 
 
+class RedirectLimitError(SSRFError):
+    """A redirect chain longer than :data:`MAX_REDIRECTS` (bead nhwb1).
+
+    A subclass so a caller can tell the operator the source redirected too
+    many times rather than that its address was refused.
+    """
+
+
+class SchemeDowngradeError(SSRFError):
+    """A redirect from ``https`` to ``http`` the caller does not allow (bead nhwb1)."""
+
+
+class PublicToLanRedirectError(SSRFError):
+    """A redirect from a public address into the LAN band (bead nhwb1).
+
+    Refused on every ``security.stream_outbound.stream_request`` (ECM's own
+    M3U and XMLTV reads, stream previews, the loopback relay and the probes;
+    beads nhwb1 and 7zp2t) even under ``lan_friendly``: a provider on the
+    internet has no business sending ECM to an address on the operator's
+    network. A LAN source redirecting within the LAN, or out to the internet,
+    is not affected.
+    """
+
+
+class PublicAccountLanStreamError(PublicToLanRedirectError):
+    """A stream in the LAN band whose M3U account's server is public (bead cwa39).
+
+    The public-to-LAN rule applied to a stream's first hop: a provider on the
+    internet writes its own M3U, so it can list a LAN address directly instead
+    of redirecting there. Raised by ``security.stream_outbound`` for stream
+    previews and probes, before any socket, with one fixed message. A local
+    cache that answers a public provider's name with a LAN address (split DNS)
+    is refused too. Trade-off: that split-DNS setup breaks, by design.
+
+    ``server_checked`` is False when ECM could not check the account's server
+    (its lookup failed, the policy refused its address, or the account could
+    not be read) and so counted it as public; the operator text says so.
+    """
+
+    def __init__(self, message: str, *, server_checked: bool = True):
+        super().__init__(message)
+        self.server_checked = server_checked
+
+
+class InvalidRedirectError(SSRFError):
+    """A redirect ``Location`` that is not an http or https URL (bead nhwb1)."""
+
+
+class DNSResolutionError(SSRFError):
+    """A failed lookup, distinct from a destination-policy refusal.
+
+    Raised for every caller of the chokepoint (streams, Dispatcharr, the media
+    servers, alert methods, cloud targets), so :attr:`MESSAGE` names none of
+    them (bead xvtb4). It keeps the words "DNS resolution failed".
+    """
+
+    MESSAGE = "DNS resolution failed (no connection made)"
+
+    def __init__(self, *, transient: bool = False):
+        super().__init__(self.MESSAGE)
+        self.transient = transient
+
+
+class FixedTextRefusalError(SSRFError):
+    """A refusal whose only text is its class's :attr:`MESSAGE` (bead sfmql).
+
+    Raised with no arguments, so the text cannot carry a URL, a host or an
+    address and a probe report can show it as written. A base
+    :class:`SSRFError` may name the host and the address it resolved to; the
+    probe report shows fixed text for it instead
+    (``safe_detail.SSRF_REFUSAL_OPERATOR_TEXT``). Each subclass is listed in
+    ``safe_detail.OPERATOR_SAFE_EXCEPTION_TYPES``;
+    tests/security/test_sfmql_ssrf_operator_text.py fails if one is missing
+    or is raised with an argument.
+    """
+
+    MESSAGE = ""
+
+    def __init__(self):
+        super().__init__(self.MESSAGE)
+
+
+class MissingHostnameError(FixedTextRefusalError):
+    MESSAGE = "Outbound URL has no hostname"
+
+
+class PolicyNotLoadedError(FixedTextRefusalError):
+    MESSAGE = "Outbound address policy is not loaded"
+
+
+class InvalidOutboundHostError(FixedTextRefusalError):
+    """A host that is not a host name or an address (bead nnqqz)."""
+
+    MESSAGE = "it is not a host name or an IP address"
+
+
+class InvalidOutboundPortError(FixedTextRefusalError):
+    """A port outside 1 to 65535 (bead nnqqz)."""
+
+    MESSAGE = "its port is not a TCP port number"
+
+
+def refusal_operator_text(subject: str, exc: SSRFError) -> str:
+    """The text an API response or a stored result shows for a refused destination.
+
+    Bead 54kos, the same split bead sfmql made for probe reports: a base
+    :class:`SSRFError` names the host and the address it resolved to, so the
+    operator text is fixed and the caller logs the detail
+    (``safe_detail.log_safe_detail``); a :class:`FixedTextRefusalError`
+    keeps its own fixed :attr:`~FixedTextRefusalError.MESSAGE`, which names no
+    value; a failed lookup says so.
+
+    Args:
+        subject: what was refused, as the operator knows it, such as
+            ``"The webhook URL"`` or ``"The S3 endpoint"``.
+        exc: the refusal raised by this module's chokepoint.
+
+    Returns:
+        One clause, without a final full stop.
+    """
+    if isinstance(exc, DNSResolutionError):
+        return (
+            f"{subject} could not be resolved, so no connection was made; check the "
+            "address and DNS"
+        )
+    if isinstance(exc, FixedTextRefusalError):
+        return f"{subject} is refused by the outbound address policy: {exc.MESSAGE}"
+    return f"{subject} is refused by the outbound address policy; the ECM log has the reason"
+
+
+def outbound_refusal_message(server: str, exc: SSRFError) -> str:
+    """The operator-facing text for a connect-time outbound-policy refusal.
+
+    Bead cl8z5. The Emby, Plex and Jellyfin clients check their destination on
+    every request and refuse before any socket opens. The text is fixed: it
+    names the server and the kind of refusal, never the URL, the address or
+    the key, so it is safe in an API response, a notification and a log.
+
+    Args:
+        server: the media server's display name (``Emby``, ``Plex``, ``Jellyfin``).
+        exc: the refusal raised by the ``security.ssrf`` chokepoint.
+
+    Returns:
+        A one-sentence message for the operator.
+    """
+    if getattr(exc, "lookup_failed", isinstance(exc, DNSResolutionError)):
+        return (
+            f"{server} server address could not be resolved, so no connection "
+            "was made. Check the address and DNS."
+        )
+    return (
+        f"{server} server address is refused by the outbound address policy, "
+        "so no connection was made."
+    )
+
+
+def outbound_source_refusal_message(subject: str, exc: SSRFError) -> str:
+    """The operator-facing text for a refused M3U or EPG source fetch (bead nhwb1).
+
+    ECM reads an M3U playlist or an XMLTV file itself in a few places (stream
+    metadata, the LCN lookup, the guide migration preview). Each request, and
+    each redirect hop, is checked against the live outbound mode before any
+    socket opens. The text is fixed: it names the source and the kind of
+    refusal, never the URL, the address or the credentials an Xtream Codes
+    URL carries, so it is safe in an API response and a log.
+
+    Args:
+        subject: the source as an operator reads it, such as
+            ``M3U account 'Provider'`` (``operator_names.name_phrase``).
+        exc: the refusal raised by the ``security.ssrf`` chokepoint.
+
+    Returns:
+        A one-sentence message for the operator.
+    """
+    if getattr(exc, "lookup_failed", isinstance(exc, DNSResolutionError)):
+        return (
+            f"The address of {subject}, or of an address it redirected to, could "
+            "not be resolved, so no connection was made. Check the address and DNS."
+        )
+    if isinstance(exc, RedirectLimitError):
+        return (
+            f"{subject} redirected more than {MAX_REDIRECTS} times, so ECM "
+            "stopped following it."
+        )
+    if isinstance(exc, PublicAccountLanStreamError):
+        # Bead cwa39. Checked before its base class, whose text is about a redirect.
+        if not exc.server_checked:
+            return (
+                f"{subject} is on a local network address, and ECM could not check "
+                "where its M3U account's server is, so it counts as on the internet, "
+                "which ECM refuses, and no connection was made. Check that ECM can "
+                "resolve the account's server address."
+            )
+        return (
+            f"{subject} is on a local network address, but its M3U account's "
+            "server is on the internet, which ECM refuses, so no connection was "
+            "made. A local cache of an internet provider (split DNS) is refused "
+            "by design."
+        )
+    if isinstance(exc, PublicToLanRedirectError):
+        return (
+            f"{subject} redirected to a local network address from a public "
+            "one, which ECM refuses, so no connection was made."
+        )
+    if isinstance(exc, InvalidRedirectError):
+        return (
+            f"{subject} redirected to an address that is not an http or https "
+            "URL, so ECM did not follow it."
+        )
+    if isinstance(exc, SchemeDowngradeError):
+        return (
+            f"{subject} redirected from https to http, which the outbound "
+            "address policy refuses, so no connection was made."
+        )
+    return (
+        f"The address of {subject}, or an address it redirected to, is refused "
+        "by the outbound address policy, so no connection was made."
+    )
+
+
+class OutboundRefusedError(SSRFError):
+    """A request refused before any connection, with fixed operator text (bead 8mpbh).
+
+    The Dispatcharr client (REST, login provider and ``channel_stats``
+    WebSocket) checks its destination on every connection, through
+    ``security.stream_outbound.SSRFPinnedTransport`` or
+    ``validate_outbound_target``. When that check refuses the address, or the
+    lookup fails, it raises this instead of the chokepoint's own error, whose
+    text names the host and address. The message is
+    :func:`outbound_refusal_message`, so it is safe in an API response, a
+    notification and a log; the chokepoint's reason is the ``__cause__``.
+
+    It is an :class:`~security.ssrf.SSRFError`, which the DBAS sync and the
+    stream prober already treat as ECM's own policy, and not an httpx error,
+    so the retry rules for transient network faults do not repeat it. A
+    transient lookup failure has already had the transport's own bounded
+    retries (``stream_outbound.DNS_RETRY_DELAYS``).
+
+    Defined here, not in ``dispatcharr_client``, because the Dispatcharr
+    contract sweep refuses any class in that module with a base from
+    another module; and here rather than in ``media_connection_errors``
+    (which re-exports it) because this module imports nothing from ECM, so
+    the client can import it without an import cycle.
+
+    Args:
+        server: the display name the message names (``Dispatcharr``).
+        cause: the refusal raised by the ``security.ssrf`` chokepoint.
+
+    Attributes:
+        lookup_failed: True when the name did not resolve, False when the
+            outbound policy refused the address.
+    """
+
+    def __init__(self, server: str, cause: SSRFError):
+        self.lookup_failed = bool(
+            getattr(cause, "lookup_failed", isinstance(cause, DNSResolutionError))
+        )
+        super().__init__(outbound_refusal_message(server, cause))
+
+
+# getaddrinfo answers that are facts about the HOST: it does not exist
+# (EAI_NONAME) or has no address (EAI_NODATA, not defined on every platform).
+_PERMANENT_DNS_ERRNOS = frozenset(
+    errno for errno in (getattr(socket, "EAI_NONAME", None), getattr(socket, "EAI_NODATA", None))
+    if errno is not None
+)
+
+
+def _dns_failure_is_transient(exc: BaseException) -> bool:
+    """Allow-list of KNOWN-PERMANENT lookup failures; everything else is transient.
+
+    Permanent: the host does not exist or has no address, or the hostname is
+    not encodable (UnicodeError: a fact about the URL). Anything else, such as
+    EAI_AGAIN, EAI_FAIL (glibc's mapping of a resolver answering REFUSED,
+    FORMERR or NOTIMP), EAI_SYSTEM, a bare OSError (e.g. fd exhaustion) or
+    socket.herror, says the resolver or ECM itself is in trouble, not the
+    stream. The stream prober treats a permanent failure as a stream failure
+    that counts toward the strike rule and a transient one as an ECM-side
+    error that does not (bead enhancedchannelmanager-q7yir); transient lookups
+    are also the ones the outbound transport retries.
+    """
+    if isinstance(exc, UnicodeError):
+        return False
+    if isinstance(exc, socket.gaierror) and exc.errno in _PERMANENT_DNS_ERRNOS:
+        return False
+    return True
+
+
 def _resolve(host: str, port: Optional[int]) -> list[_IPAddress]:
     """Resolve ``host`` to a list of IP addresses (ONE lookup).
 
@@ -379,8 +735,18 @@ def _validate_parsed(scheme: str, hostname: str, port: int, url: str,
     """
     if scheme not in ALLOWED_SCHEMES:
         raise SSRFError(f"Disallowed URL scheme '{scheme}' (only http/https permitted)")
+    return _validate_host(scheme, hostname, port, url, mode)
+
+
+def _validate_host(scheme: str, hostname: str, port: int, url: str,
+                   mode: SSRFMode) -> ResolvedTarget:
+    """The host half of :func:`_validate_parsed`, with no scheme rule.
+
+    Shared by the URL entrypoints and :func:`validate_outbound_host`, so an
+    SMTP server and a web URL meet exactly the same address policy.
+    """
     if not hostname:
-        raise SSRFError("Outbound URL has no hostname")
+        raise MissingHostnameError()
 
     # Literal IP host — no DNS, validate directly.
     try:
@@ -391,19 +757,24 @@ def _validate_parsed(scheme: str, hostname: str, port: int, url: str,
     if literal is not None:
         if not _ip_allowed(literal, mode):
             raise SSRFError(f"Destination IP {hostname} is denied by SSRF policy ({mode.value})")
+        ip = _unwrap_mapped(literal)
         return ResolvedTarget(scheme=scheme, hostname=hostname, port=port,
-                              ip=_unwrap_mapped(literal), url=url)
+                              ip=ip, url=url, records=(ip,))
 
     # Hostname — resolve ONCE, fail closed on any error / empty result.
     try:
         records = _resolve(hostname, port)
     except (socket.gaierror, socket.herror, UnicodeError, OSError) as exc:
-        # FAIL CLOSED (unlike the media-server validator). An unresolvable or
-        # ambiguous host is rejected for the cloud-upload path.
-        raise SSRFError(f"Could not resolve host '{hostname}' — rejected (fail-closed)") from exc
+        # FAIL CLOSED. An unresolvable or ambiguous host is rejected. The
+        # Save-time base-URL check in routers/settings.py deliberately treats
+        # this as "not a denial" (so a powered-off LAN server stays saveable);
+        # the Emby, Plex and Jellyfin clients then fail closed here on every
+        # request through SSRFPinnedTransport (bead cl8z5).
+        raise DNSResolutionError(transient=_dns_failure_is_transient(exc)) from exc
 
     if not records:
-        raise SSRFError(f"Host '{hostname}' resolved to no usable address — rejected (fail-closed)")
+        # The resolver answered, with no usable address: a fact about the host.
+        raise DNSResolutionError(transient=False)
 
     # Validate EVERY record; ANY denied → reject the whole request (do not
     # cherry-pick the allowed one — that is the DNS-rebinding bypass).
@@ -414,9 +785,9 @@ def _validate_parsed(scheme: str, hostname: str, port: int, url: str,
                 f"rejected (DNS-rebinding mitigation, {mode.value})"
             )
 
-    validated_ip = _unwrap_mapped(records[0])
+    checked = tuple(_unwrap_mapped(rec) for rec in records)
     return ResolvedTarget(scheme=scheme, hostname=hostname, port=port,
-                          ip=validated_ip, url=url)
+                          ip=checked[0], url=url, records=checked)
 
 
 def _split(url: str) -> tuple[str, str, int]:
@@ -467,6 +838,59 @@ def validate_outbound_url(url: str, mode: SSRFMode) -> ResolvedTarget:
     return target
 
 
+# Characters no host name or address may hold. A URL delimiter here would let
+# the text the policy checked differ from the host a client library dials.
+_HOST_FORBIDDEN_CHARS = frozenset("/\\@?#[]%")
+
+
+def validate_outbound_host(host: str, port: int, mode: SSRFMode) -> ResolvedTarget:
+    """Validate a non-HTTP destination given as a host and a port (bead nnqqz).
+
+    For a client that is not an HTTP client, such as ``smtplib``. The address
+    policy is exactly :func:`validate_outbound_url`'s: the always-on denylist in
+    every mode, the LAN band only under ``lan_friendly``, every DNS record of a
+    name checked and a failed lookup refused. The returned target's ``scheme``
+    is ``"tcp"``; connect to ``target.ip`` and present ``target.hostname`` for
+    TLS.
+
+    Args:
+        host: a host name, an IP address, or an IPv6 address in brackets.
+        port: the TCP port, 1 to 65535.
+        mode: the active :class:`SSRFMode`.
+
+    Returns:
+        A :class:`ResolvedTarget` carrying the validated connect IP.
+
+    Raises:
+        SSRFError: the host or port is malformed, the address is refused, or
+            (``DNSResolutionError``) the name did not resolve.
+    """
+    if not isinstance(host, str) or not host:
+        raise MissingHostnameError()
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise InvalidOutboundPortError()
+    bare = host[1:-1] if host.startswith("[") and host.endswith("]") else host
+    if not bare or any(
+        char.isspace() or not char.isprintable() or char in _HOST_FORBIDDEN_CHARS
+        for char in bare
+    ):
+        raise InvalidOutboundHostError()
+    if ":" in bare:
+        # Only an IPv6 address may hold a colon; ``host:port`` is refused.
+        try:
+            ipaddress.IPv6Address(bare)
+        except ValueError:
+            raise InvalidOutboundHostError() from None
+    elif bare != host:
+        raise InvalidOutboundHostError()
+    target = _validate_host("tcp", bare, port, "", mode)
+    logger.debug(
+        "[SSRF] Validated outbound host: host=%s port=%s ip=%s mode=%s",
+        target.hostname, target.port, target.ip, mode.value,
+    )
+    return target
+
+
 def validate_redirect(
     from_url: str,
     to_url: str,
@@ -478,18 +902,17 @@ def validate_redirect(
 
     * Re-runs the full denylist + resolve-by-IP on ``to_url``.
     * Rejects an ``https → http`` scheme downgrade UNLESS the caller explicitly
-      passes ``scheme_downgrade=SchemeDowngrade.ALLOW_STREAM_PROBE``.
+      passes an explicit provider-media downgrade policy.
 
     The caller is responsible for capping the chain length via
     :func:`check_redirect_depth`.
 
     Who may downgrade
     -----------------
-    Only the stream-probe path
-    (:mod:`stream_prober` → :mod:`security.stream_outbound`). ``scheme_downgrade``
+    Provider probes and direct stream previews. ``scheme_downgrade``
     is keyword-only and defaults to :data:`SchemeDowngrade.REFUSE`, so every
     other caller — cloud backup targets, EPG source fetches, the
-    cross-instance sync client, the browser stream preview — keeps the refusal
+    cross-instance sync client, the authenticated channel preview, keeps refusal
     without doing anything, and a new caller cannot inherit the relaxation by
     accident. Waiving the downgrade waives ONLY the downgrade: the denylist,
     resolve-then-connect-by-IP, depth cap and origin pinning are unaffected.
@@ -500,8 +923,7 @@ def validate_redirect(
         to_url: the ``Location:`` target.
         mode: active SSRF mode.
         scheme_downgrade: downgrade policy for THIS hop. Defaults to
-            :data:`SchemeDowngrade.REFUSE`; only the stream-probe path passes
-            :data:`SchemeDowngrade.ALLOW_STREAM_PROBE`.
+            :data:`SchemeDowngrade.REFUSE`; provider probes/previews opt in.
 
     Returns:
         A validated :class:`ResolvedTarget` for ``to_url``.
@@ -513,14 +935,16 @@ def validate_redirect(
     from_scheme, _, _ = _split(from_url)
     to_scheme = (urlsplit(to_url).scheme or "").lower()
     if from_scheme == "https" and to_scheme == "http":
-        if scheme_downgrade is not SchemeDowngrade.ALLOW_STREAM_PROBE:
-            raise SSRFError("Refusing redirect that downgrades https → http")
+        if scheme_downgrade not in (
+            SchemeDowngrade.ALLOW_STREAM_PROBE, SchemeDowngrade.ALLOW_STREAM_PREVIEW
+        ):
+            raise SchemeDowngradeError("Refusing redirect that downgrades https → http")
         # Deliberate, scoped waiver — record it so the downgrade is never
         # silent. No URL or credential in the message (bead
         # ``enhancedchannelmanager-3dn59``): the probe path surfaces guard
         # messages to the operator, so they must stay credential-free.
         logger.warning(
-            "[SSRF] Following an https → http redirect on the stream-probe "
+            "[SSRF] Following an https → http redirect on the provider-media "
             "path (policy=%s); this hop is not confidential",
             scheme_downgrade.value,
         )
@@ -528,13 +952,13 @@ def validate_redirect(
 
 
 def check_redirect_depth(depth: int) -> None:
-    """Raise :class:`SSRFError` if the redirect chain exceeds :data:`MAX_REDIRECTS`.
+    """Raise :class:`RedirectLimitError` if the chain exceeds :data:`MAX_REDIRECTS`.
 
     Args:
         depth: number of redirects followed so far (1-based).
     """
     if depth > MAX_REDIRECTS:
-        raise SSRFError(f"Redirect chain exceeded cap ({MAX_REDIRECTS})")
+        raise RedirectLimitError(f"Redirect chain exceeded cap ({MAX_REDIRECTS})")
 
 
 def connect_kwargs(target: ResolvedTarget, *, verify: bool = True) -> dict:
@@ -560,6 +984,23 @@ def connect_kwargs(target: ResolvedTarget, *, verify: bool = True) -> dict:
     }
 
 
+# The settings store, as ``config`` registers it when it is imported. This
+# module imports nothing from ECM, so every client can import the chokepoint
+# without an import cycle (bead 8mpbh); ``config`` imports this module and
+# hands over its reader, never the reverse.
+_settings_reader: Optional[Callable[[], object]] = None
+
+
+def register_settings_reader(reader: Callable[[], object]) -> None:
+    """Set the callable :func:`get_ssrf_mode` reads the settings from.
+
+    ``config`` calls this at import with a reader that looks up
+    ``config.get_settings`` on every call, so a patched one is seen.
+    """
+    global _settings_reader
+    _settings_reader = reader
+
+
 def get_ssrf_mode() -> SSRFMode:
     """Read the persisted global outbound mode from the settings store.
 
@@ -567,11 +1008,16 @@ def get_ssrf_mode() -> SSRFMode:
     NOT the per-target insecure flag. Defaults to LAN-friendly (ADR-012 D4) on
     a missing or unrecognised value — fail SAFE for availability, never opening
     the always-on denylist (which is unconditional regardless of mode).
-    """
-    # Imported lazily to keep this module free of an import cycle with config.
-    from config import get_settings
 
-    raw = getattr(get_settings(), "ssrf_outbound_mode", SSRFMode.LAN_FRIENDLY.value)
+    Raises:
+        SSRFError: no settings store is registered (``config`` was never
+            imported), so the mode in effect is unknown. Fails closed rather
+            than guessing a mode.
+    """
+    if _settings_reader is None:
+        logger.error("[SSRF] Outbound mode read before the settings were loaded; refusing")
+        raise PolicyNotLoadedError()
+    raw = getattr(_settings_reader(), "ssrf_outbound_mode", SSRFMode.LAN_FRIENDLY.value)
     try:
         return SSRFMode(raw)
     except ValueError:

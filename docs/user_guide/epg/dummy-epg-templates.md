@@ -68,7 +68,7 @@ regex pattern itself.
 Every change to patterns or templates is reflected live. Use the preview
 built into the profile editor to confirm real channel names in your
 selected groups render the way you expect before saving. A syntax error in
-a template does not fail loudly in production: `render_template()` falls
+a template does not fail loudly in production: the template renderer falls
 back to emitting the raw, unrendered template text into the guide rather
 than breaking the XMLTV feed, so a typo shows up as literal `{team}` text
 in your programme guide instead of a crash. Catch it in preview, not by an

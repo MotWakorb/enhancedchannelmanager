@@ -24,7 +24,7 @@ The toolbar above the list gives you four independent filters, and they combine:
 1. Type into **Search streams...** to match on stream name.
 2. Use **All Providers** to limit the list to one M3U account.
 3. Use **All Groups** to limit it to specific provider groups. This dropdown has its own **Search groups...** box.
-4. Click **Hide mapped** to drop every stream that is already assigned to a channel. The button's label changes to **Mapped hidden** while it is on, and the setting survives a page reload.
+4. Click **Hide mapped** to drop every stream that is already assigned to a channel. The button's label changes to **Mapped hidden** while it is on, and the setting survives a page reload. A group left with no streams to show disappears too, but only once its streams have loaded. A group you have not expanded yet stays in the list, because ECM cannot tell it is empty until it fetches it. Turn **Mapped hidden** off and the group comes back as you left it.
 
 **Result:** The number badge next to the **Streams** heading tracks what you are looking at. With no filters it is the total stream count; with a group filter applied it is the filtered count; with a search term it is the number of matching streams.
 

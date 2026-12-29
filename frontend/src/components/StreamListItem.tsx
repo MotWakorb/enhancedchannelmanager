@@ -13,6 +13,8 @@ export interface StreamListItemProps {
   onRemove: (streamId: number) => void;
   onCopyUrl?: () => void;
   onClearStats?: (streamId: number) => void;
+  /** Disables the reset-probe-status button for a non-admin: the clear route is admin-only (bead n9vo6). */
+  clearStatsDisabled?: boolean;
   onPreview?: (stream: Stream) => void;
   showStreamUrls?: boolean;
   streamStats?: StreamStats | null;
@@ -34,6 +36,7 @@ export const StreamListItem = memo(function StreamListItem({
   onRemove,
   onCopyUrl,
   onClearStats,
+  clearStatsDisabled = false,
   onPreview,
   showStreamUrls = true,
   streamStats,
@@ -182,6 +185,17 @@ export const StreamListItem = memo(function StreamListItem({
             )}
           </span>
         )}
+        {/* ECM-side probe error: not stream evidence, never a strike (q7yir) */}
+        {streamStats?.probe_status === 'error' && (
+          <span
+            className="meta-tag probe-error probe-warning-summary"
+            title={`ECM-side probe error, not counted as a strike: ${streamStats.error_message || 'Unknown error'}`}
+            aria-label={`Probe error (ECM-side, not counted as a strike). ${streamStats.error_message || 'Unknown error'}.`}
+          >
+            <span className="material-icons" aria-hidden="true">report_problem</span>
+            <span>Probe error</span>
+          </span>
+        )}
         {/* Black screen indicator */}
         {streamStats && streamStats.probe_status === 'success' && streamStats.is_black_screen && (
           <span className="meta-tag probe-black-screen" title="Black screen detected">
@@ -192,6 +206,21 @@ export const StreamListItem = memo(function StreamListItem({
         {streamStats && streamStats.probe_status === 'success' && streamStats.is_low_fps && (
           <span className="meta-tag probe-low-fps" title={`Low FPS detected (${streamStats.fps} FPS)`}>
             <span className="material-icons">slow_motion_video</span>
+          </span>
+        )}
+        {streamStats?.probe_status === 'success' && streamStats.is_low_bitrate && (
+          <span className="meta-tag probe-low-fps" title="Low bitrate detected for this resolution">
+            <span className="material-icons">speed</span>
+          </span>
+        )}
+        {streamStats?.probe_status === 'success' && streamStats.is_unstable === true && (
+          <span className="meta-tag probe-low-fps" title="Unstable playback: frequent in-place reconnects in Playback Probe">
+            <span className="material-icons">sync_problem</span>
+          </span>
+        )}
+        {streamStats?.probe_status === 'success' && streamStats.is_stalled === true && (
+          <span className="meta-tag probe-low-fps" title="Stalled: delivery stopped during the probe's bitrate sample">
+            <span className="material-icons">hourglass_empty</span>
           </span>
         )}
         {/* Strike count badge */}
@@ -239,7 +268,7 @@ export const StreamListItem = memo(function StreamListItem({
           <span className="material-icons" aria-hidden="true">play_circle</span>
         </button>
       )}
-      {onClearStats && streamStats && (streamStats.probe_status === 'failed' || streamStats.probe_status === 'timeout') && (
+      {onClearStats && streamStats && (streamStats.probe_status === 'failed' || streamStats.probe_status === 'timeout' || streamStats.probe_status === 'error') && (
         <button
           className="clear-stats-btn"
           onClick={(e) => {
@@ -247,7 +276,8 @@ export const StreamListItem = memo(function StreamListItem({
             logger.debug('Clear stats button clicked for stream:', stream.id);
             onClearStats(stream.id);
           }}
-          title="Reset probe status"
+          disabled={clearStatsDisabled}
+          title={clearStatsDisabled ? 'Only an administrator can reset probe status.' : 'Reset probe status'}
           aria-label="Reset probe status"
         >
           <span className="material-icons" aria-hidden="true">restart_alt</span>

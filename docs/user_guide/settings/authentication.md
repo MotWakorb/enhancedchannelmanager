@@ -19,6 +19,12 @@ available: local username/password, and Dispatcharr SSO.
 **Result:** Anyone reaching ECM is now prompted to sign in before they can
 use it.
 
+Unchecking **Require Authentication** and saving asks you to type
+`DISABLE AUTHENTICATION` first. The server enforces the same phrase: a script
+or API call that turns authentication off must send
+`"confirm": "DISABLE AUTHENTICATION"` with the update, or ECM refuses it with
+`400` and changes nothing.
+
 ### Turn on local username/password sign-in
 
 1. Go to **Settings → Authentication**.

@@ -4,7 +4,7 @@
 
 This glossary defines every metric that appears in the Stats v2 panels. Each entry includes what the number means, how it is computed, what units it is in, and what causes it to change, so you know whether a number moving up or down is expected.
 
-All Stats v2 data originates from `session_telemetry`, a table ECM writes once per poll cycle per active viewing session. The default poll cadence is **10 seconds**. If you have changed `stats_poll_interval` in Settings, every "10 seconds" reference below reflects your configured value instead.
+All Stats v2 data originates from `session_telemetry`, a table ECM writes once per poll cycle per active viewing session. The default poll cadence is **10 seconds**. If you have changed **Poll interval (seconds)** under **Stats Polling** in General Settings, every "10 seconds" reference below reflects your configured value instead.
 
 ---
 

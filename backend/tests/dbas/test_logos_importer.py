@@ -10,6 +10,9 @@ A. FUNCTIONAL
         name:{lower(name)}     -> destination logo by lowercased name (fallback 1)
         file:{sanitized_file}  -> destination logo by sanitized basename (fallback 2)
       First tier that hits wins; a miss is reported (feeds RestoreReport.logo_misses).
+      Name and file bind only when unambiguous, and a file match needs the
+      names not to disagree (bead …-5j4sd; the full rules and their tests are
+      in test_5j4sd_restore_logo_match_ambiguity.py).
    2. Streaming upload (D8 OOM avoidance): the importer reads + decodes + uploads
       ONE logo at a time and releases its bytes before reading the next. Proven by
       a read/upload INTERLEAVE assertion — no all-in-memory accumulation.
@@ -155,13 +158,21 @@ def test_resolve_tier2_name_fallback():
 
 
 def test_resolve_tier3_file_fallback():
-    """Tier 3: sanitized basename equality when src id + name both miss."""
+    """Tier 3: sanitized basename equality when src id + name both miss.
+
+    The destination logo has no name. Until bead …-5j4sd this fixture named it
+    "Other" against an archived "NoNameMatch"; a filename shared by two logos
+    with DIFFERENT names no longer binds (see the second half).
+    """
     remap = IdRemapTable()
-    dest = [{"id": 802, "name": "Other", "url": "http://x/cache/espn-hd.png"}]
+    dest = [{"id": 802, "url": "http://x/cache/espn-hd.png"}]
     logo = _logo(src_id=7, name="NoNameMatch", filename="espn-hd.png")
     dest_id, tier = resolve_logo_match(logo, dest_logos=dest, remap=remap)
     assert dest_id == 802
     assert tier == "file"
+
+    named_otherwise = [{"id": 802, "name": "Other", "url": "http://x/cache/espn-hd.png"}]
+    assert resolve_logo_match(logo, dest_logos=named_otherwise, remap=remap) == (None, "miss")
 
 
 def test_resolve_priority_src_beats_name_and_file():
@@ -856,9 +867,11 @@ async def test_upload_failure_recorded_as_per_entity_failure():
     assert cat.failed == 1
     detail = cat.failure_details[0]
     assert detail.reason == FailureReason.UPSTREAM_API_ERROR
-    # The upstream URL/token must NOT leak into the operator-facing message.
+    # The upstream URL/token must NOT leak into the operator-facing message;
+    # the status does stay (bead rd8k1).
     assert "token" not in detail.message
-    assert "http" not in detail.message.lower()
+    assert "secret" not in detail.message and "://" not in detail.message
+    assert detail.message == "Dispatcharr returned an error (HTTP 500)."
 
 
 @pytest.mark.asyncio
@@ -1530,3 +1543,56 @@ async def test_a_remote_url_record_is_recreated_by_url_even_with_a_provider_wire
     client.upload_logo_file.assert_not_awaited()
     assert report.category(EntityType.LOGO).created == 1
     assert report.logo_misses == 0
+
+
+# ===========================================================================
+# PR #1014 review item 1 — a REUSED destination logo is never restore-owned
+# ===========================================================================
+
+
+@pytest.mark.asyncio
+async def test_a_reused_remote_url_logo_is_remapped_but_not_ledgered_or_counted_created():
+    """``create_logo`` resolving an existing row (same URL, different name) must
+    populate the FK remap for channel reattach, but must not enter the
+    compensating-delete ledger or count as created: rolling back would
+    otherwise delete a logo that pre-dates the restore."""
+    from dispatcharr_client import LOGO_REUSED_KEY
+    report, ledger, remap = _ctx()
+    client = _client(dest_logos=[])
+    client.create_logo = AsyncMock(return_value={
+        "id": 765, "name": "Different Name", "url": "http://cdn.example/x.png", LOGO_REUSED_KEY: True,
+    })
+
+    await import_logos(
+        archive_logos=[{"id": 42, "name": "Remote Logo", "url": "http://cdn.example/x.png"}],
+        client=client, selected=True, report=report, ledger=ledger, remap=remap,
+        content_provider=_never_called_provider,
+    )
+
+    cat = report.category(EntityType.LOGO)
+    assert cat.created == 0
+    assert cat.skipped == 1
+    assert cat.skip_details[0].reason == SkipReason.ALREADY_EXISTS_IDENTICAL
+    assert cat.skip_details[0].label == "Remote Logo"
+    assert [e for e in ledger.entries if e.entity_type == EntityType.LOGO] == []
+    assert ledger.compensation_order() == []
+    assert remap.resolve(EntityType.LOGO, 42) == 765
+    assert report.logo_misses == 0
+
+
+@pytest.mark.asyncio
+async def test_a_genuinely_created_remote_url_logo_is_still_ledgered_and_compensable():
+    report, ledger, remap = _ctx()
+    client = _client(dest_logos=[])
+    client.create_logo = AsyncMock(return_value={"id": 900, "name": "Remote Logo", "url": "http://cdn.example/x.png"})
+
+    await import_logos(
+        archive_logos=[{"id": 42, "name": "Remote Logo", "url": "http://cdn.example/x.png"}],
+        client=client, selected=True, report=report, ledger=ledger, remap=remap,
+        content_provider=_never_called_provider,
+    )
+
+    assert report.category(EntityType.LOGO).created == 1
+    logo_entries = [e for e in ledger.entries if e.entity_type == EntityType.LOGO]
+    assert [e.destination_id for e in logo_entries] == [900]
+    assert remap.resolve(EntityType.LOGO, 42) == 900

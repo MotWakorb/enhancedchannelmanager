@@ -9,6 +9,7 @@ All adapters are mocked — NO live cloud calls.
 """
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -74,11 +75,15 @@ def _fake_artifact(dest_dir: Path) -> BackupArtifact:
     dest_dir.mkdir(parents=True, exist_ok=True)
     zip_path = dest_dir / "ecm-artifact-abc123.zip"
     sidecar_path = Path(str(zip_path) + ".sha256")
-    zip_path.write_bytes(b"PK\x03\x04fake")
-    sidecar_path.write_text("deadbeef  %s\n" % zip_path.name)
+    data = b"PK\x03\x04fake"
+    zip_path.write_bytes(data)
+    # A hash that matches the bytes: the task uploads only a file that
+    # passes its checksum check (bead jf9m3).
+    sha = hashlib.sha256(data).hexdigest()
+    sidecar_path.write_text("%s  %s\n" % (sha, zip_path.name))
     return BackupArtifact(
         zip_path=zip_path, sidecar_path=sidecar_path,
-        schema_version=1, sha256="deadbeef", file_count=7,
+        schema_version=1, sha256=sha, file_count=7,
     )
 
 
@@ -362,14 +367,20 @@ async def test_insecure_target_writes_insecure_audit_row(
 
 
 # ---------------------------------------------------------------------------
-# Deferred providers (dropbox/onedrive) are a non-silent per-target failure
+# A deferred provider is a non-silent per-target failure (none is deferred
+# today, so the test defers one itself)
 # ---------------------------------------------------------------------------
 @pytest.mark.asyncio
 async def test_deferred_provider_is_non_silent_failure(
-    _wire_db, _reset_metrics, test_session, tmp_path
+    _wire_db, _reset_metrics, test_session, tmp_path, monkeypatch
 ):
     from tasks import dbas_backup
     from tasks.dbas_backup import DbasBackupTask
+
+    # Dropbox is supported since bead nponj and OneDrive since bead td9iy;
+    # defer both here so the gate is checked whichever providers a release
+    # defers.
+    monkeypatch.setattr(dbas_backup, "_SUPPORTED_UPLOAD_PROVIDERS", ("s3", "gdrive", "webdav"))
 
     t1 = _make_target(test_session, name="dbx", provider_type="dropbox")
     adapter = _adapter(_ok_upload)

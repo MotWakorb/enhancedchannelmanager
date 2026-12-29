@@ -24,4 +24,7 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
 # Run as non-root user (note: may need adjustment for volume mounts)
 USER 1000
 
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+# --timeout-graceful-shutdown bounds the connection drain so the shutdown hook
+# runs inside docker stop's 10 s window (GH #1206; value and budget in
+# backend/clean_shutdown.py, pinned by test_event_loop_selection.py).
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--timeout-graceful-shutdown", "3"]

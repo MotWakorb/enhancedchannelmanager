@@ -43,6 +43,7 @@ export interface GroupMultiSelectOption {
 }
 
 export interface GroupMultiSelectDropdownProps {
+  id?: string;
   options: GroupMultiSelectOption[];
   selectedIds: number[];
   onChange: (ids: number[]) => void;
@@ -59,6 +60,8 @@ export interface GroupMultiSelectDropdownProps {
   itemLabelPlural?: string;
   /** Extra class on the outer wrapper, for host-specific width/layout. */
   className?: string;
+  /** Override the collapsed summary for a domain-specific count label. */
+  summary?: string;
 }
 
 const MENU_MAX_HEIGHT_PX = 300;
@@ -67,6 +70,7 @@ const MENU_MAX_HEIGHT_PX = 300;
 const MENU_MIN_USABLE_HEIGHT_PX = 124;
 
 export function GroupMultiSelectDropdown({
+  id,
   options,
   selectedIds,
   onChange,
@@ -77,6 +81,7 @@ export function GroupMultiSelectDropdown({
   itemLabelSingular = 'group',
   itemLabelPlural = 'groups',
   className = '',
+  summary,
 }: GroupMultiSelectDropdownProps) {
   const reactId = useId();
   const [isOpen, setIsOpen] = useState(false);
@@ -183,6 +188,7 @@ export function GroupMultiSelectDropdown({
   return (
     <div className={`group-multiselect-dropdown ${className}`} ref={wrapperRef}>
       <button
+        id={id}
         ref={buttonRef}
         type="button"
         className="filter-dropdown-button"
@@ -193,7 +199,7 @@ export function GroupMultiSelectDropdown({
         aria-controls={isOpen ? listboxId : undefined}
         aria-label={label}
       >
-        <span>{summaryText}</span>
+        <span>{summary ?? summaryText}</span>
         <span className="dropdown-arrow" aria-hidden="true">{isOpen ? '▲' : '▼'}</span>
       </button>
 
@@ -240,10 +246,10 @@ export function GroupMultiSelectDropdown({
             )}
           </div>
           <div className="filter-dropdown-actions">
-            <button type="button" className="filter-dropdown-action" onClick={handleSelectAll}>
+            <button type="button" className="filter-dropdown-action" onClick={handleSelectAll} disabled={disabled}>
               Select All{search ? ' Visible' : ''}
             </button>
-            <button type="button" className="filter-dropdown-action" onClick={handleClearAll}>
+            <button type="button" className="filter-dropdown-action" onClick={handleClearAll} disabled={disabled}>
               Clear{search ? ' Visible' : ' All'}
             </button>
           </div>

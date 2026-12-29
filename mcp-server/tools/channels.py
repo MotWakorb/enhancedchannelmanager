@@ -1,8 +1,10 @@
 """Channel management tools."""
 import asyncio
 import logging
+from typing import Annotated
 
 from mcp.server.fastmcp import FastMCP
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from _endpoint_contracts import ENDPOINTS
 from ecm_client import get_ecm_client
@@ -11,15 +13,18 @@ from tools import _guardrails
 logger = logging.getLogger(__name__)
 
 
-async def _enumerate_auto_created_ids(client, group_ids: list[int] | None) -> list[int]:
-    """Resolve the channel ids that ``clear_auto_created`` would delete.
+async def _enumerate_auto_created(
+    client, group_ids: list[int] | None
+) -> dict[int, dict]:
+    """Resolve the channels whose auto-created flags would be cleared.
 
-    Pages ``GET /api/channels`` and keeps only ``auto_created`` channels. When
-    ``group_ids`` is given, restricts to those groups (the backend list endpoint
-    filters by a single ``channel_group`` per call, so we page per group);
-    otherwise enumerates every group (all_groups). Used to compute the W2 confirm
-    token over the *server-resolved* target set so a drift since the preview is
-    detected.
+    Pages ``GET /api/channels`` and keeps only ``auto_created`` channels,
+    returning ``{channel_id: {"group_id", "name", "number"}}``. When
+    ``group_ids`` is given, filters each page to those groups; otherwise
+    enumerates every group (all_groups). Used to compute the W2 confirm token
+    over the *server-resolved* target set so a drift since the preview is
+    detected. The name and number ride along from the same pages so the
+    preview can name channels without any extra call; ids stay internal.
     """
     targets = set(group_ids) if group_ids else None
 
@@ -30,7 +35,7 @@ async def _enumerate_auto_created_ids(client, group_ids: list[int] | None) -> li
             return True
         return ch.get("channel_group_id") in targets
 
-    ids: list[int] = []
+    found: dict[int, dict] = {}
     page = 1
     while True:
         result = await client.call_endpoint(
@@ -45,11 +50,195 @@ async def _enumerate_auto_created_ids(client, group_ids: list[int] | None) -> li
             has_next = False
         if not batch:
             break
-        ids.extend(c["id"] for c in batch if _is_target(c) and c.get("id") is not None)
+        for c in batch:
+            if _is_target(c) and c.get("id") is not None:
+                found[c["id"]] = {
+                    "group_id": c.get("channel_group_id"),
+                    "name": c.get("name"),
+                    "number": c.get("channel_number"),
+                }
         if not has_next:
             break
         page += 1
-    return sorted(set(ids))
+    return found
+
+
+async def _enumerate_auto_created_ids(client, group_ids: list[int] | None) -> list[int]:
+    """Sorted channel IDs from :func:`_enumerate_auto_created`."""
+    return sorted(await _enumerate_auto_created(client, group_ids))
+
+
+def _channel_names_preview(channels: list[dict], limit: int) -> str:
+    """``#101 ESPN, #201 CNN (+N more)``: channels by number and name, no ids.
+
+    ``channels`` holds dicts with ``name`` and ``number`` keys. They are
+    ordered by channel number (unnumbered last), then name. A channel with no
+    usable name is counted, not shown, in a trailing
+    ``N channel(s) whose name couldn't be looked up`` item. ``limit`` bounds
+    the named entries.
+    """
+    named, unnamed = [], 0
+    for ch in channels:
+        name = ch.get("name")
+        if not isinstance(name, str) or not name:
+            unnamed += 1
+            continue
+        num = ch.get("number")
+        if isinstance(num, bool) or not isinstance(num, (int, float)):
+            num = None
+        elif float(num).is_integer():
+            num = int(num)
+        label = name if num is None else f"#{num} {name}"
+        named.append((num is None, num if num is not None else 0, name, label))
+    named.sort(key=lambda t: t[:3])
+    labels = [t[3] for t in named]
+    extra = len(labels) - limit
+    parts = [", ".join(labels[:limit]) + (f" (+{extra} more)" if extra > 0 else "")] if labels else []
+    if unnamed:
+        word = "channel whose name" if unnamed == 1 else "channels whose names"
+        parts.append(f"{unnamed} {word} couldn't be looked up")
+    return ", ".join(parts)
+
+
+async def _group_names_preview(client, group_ids: list[int], limit: int = 50) -> str:
+    """``Sports, News`` for a clear_auto_created preview; never prints an id.
+
+    Names come from ONE ``GET /api/channel-groups`` call (a bare list of group
+    objects), never a per-group lookup. That list excludes hidden groups, and
+    any entry without an int ``id`` and str ``name`` is ignored, so a group can
+    go unnamed. Unnamed groups, and every group when the lookup itself fails,
+    are counted in a trailing ``N group(s) whose name(s) couldn't be looked up``
+    item rather than shown by id. A failed lookup never fails the preview
+    (0m06f.8.4).
+    """
+    names: dict[int, str] = {}
+    try:
+        groups = await client.call_endpoint(ENDPOINTS["groups_list"])
+        if isinstance(groups, list):
+            for g in groups:
+                if (
+                    isinstance(g, dict)
+                    and isinstance(g.get("id"), int)
+                    and isinstance(g.get("name"), str)
+                    and g["name"]
+                ):
+                    names[g["id"]] = g["name"]
+    except Exception as e:  # name lookup is advisory; the preview must render
+        logger.warning("[MCP] clear_auto_created group name lookup failed: %s", e)
+
+    labels = [names[gid] for gid in group_ids if gid in names]
+    unnamed = len(group_ids) - len(labels)
+    extra = len(labels) - limit
+    parts = [", ".join(labels[:limit]) + (f" (+{extra} more)" if extra > 0 else "")] if labels else []
+    if unnamed:
+        word = "group whose name" if unnamed == 1 else "groups whose names"
+        parts.append(f"{unnamed} {word} couldn't be looked up")
+    return ", ".join(parts)
+
+
+def _clear_result_summary(result, scope: str) -> str:
+    """Summarize the clear-auto-created route's response, failures included.
+
+    The route (backend/routers/channels.py ``clear_auto_created_flag``)
+    returns ``updated_count`` and ``failed_channels``: one object per channel
+    whose update failed, carrying ``id``, ``name``, ``channel_number``,
+    ``channel_group_id`` and a sanitized ``error``. Those channels keep their
+    auto-created flag, so any failure makes the summary a partial result.
+    Failed channels are listed by number and name; ids are not printed.
+    """
+    if not isinstance(result, dict):
+        return (
+            "The clear request was sent, but the backend response was not "
+            f"recognized ({type(result).__name__}), so the outcome is unknown. "
+            "Check the channels' auto_created flags. No channels were deleted."
+        )
+    updated = result.get("deleted", result.get("updated_count", result.get("count", 0)))
+    cleared = f"Cleared auto-created flags from {updated} channel(s) {scope}."
+    failed = result.get("failed_channels")
+    failed = [f for f in failed if isinstance(f, dict)] if isinstance(failed, list) else []
+    if not failed:
+        return f"{cleared} No channels were deleted."
+    listing = _channel_names_preview(
+        [{"name": f.get("name"), "number": f.get("channel_number")} for f in failed], 20
+    )
+    first_error = next((f["error"] for f in failed if isinstance(f.get("error"), str)), None)
+    error_note = f" First error: {first_error}" if first_error else ""
+    if error_note and not error_note.endswith("."):
+        error_note += "."
+    return (
+        f"Partially cleared: not every flag was cleared. {cleared} "
+        f"{len(failed)} channel(s) failed and still carry auto-created flags: "
+        f"{listing}.{error_note} "
+        "No channels were deleted."
+    )
+
+
+def _ungrouped_note(ungrouped: list[dict]) -> str:
+    """Names the auto-created channels a group-scoped route cannot reach."""
+    if not ungrouped:
+        return ""
+    return (
+        f" {len(ungrouped)} auto-created channel(s) with no group "
+        f"({_channel_names_preview(ungrouped, 10)}) cannot be cleared by group "
+        "and will be left unchanged."
+    )
+
+
+async def _clear_auto_created_all_groups(client, confirm_token: str | None) -> str:
+    """``clear_auto_created(all_groups=True)``: resolve explicit groups, then clear.
+
+    The backend route requires a non-empty ``group_ids`` list (omitted is 422,
+    empty is 400), and that explicit-scope contract is kept on purpose: the
+    backend is never given an "everything" form (0m06f.8.4). Instead the tool
+    resolves every auto-created channel, derives the groups holding them, and
+    sends exactly those group ids.
+
+    The confirm token is bound to the resolved channel ids, the set whose
+    flags change. The group ids sent on confirm are derived from the same
+    enumeration that verified the token, so they are exactly the groups of
+    the confirmed channels. Clearing those groups touches only auto-created
+    channels in them, and every such channel is in the confirmed set.
+
+    Auto-created channels with no group cannot be addressed through a
+    group-scoped route; they are excluded from the target set and reported
+    by name. Ids stay internal: the preview text names groups and channels.
+    """
+    resolved = await _enumerate_auto_created(client, None)
+    target_ids = sorted(cid for cid, info in resolved.items() if info["group_id"] is not None)
+    ungrouped = [info for info in resolved.values() if info["group_id"] is None]
+    target_groups = sorted({resolved[cid]["group_id"] for cid in target_ids})
+    ungrouped_note = _ungrouped_note(ungrouped)
+
+    if not target_ids:
+        return (
+            "No auto-created channels found in any channel group; nothing to clear. "
+            f"No changes were made.{ungrouped_note}"
+        )
+
+    if not _guardrails.token_matches(confirm_token, target_ids):
+        token = _guardrails.derive_token(target_ids)
+        stale = (
+            " (the token you supplied did not match: it is invalid, expired, "
+            "already used, or the target set changed)"
+        ) if confirm_token else ""
+        group_names = await _group_names_preview(client, target_groups)
+        channel_names = _channel_names_preview([resolved[cid] for cid in target_ids], 10) or "none"
+        return (
+            f"Preview: clear auto-created flags from {len(target_ids)} channel(s) "
+            f"across all groups, resolved to {len(target_groups)} group(s) "
+            f"({group_names}). Channels: {channel_names}. "
+            f"No channels will be deleted.{ungrouped_note} "
+            f"Re-invoke with all_groups=True and confirm_token='{token}' "
+            f"to clear flags{stale}."
+        )
+
+    result = await client.call_endpoint(
+        ENDPOINTS["channels_clear_auto_created"],
+        body={"group_ids": target_groups},
+    )
+    n = len(target_groups)
+    group_word = "group" if n == 1 else "groups"
+    return _clear_result_summary(result, f"across all groups ({n} {group_word})")
 
 # bd-ggxks: bulk-commit moved to a 202+poll contract. validateOnly stays
 # synchronous (200 with the BulkCommitResponse body); every other call now
@@ -108,6 +297,44 @@ def _fmt_channel_number(value) -> str:
     if isinstance(value, float):
         return str(int(value)) if value.is_integer() else str(value)
     return str(value)
+
+
+class ExpectedChannelNumber(BaseModel):
+    """The number the agent last read for a channel, ``null`` for none.
+
+    A wrapper rather than a bare number so that ``null`` can mean "I read it
+    and it had no number" while omitting the argument still means "no claim".
+    It is sent as the backend's ``expectedNumber`` in this exact shape.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    number: Annotated[float, Field(strict=True, allow_inf_nan=False)] | None
+
+
+def missing_number_baseline(arguments: dict) -> str | None:
+    """The refusal for an update_channel call that renumbers without a valid baseline.
+
+    Shared with the safety wrapper, which must refuse before it issues a
+    confirmation token for a call that could never be confirmed, and which sees
+    the raw arguments, so a malformed ``expected_number`` is validated here too.
+    """
+    if arguments.get("channel_number") is None:
+        return None
+    expected = arguments.get("expected_number")
+    if isinstance(expected, ExpectedChannelNumber):
+        return None
+    if expected is not None:
+        try:
+            ExpectedChannelNumber.model_validate(expected)
+            return None
+        except ValidationError:
+            pass
+    return (
+        f"Channel {arguments.get('channel_id')} was not updated: changing channel_number "
+        "needs expected_number, the number you last read for this channel "
+        '(get_channel or list_channels), as {"number": n} or {"number": null} '
+        "for no number, with no other keys. Nothing was sent."
+    )
 
 
 def register(mcp: FastMCP):
@@ -312,10 +539,21 @@ def register(mcp: FastMCP):
         tvg_id: str | None = None,
         logo_id: int | None = None,
         streams: list[int] | None = None,
+        expected_number: ExpectedChannelNumber | None = None,
         confirm: bool = False,
         plan_current_channel: dict | None = None,
     ) -> str:
         """Update an existing channel.
+
+        A NUMBER CHANGE NEEDS ITS BASELINE. Before setting ``channel_number``,
+        call get_channel or list_channels and pass the number you saw as
+        ``expected_number={"number": <that number>}`` (``{"number": null}`` for
+        a channel you saw with no number). ECM refuses the update, writing
+        nothing, if the channel is no longer on that number: somebody else
+        changed it after your read. Read it again and decide before retrying.
+        Do not fetch the number only to fill ``expected_number``; it protects
+        the number you based your change on. Edits that leave
+        ``channel_number`` alone need no baseline.
 
         CONFIRM GATING (bd-onazy): renaming or moving the GROUP of a MANUAL
         channel (``auto_created=False``) is a two-call operation — the first call
@@ -342,9 +580,19 @@ def register(mcp: FastMCP):
                      validates the list is a permutation of the current
                      streams) for pure reordering. Use this only when you
                      intend to set the complete stream membership at once.
+            expected_number: Required with ``channel_number``: the number you
+                     last read for this channel, as ``{"number": n}`` or
+                     ``{"number": null}``. Ignored without ``channel_number``.
             confirm: Set True to apply a gated rename/group-change on a manual
                      channel (see CONFIRM GATING above).
         """
+        refusal = missing_number_baseline({
+            "channel_id": channel_id,
+            "channel_number": channel_number,
+            "expected_number": expected_number,
+        })
+        if refusal:
+            return refusal
         try:
             client = get_ecm_client()
             payload = {}
@@ -352,6 +600,7 @@ def register(mcp: FastMCP):
                 payload["name"] = name
             if channel_number is not None:
                 payload["channel_number"] = channel_number
+                payload["expectedNumber"] = {"number": expected_number.number}
             if group_id is not None:
                 # Backend PATCH /api/channels/{id} forwards keys straight to
                 # Dispatcharr, whose channel field is ``channel_group_id``;
@@ -414,6 +663,13 @@ def register(mcp: FastMCP):
             return f"Channel {channel_id} updated."
         except Exception as e:
             logger.error("[MCP] update_channel failed: %s", e)
+            message = str(e)
+            if "HTTP 409" in message:
+                return (
+                    f"Channel {channel_id} was not updated: it is no longer on the number "
+                    "in expected_number, so somebody else changed it after your read. "
+                    f"Re-read the channel and decide before retrying. Detail: {message}"
+                )
             return f"Error updating channel {channel_id}: {e}"
 
     @mcp.tool()
@@ -948,23 +1204,43 @@ def register(mcp: FastMCP):
     @mcp.tool()
     async def assign_channel_numbers(
         channel_ids: list[int],
+        expected_numbers: dict[int, float | None],
         starting_number: int | None = None,
     ) -> str:
         """Bulk-assign sequential channel numbers to a list of channels.
 
+        READ FIRST. Call list_channels or get_channel for these channels, then
+        pass the number you saw for each one in ``expected_numbers``. ECM
+        refuses the whole assignment, writing nothing, if any channel is no
+        longer on the number you saw: somebody else changed it after your read.
+        When that happens, read the channels again and decide before retrying.
+        Do not fill ``expected_numbers`` from a read made only to satisfy this
+        check; it protects the numbers you based your plan on.
+
         Args:
             channel_ids: List of channel IDs to number
+            expected_numbers: Map of channel ID to the channel number you last
+                read for it (null for a channel you saw with no number). Every
+                ID in ``channel_ids`` needs an entry, and no other ID may have
+                one.
             starting_number: Starting number (auto-assigned if omitted)
         """
         try:
             client = get_ecm_client()
-            payload = {"channel_ids": channel_ids}
+            payload = {"channel_ids": channel_ids, "expected_numbers": expected_numbers}
             if starting_number is not None:
                 payload["starting_number"] = starting_number
             await client.call_endpoint(ENDPOINTS["channels_assign_numbers"], body=payload)
             return f"Assigned numbers to {len(channel_ids)} channels starting from {starting_number or 'auto'}."
         except Exception as e:
             logger.error("[MCP] assign_channel_numbers failed: %s", e)
+            message = str(e)
+            if "HTTP 409" in message:
+                return (
+                    "Nothing was renumbered: a channel is no longer on the number in "
+                    "expected_numbers, so somebody else changed it after your read. "
+                    f"Re-read the channels and decide before retrying. Detail: {message}"
+                )
             return f"Error assigning channel numbers: {e}"
 
     @mcp.tool()
@@ -1037,14 +1313,21 @@ def register(mcp: FastMCP):
         all_groups: bool = False,
         confirm_token: str | None = None,
     ) -> str:
-        """Clear channels that were created by the auto-creation pipeline.
+        """Clear auto-created flags, converting matching channels to manual channels.
+
+        Sets auto_created=False and auto_created_by=None. This operation
+        does not delete channels or remove their stream assignments.
 
         Requires explicit intent to avoid accidental system-wide clears:
 
-        * To clear specific groups: pass a non-empty ``group_ids`` list (and
+        * To clear flags in specific groups: pass a non-empty ``group_ids`` list (and
           leave ``all_groups`` at its default of ``False``).
-        * To clear ALL auto-created channels across every group: pass
-          ``all_groups=True`` (and leave ``group_ids`` unset or ``None``).
+        * To clear flags in every group: pass ``all_groups=True``. The tool
+          works out which groups currently hold auto-created channels and
+          clears exactly those; the preview names them. Auto-created
+          channels with no group cannot be cleared by group, so the preview
+          names them and they are left unchanged. If no group holds an
+          auto-created channel, the tool says so and changes nothing.
 
         Passing an empty ``group_ids=[]`` without ``all_groups=True`` is
         rejected — an empty list is ambiguous and the backend returns HTTP 400
@@ -1052,21 +1335,32 @@ def register(mcp: FastMCP):
         ``all_groups=True`` is also rejected as contradictory.
 
         CONFIRM-TOKEN GATING (bd-onazy / bd-p8fx9): this is ALWAYS a two-call
-        operation. The first call (no ``confirm_token``) ENUMERATES the
-        auto-created channels that would be deleted, returns a preview (count +
-        first ~10 names + a ``confirm_token`` derived from the resolved id set),
-        and deletes NOTHING. Re-invoke with that token echoed back to execute.
-        The token is recomputed from the CURRENT resolved set; if channels were
-        added/removed since the preview, the supplied token is stale and the call
-        is REFUSED with a fresh token. The ``all_groups=True`` path is gated
-        regardless of count; the per-group path forces the token once more than
-        the group soft cap (default 10) of groups is targeted.
+        operation. The first call (no ``confirm_token``) lists what would
+        change and changes nothing: the number of channels, the target groups
+        by name (up to 50), the first 10 channels by number and name, and a
+        ``confirm_token``. A group whose name cannot be looked up (a hidden
+        group, say) is counted as "a group whose name couldn't be looked
+        up", never failing the preview. Re-invoke with the same arguments and
+        that token echoed back to execute. The token is recomputed from the
+        channels as they are NOW; if channels were added or removed since the
+        preview, the supplied token is stale and the call is REFUSED with a
+        fresh token. Tokens expire after five minutes and are single-use. The
+        ``all_groups=True`` path is gated regardless of count, as is the
+        per-group path.
+
+        RESULT: on confirm, the summary reports how many flags were cleared.
+        If the backend could not update some channels, the summary starts
+        with "Partially cleared", gives the failed count, names those
+        channels by number and name (first 20, then "+N more") and the first
+        error; those channels still carry their auto-created flags.
 
         Args:
-            group_ids: Non-empty list of group IDs to clear. Mutually exclusive
-                       with ``all_groups=True``.
-            all_groups: Set to ``True`` to clear auto-created channels across
-                        ALL groups. Mutually exclusive with ``group_ids``.
+            group_ids: Non-empty list of group IDs (from list_channel_groups)
+                       whose channel flags to clear.
+                       Mutually exclusive with ``all_groups=True``.
+            all_groups: Clear flags in every group that holds an auto-created
+                        channel (the preview names those groups). Mutually
+                        exclusive with ``group_ids``.
             confirm_token: Echo back the token from the preview to execute.
         """
         # --- Input validation (local, before any backend call) ---------------
@@ -1075,78 +1369,58 @@ def register(mcp: FastMCP):
         if all_groups and has_group_ids:
             return (
                 "Error: cannot pass both all_groups=True and a non-empty group_ids — "
-                "these are contradictory. Use all_groups=True to clear all groups, "
-                "or group_ids=[...] to clear specific groups."
+                "these are contradictory. Use group_ids=[...] to clear auto-created "
+                "flags in specific groups."
             )
 
         if not all_groups and not has_group_ids:
             # Covers: group_ids=None, group_ids=[], or neither argument supplied.
             return (
                 "Error: no target specified. Provide either:\n"
-                "  - group_ids=[<id>, ...] to clear specific groups, or\n"
-                "  - all_groups=True to clear auto-created channels across ALL groups.\n"
-                "An empty group_ids=[] is not accepted — use all_groups=True for a "
-                "system-wide clear."
+                "  - group_ids=[<id>, ...] to clear auto-created flags in specific groups, or\n"
+                "  - all_groups=True to clear flags in every group that has auto-created channels.\n"
+                "An empty group_ids=[] is not accepted."
             )
 
         # --- Backend call -----------------------------------------------------
         try:
             client = get_ecm_client()
 
+            if all_groups:
+                return await _clear_auto_created_all_groups(client, confirm_token)
+
             # --- W2/W4 confirm-token gate ------------------------------------
             # Enumerate the resolved target ids so the token is over the exact
-            # set the backend would delete (TOCTOU-safe). The per-group path
-            # routes to the always-gated behaviour once its group soft cap is
-            # exceeded, but we gate every path for safety on this destructive op.
-            target_ids = await _enumerate_auto_created_ids(
-                client, None if all_groups else list(group_ids or [])
-            )
+            # set whose flags would be cleared. Keep every path token-gated:
+            # clearing provenance remains in the existing destructive tier.
+            resolved = await _enumerate_auto_created(client, list(group_ids or []))
+            target_ids = sorted(resolved)
             if not _guardrails.token_matches(confirm_token, target_ids):
                 token = _guardrails.derive_token(target_ids)
-                scope = "all groups" if all_groups else f"{len(group_ids or [])} group(s)"
                 stale = (
-                    " (the token you supplied did not match — the set of "
-                    "auto-created channels changed since the preview)"
+                    " (the token you supplied did not match: it is invalid, expired, "
+                    "already used, or the target set changed)"
                 ) if confirm_token else ""
+                group_names = await _group_names_preview(client, sorted(set(group_ids or [])))
+                channel_names = _channel_names_preview([resolved[cid] for cid in target_ids], 10) or "none"
                 return (
-                    f"About to clear {len(target_ids)} auto-created channels "
-                    f"across {scope}: {target_ids[:10]}"
-                    f"{f' (+{len(target_ids) - 10} more)' if len(target_ids) > 10 else ''}. "
-                    f"Re-invoke with confirm_token='{token}' to clear{stale}."
+                    f"Preview: clear auto-created flags from {len(target_ids)} channel(s) "
+                    f"across {len(group_ids or [])} group(s) ({group_names}). "
+                    f"Channels: {channel_names}. "
+                    "No channels will be deleted. "
+                    f"Re-invoke with confirm_token='{token}' to clear flags{stale}."
                 )
 
-            if all_groups:
-                # all_groups=True path: the backend requires at least one group_id
-                # (it returns 400 for an empty list), so for the all-groups case we
-                # rely on the caller passing all_groups=True with no group_ids.
-                # The backend endpoint only accepts group_ids, so we need to fetch
-                # all group IDs and pass them, OR we accept that the backend returns
-                # 400 for an empty list.
-                # Since the backend requires non-empty group_ids, forward without
-                # the field and let the backend enforce its own validation; in
-                # practice callers using all_groups=True should know this means
-                # a separate lookup. For safety we do NOT forward group_ids=[].
-                # We send no group_ids key — let the backend handle the omission,
-                # or the caller should supply all group IDs explicitly.
-                result = await client.call_endpoint(
-                    ENDPOINTS["channels_clear_auto_created"],
-                    body={},
-                )
-                deleted = result.get("deleted", result.get("updated_count", result.get("count", 0)))
-                return f"Cleared {deleted} auto-created channels across all groups."
-            else:
-                # Specific groups path (has_group_ids is True)
-                result = await client.call_endpoint(
-                    ENDPOINTS["channels_clear_auto_created"],
-                    body={"group_ids": group_ids},
-                )
-                deleted = result.get("deleted", result.get("updated_count", result.get("count", 0)))
-                n = len(group_ids)
-                group_word = "group" if n == 1 else "groups"
-                return f"Cleared {deleted} auto-created channels in {n} {group_word}."
+            result = await client.call_endpoint(
+                ENDPOINTS["channels_clear_auto_created"],
+                body={"group_ids": group_ids},
+            )
+            n = len(group_ids)
+            group_word = "group" if n == 1 else "groups"
+            return _clear_result_summary(result, f"in {n} {group_word}")
         except Exception as e:
             logger.error("[MCP] clear_auto_created failed: %s", e)
-            return f"Error clearing auto-created channels: {e}"
+            return f"Error clearing auto-created flags: {e}"
 
     @mcp.tool()
     async def find_duplicate_channels(channel_ids: list[int] | None = None) -> str:
@@ -1323,7 +1597,24 @@ def register(mcp: FastMCP):
 
         Supported operation types: createChannel, updateChannel, deleteChannel,
         addStreamToChannel, removeStreamFromChannel, reorderChannelStreams,
-        createGroup, deleteChannelGroup, renameChannelGroup.
+        bulkAssignChannelNumbers, createGroup, deleteChannelGroup,
+        renameChannelGroup.
+
+        ECM refuses this tool a batch containing any other operation type
+        (setProfileMembership, restoreChannelGroup, clearStreamStats): those
+        are changes MCP may not make directly, so a
+        human operator makes them in the ECM UI. Nothing in such a batch is
+        applied.
+
+        NUMBERING AN EXISTING CHANNEL NEEDS ITS BASELINE. Read the channels
+        first (list_channels / get_channel). An ``updateChannel`` whose
+        ``data`` sets ``channel_number`` on an existing channel must carry
+        ``"expectedNumber": {"number": <the number you saw>}``, and a
+        ``bulkAssignChannelNumbers`` must carry ``"expectedNumbers": {"<id>":
+        <number you saw>, ...}`` for every existing channel in
+        ``channelIds``. A missing baseline is rejected outright; a channel that
+        moved since your read fails its operation without writing. Channels
+        created earlier in the same batch (negative temp ids) take no baseline.
 
         Args:
             operations: List of operation dicts, each with a "type" key and type-specific fields.

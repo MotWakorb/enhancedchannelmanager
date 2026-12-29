@@ -169,7 +169,7 @@ run the Channel Pipeline to create channels, then roll it back cleanly.
 > playlist: the live Channel Pipeline step creates real channels (then rolls back).
 
 **Steps**
-1. *"Add an M3U account 'MCPTEST_Provider' with url <a small test m3u8>."*: `create_m3u_account`.
+1. *"Add an M3U account 'MCPTEST_Provider' with url <a small test m3u8>."*: `create_m3u_account`. **Seam:** ECM refuses this to the MCP key (`403`, by design); the tool names 'MCPTEST_Provider', says nothing was changed and points to M3U Manager. Add the account there as an admin, then continue.
 2. *"Show me the 'MCPTEST_Provider' account details."*: `get_m3u_account`. **Seam:** Streams count + URL render real values (not 0 / N/A) once refreshed.
 3. *"Refresh 'MCPTEST_Provider'."*: `refresh_m3u`; then re-check `get_m3u_account` until stream count > 0.
 4. *"List the streams from 'MCPTEST_Provider'."*: `list_streams(provider_id=…)`. **Seam:** provider id from #1 filters correctly; count matches step 2's reported total.
@@ -180,7 +180,7 @@ run the Channel Pipeline to create channels, then roll it back cleanly.
 9. *"Run it for real."*: `run_channel_pipeline(dry_run=False)`. **Seam:** the live "created" count should match the dry-run "would be created" count.
 10. *"Show me the last few Channel Pipeline runs."*: `list_channel_pipeline_executions`. **Seam:** the live run from #9 is the most recent, status completed, with a real id.
 11. *"Roll back that last live execution."*: `rollback_channel_pipeline(execution_id)`. **Seam:** the execution id from #10 feeds the rollback; the deleted-channel count equals the created count from #9.
-12. *"Confirm those channels are gone, then delete 'MCPTEST_Rule' and the 'MCPTEST_Provider' account."*: `list_channels` + `delete_channel_pipeline_rule` + `delete_m3u_account`.
+12. *"Confirm those channels are gone, then delete 'MCPTEST_Rule' and the 'MCPTEST_Provider' account."*: `list_channels` + `delete_channel_pipeline_rule` + `delete_m3u_account`. **Seam:** the delete preview names 'MCPTEST_Provider'; the confirmed delete is refused to the MCP key (`403`, by design) and says nothing was changed. Delete the account in M3U Manager as an admin.
 
 **Expected end-state:** post-rollback the created channels are gone; rule + provider deleted; stream catalog back to baseline.
 **Seam checks:** dry-count == live-count == rollback-count (the three numbers must agree); execution id is stable across run→list→rollback; deleting the provider cascades its streams/groups without orphaning the Channel Pipeline-created channels (already rolled back).
@@ -201,7 +201,7 @@ run the Channel Pipeline to create channels, then roll it back cleanly.
 2. Seed duplicates: *"Force-create channels for the streams 'US: ESPN' and 'US: ESPN' again in 'MCPTEST_Dupes'."*: two `add_stream(force_new)` calls so two same-named channels exist.
 3. *"Find duplicate channels."*: `find_duplicate_channels`. **Seam:** the two seeded channels surface as one duplicate cluster (normalization engine).
 4. *"Merge that duplicate cluster, keeping one and absorbing the other."*: `bulk_merge_duplicate_channels`. **Seam:** the target/source ids come straight from the cluster in #3; the report counts ACTUAL merges (a bad target reports failure, not false success).
-5. *"Assign sequential numbers starting at 8200 to the channels in 'MCPTEST_Dupes'."*: `assign_channel_numbers`.
+5. *"Assign sequential numbers starting at 8200 to the channels in 'MCPTEST_Dupes'."*: `list_channels` then `assign_channel_numbers`. **Seam:** the tool's `expected_numbers` come from the agent's own `list_channels` read; renumbering a channel by hand between the read and the assign makes the tool report that nothing was renumbered.
 6. *"Reorder the streams on the surviving channel, putting '<stream B>' first."*: `reorder_streams`. **Seam:** the supplied list must be the COMPLETE current stream set; an incomplete list is **refused** (no silent detach).
 7. *"Show me the surviving channel and its stream order."*: `get_channel`.
 
@@ -308,7 +308,7 @@ disposable: `delete_channel_group(delete_channels=True)`) → verify →
 
 **Steps**
 1. *"Create a backup now."*: `create_backup`. **Seam:** returns a real success + size (not a decode error).
-2. *"List saved backups."*: `list_saved_backups`. (Scheduled YAML backups; may be empty even after #1 since the config backup is a download: note the distinction.)
+2. *"List saved backups."*: `list_saved_backups`. **Seam:** the backup from #1 is listed as `[zip]`, because `create_backup` saves it through `POST /api/backup/save`. The list also holds DBAS artifacts (also `[zip]`) and YAML Backup task exports (`[yaml]`).
 3. Set up a disposable: *"Create a group 'MCPTEST_Doomed' with a channel in it."*
 4. *"Delete the 'MCPTEST_Doomed' group and its channels."*: `delete_channel_group(delete_channels=True)`. **Seam:** reports the channel count it deleted.
 5. *"Confirm 'MCPTEST_Doomed' is gone."*: `list_channel_groups` / `list_channels(search="MCPTEST")`.

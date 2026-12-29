@@ -38,8 +38,15 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import database
+# Imported now, with the real database.get_session: the unattended-run
+# tests patch database.get_session and then reach ``from task_engine import
+# ...`` in tasks.channel_pipeline. Imported for the first time under that
+# patch, task_engine would keep the stand-in for the rest of the session
+# (bead wf6dq.17).
+import task_engine  # noqa: F401
 from channel_pipeline_engine import ChannelPipelineEngine
 from channel_pipeline_executor import ActionExecutor, ExecutionContext
+from config import DispatcharrSettings
 from models import (
     ChannelPipelineExecution,
     ChannelPipelineRule,
@@ -499,6 +506,11 @@ class TestEnginePhase:
         assert any(fa["action_type"] == "event_sync_attach" for fa in failed)
         # One aggregated failure entry per attach error (honest count).
         assert len(failed) == s["attach_errors"]
+        outcome = ChannelPipelineEngine._selected_rule_outcomes(
+            [_event_rule()], results,
+        )[0]
+        assert outcome["status"] == "completed_with_errors"
+        assert outcome["error_count"] == s["attach_errors"] == len(failed)
 
     def test_clean_attach_records_no_failed_actions(self):
         """Control: a successful attach records nothing in failed_actions."""
@@ -722,7 +734,7 @@ class TestEnginePhasePreRefresh:
         assert results["event_sync"][0]["attached"] == 1
 
     def test_dry_run_test_with_flag_still_refreshes(self):
-        """PO decision: the flag applies to the dry-run Test too — so a Test
+        """Policy decision: the flag applies to the dry-run Test too — so a Test
         with the flag on triggers a real refresh (Test is not zero-write)."""
         channels = [_master_channel(100, MASTER_MERCURY, streams=[9001])]
         batch = [{"id": 7001, "name": STREAM_MERCURY, "m3u_account": 1}]
@@ -1273,6 +1285,89 @@ class TestEventSyncStreamSortBehavior:
             100, {"streams": [9001, 7001]},
         )
 
+    @pytest.mark.parametrize("strategy", ["priority", "points"])
+    def test_smart_sort_heals_already_attached_no_op_run(self, strategy):
+        engine, executor, client, _settings = self._two_provider_setup()
+        rule = self._event_rule_with_sort("smart_sort", "asc")
+        engine._existing_channels[0]["streams"] = [9001, 7001]
+        settings_kwargs = {
+            "stream_sort_strategy": strategy,
+            "m3u_account_priorities": {"1": 1, "2": 10},
+        }
+        if strategy == "priority":
+            settings_kwargs.update(
+                stream_sort_priority=["m3u_priority"],
+                stream_sort_enabled={"m3u_priority": True},
+            )
+        else:
+            settings_kwargs["stream_sort_point_rules"] = [{
+                "criterion": "m3u_priority",
+                "operator": "gte",
+                "value": 10,
+                "points": 20,
+            }]
+        settings = DispatcharrSettings(**settings_kwargs)
+        results = _results()
+        rule_channel_order_streams: dict = {}
+        stream_m3u_map: dict = {}
+        custom_stream_ids: set[int] = set()
+        catchup_stream_ids: set[int] = set()
+        stream_metadata_known_ids: set[int] = set()
+
+        _run(engine._run_event_sync_rules(
+            [rule], executor, results, dry_run=False,
+            triggered_by="manual", channels_touched_ids=set(),
+            rule_channel_order_streams=rule_channel_order_streams,
+            stream_m3u_map=stream_m3u_map,
+            custom_stream_ids=custom_stream_ids,
+            catchup_stream_ids=catchup_stream_ids,
+            stream_metadata_known_ids=stream_metadata_known_ids,
+            settings=settings,
+        ))
+
+        assert rule_channel_order_streams == {rule.id: [100]}
+        assert stream_m3u_map == {7001: 2, 9001: 1}
+        client.update_channel.reset_mock()
+
+        _run(engine._reorder_channel_streams(
+            [rule], rule_channel_order_streams,
+            {"execution_log": [], "dry_run_results": []},
+            dry_run=False,
+            settings=settings,
+            stream_m3u_map=stream_m3u_map,
+            custom_stream_ids=custom_stream_ids,
+            catchup_stream_ids=catchup_stream_ids,
+            stream_metadata_known_ids=stream_metadata_known_ids,
+        ))
+
+        client.update_channel.assert_awaited_once_with(
+            100, {"streams": [7001, 9001]}
+        )
+
+    def test_points_probe_only_rules_skip_master_metadata_fetch(self):
+        engine, executor, client, _settings = self._two_provider_setup()
+        rule = self._event_rule_with_sort("smart_sort", "asc")
+        engine._existing_channels[0]["streams"] = [9001, 7001]
+        settings = DispatcharrSettings(
+            stream_sort_strategy="points",
+            stream_sort_point_rules=[{
+                "criterion": "resolution",
+                "operator": "gte",
+                "value": 1080,
+                "points": 20,
+            }],
+        )
+
+        _run(engine._run_event_sync_rules(
+            [rule], executor, _results(), dry_run=False,
+            triggered_by="manual", channels_touched_ids=set(),
+            rule_channel_order_streams={},
+            stream_m3u_map={},
+            settings=settings,
+        ))
+
+        client.get_streams_by_ids.assert_not_awaited()
+
 
 # =============================================================================
 # Full manual run through run_pipeline (execution record + snapshot +
@@ -1660,9 +1755,9 @@ class TestWatermarkTaskAutoRunInclusion:
             )
         run_pipeline.assert_not_awaited()
         second_run.assert_not_awaited()
-        assert "active in their UTC date windows" in result.message
-        assert "active in their UTC date windows" in second.message
-        assert caplog.text.count("outside their active UTC date windows") == 1
+        assert "active in their date windows" in result.message
+        assert "active in their date windows" in second.message
+        assert caplog.text.count("outside their active date windows") == 1
         assert "enable run_on_refresh" not in caplog.text
 
     def test_opted_in_event_sync_rule_alone_fires_the_watermark_run(

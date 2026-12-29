@@ -43,6 +43,17 @@ PER-DESTINATION
     flag (ties to the .8 per-target tri-state — never prune on a partial/failed
     run).
 
+CHECKSUM FILES
+    A pruned ZIP's ``<zip>.sha256`` checksum file is deleted right after the
+    ZIP, from the same folder (bead 0o3kq). Nothing else is: a kept ZIP keeps
+    its checksum file, one whose ZIP is already gone is left, a ZIP that
+    fails to delete keeps its own, and a local symlink in a checksum file's
+    place is not followed (bead bx56s).
+
+LOCAL SYMLINKS
+    A local symlink named like a backup ZIP is not a backup (bead a0ifh): it
+    is neither deleted nor followed, and it does not count toward last-N.
+
 SECURITY — cloud delete
     Cloud listing + deletion route through the adapter's ``list_files`` /
     ``delete``, which already go through the ``.5`` SSRF chokepoint and are
@@ -62,6 +73,7 @@ from pathlib import Path
 from typing import Optional
 
 import journal
+import journal_residue
 from config import CONFIG_DIR
 # Reuse the SINGLE compiled artifact-filename allowlist (do NOT build a new
 # dynamic regex — Semgrep flags bare re.* on dynamic patterns, and a second
@@ -74,7 +86,7 @@ logger = logging.getLogger(__name__)
 # tests can monkeypatch it (mirrors tasks.dbas_backup.BACKUPS_DIR).
 BACKUPS_DIR = CONFIG_DIR / "backups"
 
-# Ship defaults (PO decision 2026-06-17): keep the newest 7, additionally drop
+# Ship defaults (policy decision of 2026-06-17): keep the newest 7, additionally drop
 # beyond-N artifacts older than 30 days.
 DEFAULT_LAST_N = 7
 DEFAULT_MAX_AGE_DAYS = 30
@@ -82,19 +94,26 @@ DEFAULT_MAX_AGE_DAYS = 30
 # Parses the canonical filename timestamp out of an already-allowlisted name.
 # This runs ONLY on strings that have passed _BACKUP_ZIP_FILENAME_RE, so it is
 # not a security boundary — it is the sort-key extractor.
-_TS_RE = re.compile(r"ecm-backup-(\d{4}-\d{2}-\d{2}_\d{6})\.zip$")
+_TS_RE = re.compile(r"ecm-backup-([0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{6})(?:-[0-9a-f]{8})?\.zip$")
 _TS_FORMAT = "%Y-%m-%d_%H%M%S"
 
 # Reason labels recorded in the audit row.
 REASON_LAST_N = "last_n"
 REASON_AGE = "age"
 
+# Every backup ZIP is written with a ``<zip>.sha256`` checksum file beside it
+# (routers.backup) and uploaded with it (tasks.dbas_backup). Retention deletes
+# a pruned ZIP's checksum file with it (bead 0o3kq).
+SIDECAR_SUFFIX = ".sha256"
+
 
 def _filename_timestamp(name: str) -> Optional[datetime]:
     """Parse the canonical UTC timestamp out of a backup-artifact filename.
 
     Returns a tz-aware UTC datetime, or None if the name does not carry a
-    parseable timestamp (such a name is excluded from the prunable set).
+    parseable timestamp (such a name is excluded from the prunable set). This
+    preserves the exemption for old dateless tempfile-collision ZIPs; new
+    collision names carry the original timestamp and participate normally.
     """
     m = _TS_RE.search(name)
     if not m:
@@ -175,15 +194,25 @@ def _audit_deletion(filename: str, reason: str, destination: str) -> None:
     URL, credential, or SDK-exception body (the .8/.13 logging lesson).
     """
     try:
-        journal.log_entry(
-            category="backup_retention",
-            action_type="backup_pruned",
-            entity_name=filename,
-            description=(
-                "Pruned backup '%s' from destination '%s' (reason=%s)"
-                % (filename, destination, reason)
+        # The artifact is already deleted, so a lost row is an unrecorded
+        # deletion. PO 2026-09-14 (bead ftidn): a scheduled retention run
+        # carries it as a mutation warning on its EXISTING completion alert,
+        # which the task engine amends from this count; the deletion counts
+        # the alert already reports are untouched and no second alert is sent.
+        journal_residue.note(
+            journal.log_entry(
+                category="backup_retention",
+                action_type="backup_pruned",
+                entity_name=filename,
+                description=(
+                    "Pruned backup '%s' from destination '%s' (reason=%s)"
+                    % (filename, destination, reason)
+                ),
+                user_initiated=False,
             ),
-            user_initiated=False,
+            kind=journal_residue.MUTATION,
+            context="backup_pruned %s from %s" % (filename, destination),
+            log_tag="RETENTION",
         )
     except Exception as e:  # pragma: no cover — journal best-effort
         logger.warning("[RETENTION] Failed to journal prune audit: %s", e)
@@ -217,7 +246,18 @@ def prune_local_backups(
         return {"deleted": 0, "failed": 0, "skipped_reason": None}
 
     # Filesystem-derived candidate set (reuse the list_saved_backups glob shape).
-    candidates = [p.name for p in target_dir.glob("ecm-backup-*.zip")]
+    # A symlink with a backup's name is not a backup (bead a0ifh): it is
+    # neither deleted nor counted. Counted, it would take one of the last-N
+    # slots and push a real backup out, and a link pointing at that backup
+    # would leave no backup at all (never-zero).
+    candidates = []
+    for p in target_dir.glob("ecm-backup-*.zip"):
+        if p.is_symlink():
+            logger.warning(
+                "[RETENTION] Ignored local '%s': it is a symbolic link, not a backup", p.name,
+            )
+            continue
+        candidates.append(p.name)
     _kept, pruned = select_prunable(candidates, last_n, max_age_days, now)
 
     deleted = 0
@@ -236,7 +276,12 @@ def prune_local_backups(
         try:
             path = (target_dir / filename).resolve()
             path.relative_to(safe_root)
-        except (ValueError, OSError):
+        except (ValueError, OSError, RuntimeError):
+            continue
+        # A link that replaced the file since it was listed is left alone
+        # (bead a0ifh, the rule the checksum file below follows): unlinking
+        # the resolved path would delete whatever it points to.
+        if path != safe_root / filename:
             continue
         try:
             path.unlink()
@@ -247,6 +292,27 @@ def prune_local_backups(
         deleted += 1
         logger.info("[RETENTION] Pruned local backup '%s' (reason=%s)", filename, reason)
         _audit_deletion(filename, reason, "local")
+        # The checksum file goes only after its ZIP has (bead 0o3kq): a ZIP
+        # that could not be deleted keeps it. Its name is the allowlisted ZIP
+        # name plus a fixed suffix, contained under the same root. A backup
+        # written without one is not an error. A symlink in its place is left
+        # alone (bead bx56s, the rule manual delete follows since bead 73rsh):
+        # unlinking the resolved path would delete whatever it points to, so
+        # the resolved path must equal the literal one under the resolved root.
+        sidecar_name = filename + SIDECAR_SUFFIX
+        try:
+            sidecar = (target_dir / sidecar_name).resolve()
+            sidecar.relative_to(safe_root)
+        except (ValueError, OSError):
+            continue
+        if sidecar != safe_root / sidecar_name:
+            continue
+        try:
+            sidecar.unlink(missing_ok=True)
+        except OSError as e:
+            logger.warning(
+                "[RETENTION] Failed to delete local checksum file '%s': %s", sidecar_name, e,
+            )
 
     return {"deleted": deleted, "failed": failed, "skipped_reason": None}
 
@@ -265,14 +331,19 @@ async def prune_cloud_destination(
     ``adapter`` is a :class:`cloud_storage.types.CloudStorageAdapter` whose
     ``list_files`` / ``delete`` already route through the ``.5`` SSRF chokepoint
     and are executor-wrapped (a delete is a blocking outbound call to a user
-    URL). ``remote_dir`` is the upload path prefix; ``dest_name`` is the
-    operator-facing target NAME used in audit rows (never a URL/credential).
+    URL). ``remote_dir`` is the target's Upload Path in the normal form
+    ``tasks.dbas_backup`` uploads to (``ecm/daily``, or ``""`` for the root;
+    bead txqxu). This module does not import ``cloud_storage``, which would
+    add an import cycle, so the caller normalises. The adapters normalise
+    their own argument too. ``dest_name`` is the operator-facing target
+    NAME used in audit rows (never a URL/credential).
 
     NEVER-ZERO / no-prune-on-failure (per-destination): returns immediately
     without listing or deleting when ``verified_success`` is False — a partial/
     failed upload to THIS destination prunes nothing.
 
     Returns a summary dict ``{deleted, failed, skipped_reason}``.
+    ``skipped_reason`` is ``unverified``, ``list_failed`` or None.
     """
     if not verified_success:
         logger.info(
@@ -281,10 +352,15 @@ async def prune_cloud_destination(
         )
         return {"deleted": 0, "failed": 0, "skipped_reason": "unverified"}
 
+    # The folder the upload wrote to, without its outer slashes ("" for the
+    # root). The caller passes the normal form (bead txqxu), so listing and
+    # deleting use the same folder the upload joined file names to.
+    prefix = (remote_dir or "").strip("/")
+
     # Cloud listing (routes through the chokepoint + executor-wrap inside the
     # adapter). Adapters return bare leaf filenames.
     try:
-        listing = await adapter.list_files(remote_dir)
+        listing = await adapter.list_files(prefix)
     except Exception as e:
         # Do not let a listing failure cascade — log the destination NAME only
         # (never the exception body, which can carry a URL/credential).
@@ -296,9 +372,9 @@ async def prune_cloud_destination(
         return {"deleted": 0, "failed": 0, "skipped_reason": "list_failed"}
 
     names = [Path(str(n)).name for n in (listing or [])]
+    listed = set(names)
     _kept, pruned = select_prunable(names, last_n, max_age_days, now)
 
-    prefix = (remote_dir or "").strip("/")
     deleted = 0
     failed = 0
     for filename, reason in pruned:
@@ -329,5 +405,35 @@ async def prune_cloud_destination(
             filename, dest_name, reason,
         )
         _audit_deletion(filename, reason, dest_name)
+        await _delete_cloud_sidecar(adapter, prefix, filename, listed, dest_name)
 
     return {"deleted": deleted, "failed": failed, "skipped_reason": None}
+
+
+async def _delete_cloud_sidecar(adapter, prefix: str, filename: str, listed: set, dest_name: str) -> None:
+    """Delete the checksum file of a backup ZIP retention has just deleted (bead 0o3kq).
+
+    Same folder, ``<zip>.sha256``, and only when the listing showed it: a
+    backup uploaded without one costs no request and logs no failed delete.
+    A listing cut short by an adapter's page cap may not show a sidecar; it
+    then stays, which is harmless. A failure is logged by name and does not
+    change the backup's count, since the backup itself is gone.
+    """
+    sidecar_name = filename + SIDECAR_SUFFIX
+    if sidecar_name not in listed:
+        return
+    remote_path = "%s/%s" % (prefix, sidecar_name) if prefix else sidecar_name
+    try:
+        ok = await adapter.delete(remote_path)
+    except Exception:
+        ok = False
+    if ok:
+        logger.info(
+            "[RETENTION] Deleted checksum file '%s' from destination '%s'",
+            sidecar_name, dest_name,
+        )
+        return
+    logger.warning(
+        "[RETENTION] Delete of checksum file '%s' at destination '%s' failed; it stays.",
+        sidecar_name, dest_name,
+    )

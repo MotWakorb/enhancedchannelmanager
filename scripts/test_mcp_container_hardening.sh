@@ -45,6 +45,9 @@
 #                 published ports; free ports are chosen automatically when unset
 #                 so a developer's own ECM stack is never disturbed.
 #   COMPOSE_BUILD if "false", require the images to exist already.
+#   MCP_GATE_EXPECT_ECM_IMAGE / MCP_GATE_EXPECT_MCP_IMAGE
+#                 image IDs the ecm / ecm-mcp containers must run. CI sets both
+#                 to the digest-verified Build candidates it loaded.
 #   MCP_GATE_PROJECT
 #                 compose project name (default "ecmmcpgate").
 #
@@ -134,6 +137,7 @@ echo "== ports: ecm=$ECM_PORT https=$ECM_HTTPS_PORT mcp=$MCP_PORT"
 compose down -v --remove-orphans >/dev/null 2>&1 || true
 
 if [ "${COMPOSE_BUILD:-true}" != "false" ] || [ "$build_only" = true ]; then
+  python3 "$repository_root/scripts/compose_alpine_dockerfile.py" --check
   compose build
 fi
 if [ "$build_only" = true ]; then
@@ -171,6 +175,20 @@ fi
 ecm_container="$(compose ps -q ecm)"
 sidecar_container="$(compose ps -q ecm-mcp)"
 [ -n "$ecm_container" ] || fail "the ecm container was not created"
+
+# CI runs this gate on the exact digest-verified Build candidates rather than on
+# a local rebuild (bead enhancedchannelmanager-bt3p3). When it names the image
+# IDs it loaded, prove the stack runs exactly those, not some other local image
+# that happens to carry the compose project's image name.
+if [ -n "${MCP_GATE_EXPECT_ECM_IMAGE:-}" ]; then
+  assert_equal "$(docker inspect -f '{{.Image}}' "$ecm_container")" \
+    "$MCP_GATE_EXPECT_ECM_IMAGE" "the ecm container runs the verified ECM candidate"
+fi
+if [ -n "${MCP_GATE_EXPECT_MCP_IMAGE:-}" ]; then
+  [ -n "$sidecar_container" ] || fail "the ecm-mcp container was not created"
+  assert_equal "$(docker inspect -f '{{.Image}}' "$sidecar_container")" \
+    "$MCP_GATE_EXPECT_MCP_IMAGE" "the ecm-mcp container runs the verified MCP candidate"
+fi
 
 # ── ECM starts on unprovisioned volumes ───────────────────────────────────
 # This is the BLOCK-1 invariant. Before the entrypoint prepared MCP_SECRETS_DIR

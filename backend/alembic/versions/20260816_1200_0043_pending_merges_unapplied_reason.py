@@ -5,7 +5,7 @@ Revises: 0042
 Create Date: 2026-08-16 12:00:00.000000
 
 Additive, reversible extension of ``pending_merges`` for bead
-``enhancedchannelmanager-i5ic0`` (PO decision 2026-08-16; ADR-008 §D1/§D6
+``enhancedchannelmanager-i5ic0`` (policy decision of 2026-08-16; ADR-008 §D1/§D6
 amendment pending).
 
 One column is added:

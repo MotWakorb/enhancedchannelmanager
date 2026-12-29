@@ -5,7 +5,8 @@ Tests the ChannelPipelineEngine class which orchestrates the entire auto-creatio
 pipeline, coordinating rules, streams, and executions.
 """
 from unittest.mock import MagicMock, AsyncMock, patch
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from types import SimpleNamespace
 import asyncio
 import json
 import pytest
@@ -20,10 +21,26 @@ from channel_pipeline_engine import (
     _sort_streams_by_m3u_account_priority,
     _sort_streams_by_resolution_height,
     _reorder_streams_for_rule,
+    _pipeline_stream_facts,
 )
 from channel_pipeline_evaluator import StreamContext
 from channel_pipeline_evaluator import StreamContext
 from channel_pipeline_executor import ActionExecutor, ExecutionContext
+from config import DispatcharrSettings
+from smart_sort_evaluator import PointRule
+from stream_prober import _prober_stream_facts, smart_sort_streams
+
+# Load the Pass 5 task module (and the routers and tasks it pulls in) now, with
+# the real database.get_session. The Pass 5 tests patch database.get_session
+# before patching names in this module; were it first imported inside that
+# patch, every ``from database import get_session`` it triggers would keep the
+# mock for the rest of the session (bead wf6dq.13).
+import tasks.dummy_epg_refresh  # noqa: E402,F401
+
+
+# Rollback tests below journal no stream changes (bead hjtln.9 review F2):
+# the ones that run rollback_execution use ``empty_stream_journal``.
+_NO_STREAM_JOURNAL = pytest.mark.usefixtures("empty_stream_journal")
 
 
 class TestChannelPipelineEngineInit:
@@ -38,6 +55,149 @@ class TestChannelPipelineEngineInit:
         assert engine._existing_channels is None
         assert engine._existing_groups is None
         assert engine._stream_stats_cache == {}
+        assert engine._smart_sort_stats_cache == {}
+
+    def test_selected_rule_outcomes_preserve_order_and_attribute_failures(self):
+        rules = [
+            SimpleNamespace(id=4, name="First", is_event_sync=lambda: False),
+            SimpleNamespace(id=9, name="Second", is_event_sync=lambda: False),
+        ]
+        results = {
+            "rule_match_counts": {4: 3, 9: 1},
+            "failed_actions": [
+                {"rule_id": 9, "error": "assignment failed"},
+                {"rule_id": 9, "error": "profile failed"},
+            ],
+        }
+
+        outcomes = ChannelPipelineEngine._selected_rule_outcomes(rules, results)
+
+        assert outcomes == [
+            {
+                "rule_id": 4,
+                "rule_name": "First",
+                "rule_kind": "standard",
+                "status": "completed",
+                "match_count": 3,
+                "error_count": 0,
+            },
+            {
+                "rule_id": 9,
+                "rule_name": "Second",
+                "rule_kind": "standard",
+                "status": "completed_with_errors",
+                "match_count": 1,
+                "error_count": 2,
+            },
+        ]
+
+    @pytest.mark.asyncio
+    async def test_load_rules_uses_priority_then_id_not_submission_order(self):
+        engine = ChannelPipelineEngine(MagicMock())
+        query = MagicMock()
+        session = MagicMock()
+        session.query.return_value = query
+        query.filter.return_value = query
+        query.order_by.return_value = query
+        query.all.return_value = []
+
+        with patch("channel_pipeline_engine.get_session", return_value=session):
+            await engine._load_rules([9, 4])
+
+        order_args = query.order_by.call_args.args
+        assert order_args == (
+            __import__("models").ChannelPipelineRule.priority,
+            __import__("models").ChannelPipelineRule.id,
+        )
+
+    def test_load_stream_stats_keeps_failed_rows_only_for_smart_sort(self):
+        client = MagicMock()
+        engine = ChannelPipelineEngine(client)
+        success = MagicMock()
+        success.stream_id = 1
+        success.probe_status = "success"
+        success.to_dict.return_value = {"stream_id": 1, "probe_status": "success"}
+        failed = MagicMock()
+        failed.stream_id = 2
+        failed.probe_status = "failed"
+        failed.to_dict.return_value = {"stream_id": 2, "probe_status": "failed"}
+        session = MagicMock()
+        session.query.return_value.all.return_value = [success, failed]
+        settings = MagicMock()
+        settings.strike_threshold = 0
+
+        with patch("channel_pipeline_engine.get_session", return_value=session), patch(
+            "channel_pipeline_engine.get_settings", return_value=settings
+        ):
+            asyncio.get_event_loop().run_until_complete(engine._load_stream_stats())
+
+        assert engine._stream_stats_cache == {
+            1: {"stream_id": 1, "probe_status": "success"}
+        }
+        assert engine._smart_sort_stats_cache == {
+            1: {"stream_id": 1, "probe_status": "success"},
+            2: {"stream_id": 2, "probe_status": "failed"},
+        }
+        session.close.assert_called_once()
+
+
+class TestProviderCreateResultAggregation:
+    @pytest.mark.parametrize("dry_run", [True, False], ids=["preview", "live"])
+    @pytest.mark.parametrize(
+        ("provider_number", "expected_failed_actions"),
+        [(None, 0), ("20174", 1)],
+        ids=["missing", "malformed"],
+    )
+    def test_skipped_provider_create_reaches_engine_aggregation(
+        self, provider_number, expected_failed_actions, dry_run
+    ):
+        from models import ChannelPipelineRule
+
+        client = MagicMock()
+        client.get_channels = AsyncMock(return_value={"count": 0, "results": []})
+        client.get_channel_groups = AsyncMock(return_value=[])
+        client.create_channel = AsyncMock()
+        engine = ChannelPipelineEngine(client)
+        rule = ChannelPipelineRule()
+        rule.id = 1
+        rule.name = "Provider Number"
+        rule.priority = 0
+        rule.enabled = True
+        rule.m3u_account_id = None
+        rule.target_group_id = None
+        rule.stop_on_first_match = True
+        rule.match_scope_target_group = False
+        rule.match_scope_group_id = None
+        rule.skip_struck_streams = False
+        rule.set_conditions([{"type": "always"}])
+        rule.set_actions([{
+            "type": "create_channel",
+            "channel_number": "{provider_channel_number}",
+        }])
+        stream = StreamContext(
+            stream_id=1,
+            stream_name="Provider Stream",
+            m3u_account_id=1,
+            stream_chno=provider_number,
+        )
+        engine._load_rules = AsyncMock(return_value=[rule])
+        engine._fetch_streams = AsyncMock(return_value=[stream])
+        engine._create_execution = AsyncMock(
+            return_value=MagicMock(id=1, mode=None)
+        )
+        engine._save_execution = AsyncMock()
+        engine._update_rule_stats = AsyncMock()
+
+        with patch("channel_pipeline_engine.get_session", return_value=MagicMock()):
+            results = asyncio.get_event_loop().run_until_complete(
+                engine.run_pipeline(dry_run=dry_run)
+            )
+
+        assert results["streams_skipped"] == 1
+        assert len(results["failed_actions"]) == expected_failed_actions
+        action = results["execution_log"][0]["actions_executed"][0]
+        assert action["success"] is (provider_number is None)
+        client.create_channel.assert_not_awaited()
 
 
 class TestChannelPipelineEngineSingleton:
@@ -154,7 +314,10 @@ class TestChannelPipelineEngineLoadRules:
         )
 
     def test_load_rules_only_inside_inclusive_active_window(self, test_session):
-        today = datetime.utcnow().date()
+        # "today" is the operator's local date; freeze it (bead oo2mx) so the
+        # windows below cannot straddle a midnight while the test runs.
+        from tests.fixtures.operator_clock import operator_clock
+        today = date(2026, 3, 14)
         rules = [
             self._make_rule("No window", 0),
             self._make_rule("Starts today", 1, active_from=today),
@@ -165,7 +328,8 @@ class TestChannelPipelineEngineLoadRules:
         test_session.add_all(rules)
         test_session.commit()
 
-        with patch("channel_pipeline_engine.get_session", return_value=test_session):
+        with patch("channel_pipeline_engine.get_session", return_value=test_session), \
+                operator_clock(datetime(2026, 3, 15, 4, 30), "America/Chicago"):
             loaded = asyncio.get_event_loop().run_until_complete(
                 self.engine._load_rules()
             )
@@ -302,6 +466,31 @@ class TestChannelPipelineEngineFetchStreams:
         # Only account 1
         assert len(streams) == 2
 
+    @patch("channel_pipeline_engine.get_session")
+    def test_fetch_streams_mixed_scoped_and_unscoped_rules_include_all_accounts(
+        self, mock_get_session
+    ):
+        mock_get_session.return_value.query.return_value.filter.return_value.all.return_value = []
+        self.client.get_m3u_accounts = AsyncMock(return_value=[
+            {"id": 1, "name": "Required A"},
+            {"id": 2, "name": "Required B"},
+            {"id": 3, "name": "Scoped sibling"},
+            {"id": 4, "name": "Unscoped match"},
+        ])
+        self.client.get_streams = AsyncMock(return_value={"count": 0, "results": []})
+        unscoped = MagicMock(id=7, m3u_account_id=None)
+        unscoped.get_required_provider_ids.return_value = [1, 2]
+        scoped = MagicMock(id=8, m3u_account_id=3)
+        scoped.get_required_provider_ids.return_value = []
+
+        asyncio.get_event_loop().run_until_complete(
+            self.engine._fetch_streams(rules=[unscoped, scoped])
+        )
+
+        assert {
+            call.kwargs["m3u_account"] for call in self.client.get_streams.call_args_list
+        } == {1, 2, 3, 4}
+
 
 class TestChannelPipelineEngineRunPipeline:
     """Tests for run_pipeline method."""
@@ -339,18 +528,27 @@ class TestChannelPipelineEngineRunPipeline:
         assert result["streams_evaluated"] == 0
 
     def test_selected_expired_rule_is_noop_without_undo_or_writes(self, test_session):
-        """Expiry gates execution; it never reverses effects from prior runs."""
+        """Expiry gates execution; it never reverses effects from prior runs.
+
+        Expiry is the operator's calendar day, not UTC's. The clock and zone
+        are pinned where they differ: 04:30 UTC on 15 March is still 14 March
+        in Chicago, so the rule ended on the operator's yesterday, 13 March.
+        """
         from models import ChannelPipelineRule
+        from operator_time import operator_today
+        from tests.fixtures.operator_clock import operator_clock
 
         rule = ChannelPipelineRule(
             name="Expired selected rule", enabled=True, priority=0,
-            active_until=datetime.utcnow().date() - timedelta(days=1),
+            active_until=date(2026, 3, 13),
             conditions=json.dumps([{"type": "always"}]),
             actions=json.dumps([{"type": "create_channel", "name_template": "x"}]),
         )
         test_session.add(rule)
         test_session.commit()
-        with patch("channel_pipeline_engine.get_session", return_value=test_session):
+        with operator_clock(datetime(2026, 3, 15, 4, 30), "America/Chicago"), \
+                patch("channel_pipeline_engine.get_session", return_value=test_session):
+            assert operator_today() == date(2026, 3, 14)
             result = asyncio.get_event_loop().run_until_complete(
                 self.engine.run_pipeline(rule_ids=[rule.id], triggered_by="manual")
             )
@@ -361,6 +559,43 @@ class TestChannelPipelineEngineRunPipeline:
             method = getattr(self.client, method_name, None)
             if method is not None:
                 method.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_selected_run_revalidates_rule_configuration_before_processing(self):
+        from channel_pipeline_schema import validate_rule
+
+        invalid_rule = MagicMock()
+        invalid_rule.id = 7
+        invalid_rule.name = "Became invalid after enqueue"
+        invalid_rule.get_conditions.return_value = [{"type": "always"}]
+        invalid_rule.get_actions.return_value = [{"type": "skip"}]
+        invalid_rule.is_event_sync.return_value = False
+
+        assert validate_rule(
+            invalid_rule.get_conditions(), invalid_rule.get_actions()
+        )["valid"]
+        invalid_rule.get_conditions.return_value = [{"type": "not_a_condition"}]
+
+        self.engine._load_existing_data = AsyncMock()
+        self.engine._load_selected_rule_snapshots = AsyncMock(
+            side_effect=RuntimeError(
+                "Selected rule configuration changed before execution"
+            )
+        )
+        self.engine._fetch_streams = AsyncMock()
+        self.engine._process_streams = AsyncMock()
+
+        with pytest.raises(
+            RuntimeError,
+            match="Selected rule configuration changed before execution",
+        ):
+            await self.engine.run_pipeline(
+                rule_ids=[invalid_rule.id],
+                require_all_rule_ids=True,
+            )
+
+        self.engine._fetch_streams.assert_not_awaited()
+        self.engine._process_streams.assert_not_awaited()
 
     @patch("channel_pipeline_engine.get_session")
     def test_run_pipeline_dry_run(self, mock_get_session):
@@ -460,6 +695,46 @@ def _route_rollback_queries(mock_session, mock_execution):
     mock_session.query.side_effect = _query
 
 
+def _roll_back_entities(engine, mock_get_session, modified, created=()):
+    """Run the legacy (no-snapshot) rollback over recorded entities."""
+    mock_session = MagicMock()
+    mock_get_session.return_value = mock_session
+    mock_execution = MagicMock()
+    mock_execution.status = "completed"
+    mock_execution.mode = "execute"
+    mock_execution.get_created_entities.return_value = list(created)
+    mock_execution.get_modified_entities.return_value = modified
+    mock_execution.get_event_sync_summary.return_value = []
+    _route_rollback_queries(mock_session, mock_execution)
+    return asyncio.get_event_loop().run_until_complete(engine.rollback_execution(1))
+
+
+class TestRenumberPassesMoveTheRollbackBaseline:
+    """Review S1 on bead wbqlf: a renumber pass that moves a channel the run's
+    set-number action already numbered leaves it on the pass's number, so that
+    is the number rollback must find. Only the LAST rollback entity for the
+    channel moves; earlier ones are matched by the restores that follow."""
+
+    def test_only_the_last_number_entity_per_channel_moves(self):
+        results = {"modified_entities": [
+            {"type": "channel", "id": 3, "previous": {"channel_number": 7}, "written": {"channel_number": 120}},
+            {"type": "channel", "id": 3, "previous": {"channel_number": 120}, "written": {"channel_number": 130}},
+            {"type": "channel", "id": 4, "previous": {"logo_url": None}},
+            {"type": "channel", "id": 5, "previous": {"channel_number": 9}},
+        ]}
+        ChannelPipelineEngine._record_renumber_written(results, [5, 4, 3], 1000)
+        written = [e.get("written") for e in results["modified_entities"]]
+        assert written == [
+            {"channel_number": 120}, {"channel_number": 1002}, None, None,
+        ]
+
+    def test_no_modified_entities_is_a_noop(self):
+        results = {"execution_log": []}
+        ChannelPipelineEngine._record_renumber_written(results, [1, 2], 10)
+        assert results == {"execution_log": []}
+
+
+@_NO_STREAM_JOURNAL
 class TestChannelPipelineEngineRollback:
     """Tests for rollback functionality."""
 
@@ -533,8 +808,11 @@ class TestChannelPipelineEngineRollback:
             {"type": "channel", "id": 1, "name": "ESPN"},
             {"type": "group", "id": 2, "name": "Sports"},
         ]
+        # Bead rmjpm: was {"logo_url": ...}, which is not a Dispatcharr
+        # channel field and is no longer written back (as on the merged
+        # path since hjtln.30); a restorable field keeps the test's point.
         mock_execution.get_modified_entities.return_value = [
-            {"type": "channel", "id": 3, "name": "CNN", "previous": {"logo_url": "old.png"}},
+            {"type": "channel", "id": 3, "name": "CNN", "previous": {"tvg_id": "old.tvg"}},
         ]
         _route_rollback_queries(mock_session, mock_execution)
 
@@ -549,11 +827,347 @@ class TestChannelPipelineEngineRollback:
         # Verify delete calls
         self.client.delete_channel.assert_called_once_with(1)
         self.client.delete_channel_group.assert_called_once_with(2)
-        self.client.update_channel.assert_called_once_with(3, {"logo_url": "old.png"})
+        self.client.update_channel.assert_called_once_with(3, {"tvg_id": "old.tvg"})
 
         # Verify execution was marked as rolled back
         assert mock_execution.status == "rolled_back"
         assert mock_execution.rolled_back_at is not None
+
+    def _rollback_numbered(self, mock_get_session, modified):
+        mock_session = MagicMock()
+        mock_get_session.return_value = mock_session
+        mock_execution = MagicMock()
+        mock_execution.status = "completed"
+        mock_execution.mode = "execute"
+        mock_execution.get_created_entities.return_value = []
+        mock_execution.get_modified_entities.return_value = modified
+        _route_rollback_queries(mock_session, mock_execution)
+        return asyncio.get_event_loop().run_until_complete(
+            self.engine.rollback_execution(1)
+        )
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_rollback_restores_a_number_still_where_the_run_left_it(self, mock_get_session):
+        """Bead enhancedchannelmanager-wbqlf: the baseline is the number the run
+        wrote. The channel is read first, and only a match is written back."""
+        self.client.get_channel = AsyncMock(return_value={"id": 3, "channel_number": 120})
+        result = self._rollback_numbered(mock_get_session, [{
+            "type": "channel", "id": 3, "name": "CNN",
+            "previous": {"channel_number": 7}, "written": {"channel_number": 120},
+        }])
+        assert result["success"] is True
+        self.client.get_channel.assert_awaited_once_with(3)
+        self.client.update_channel.assert_awaited_once_with(3, {"channel_number": 7})
+        assert result["skipped_number_restores"] == []
+        assert result["entities_restored"] == 1
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_rollback_matches_the_same_number_read_back_as_a_float(self, mock_get_session):
+        """The comparison is the routes' numbers_match_baseline, so 120 and
+        120.0 are the same number."""
+        self.client.get_channel = AsyncMock(return_value={"id": 3, "channel_number": 120.0})
+        result = self._rollback_numbered(mock_get_session, [{
+            "type": "channel", "id": 3, "name": "CNN",
+            "previous": {"channel_number": 7}, "written": {"channel_number": 120},
+        }])
+        self.client.update_channel.assert_awaited_once_with(3, {"channel_number": 7})
+        assert result["skipped_number_restores"] == []
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_rollback_restores_and_reports_a_number_changed_since_the_run(self, mock_get_session):
+        """Changed by bead rmjpm: this number was left as found."""
+        self.client.get_channel = AsyncMock(return_value={"id": 3, "channel_number": 555})
+        result = self._rollback_numbered(mock_get_session, [{
+            "type": "channel", "id": 3, "name": "CNN",
+            "previous": {"channel_number": 7}, "written": {"channel_number": 120},
+        }])
+        assert result["success"] is True
+        self.client.update_channel.assert_awaited_once_with(3, {"channel_number": 7})
+        assert result["skipped_number_restores"] == []
+        assert result["overwritten_field_changes"] == [{
+            "channelId": 3, "channelName": "CNN", "field": "channel_number",
+            "runValue": 120, "replacedValue": 555, "restoredValue": 7,
+            "reason": "changed_since_run",
+        }]
+        assert result["entities_restored"] == 1
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_rollback_writes_only_the_fields_the_record_wrote(
+        self, mock_get_session,
+    ):
+        """Changed by bead rmjpm: the number was left as found and the rest of
+        ``previous`` written. Now a record with ``written`` restores only the
+        fields it names (here the number, over the later 555), and a recorded
+        ``logo_url`` is never written."""
+        self.client.get_channel = AsyncMock(return_value={"id": 3, "channel_number": 555})
+        result = self._rollback_numbered(mock_get_session, [{
+            "type": "channel", "id": 3, "name": "CNN",
+            "previous": {"channel_number": 7, "logo_url": "old.png"},
+            "written": {"channel_number": 120},
+        }])
+        self.client.update_channel.assert_awaited_once_with(3, {"channel_number": 7})
+        assert [o["reason"] for o in result["overwritten_field_changes"]] == ["changed_since_run"]
+        assert result["entities_restored"] == 1
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_rollback_of_a_run_recorded_before_the_check_restores_the_number(
+        self, mock_get_session,
+    ):
+        """Policy decision of 2026-11-29: an execution recorded before the run kept the
+        number it wrote has no baseline; the number is still restored. Changed
+        by bead rmjpm: the channel is now read first, so a different current
+        number is reported as possibly the run's own (it was written blind)."""
+        self.client.get_channel = AsyncMock(return_value={"id": 3, "channel_number": 555})
+        result = self._rollback_numbered(mock_get_session, [{
+            "type": "channel", "id": 3, "name": "CNN", "previous": {"channel_number": 7},
+        }])
+        self.client.get_channel.assert_awaited_once_with(3)
+        self.client.update_channel.assert_awaited_once_with(3, {"channel_number": 7})
+        assert result["skipped_number_restores"] == []
+        assert result["overwritten_field_changes"] == [{
+            "channelId": 3, "channelName": "CNN", "field": "channel_number",
+            "replacedValue": 555, "restoredValue": 7, "reason": "no_baseline",
+        }]
+        assert result["entities_restored"] == 1
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_rollback_restores_a_number_it_cannot_read_and_says_so(self, mock_get_session):
+        """Changed by bead rmjpm: an unreadable channel's number was left as
+        found. A read failure does not make the restore impossible, so the
+        number is restored and reported as unchecked."""
+        self.client.get_channel = AsyncMock(side_effect=RuntimeError("unreachable"))
+        result = self._rollback_numbered(mock_get_session, [{
+            "type": "channel", "id": 3, "name": "CNN",
+            "previous": {"channel_number": 7}, "written": {"channel_number": 120},
+        }])
+        self.client.update_channel.assert_awaited_once_with(3, {"channel_number": 7})
+        assert result["skipped_number_restores"] == []
+        assert result["overwritten_field_changes"] == [{
+            "channelId": 3, "channelName": "CNN", "field": "channel_number",
+            "runValue": 120, "restoredValue": 7, "reason": "unread",
+        }]
+        assert result["entities_restored"] == 1
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_rollback_checks_each_number_write_in_reverse_order(self, mock_get_session):
+        """Two writes to one channel (7 -> 120 -> 130) undo in reverse: each
+        step reads the channel and finds the number the step after it put back."""
+        numbers = iter([130, 120])
+        self.client.get_channel = AsyncMock(
+            side_effect=lambda _id: {"id": 3, "channel_number": next(numbers)},
+        )
+        result = self._rollback_numbered(mock_get_session, [
+            {"type": "channel", "id": 3, "name": "CNN",
+             "previous": {"channel_number": 7}, "written": {"channel_number": 120}},
+            {"type": "channel", "id": 3, "name": "CNN",
+             "previous": {"channel_number": 120}, "written": {"channel_number": 130}},
+        ])
+        assert [c.args for c in self.client.update_channel.await_args_list] == [
+            (3, {"channel_number": 120}), (3, {"channel_number": 7}),
+        ]
+        assert result["skipped_number_restores"] == []
+        assert result["entities_restored"] == 2
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_a_merge_rollback_restores_the_numbers_after_the_unmerge(self, mock_get_session):
+        """Bead hjtln.8 (policy decision of 2026-12-02; replaces review S2's
+        not_restored_merge_rollback). A run that merged streams rolls back
+        through the journal-driven unmerge, then restores its channel
+        numbers. Only the number is written from each record (the stream
+        lists are the unmerge's), and entities_restored counts the unmerge's
+        landed writes plus the number writes that landed.
+
+        Channel 5 was recorded before the baseline existed (no ``written``).
+        hjtln.8 neither read nor wrote it. Changed by bead 96wbv: rollback
+        rolls back, so it is restored too, and its replaced value (it reads
+        as 120 here) is reported as possibly the run's own."""
+        self.engine._journal_driven_unmerge = AsyncMock(return_value=(True, 1))
+        self.client.get_channel = AsyncMock(
+            side_effect=lambda cid: {"id": cid, "channel_number": 120},
+        )
+        result = _roll_back_entities(self.engine, mock_get_session, [
+            {"type": "channel", "id": 3, "name": "CNN",
+             "previous": {"channel_number": 7}, "written": {"channel_number": 120}},
+            {"type": "channel", "id": 5, "name": "BBC", "previous": {"channel_number": 9}},
+            {"type": "channel", "id": 4, "name": "TNT", "previous": {"streams": [1]}},
+        ])
+        assert result["success"] is True
+        assert [c.args for c in self.client.get_channel.await_args_list] == [(5,), (3,)]
+        assert [c.args for c in self.client.update_channel.await_args_list] == [
+            (5, {"channel_number": 9}), (3, {"channel_number": 7}),
+        ]
+        assert result["entities_restored"] == 3
+        assert result["skipped_number_restores"] == []
+        assert result["overwritten_field_changes"] == [{
+            "channelId": 5, "channelName": "BBC", "field": "channel_number",
+            "replacedValue": 120, "restoredValue": 9, "reason": "no_baseline",
+        }]
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_a_restore_whose_write_failed_is_not_counted(self, mock_get_session):
+        """Bead wbqlf, a trade-off: entities_restored counts restores whose
+        write landed. A failed write is logged, as before, and not counted."""
+        self.client.update_channel = AsyncMock(side_effect=[RuntimeError("502"), None])
+        # Bead rmjpm: tvg_id, not logo_url, which is no longer written back.
+        result = _roll_back_entities(self.engine, mock_get_session, [
+            {"type": "channel", "id": 3, "name": "CNN", "previous": {"tvg_id": "a"}},
+            {"type": "channel", "id": 4, "name": "TNT", "previous": {"tvg_id": "b"}},
+        ])
+        assert self.client.update_channel.await_count == 2
+        assert result["entities_restored"] == 1
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_an_entity_with_nothing_to_restore_is_not_counted(self, mock_get_session):
+        # Bead rmjpm: tvg_id, not logo_url, which is no longer written back.
+        result = _roll_back_entities(self.engine, mock_get_session, [
+            {"type": "channel", "id": 3, "name": "CNN", "previous": {}},
+            {"type": "channel", "id": 4, "name": "TNT", "previous": {"tvg_id": "b"}},
+        ])
+        assert result["entities_restored"] == 1
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_a_channel_the_run_created_is_not_number_checked_or_reported(self, mock_get_session):
+        """Review S3 (wbqlf): Create Channel then Set Channel Number with
+        {provider_channel_number}. Rollback deletes the channel, so there is no
+        number to restore and nothing to report; reading it would only fail
+        and be misreported as an unreadable skip."""
+        self.client.get_channel = AsyncMock(side_effect=RuntimeError("404 not found"))
+        result = _roll_back_entities(
+            self.engine, mock_get_session,
+            modified=[{
+                "type": "channel", "id": 3, "name": "CNN",
+                "previous": {"channel_number": None}, "written": {"channel_number": 702},
+            }],
+            created=[{"type": "channel", "id": 3, "name": "CNN"}],
+        )
+        assert result["success"] is True
+        self.client.delete_channel.assert_awaited_once_with(3)
+        self.client.get_channel.assert_not_awaited()
+        self.client.update_channel.assert_not_awaited()
+        assert result["skipped_number_restores"] == []
+        # Deleted, not restored (review S2: only landed restore writes count).
+        assert result["entities_restored"] == 0
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_a_channel_with_two_number_records_is_reported_once(self, mock_get_session):
+        """Confirmation-review nit (wbqlf): 7 -> 120 -> 130, then somebody
+        moved it to 555. One line, with the run's final number (130) and the
+        number before the run (7), not the intermediate 120. Changed by bead
+        rmjpm: the number is restored (it was left as found)."""
+        self.client.get_channel = AsyncMock(return_value={"id": 3, "channel_number": 555})
+        result = self._rollback_numbered(mock_get_session, [
+            {"type": "channel", "id": 3, "name": "CNN",
+             "previous": {"channel_number": 7}, "written": {"channel_number": 120}},
+            {"type": "channel", "id": 3, "name": "CNN",
+             "previous": {"channel_number": 120}, "written": {"channel_number": 130}},
+        ])
+        assert [c.args for c in self.client.update_channel.await_args_list] == [
+            (3, {"channel_number": 120}), (3, {"channel_number": 7}),
+        ]
+        assert result["overwritten_field_changes"] == [{
+            "channelId": 3, "channelName": "CNN", "field": "channel_number",
+            "runValue": 130, "replacedValue": 555, "restoredValue": 7,
+            "reason": "changed_since_run",
+        }]
+
+    _TWICE = [
+        {"type": "channel", "id": 3, "name": "CNN",
+         "previous": {"channel_number": 50}, "written": {"channel_number": 120}},
+        {"type": "channel", "id": 3, "name": "CNN",
+         "previous": {"channel_number": 120}, "written": {"channel_number": 2001}},
+    ]
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_an_operator_move_onto_an_intermediate_number_is_reported(
+        self, mock_get_session,
+    ):
+        """Confirmation review (wbqlf): the run went 50 -> 120 -> 2001, then
+        the operator put the channel on 120. Changed by bead rmjpm: it was
+        left as found; it is now restored to 50, and the operator's 120 is
+        reported as a later change (judged against the run's final 2001, not
+        its intermediate 120)."""
+        self.client.get_channel = AsyncMock(return_value={"id": 3, "channel_number": 120})
+        result = self._rollback_numbered(mock_get_session, [dict(e) for e in self._TWICE])
+        assert [c.args for c in self.client.update_channel.await_args_list] == [
+            (3, {"channel_number": 120}), (3, {"channel_number": 50}),
+        ]
+        assert result["overwritten_field_changes"] == [{
+            "channelId": 3, "channelName": "CNN", "field": "channel_number",
+            "runValue": 2001, "replacedValue": 120, "restoredValue": 50,
+            "reason": "changed_since_run",
+        }]
+        assert result["entities_restored"] == 2
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_a_failed_number_write_stops_the_channels_earlier_records(self, mock_get_session):
+        self.client.get_channel = AsyncMock(return_value={"id": 3, "channel_number": 2001})
+        self.client.update_channel = AsyncMock(side_effect=RuntimeError("502"))
+        result = self._rollback_numbered(mock_get_session, [dict(e) for e in self._TWICE])
+        # Only the later record's write was tried; the earlier one wrote nothing.
+        assert [c.args for c in self.client.update_channel.await_args_list] == [
+            (3, {"channel_number": 120}),
+        ]
+        # Changed by bead rmjpm: reported in skipped_field_restores (it was
+        # skipped_number_restores, with the run's number as baselineNumber).
+        assert result["skipped_number_restores"] == []
+        assert result["skipped_field_restores"] == [{
+            "channelId": 3, "channelName": "CNN", "field": "channel_number",
+            "previousValue": 50, "reason": "restore_failed",
+        }]
+        assert result["entities_restored"] == 0
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_two_number_records_with_no_outside_change_restore_the_original(
+        self, mock_get_session,
+    ):
+        numbers = iter([2001, 120])
+        self.client.get_channel = AsyncMock(
+            side_effect=lambda _id: {"id": 3, "channel_number": next(numbers)},
+        )
+        result = self._rollback_numbered(mock_get_session, [dict(e) for e in self._TWICE])
+        assert [c.args for c in self.client.update_channel.await_args_list] == [
+            (3, {"channel_number": 120}), (3, {"channel_number": 50}),
+        ]
+        assert result["skipped_number_restores"] == []
+        assert result["entities_restored"] == 2
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_a_merge_rollback_reports_a_channel_once(self, mock_get_session):
+        """Bead hjtln.8: a merged run's channel numbered twice and then moved
+        by somebody else is listed once. Changed by bead 96wbv: it was left
+        as found; it is now restored through 120 to 7 and the later 555 is
+        reported once, against the run's final 130."""
+        self.engine._journal_driven_unmerge = AsyncMock(return_value=(True, 0))
+        self.client.get_channel = AsyncMock(return_value={"id": 3, "channel_number": 555})
+        result = _roll_back_entities(self.engine, mock_get_session, [
+            {"type": "channel", "id": 3, "name": "CNN",
+             "previous": {"channel_number": 7}, "written": {"channel_number": 120}},
+            {"type": "channel", "id": 3, "name": "CNN",
+             "previous": {"channel_number": 120}, "written": {"channel_number": 130}},
+        ])
+        assert [c.args for c in self.client.update_channel.await_args_list] == [
+            (3, {"channel_number": 120}), (3, {"channel_number": 7}),
+        ]
+        assert result["skipped_number_restores"] == []
+        assert result["overwritten_field_changes"] == [{
+            "channelId": 3, "channelName": "CNN", "field": "channel_number",
+            "runValue": 130, "replacedValue": 555, "restoredValue": 7,
+            "reason": "changed_since_run",
+        }]
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_a_record_with_nothing_restorable_is_neither_read_nor_written(self, mock_get_session):
+        """Changed by bead rmjpm: a ``logo_url``-only record was written back
+        with no read. ``logo_url`` is not a Dispatcharr channel field, so
+        there is nothing to restore: no read, no write, no report."""
+        self.client.get_channel = AsyncMock()
+        result = self._rollback_numbered(mock_get_session, [{
+            "type": "channel", "id": 3, "name": "CNN", "previous": {"logo_url": "old.png"},
+        }])
+        self.client.get_channel.assert_not_awaited()
+        self.client.update_channel.assert_not_awaited()
+        assert result["skipped_number_restores"] == []
+        assert result["overwritten_field_changes"] == []
 
     @patch("channel_pipeline_engine.get_session")
     def test_rollback_execution_api_error(self, mock_get_session):
@@ -577,10 +1191,18 @@ class TestChannelPipelineEngineRollback:
             self.engine.rollback_execution(1)
         )
 
-        # Should still succeed (errors are logged but don't fail rollback)
-        assert result["success"] is True
+        # Bead hjtln.17 changed this contract: a failed delete no longer
+        # reports success. It is listed, and the run is left retryable
+        # instead of marked rolled back.
+        assert result["success"] is False
+        assert result["retryable"] is True
+        assert result["entities_not_reverted"] == [{
+            "entityType": "channel", "entityId": 1, "entityName": "ESPN",
+            "reason": "delete_failed",
+        }]
+        assert mock_execution.status == "completed"
 
-        # The delete was attempted — the API-error swallow path was actually hit.
+        # The delete was attempted.
         self.client.delete_channel.assert_called_once_with(1)
 
     @patch("channel_pipeline_engine.get_session")
@@ -1153,6 +1775,72 @@ class TestPass3RenumberGating:
         assert call_args.args[0] == [301, 302]
         assert call_args.args[1] == 4000
 
+    @_NO_STREAM_JOURNAL
+    @patch("channel_pipeline_engine._auto_rename_after_renumber", new_callable=AsyncMock)
+    @patch("channel_pipeline_engine.get_session")
+    def test_rollback_after_a_sort_field_pass_restores_the_number_before_the_run(
+        self, mock_get_session, mock_rename,
+    ):
+        """Review S1 (wbqlf). A set-number action moves channel 301 from 50 to
+        120, then the rule's sort_field pass moves it to 4000. Rollback finds
+        it on 4000, the number the run finally left, and restores 50."""
+        mock_get_session.return_value = MagicMock()
+        streams = [
+            StreamContext(stream_id=101, stream_name="ESPN", m3u_account_id=1, m3u_account_name="P"),
+            StreamContext(stream_id=102, stream_name="ESPN 2", m3u_account_id=1, m3u_account_name="P"),
+        ]
+        rule = self._make_rule(
+            rule_id=3, name="Rule C", sort_field="name", starting_channel_number=4000,
+            managed_channel_ids=[301, 302],
+        )
+
+        async def set_number(action, stream_ctx, exec_ctx, *args, **kwargs):
+            exec_ctx.current_channel_id = 301
+            result = self.ActionResult(
+                success=True, action_type="set_channel_number",
+                description="Set channel number to 120", entity_type="channel",
+                entity_id=301, entity_name="ESPN", modified=True,
+                previous_state={"channel_number": 50},
+                written_state={"channel_number": 120},
+            )
+            # The real ActionExecutor.execute records it here (mocked out).
+            exec_ctx.add_result(result)
+            return result
+
+        execute_fns = iter([set_number, self._make_execute_fn(302, created=False)])
+
+        async def dispatch_execute(*args, **kwargs):
+            return await next(execute_fns)(*args, **kwargs)
+
+        mock_execution = MagicMock()
+        mock_execution.id = 1
+        with patch("channel_pipeline_engine.ActionExecutor") as mock_exec_cls:
+            mock_executor = MagicMock()
+            mock_executor.execute = AsyncMock(side_effect=dispatch_execute)
+            mock_executor.verify_epg_assignments = AsyncMock(return_value=(0, 0, 0))
+            mock_executor.prune_merge_streams = AsyncMock()
+            mock_executor.reorder_streams_on_channels = AsyncMock(return_value=0)
+            mock_executor._channel_by_id = {}
+            mock_executor._created_channels = {}
+            mock_exec_cls.return_value = mock_executor
+            self.engine._refresh_dummy_epg_and_retry = AsyncMock()
+            self.engine._reconcile_orphans = AsyncMock()
+            self.engine._update_rule_stats = AsyncMock()
+            results = asyncio.get_event_loop().run_until_complete(
+                self.engine._process_streams(streams, [rule], mock_execution, dry_run=False)
+            )
+
+        assert self.client.assign_channel_numbers.await_args_list[0].args == ([301, 302], 4000)
+        number_entities = [e for e in results["modified_entities"] if e.get("written")]
+        assert number_entities[-1]["written"] == {"channel_number": 4000}
+
+        self.client.get_channel = AsyncMock(return_value={"id": 301, "channel_number": 4000})
+        self.client.update_channel = AsyncMock()
+        self.client.delete_channel = AsyncMock()
+        outcome = _roll_back_entities(self.engine, mock_get_session, results["modified_entities"])
+        self.client.update_channel.assert_awaited_once_with(301, {"channel_number": 50})
+        assert outcome["skipped_number_restores"] == []
+
 
 class TestPass35SkippedMergeRegistration:
     """Pin the skipped-merge -> Pass 3.5 registration side effect (bead io0tv).
@@ -1333,8 +2021,8 @@ class TestEventSyncStreamReorderWiring:
         async def _fake_event_sync(rule_id, rule_name, config,
                                    secondary_streams, exec_ctx,
                                    decisions=None,
-                                   effective_master_group_id=None,
-                                   exclusions=None):
+                                    effective_master_group_id=None,
+                                    exclusions=None, rule_created_at=None):
             for cid in merged_ids:
                 exec_ctx.merged_channel_ids.add(cid)
             return dict(summary_template)
@@ -1434,6 +2122,58 @@ class TestEventSyncStreamReorderWiring:
             "Pass 3.5 — ordering would stop healing on steady-state runs"
         )
 
+    @pytest.mark.parametrize("strategy", ["priority", "points"])
+    def test_smart_sort_no_op_runs_through_process_streams(self, strategy):
+        event_rule = self._make_event_rule(stream_sort_field="smart_sort")
+        self.engine._existing_channels = [
+            {"id": 501, "name": "master", "streams": [9001, 7001]},
+        ]
+        self.client.get_streams_by_ids.return_value = [
+            {"id": 9001, "m3u_account": 1},
+            {"id": 7001, "m3u_account": 2},
+        ]
+        settings_kwargs = {
+            "stream_sort_strategy": strategy,
+            "m3u_account_priorities": {"1": 1, "2": 10},
+        }
+        if strategy == "priority":
+            settings_kwargs.update(
+                stream_sort_priority=["m3u_priority"],
+                stream_sort_enabled={"m3u_priority": True},
+            )
+        else:
+            settings_kwargs["stream_sort_point_rules"] = [{
+                "criterion": "m3u_priority",
+                "operator": "gte",
+                "value": 10,
+                "points": 20,
+            }]
+        settings = DispatcharrSettings(**settings_kwargs)
+        skip_entry = {
+            "type": "event_sync_attach",
+            "description": "Stream already in channel 'master' (2 streams)",
+            "success": True,
+            "skipped": True,
+            "entity_id": 501,
+            "entity_name": "master",
+            "error": None,
+            "match": {},
+        }
+
+        with patch(
+            "channel_pipeline_engine.get_settings", return_value=settings
+        ):
+            self._run_process_streams(
+                event_rule,
+                mock_reorder_patch=False,
+                merged_ids=(),
+                attach_entries=[skip_entry],
+            )
+
+        self.client.update_channel.assert_awaited_once_with(
+            501, {"streams": [7001, 9001]}
+        )
+
     def test_event_sync_rule_without_sort_field_never_reorders(self):
         """No stream_sort_field -> Pass 3.5 no-ops the rule: no update_channel
         call for the master even though it was registered (no behavior change
@@ -1482,7 +2222,7 @@ class TestChannelPipelineEngineStreamReorderLogging:
                 rule_channel_order={1: [channel_id]},
                 results=results,
                 dry_run=False,
-                settings=MagicMock(),
+                settings=_mk_smart_sort_settings(),
                 stream_m3u_map={},
             )
         )
@@ -1616,6 +2356,48 @@ class TestSortChannelGroupsPass:
 
         self.client.assign_channel_numbers.assert_awaited_once_with([5, 3, 4, 1, 2], 1)
 
+    def _sort_after_set_number(self):
+        """The run's set-number action moved channel 1 from 3 to 10; the
+        sort_group pass then places it on 11 (channel 2 sorts first, on 10)."""
+        results = {"execution_log": [], "dry_run_results": [], "modified_entities": [{
+            "type": "channel", "id": 1, "name": "Channel 10",
+            "previous": {"channel_number": 3}, "written": {"channel_number": 10},
+        }]}
+        requests = {5: {"order": "asc", "starting_number": None, "strip_numbers": True, "ignore_country": False}}
+        asyncio.get_event_loop().run_until_complete(
+            self.engine._sort_channel_groups(requests, self.executor, results, dry_run=False, settings=self.settings)
+        )
+        self.client.assign_channel_numbers.assert_awaited_once_with([2, 1], 10)
+        self.client.update_channel.reset_mock()
+        return results
+
+    @_NO_STREAM_JOURNAL
+    @patch("channel_pipeline_engine.get_session")
+    def test_rollback_after_a_sort_group_pass_restores_the_original_number(self, mock_get_session):
+        """Review S1 (wbqlf): the number rollback expects is the one the pass
+        left, not the one the set-number action wrote before it."""
+        results = self._sort_after_set_number()
+        self.client.get_channel = AsyncMock(return_value={"id": 1, "channel_number": 11})
+        outcome = _roll_back_entities(self.engine, mock_get_session, results["modified_entities"])
+        self.client.update_channel.assert_awaited_once_with(1, {"channel_number": 3})
+        assert outcome["skipped_number_restores"] == []
+        assert outcome["entities_restored"] == 1
+
+    @_NO_STREAM_JOURNAL
+    @patch("channel_pipeline_engine.get_session")
+    def test_an_outside_change_after_the_sort_group_pass_is_restored_and_reported(self, mock_get_session):
+        """Changed by bead rmjpm: the outside change was left alone. It is now
+        restored, and reported against the number the pass left (11)."""
+        results = self._sort_after_set_number()
+        self.client.get_channel = AsyncMock(return_value={"id": 1, "channel_number": 999})
+        outcome = _roll_back_entities(self.engine, mock_get_session, results["modified_entities"])
+        self.client.update_channel.assert_awaited_once_with(1, {"channel_number": 3})
+        assert outcome["overwritten_field_changes"] == [{
+            "channelId": 1, "channelName": "Channel 10", "field": "channel_number",
+            "runValue": 11, "replacedValue": 999, "restoredValue": 3,
+            "reason": "changed_since_run",
+        }]
+
     def test_live_sorts_descending(self):
         results = {"execution_log": [], "dry_run_results": []}
         requests = {5: {"order": "desc", "starting_number": 100, "strip_numbers": True, "ignore_country": False}}
@@ -1678,7 +2460,8 @@ class TestSortChannelGroupsPass:
         assert len(results["execution_log"]) == 1
         action = results["execution_log"][0]["actions_executed"][0]
         assert action["success"] is False
-        assert "boom" in action["error"]
+        # A non-upstream exception's text is only logged (xaydx).
+        assert action["error"] == "Failed to sort group 'Sports'; see the server log for details."
 
     def test_failure_reaches_run_level_failed_actions(self):
         """y3m6o.1 review (Blocker 1): a sort/renumber failure must funnel
@@ -1704,7 +2487,7 @@ class TestSortChannelGroupsPass:
         fa = results["failed_actions"][0]
         assert fa["action_type"] == "sort_group"
         assert fa["entity_id"] == 5
-        assert "boom" in fa["error"]
+        assert fa["error"] == "Failed to sort group 'Sports'; see the server log for details."
 
 
 class TestChannelPipelineEngineExecutionTracking:
@@ -1831,7 +2614,11 @@ class TestChannelPipelineEngineExecutionTracking:
         )
 
         assert mock_rule.last_run_at is not None
-        mock_session.merge.assert_called_once_with(mock_rule)
+        mock_session.merge.assert_not_called()
+        mock_session.query.return_value.filter.return_value.update.assert_called_once_with(
+            {"last_run_at": mock_rule.last_run_at, "match_count": 0},
+            synchronize_session=False,
+        )
         mock_session.commit.assert_called_once()
 
 
@@ -2170,7 +2957,12 @@ def _mk_smart_sort_settings(
     stream_sort_enabled=None,
     m3u_account_priorities=None,
     deprioritize_failed_streams=True,
+    deprioritize_black_screen=True,
+    deprioritize_low_fps=True,
     failed_stream_sort_order=None,
+    stream_sort_strategy="priority",
+    stream_sort_point_rules=(),
+    stream_sort_tie_order="current_order",
 ):
     """Build a MagicMock-backed settings object for _smart_sort_streams.
 
@@ -2187,9 +2979,14 @@ def _mk_smart_sort_settings(
     }
     settings.m3u_account_priorities = m3u_account_priorities or {}
     settings.deprioritize_failed_streams = deprioritize_failed_streams
+    settings.deprioritize_black_screen = deprioritize_black_screen
+    settings.deprioritize_low_fps = deprioritize_low_fps
     settings.failed_stream_sort_order = failed_stream_sort_order or [
         "black_screen", "low_fps", "failed",
     ]
+    settings.stream_sort_strategy = stream_sort_strategy
+    settings.stream_sort_point_rules = stream_sort_point_rules
+    settings.stream_sort_tie_order = stream_sort_tie_order
     return settings
 
 
@@ -2641,6 +3438,435 @@ class TestSmartSortCatchupCriterion:
         assert result == [20, 10]
 
 
+class TestSmartSortEvaluatorDriftRepairs:
+    def test_pipeline_inactive_m3u_priority_accepts_arbitrary_size_integer(self):
+        settings = _mk_smart_sort_settings(
+            stream_sort_priority=["resolution"],
+            stream_sort_enabled={"resolution": True, "m3u_priority": False},
+            m3u_account_priorities={"1": 10**400},
+        )
+        stats_cache = {
+            10: _success_stats_dict(10, resolution="1280x720"),
+            20: _success_stats_dict(20, resolution="1920x1080"),
+        }
+
+        assert _smart_sort_streams(
+            [10, 20], stats_cache, {10: 1}, "large-inactive-m3u", settings
+        ) == [20, 10]
+
+    def test_pipeline_honors_black_screen_category_toggle(self):
+        settings = _mk_smart_sort_settings(
+            stream_sort_priority=["resolution"],
+            stream_sort_enabled={"resolution": True},
+            deprioritize_black_screen=False,
+        )
+        stats_cache = {
+            10: {
+                **_success_stats_dict(10, resolution="1920x1080"),
+                "is_black_screen": True,
+            },
+            20: _success_stats_dict(20, resolution="1280x720"),
+        }
+
+        assert _smart_sort_streams(
+            [10, 20], stats_cache, {}, "black-toggle", settings
+        ) == [10, 20]
+
+    def test_pipeline_honors_low_fps_category_toggle(self):
+        settings = _mk_smart_sort_settings(
+            stream_sort_priority=["resolution"],
+            stream_sort_enabled={"resolution": True},
+            deprioritize_low_fps=False,
+        )
+        stats_cache = {
+            10: {
+                **_success_stats_dict(10, resolution="1920x1080"),
+                "is_low_fps": True,
+            },
+            20: _success_stats_dict(20, resolution="1280x720"),
+        }
+
+        assert _smart_sort_streams(
+            [10, 20], stats_cache, {}, "low-fps-toggle", settings
+        ) == [10, 20]
+
+    def test_pipeline_uses_m3u_priority_for_unprobed_streams(self):
+        settings = _mk_smart_sort_settings(
+            stream_sort_priority=["m3u_priority"],
+            stream_sort_enabled={"m3u_priority": True},
+            m3u_account_priorities={"1": 10, "2": 50, "custom": 100},
+            deprioritize_failed_streams=False,
+        )
+
+        assert _smart_sort_streams(
+            [10, 20, 30],
+            {},
+            {10: 1, 20: 2},
+            "unprobed-m3u",
+            settings,
+        ) == [30, 20, 10]
+
+    def test_pipeline_final_ties_keep_current_order(self):
+        settings = _mk_smart_sort_settings(
+            stream_sort_priority=["resolution"],
+            stream_sort_enabled={"resolution": True},
+        )
+        stats_cache = {
+            20: _success_stats_dict(20),
+            10: _success_stats_dict(10),
+        }
+
+        # GH #1065: equal streams keep the channel's current order.
+        assert _smart_sort_streams(
+            [20, 10], stats_cache, {}, "id-tie", settings
+        ) == [20, 10]
+
+
+class TestPointsSmartSortPipeline:
+    def test_consumer_families_normalize_every_sort_and_health_fact_identically(self):
+        stat = SimpleNamespace(
+            probe_status="failed",
+            resolution="3840x2160",
+            video_bitrate=8_000_000,
+            bitrate=9_000_000,
+            fps="59.94",
+            video_codec="hevc",
+            audio_channels=6,
+            is_black_screen=True,
+            is_low_fps=True,
+        )
+        stats_dict = {
+            "probe_status": "failed",
+            "resolution": "3840x2160",
+            "video_bitrate": 8_000_000,
+            "bitrate": 9_000_000,
+            "fps": "59.94",
+            "video_codec": "hevc",
+            "audio_channels": 6,
+            "is_black_screen": True,
+            "is_low_fps": True,
+        }
+        metadata = {7: 3}
+        priorities = {"3": 20}
+        custom_ids = {7}
+        catchup_ids = {7}
+        known_ids = {7}
+
+        prober_facts = _prober_stream_facts(
+            7, stat, metadata, priorities, custom_ids, catchup_ids, known_ids
+        )
+        pipeline_facts = _pipeline_stream_facts(
+            7,
+            stats_dict,
+            metadata,
+            priorities,
+            custom_ids,
+            catchup_ids,
+            known_ids,
+        )
+
+        assert prober_facts == pipeline_facts
+        assert prober_facts.stream_id == 7
+        assert prober_facts.resolution_height == 2160
+        assert prober_facts.video_bitrate == 8_000_000
+        assert prober_facts.bitrate == 9_000_000
+        assert prober_facts.framerate == 59.94
+        assert prober_facts.video_codec == "hevc"
+        assert prober_facts.m3u_priority == 20
+        assert prober_facts.audio_channels == 6
+        assert prober_facts.is_custom is True
+        assert prober_facts.is_catchup is True
+        assert prober_facts.failed is True
+        assert prober_facts.black_screen is True
+        assert prober_facts.low_fps is True
+
+    def test_points_unknown_health_does_not_match_false_or_failed_rules(self):
+        point_rules = (
+            PointRule("failed", "eq", True, 30),
+            PointRule("black_screen", "eq", False, 10),
+            PointRule("low_fps", "eq", False, 10),
+        )
+        settings = _mk_smart_sort_settings(
+            stream_sort_strategy="points",
+            stream_sort_point_rules=point_rules,
+        )
+        pipeline_stats = {2: _success_stats_dict(2)}
+        prober_stats = {
+            2: SimpleNamespace(
+                stream_name="known",
+                probe_status="success",
+                resolution="1920x1080",
+                is_black_screen=False,
+                is_low_fps=False,
+            )
+        }
+
+        pipeline_order = _smart_sort_streams(
+            [1, 2], pipeline_stats, {}, "unknown-health", settings
+        )
+        prober_order = smart_sort_streams(
+            [1, 2],
+            prober_stats,
+            stream_sort_strategy="points",
+            stream_sort_point_rules=point_rules,
+        )
+
+        assert pipeline_order == prober_order == [2, 1]
+
+    def test_priority_partial_metadata_keeps_legacy_custom_fallback(self):
+        settings = _mk_smart_sort_settings(
+            stream_sort_priority=["m3u_priority"],
+            stream_sort_enabled={"m3u_priority": True},
+            m3u_account_priorities={"custom": 100, "5": 50},
+        )
+        pipeline_stats = {
+            1: _success_stats_dict(1),
+            2: _success_stats_dict(2),
+        }
+        prober_stats = {
+            stream_id: SimpleNamespace(
+                stream_name=f"Stream {stream_id}",
+                probe_status="success",
+                resolution="1920x1080",
+                is_black_screen=False,
+                is_low_fps=False,
+            )
+            for stream_id in (1, 2)
+        }
+
+        pipeline_order = _smart_sort_streams(
+            [2, 1],
+            pipeline_stats,
+            {2: 5},
+            "partial-metadata",
+            settings,
+            stream_metadata_known_ids={2},
+        )
+        prober_order = smart_sort_streams(
+            [2, 1],
+            prober_stats,
+            stream_m3u_map={2: 5},
+            stream_sort_priority=["m3u_priority"],
+            stream_sort_enabled={"m3u_priority": True},
+            m3u_account_priorities={"custom": 100, "5": 50},
+            stream_metadata_known_ids={2},
+        )
+
+        assert pipeline_order == prober_order == [1, 2]
+
+    def test_points_can_rank_failed_black_screen_low_fps_stream_first(self):
+        settings = _mk_smart_sort_settings(
+            stream_sort_strategy="points",
+            stream_sort_point_rules=(
+                PointRule("resolution", "gte", 2160, 50),
+                PointRule("failed", "eq", True, -10),
+                PointRule("black_screen", "eq", True, -10),
+                PointRule("low_fps", "eq", True, -10),
+            ),
+        )
+        stats_cache = {
+            1: _success_stats_dict(1, resolution="1280x720"),
+            2: {
+                **_failed_stats_dict(2, resolution="3840x2160", fps="60"),
+                "is_black_screen": True,
+                "is_low_fps": True,
+            },
+        }
+
+        assert _smart_sort_streams(
+            [1, 2], stats_cache, {}, "points-health", settings
+        ) == [2, 1]
+
+    def test_points_execution_log_does_not_claim_unhealthy_winner_was_deprioritized(self):
+        client = MagicMock()
+        client.update_channel = AsyncMock(return_value={})
+        engine = ChannelPipelineEngine(client)
+        engine._existing_channels = [
+            {"id": 100, "name": "points-health", "streams": [1, 2]}
+        ]
+        healthy = _success_stats_dict(
+            1, resolution="1920x1080", stream_name="Healthy"
+        )
+        unhealthy = {
+            **_failed_stats_dict(
+                2, resolution="1280x720", fps="25", stream_name="Unhealthy winner"
+            ),
+            "is_black_screen": True,
+            "is_low_fps": True,
+        }
+        engine._smart_sort_stats_cache = {1: healthy, 2: unhealthy}
+        engine._stream_stats_cache = {1: healthy}
+        rule = MagicMock()
+        rule.id = 9
+        rule.stream_sort_field = "smart_sort"
+        settings = _mk_smart_sort_settings(
+            stream_sort_strategy="points",
+            stream_sort_point_rules=(PointRule("failed", "eq", True, 100),),
+        )
+        results = {"execution_log": [], "dry_run_results": []}
+
+        asyncio.get_event_loop().run_until_complete(
+            engine._reorder_channel_streams(
+                [rule],
+                {rule.id: [100]},
+                results,
+                dry_run=False,
+                settings=settings,
+                stream_m3u_map={},
+            )
+        )
+
+        client.update_channel.assert_awaited_once_with(100, {"streams": [2, 1]})
+        description = results["execution_log"][0]["actions_executed"][0]["description"]
+        assert "deprioritized" not in description
+
+    def test_priority_execution_log_omits_disabled_black_screen_bucket(self):
+        client = MagicMock()
+        client.update_channel = AsyncMock(return_value={})
+        engine = ChannelPipelineEngine(client)
+        engine._existing_channels = [
+            {"id": 100, "name": "priority-toggle", "streams": [1, 2]}
+        ]
+        healthy = _success_stats_dict(
+            1, resolution="1280x720", stream_name="Healthy 720p"
+        )
+        black_screen = {
+            **_success_stats_dict(
+                2, resolution="1920x1080", stream_name="Black screen 1080p"
+            ),
+            "is_black_screen": True,
+        }
+        engine._smart_sort_stats_cache = {1: healthy, 2: black_screen}
+        engine._stream_stats_cache = {1: healthy, 2: black_screen}
+        rule = MagicMock()
+        rule.id = 9
+        rule.stream_sort_field = "smart_sort"
+        settings = _mk_smart_sort_settings(
+            stream_sort_priority=["resolution"],
+            stream_sort_enabled={"resolution": True},
+            deprioritize_black_screen=False,
+        )
+        results = {"execution_log": [], "dry_run_results": []}
+
+        asyncio.get_event_loop().run_until_complete(
+            engine._reorder_channel_streams(
+                [rule],
+                {rule.id: [100]},
+                results,
+                dry_run=False,
+                settings=settings,
+                stream_m3u_map={},
+            )
+        )
+
+        client.update_channel.assert_awaited_once_with(100, {"streams": [2, 1]})
+        description = results["execution_log"][0]["actions_executed"][0]["description"]
+        assert "deprioritized" not in description
+
+    def test_priority_execution_log_uses_full_sort_cache_and_failed_precedence(self):
+        client = MagicMock()
+        client.update_channel = AsyncMock(return_value={})
+        engine = ChannelPipelineEngine(client)
+        engine._existing_channels = [
+            {"id": 100, "name": "priority-health", "streams": [2, 1]}
+        ]
+        healthy = _success_stats_dict(
+            1, resolution="1280x720", stream_name="Healthy"
+        )
+        pending = {
+            **_failed_stats_dict(
+                2, resolution="1920x1080", fps="25", stream_name="Pending unhealthy"
+            ),
+            "probe_status": "pending",
+            "is_black_screen": True,
+            "is_low_fps": True,
+        }
+        engine._smart_sort_stats_cache = {1: healthy, 2: pending}
+        engine._stream_stats_cache = {1: healthy}
+        rule = MagicMock()
+        rule.id = 9
+        rule.stream_sort_field = "smart_sort"
+        settings = _mk_smart_sort_settings(
+            stream_sort_priority=["resolution"],
+            stream_sort_enabled={"resolution": True},
+        )
+        results = {"execution_log": [], "dry_run_results": []}
+
+        asyncio.get_event_loop().run_until_complete(
+            engine._reorder_channel_streams(
+                [rule],
+                {rule.id: [100]},
+                results,
+                dry_run=False,
+                settings=settings,
+                stream_m3u_map={},
+            )
+        )
+
+        client.update_channel.assert_awaited_once_with(100, {"streams": [1, 2]})
+        description = results["execution_log"][0]["actions_executed"][0]["description"]
+        assert "1 pending deprioritized" in description
+        assert "black screen" not in description
+        assert "low FPS" not in description
+
+    def test_direct_quality_sort_ignores_global_points_strategy(self):
+        settings = _mk_smart_sort_settings(
+            stream_sort_strategy="points",
+            stream_sort_point_rules=(PointRule("resolution", "lte", 720, 100),),
+        )
+        rule = MagicMock()
+        rule.stream_sort_field = "quality"
+        rule.stream_sort_order = "desc"
+        rule.quality_tie_break_order = "desc"
+        rule.quality_m3u_tie_break_enabled = False
+        stats_cache = {
+            1: _success_stats_dict(1, resolution="1280x720"),
+            2: _success_stats_dict(2, resolution="1920x1080"),
+        }
+
+        assert _reorder_streams_for_rule(
+            [1, 2], rule, stats_cache, {}, "direct-quality", settings
+        ) == [2, 1]
+
+    def test_reorder_hydrates_metadata_for_streams_outside_pipeline_fetch(self):
+        client = MagicMock()
+        client.get_streams_by_ids = AsyncMock(return_value=[
+            {"id": 1, "m3u_account": 1, "is_custom": False, "is_catchup": False},
+            {"id": 2, "m3u_account": None, "is_custom": True, "is_catchup": False},
+        ])
+        client.update_channel = AsyncMock(return_value={})
+        engine = ChannelPipelineEngine(client)
+        engine._existing_channels = [
+            {"id": 100, "name": "metadata", "streams": [1, 2]}
+        ]
+        rule = MagicMock()
+        rule.id = 9
+        rule.stream_sort_field = "smart_sort"
+        settings = _mk_smart_sort_settings(
+            stream_sort_strategy="points",
+            stream_sort_point_rules=(
+                PointRule("custom_streams", "eq", True, 10),
+            ),
+        )
+
+        asyncio.get_event_loop().run_until_complete(
+            engine._reorder_channel_streams(
+                [rule],
+                {rule.id: [100]},
+                {"execution_log": [], "dry_run_results": []},
+                dry_run=False,
+                settings=settings,
+                stream_m3u_map={},
+                custom_stream_ids=set(),
+                catchup_stream_ids=set(),
+                stream_metadata_known_ids=set(),
+            )
+        )
+
+        client.get_streams_by_ids.assert_awaited_once_with([1, 2])
+        client.update_channel.assert_awaited_once_with(100, {"streams": [2, 1]})
+
+
 class TestRunPipelineCreateChannelMergeChannelsTouched:
     """bd-0emgo.4 real-path regression: create_channel + if_exists=merge dry-run.
 
@@ -3030,7 +4256,7 @@ class TestSortGroupFailureRunStatus:
         # (3) the failure carries the sort_group phase + underlying error.
         fa = [f for f in result["failed_actions"] if f["action_type"] == "sort_group"]
         assert len(fa) == 1
-        assert "renumber rejected" in fa[0]["error"]
+        assert fa[0]["error"] == "Failed to sort group 'Sports'; see the server log for details."
 
 
 class TestRuleRenumberFailureRunStatus:
@@ -3133,7 +4359,9 @@ class TestRuleRenumberFailureRunStatus:
         assert len(fa) == 1
         assert fa[0]["rule_id"] == 1
         assert fa[0]["rule_name"] == "Renumber Rule"
-        assert "renumber rejected" in fa[0]["error"]
+        assert fa[0]["error"] == (
+            "Failed to renumber channels for rule 'Renumber Rule'; see the server log for details."
+        )
 
 
 class TestOrphanCleanupRenumberFailureRunStatus:
@@ -3251,7 +4479,10 @@ class TestOrphanCleanupRenumberFailureRunStatus:
         ]
         assert len(fa) == 1
         assert fa[0]["rule_id"] == 1
-        assert "post-cleanup renumber rejected" in fa[0]["error"]
+        assert fa[0]["error"] == (
+            "Failed to renumber channels after orphan cleanup for rule "
+            "'Orphan Rule'; see the server log for details."
+        )
         # (4) parity with the other renumber sites: a success=False execution_log
         # entry is also present (previously this site logged NOTHING).
         renumber_log = [
@@ -4247,3 +5478,350 @@ class TestProfileUniverseSentinelBehavioral:
         result = self._assign(captured["executor"], selected=(2,))
         assert result.success is False
         client.update_profile_channel.assert_not_called()
+
+
+class TestPendingMergeAggregation1016:
+    """PR #1016 review item 4 / tests: engine aggregation of the deferral
+    counters — distinct rows, distinct streams, deferred actions — through
+    the real ``_process_streams`` with a mocked executor."""
+
+    def _rule(self):
+        rule = MagicMock()
+        rule.id = 1
+        rule.name = "Slots"
+        rule.priority = 0
+        rule.m3u_account_id = None
+        rule.target_group_id = 42
+        rule.enabled = True
+        rule.stop_on_first_match = True
+        rule.skip_struck_streams = False
+        rule.sort_field = None
+        rule.sort_order = "asc"
+        rule.sort_regex = None
+        rule.starting_channel_number = None
+        rule.orphan_action = "none"
+        rule.managed_channel_ids = None
+        rule.get_managed_channel_ids.return_value = []
+        rule.get_conditions.return_value = [{"type": "always"}]
+        rule.get_actions.return_value = [
+            {"type": "create_channel", "params": {}},
+            {"type": "create_channel", "params": {}},
+        ]
+        rule.get_normalization_group_ids.return_value = []
+        rule.match_scope_target_group = False
+        rule.is_event_sync.return_value = False
+        return rule
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_results_carry_distinct_rows_and_streams(self, mock_get_session):
+        from channel_pipeline_executor import ActionResult
+        mock_get_session.return_value = MagicMock()
+        client = MagicMock()
+        client.get_channels = AsyncMock(return_value={"count": 0, "results": []})
+        engine = ChannelPipelineEngine(client)
+        engine._existing_channels = []
+        engine._existing_groups = []
+
+        streams = [
+            StreamContext(stream_id=101, stream_name="SLOT 01", m3u_account_id=1, m3u_account_name="P"),
+            StreamContext(stream_id=102, stream_name="SLOT 02", m3u_account_id=1, m3u_account_name="P"),
+        ]
+        rows_by_stream = {101: 53, 102: 54}
+
+        async def fake_execute(action, stream_ctx, exec_ctx, *args, **kwargs):
+            # Every create action for these streams is deferred; both actions
+            # of one stream collide on the same row (§D5).
+            exec_ctx.pending_merges_added += 1
+            exec_ctx.pending_merge_stream_ids.add(stream_ctx.stream_id)
+            row = rows_by_stream[stream_ctx.stream_id]
+            if row not in exec_ctx.pending_merge_ids:
+                exec_ctx.pending_merge_ids.append(row)
+            return ActionResult(success=True, action_type="create_channel",
+                                description="deferred", skipped=True)
+
+        execution = MagicMock()
+        execution.id = 1
+        with patch("channel_pipeline_engine.ActionExecutor") as mock_exec_cls:
+            executor = MagicMock()
+            executor.execute = AsyncMock(side_effect=fake_execute)
+            executor.verify_epg_assignments = AsyncMock(return_value=(0, 0, 0))
+            executor.prune_merge_streams = AsyncMock()
+            executor.reorder_streams_on_channels = AsyncMock(return_value=0)
+            executor._channel_by_id = {}
+            executor._created_channels = {}
+            executor._deferred_epg_assignments = []
+            mock_exec_cls.return_value = executor
+            engine._refresh_dummy_epg_and_retry = AsyncMock()
+            engine._reconcile_orphans = AsyncMock()
+            engine._update_rule_stats = AsyncMock()
+            results = asyncio.get_event_loop().run_until_complete(
+                engine._process_streams(streams, [self._rule()], execution, dry_run=False)
+            )
+
+        assert results["pending_merges_added"] == 4          # deferred create ACTIONS
+        assert results["pending_merge_stream_count"] == 2    # distinct STREAMS
+        assert results["pending_merge_ids"] == [53, 54]      # distinct ROWS, no repeats
+        assert "pending_merge_stream_ids" not in results     # JSON-safe result
+
+        # And the shared phrase keeps the units apart.
+        from channel_pipeline_engine import describe_pending_merge_deferral
+        phrase = describe_pending_merge_deferral(results)
+        assert "2 streams deferred by pending merges" in phrase
+        assert "4 deferred create actions" in phrase
+        assert "rows: 53, 54" in phrase
+
+
+class TestSummarizeFailedActionsCarriesReason:
+    """GitHub #1011: the run-level failure summary names WHY each sampled
+    action failed, not just the rule + action type. A bare "32 action(s)
+    failed" cannot distinguish "dummy source has no entry for this channel
+    yet" from a genuine mismatch."""
+
+    @pytest.fixture(autouse=True)
+    def _no_known_credential_values(self, monkeypatch):
+        """Pin the known-credential set to empty for every test in the class.
+
+        ``_scrub_operator_reason`` also sweeps the values held in the live
+        settings cache. A value an earlier test left there, such as the
+        password ``pass``, masks part of ``password=`` before the assignment
+        rule runs, and the canary survives (bead enhancedchannelmanager-x7z20).
+        These tests pin the marker rules, so they must not read the cache.
+        The registered-value test patches the set itself.
+        """
+        import channel_pipeline_engine as engine_mod
+        monkeypatch.setattr(engine_mod, "_known_credential_values", lambda: frozenset())
+
+    def test_summary_includes_per_action_error(self):
+        failed = [
+            {"rule_name": "Snooker (MAX UK)", "action_type": "assign_epg",
+             "error": "Dummy EPG source 25 has no entry for 'Snooker: Round 1' yet"},
+            {"rule_name": "Snooker (MAX UK)", "action_type": "assign_epg",
+             "error": "Dummy EPG source 25 has no entry for 'Snooker: Round 2' yet"},
+        ]
+        text = ChannelPipelineEngine._summarize_failed_actions(failed)
+        assert text.startswith("2 action(s) failed during this run")
+        assert "'Snooker (MAX UK)' assign_epg" in text
+        assert "Dummy EPG source 25 has no entry for 'Snooker: Round 1' yet" in text
+        assert "safe to retry" in text
+
+    def test_summary_groups_identical_reasons_and_bounds_sample(self):
+        failed = [
+            {"rule_name": "R", "action_type": "assign_epg", "error": "same reason"}
+            for _ in range(3)
+        ] + [
+            {"rule_name": "R", "action_type": "assign_logo", "error": f"reason {i}"}
+            for i in range(6)
+        ]
+        text = ChannelPipelineEngine._summarize_failed_actions(failed)
+        assert text.startswith("9 action(s) failed during this run")
+        assert text.count("same reason") == 1
+        assert "+2 more" in text
+
+    # ---- PR #1012 review item 7: redacted, bounded, efficient -----------------
+
+    def test_credential_bearing_reasons_are_scrubbed(self):
+        canary = "CANARY-SECRET-7f3e9a1b"
+        failed = [
+            {"rule_name": "R", "action_type": "assign_epg",
+             "error": f"upstream 401 at http://dispatcharr:9191/api/x/?token={canary}&page=2"},
+            {"rule_name": "R", "action_type": "assign_epg",
+             "error": f"Authorization: Bearer {canary} was rejected"},
+            {"rule_name": "R", "action_type": "assign_epg",
+             "error": f'login failed for password="{canary}"'},
+            {"rule_name": "R", "action_type": "assign_epg",
+             "error": f"stream http://user:{canary}@host/live/u/{canary}/1.ts unreachable"},
+        ]
+        text = ChannelPipelineEngine._summarize_failed_actions(failed)
+        assert canary not in text
+        assert "page=2" in text            # non-credential context survives
+        assert "upstream 401" in text
+        assert "safe to retry" in text
+
+    def test_registered_credential_values_are_scrubbed_even_without_a_marker(self):
+        import channel_pipeline_engine as engine_mod
+        failed = [{"rule_name": "R", "action_type": "assign_epg",
+                   "error": "Dispatcharr said: REGISTERED-SECRET-VALUE is not valid"}]
+        with patch.object(engine_mod, "_known_credential_values",
+                          return_value=frozenset({"REGISTERED-SECRET-VALUE"})):
+            text = ChannelPipelineEngine._summarize_failed_actions(failed)
+        assert "REGISTERED-SECRET-VALUE" not in text
+        assert "REDACTED" in text  # obfuscate's own sentinel is ***REDACTED***
+
+    def test_oversized_and_many_distinct_reasons_produce_a_bounded_summary(self):
+        big = "x" * (128 * 1024)
+        failed = [
+            {"rule_name": "R", "action_type": "assign_epg", "error": f"{i}:{big}"}
+            for i in range(5)
+        ] + [
+            {"rule_name": "R", "action_type": "assign_epg", "error": f"distinct {i}"}
+            for i in range(500)
+        ]
+        text = ChannelPipelineEngine._summarize_failed_actions(failed)
+        assert text.startswith("505 action(s) failed during this run")
+        assert len(text) < 2000
+        assert "[truncated]" in text
+        assert "+500 more" in text
+
+    def test_ordinary_reasons_stay_readable(self):
+        failed = [{"rule_name": "Snooker (MAX UK)", "action_type": "assign_epg",
+                   "error": "Dummy EPG source 25 has no entry for 'Snooker: Round 1' yet"}]
+        text = ChannelPipelineEngine._summarize_failed_actions(failed)
+        assert "Dummy EPG source 25 has no entry for 'Snooker: Round 1' yet" in text
+        assert "[REDACTED]" not in text
+
+
+
+class TestPass5ReviewFollowups:
+    """PR #1012 review items 3, 5 and 6 on the real ``_refresh_dummy_epg_and_retry``."""
+
+    def _profile(self, pid, name, groups):
+        profile = MagicMock()
+        profile.id = pid
+        profile.name = name
+        profile.get_channel_group_ids.return_value = list(groups)
+        return profile
+
+    def _run(self, deferred, epg_sources, profiles, *, retry_result=None,
+             dry_run=False):
+        from channel_pipeline_executor import ActionResult
+
+        client = MagicMock()
+        client.get_epg_data = AsyncMock(return_value=[])
+        engine = ChannelPipelineEngine(client)
+
+        executor = MagicMock()
+        executor._deferred_epg_assignments = list(deferred)
+        executor._channel_by_id = {
+            5000: {"name": "A", "channel_group_id": 1644},
+            5001: {"name": "B", "channel_group_id": 1645},
+        }
+        executor._group_by_id = {1644: {"name": "G1"}, 1645: {"name": "G2"}}
+        executor.reload_epg_data = MagicMock()
+        executor._execute_assign_epg = AsyncMock(return_value=retry_result or ActionResult(
+            success=True, action_type="assign_epg", description="assigned", entity_id=5000,
+        ))
+
+        results = {"execution_log": [], "dry_run_results": []}
+        fake_task = MagicMock()
+        fake_task._regenerate_xmltv = AsyncMock(return_value=len(profiles))
+        sess = MagicMock()
+        sess.query.return_value.filter.return_value.all.return_value = profiles
+        with patch("channel_pipeline_engine.get_session", return_value=sess), \
+                patch("database.get_session", return_value=sess), \
+                patch("tasks.dummy_epg_refresh.DummyEPGRefreshTask", return_value=fake_task), \
+                patch("tasks.dummy_epg_refresh.wait_for_epg_source_refresh", new=AsyncMock()):
+            asyncio.get_event_loop().run_until_complete(
+                engine._refresh_dummy_epg_and_retry(
+                    executor, results, epg_sources, dry_run=dry_run)
+            )
+        return results, executor
+
+    @staticmethod
+    def _action(epg_id):
+        action = MagicMock()
+        action.type = "assign_epg"
+        action.params = {"epg_id": epg_id}
+        action.to_dict.return_value = {"type": "assign_epg", "epg_id": epg_id}
+        return action
+
+    def test_each_profile_gains_only_its_own_sources_groups(self):
+        """Item 3: two sources backed by two profiles; deferred channels in
+        different groups. Profile 1 must gain 1644 only and profile 2 1645 only,
+        not the union."""
+        ctx_a, ctx_b = ExecutionContext(), ExecutionContext()
+        ctx_a.current_channel_id, ctx_b.current_channel_id = 5000, 5001
+        deferred = [
+            (5000, self._action(5), StreamContext(stream_id=1, stream_name="A", m3u_account_id=1), ctx_a),
+            (5001, self._action(6), StreamContext(stream_id=2, stream_name="B", m3u_account_id=1), ctx_b),
+        ]
+        epg_sources = [
+            {"id": 5, "name": "Dummy 1", "url": "http://ecm/api/dummy-epg/xmltv/1"},
+            {"id": 6, "name": "Dummy 2", "url": "http://ecm/api/dummy-epg/xmltv/2"},
+        ]
+        p1, p2 = self._profile(1, "P1", []), self._profile(2, "P2", [])
+        self._run(deferred, epg_sources, [p1, p2])
+        p1.set_channel_group_ids.assert_called_once_with([1644])
+        p2.set_channel_group_ids.assert_called_once_with([1645])
+
+    def test_profile_already_covering_its_group_is_left_alone(self):
+        ctx_a, ctx_b = ExecutionContext(), ExecutionContext()
+        ctx_a.current_channel_id, ctx_b.current_channel_id = 5000, 5001
+        deferred = [
+            (5000, self._action(5), StreamContext(stream_id=1, stream_name="A", m3u_account_id=1), ctx_a),
+            (5001, self._action(6), StreamContext(stream_id=2, stream_name="B", m3u_account_id=1), ctx_b),
+        ]
+        epg_sources = [
+            {"id": 5, "name": "Dummy 1", "url": "http://ecm/api/dummy-epg/xmltv/1"},
+            {"id": 6, "name": "Dummy 2", "url": "http://ecm/api/dummy-epg/xmltv/2"},
+        ]
+        p1, p2 = self._profile(1, "P1", [1644]), self._profile(2, "P2", [1645])
+        self._run(deferred, epg_sources, [p1, p2])
+        p1.set_channel_group_ids.assert_not_called()
+        p2.set_channel_group_ids.assert_not_called()
+
+    def test_combined_feed_source_keeps_the_union_behaviour(self):
+        """A source that is not one profile's feed cannot be attributed; every
+        enabled profile receives the union, as before."""
+        ctx_a, ctx_b = ExecutionContext(), ExecutionContext()
+        ctx_a.current_channel_id, ctx_b.current_channel_id = 5000, 5001
+        deferred = [
+            (5000, self._action(5), StreamContext(stream_id=1, stream_name="A", m3u_account_id=1), ctx_a),
+            (5001, self._action(7), StreamContext(stream_id=2, stream_name="B", m3u_account_id=1), ctx_b),
+        ]
+        epg_sources = [
+            {"id": 5, "name": "Dummy 1", "url": "http://ecm/api/dummy-epg/xmltv/1"},
+            {"id": 7, "name": "Combined", "url": "http://ecm/api/dummy-epg/xmltv"},
+        ]
+        p1 = self._profile(1, "P1", [])
+        self._run(deferred, epg_sources, [p1])
+        (groups,), _ = p1.set_channel_group_ids.call_args
+        assert sorted(groups) == [1644, 1645]
+
+    def test_retry_is_terminal_and_failure_is_attributed_to_the_originating_rule(self):
+        """Items 5 and 6: the retry disables deferral, and a terminal failure is
+        recorded against the rule carried on the pinned context."""
+        from channel_pipeline_executor import ActionResult
+        from unittest.mock import ANY
+
+        ctx = ExecutionContext()
+        ctx.current_channel_id = 5000
+        ctx.rule_id, ctx.rule_name = 7, "Snooker (MAX UK)"
+        stream = StreamContext(stream_id=1, stream_name="A", m3u_account_id=1)
+        deferred = [(5000, self._action(5), stream, ctx)]
+        epg_sources = [{"id": 5, "name": "Dummy 1", "url": "http://ecm/api/dummy-epg/xmltv/1"}]
+        failing = ActionResult(
+            success=False, action_type="assign_epg",
+            description="Dummy EPG source 5 has no entry for 'A' yet", entity_id=5000,
+            error="Dummy EPG source 5 has no entry for 'A' even after the dummy EPG was regenerated",
+        )
+        results, executor = self._run(deferred, epg_sources, [self._profile(1, "P1", [1644])],
+                                      retry_result=failing)
+        executor._execute_assign_epg.assert_awaited_once_with(ANY, stream, ctx, allow_defer=False)
+        failed = results["failed_actions"]
+        assert len(failed) == 1
+        assert failed[0]["rule_id"] == 7
+        assert failed[0]["rule_name"] == "Snooker (MAX UK)"
+        assert "even after" in failed[0]["error"]
+
+        # And the selected-rule outcome counts it against that rule.
+        rule = MagicMock()
+        rule.id, rule.name = 7, "Snooker (MAX UK)"
+        rule.is_event_sync.return_value = False
+        outcomes = ChannelPipelineEngine._selected_rule_outcomes([rule], {
+            **results, "rule_match_counts": {7: 1},
+        })
+        assert outcomes[0]["status"] == "completed_with_errors"
+        assert outcomes[0]["error_count"] == 1
+
+    def test_retry_without_rule_identity_keeps_the_legacy_label(self):
+        from channel_pipeline_executor import ActionResult
+        ctx = MagicMock()  # a context that carries no usable rule identity
+        stream = StreamContext(stream_id=1, stream_name="A", m3u_account_id=1)
+        deferred = [(5000, self._action(5), stream, ctx)]
+        epg_sources = [{"id": 5, "name": "Dummy 1", "url": "http://ecm/api/dummy-epg/xmltv/1"}]
+        failing = ActionResult(success=False, action_type="assign_epg", description="x",
+                               entity_id=5000, error="still failing")
+        results, _ = self._run(deferred, epg_sources, [self._profile(1, "P1", [1644])],
+                               retry_result=failing)
+        assert results["failed_actions"][0]["rule_id"] is None
+        assert results["failed_actions"][0]["rule_name"] == "[Pass 5 EPG retry]"

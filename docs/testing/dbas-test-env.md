@@ -137,8 +137,8 @@ hard rule (acceptance criterion #3):
 1. **Ground truth = the live probe.** `validate-version-behaviors.py` runs
    against the live stack, **reads the running version and stamps it on the
    report**, and records, for each behavior ECM depends on, the **real response
-   shape**: version-detect payload, `users/me` (+ the `/api/accounts/me/`
-   fallback), login-throttle 429, and the M3U-refresh / EPG-import / streams /
+   shape**: version-detect payload, `users/me` (the only user lookup since
+   bead mzsi9 removed the `/api/accounts/me/` fallback), login-throttle 429, and the M3U-refresh / EPG-import / streams /
    logos list shapes. It exits non-zero if it cannot read the version, so a
    shape can never be recorded without an attributable platform.
 2. **Contract test pins the fake to ground truth.** The CI fake (successor to

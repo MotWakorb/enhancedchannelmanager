@@ -316,6 +316,11 @@ class EPGMatchWithScore:
     # the lookup entry and used by _sort_matches for the region-consistency
     # tie-break. None (neutral) for objects built outside the lookup path.
     epg_region: Optional[str] = None
+    # Which channel signal produced the candidate (bead h2noa review):
+    # "name" for every generator keyed on the channel name, or
+    # "stream_call_sign" for a candidate seeded only by a call sign read from
+    # the channel's streams. The latter is never auto-matched.
+    match_source: str = "name"
 
 
 @dataclass
@@ -327,6 +332,19 @@ class EPGMatchResult:
     best_match: Optional[EPGMatchWithScore] = None
     detected_country: Optional[str] = None
     detected_league: Optional[str] = None
+
+    @property
+    def requires_review(self) -> bool:
+        """True when the best candidate came only from a stream call sign.
+
+        Such a candidate is a lead, not an identification: the operator must
+        confirm it whatever its confidence, because the auto-match threshold
+        is configurable and a score cannot express "unconfirmed source".
+        """
+        return (
+            self.best_match is not None
+            and self.best_match.match_source == "stream_call_sign"
+        )
 
 
 @dataclass
@@ -388,6 +406,66 @@ def extract_broadcast_call_sign(name: str) -> Optional[str]:
         logger.debug("[EPG-MATCH] Extracted call sign %s from %s", sign, name)
         return sign
     return None
+
+
+# All-caps words common in provider stream names that fit the K/W call-sign
+# letter pattern but are not stations (review of bead h2noa). Four-letter
+# entries matter most: three-letter tokens already need a -DT/-TV suffix, and
+# five-letter ones are not US call signs at all.
+_STREAM_CALL_SIGN_STOPLIST = frozenset({
+    "KIDS", "KING", "KISS", "KICK", "KIND", "KINO", "KNOW",
+    "WILD", "WEST", "WNBA", "WETV", "WIRE", "WIFE", "WIND", "WINE", "WISH",
+    "WITH", "WORK", "WEEK", "WAVE", "WARS", "WALK", "WAYS", "WOOD", "WOLF",
+    "WHAT", "WHEN", "WILL", "WORD", "WEAR", "WEBB", "WHIP", "WOKE",
+})
+
+# Suffixes that mark a three-letter token as a station ("WGN-TV", "KTLA-DT").
+_CALL_SIGN_SUFFIX_RE = re.compile(r"[-]?(?:DT|TV|HD|LP|CD|CA|LD)$", re.IGNORECASE)
+
+
+def extract_stream_call_sign(streams: list[dict]) -> Optional[str]:
+    """Return the one broadcast call sign the channel's streams agree on.
+
+    Bead h2noa: a channel named network + city ("ABC New York") carries no
+    call sign, while US local guide rows are keyed by one ("WABC-DT (ABC)").
+    The station identity is often on the attached stream instead
+    ("NY | New York | ABC 7 WABC"). This reads it from there, for the caller
+    to use only when the channel name has no call sign of its own, and only
+    to seed review candidates (see find_epg_matches_with_lookup).
+
+    Stricter than :func:`extract_broadcast_call_sign`, because stream names
+    are provider text, not the operator's own naming:
+
+    - only an ALL-CAPS token counts, so ordinary words that fit the K/W
+      letter pattern ("Kids", "West", "World") are not read as stations;
+    - four letters, or three with a station suffix ("WGN-TV"); a bare
+      three-letter token ("WWE", "KTV", "KSA") is too often a brand;
+    - region words and the stoplist of common all-caps words ("KIDS",
+      "WILD", "WNBA", "WETV") are never call signs;
+    - across all the streams there must be exactly ONE distinct candidate.
+      Two different ones (in one stream or across several) give ``None``:
+      the signal is ambiguous, and guessing between stations is the
+      mis-link this matcher exists to avoid. Streams yielding none are
+      ignored.
+    """
+    found: set[str] = set()
+    for stream in streams:
+        name = stream.get("name") or ""
+        for match in _BROADCAST_CALL_SIGN_RE.finditer(name):
+            token = match.group(1)
+            if not token.isupper() or token.lower() in _REGION_WORDS:
+                continue
+            if token in _STREAM_CALL_SIGN_STOPLIST:
+                continue
+            has_suffix = bool(_CALL_SIGN_SUFFIX_RE.search(match.group(0)[len(token):]))
+            if not (len(token) == 4 or (len(token) == 3 and has_suffix)):
+                continue
+            found.add(token)
+    if len(found) != 1:
+        return None
+    sign = found.pop()
+    logger.debug("[EPG-MATCH] Using stream call sign %s", sign)
+    return sign
 
 
 def detect_country_from_streams(streams: list[dict]) -> Optional[str]:
@@ -1214,6 +1292,16 @@ def find_epg_matches_with_lookup(
     channel_normalized = norm_info["normalized"]
     channel_league = norm_info["league"]
     channel_call_sign = extract_broadcast_call_sign(channel_name)
+    # Bead h2noa: a network + city name ("ABC New York") has no call sign, so
+    # no generator below can reach a call-sign-keyed local row
+    # ("WABC-DT (ABC)"). The one call sign the attached streams agree on is
+    # used ONLY to seed review candidates in step 7. It is deliberately NOT
+    # assigned to channel_call_sign: that would add the +10 call-sign score to
+    # every candidate carrying the sign and lift name matches over the
+    # auto-match threshold. The channel name's own call sign always wins.
+    stream_call_sign = (
+        extract_stream_call_sign(streams) if channel_call_sign is None else None
+    )
     # Meaningful tokens for the overlap signal (a6445).
     channel_tokens = _extract_match_tokens(channel_name, engine=engine)
     # Timezone region of the channel (vznut.2): from the channel's tvg_id
@@ -1436,6 +1524,40 @@ def find_epg_matches_with_lookup(
                         confidence=confidence,
                         match_type="league",
                     ))
+
+    # 7. Stream call-sign leads (bead h2noa). Last, so a row any name-keyed
+    # generator already found keeps match_source "name". A row qualifies only
+    # if it shares any token with the channel name other than the call sign
+    # itself ("WABC-DT (ABC)" shares "abc" with "ABC New York"). City words
+    # count too; that is accepted because every lead is review-only.
+    # Scored with no call-sign bonus and marked for review.
+    if stream_call_sign and stream_call_sign in by_sign:
+        sign_token = stream_call_sign.lower()
+        for entry in by_sign[stream_call_sign]:
+            epg_id = entry["id"]
+            if epg_id in seen_epg_ids:
+                continue
+            network_tokens = (entry.get("match_tokens") or frozenset()) - {sign_token}
+            if not (channel_tokens & network_tokens):
+                continue
+            seen_epg_ids.add(epg_id)
+            confidence = _compute_confidence(
+                channel_normalized, channel_league, channel_country,
+                None, entry, "callsign",
+                channel_tokens=channel_tokens,
+            )
+            matches.append(EPGMatchWithScore(
+                epg_id=epg_id,
+                epg_name=entry["name"],
+                tvg_id=entry["tvg_id"],
+                epg_source=entry["epg_source"],
+                epg_normalized=entry["normalized_name"],
+                subchannel=entry["subchannel"],
+                epg_region=entry["region"],
+                confidence=confidence,
+                match_type="callsign",
+                match_source="stream_call_sign",
+            ))
 
     # Sort matches. Source priority is applied inside the sort as a banded
     # tiebreaker (see _sort_matches) — confidence is never mutated, so the

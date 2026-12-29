@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import type { TaskSchedule, TaskScheduleType, TaskScheduleCreate, TaskScheduleUpdate, TaskParameterSchema } from '../services/api';
 import { CustomSelect } from './CustomSelect';
 import './ModalBase.css';
@@ -20,6 +20,7 @@ interface ScheduleEditorProps {
   parameterSchema?: TaskParameterSchema[];  // Schema defining what parameters this task accepts
   parameterOptions?: Record<string, ParameterOption[]>;  // Pre-fetched options for array parameters
   defaultParameters?: Record<string, unknown>;  // Default parameter values for new schedules
+  parameterSourceStatus?: Record<string, 'loading' | 'ready' | 'empty' | 'error'>;
 }
 
 // Common interval presets in seconds
@@ -58,7 +59,24 @@ const TIMEZONE_OPTIONS = [
   { value: 'Australia/Sydney', label: 'Sydney' },
 ];
 
-export function ScheduleEditor({ schedule, onSave, onCancel, saving, taskId, parameterSchema, parameterOptions, defaultParameters }: ScheduleEditorProps) {
+function resolveParameters(
+  parameterSchema?: TaskParameterSchema[],
+  defaultParameters?: Record<string, unknown>,
+  scheduleParameters?: Record<string, unknown> | null,
+): Record<string, unknown> {
+  const schemaDefaults = (parameterSchema || []).reduce((defaults, parameter) => {
+    if (parameter.default !== undefined) defaults[parameter.name] = parameter.default;
+    return defaults;
+  }, {} as Record<string, unknown>);
+
+  return {
+    ...schemaDefaults,
+    ...defaultParameters,
+    ...scheduleParameters,
+  };
+}
+
+export function ScheduleEditor({ schedule, onSave, onCancel, saving, taskId, parameterSchema, parameterOptions, defaultParameters, parameterSourceStatus }: ScheduleEditorProps) {
   // Form state
   const [name, setName] = useState(schedule?.name || '');
   const [enabled, setEnabled] = useState(schedule?.enabled ?? true);
@@ -69,20 +87,33 @@ export function ScheduleEditor({ schedule, onSave, onCancel, saving, taskId, par
   const [daysOfWeek, setDaysOfWeek] = useState<number[]>(schedule?.days_of_week || [1, 2, 3, 4, 5]); // Default: weekdays
   const [dayOfMonth, setDayOfMonth] = useState(schedule?.day_of_month || 1);
   const [useCustomInterval, setUseCustomInterval] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   // Task-specific parameters state
-  const [parameters, setParameters] = useState<Record<string, unknown>>(() => {
-    // Initialize from schedule parameters (editing)
-    if (schedule?.parameters) return schedule.parameters;
-    // Use provided defaults for new schedules
-    if (defaultParameters && Object.keys(defaultParameters).length > 0) return defaultParameters;
-    // Fall back to schema defaults
-    if (!parameterSchema) return {};
-    return parameterSchema.reduce((acc, param) => {
-      if (param.default !== undefined) acc[param.name] = param.default;
-      return acc;
-    }, {} as Record<string, unknown>);
-  });
+  const touchedParameters = useRef(new Set<string>());
+  const [parameters, setParameters] = useState<Record<string, unknown>>(() =>
+    resolveParameters(parameterSchema, defaultParameters, schedule?.parameters)
+  );
+  const broadPipeline = taskId === 'auto_creation' && parameters.run_all_rules === true;
+  const legacyRefreshPoll = taskId === 'auto_creation' && !!schedule
+    && Object.keys(schedule.parameters || {}).length === 0
+    && parameters.run_all_rules === undefined
+    && (!Array.isArray(parameters.rule_ids) || parameters.rule_ids.length === 0);
+  const activeParameterSchema = parameterSchema?.filter(param =>
+    !(broadPipeline && param.name === 'rule_ids')
+  );
+
+  // The modal loads schema, task defaults, and options asynchronously. Rebuild
+  // untouched values as those inputs arrive without overwriting user edits.
+  useEffect(() => {
+    setParameters((current) => {
+      const resolved = resolveParameters(parameterSchema, defaultParameters, schedule?.parameters);
+      touchedParameters.current.forEach((name) => {
+        resolved[name] = current[name];
+      });
+      return resolved;
+    });
+  }, [parameterSchema, defaultParameters, schedule?.parameters]);
 
   // Check if browser timezone is in our list
   const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -98,11 +129,13 @@ export function ScheduleEditor({ schedule, onSave, onCancel, saving, taskId, par
 
   // Helper to update a single parameter
   const updateParameter = (name: string, value: unknown) => {
+    touchedParameters.current.add(name);
     setParameters(prev => ({ ...prev, [name]: value }));
   };
 
   // Helper to toggle a value in an array parameter
   const toggleArrayParameter = (name: string, value: string | number) => {
+    touchedParameters.current.add(name);
     setParameters(prev => {
       const arr = (prev[name] as (string | number)[]) || [];
       const newArr = arr.includes(value)
@@ -113,6 +146,7 @@ export function ScheduleEditor({ schedule, onSave, onCancel, saving, taskId, par
   };
 
   const handleSave = async () => {
+    setSaveError(null);
     const data: TaskScheduleCreate | TaskScheduleUpdate = {
       name: name || null,
       enabled,
@@ -137,17 +171,48 @@ export function ScheduleEditor({ schedule, onSave, onCancel, saving, taskId, par
 
     // Include task-specific parameters if we have a schema
     if (parameterSchema && parameterSchema.length > 0) {
-      data.parameters = parameters;
+      data.parameters = { ...parameters };
+      if (broadPipeline) delete data.parameters.rule_ids;
+      if (legacyRefreshPoll) data.parameters = {};
     }
 
-    await onSave(data);
+    try {
+      await onSave(data);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : 'Could not save schedule');
+    }
   };
 
-  const missingRequiredParameter = parameterSchema?.some((param) => {
+  const missingRequiredParameter = activeParameterSchema?.some((param) => {
+    if (legacyRefreshPoll && param.name === 'rule_ids') return false;
     if (!param.required) return false;
     const value = parameters[param.name] ?? param.default;
-    return param.type === 'boolean' ? value !== true : value === undefined || value === '';
+    if (param.type === 'boolean') return value !== true;
+    if (param.type === 'string_array' || param.type === 'number_array') {
+      return !Array.isArray(value) || value.length === 0;
+    }
+    return value === undefined || value === '';
   }) ?? false;
+  const staleRequiredSelections = activeParameterSchema?.some((param) => {
+    if (legacyRefreshPoll && param.name === 'rule_ids') return false;
+    if (!param.required || (param.type !== 'string_array' && param.type !== 'number_array')) return false;
+    const source = param.source || param.name;
+    const options = parameterOptions?.[source];
+    const rawSelected = parameters[param.name];
+    const selected = Array.isArray(rawSelected) ? rawSelected : [];
+    if (!options) return false;
+    const available = new Set(options.map(option => option.value));
+    return selected.some(value => !available.has(value));
+  }) ?? false;
+  const requiredSourceUnavailable = activeParameterSchema?.some((param) => {
+    if (legacyRefreshPoll && param.name === 'rule_ids') return false;
+    if (!param.required) return false;
+    const state = parameterSourceStatus?.[param.source || param.name];
+    return state === 'loading' || state === 'empty' || state === 'error';
+  }) ?? false;
+  const scopeBlocksSave = (!schedule || enabled) && (
+    missingRequiredParameter || staleRequiredSelections || requiredSourceUnavailable
+  );
 
   const handleIntervalPreset = (value: number) => {
     setIntervalSeconds(value);
@@ -433,8 +498,21 @@ export function ScheduleEditor({ schedule, onSave, onCancel, saving, taskId, par
       {parameterSchema && parameterSchema.length > 0 && (
         <div className="parameters-section">
           <h4 className="section-title">Task Parameters</h4>
-          {parameterSchema.map((param) => {
+          {legacyRefreshPoll && (
+            <p className="parameters-note">
+              This existing schedule polls for completed M3U refreshes. Keep its scope unchanged,
+              or explicitly choose all enabled rules or a selection below.
+            </p>
+          )}
+          {activeParameterSchema?.map((param) => {
             const descriptionId = `schedule-parameter-${param.name}-description`;
+            const inputId = `schedule-parameter-${param.name}`;
+            const source = param.source || param.name;
+            const sourceState = parameterSourceStatus?.[source];
+            const rawSelectedValues = parameters[param.name];
+            const selectedValues = Array.isArray(rawSelectedValues) ? rawSelectedValues : [];
+            const availableValues = new Set((parameterOptions?.[source] || []).map(option => option.value));
+            const staleValues = selectedValues.filter(value => !availableValues.has(value));
             return (
               <div key={param.name} className="form-group">
               {/* Show note before timeout for stream_probe */}
@@ -443,12 +521,15 @@ export function ScheduleEditor({ schedule, onSave, onCancel, saving, taskId, par
                   Timeout and Max Concurrent are optional overrides for the global settings in Settings → Maintenance.
                 </p>
               )}
-              <label>{param.label}</label>
+              {param.type !== 'boolean' && (
+                <label htmlFor={inputId}>{param.label}</label>
+              )}
               <p id={descriptionId} className="param-description">{param.description}</p>
 
               {/* Number input */}
               {param.type === 'number' && (
                 <input
+                  id={inputId}
                   type="number"
                   value={(parameters[param.name] as number) ?? param.default ?? 0}
                   onChange={(e) => updateParameter(param.name, parseInt(e.target.value) || 0)}
@@ -461,6 +542,7 @@ export function ScheduleEditor({ schedule, onSave, onCancel, saving, taskId, par
               {/* String input */}
               {param.type === 'string' && (
                 <input
+                  id={inputId}
                   type="text"
                   value={(parameters[param.name] as string) ?? param.default ?? ''}
                   onChange={(e) => updateParameter(param.name, e.target.value)}
@@ -472,6 +554,7 @@ export function ScheduleEditor({ schedule, onSave, onCancel, saving, taskId, par
               {param.type === 'boolean' && (
                 <label className="checkbox-label">
                   <input
+                    id={inputId}
                     type="checkbox"
                     checked={(parameters[param.name] as boolean) ?? param.default ?? false}
                     onChange={(e) => updateParameter(param.name, e.target.checked)}
@@ -490,7 +573,7 @@ export function ScheduleEditor({ schedule, onSave, onCancel, saving, taskId, par
                   ) : (
                     <>
                       <div className="array-hint">
-                        {((parameters[param.name] as (string | number)[]) || []).length} of {parameterOptions[param.source || param.name].length} selected
+                        {selectedValues.length} of {parameterOptions[param.source || param.name].length} selected
                       </div>
                       <div className="array-select-actions">
                         <button
@@ -506,7 +589,7 @@ export function ScheduleEditor({ schedule, onSave, onCancel, saving, taskId, par
                       </div>
                       <div className="option-list">
                         {parameterOptions[param.source || param.name].map((opt) => {
-                          const selected = ((parameters[param.name] as (string | number)[]) || []).includes(opt.value);
+                          const selected = selectedValues.includes(opt.value);
                           return (
                             <label key={String(opt.value)} className="option-checkbox">
                               <input
@@ -527,8 +610,19 @@ export function ScheduleEditor({ schedule, onSave, onCancel, saving, taskId, par
 
               {/* String/Number array without options - show text hint */}
               {(param.type === 'string_array' || param.type === 'number_array') && !parameterOptions?.[param.source || param.name] && (
-                <div className="array-hint">
-                  Empty = applies to all. Options not yet loaded.
+                sourceState === 'loading' ? (
+                  <div className="array-hint">Loading Channel Pipeline rules...</div>
+                ) : sourceState === 'empty' ? (
+                  <div className="schedule-wont-run-warning" role="alert">No runnable Channel Pipeline rules are available.</div>
+                ) : sourceState === 'error' ? (
+                  <div className="schedule-wont-run-warning" role="alert">Could not load Channel Pipeline rules. Try again before saving.</div>
+                ) : (
+                  <div className="array-hint">Options not yet loaded.</div>
+                )
+              )}
+              {staleValues.length > 0 && (
+                <div className="schedule-wont-run-warning" role="alert">
+                  Selected rule IDs no longer available: {staleValues.join(', ')}
                 </div>
               )}
               </div>
@@ -540,6 +634,9 @@ export function ScheduleEditor({ schedule, onSave, onCancel, saving, taskId, par
       </div>
 
       {/* Modal Footer - action buttons */}
+      {saveError && (
+        <div className="schedule-wont-run-warning" role="alert">{saveError}</div>
+      )}
       <div className="modal-footer">
         <button type="button" onClick={onCancel} disabled={saving} className="modal-btn modal-btn-secondary">
           Cancel
@@ -547,7 +644,7 @@ export function ScheduleEditor({ schedule, onSave, onCancel, saving, taskId, par
         <button
           type="button"
           onClick={handleSave}
-          disabled={saving || missingRequiredParameter || (scheduleType !== 'interval' && !scheduleTime)}
+          disabled={saving || scopeBlocksSave || (scheduleType !== 'interval' && !scheduleTime)}
           className="modal-btn modal-btn-primary"
         >
           {saving ? (

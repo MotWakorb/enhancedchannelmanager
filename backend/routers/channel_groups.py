@@ -8,16 +8,37 @@ import logging
 import time
 import uuid
 
-from fastapi import APIRouter, HTTPException, Body
+from fastapi import APIRouter, Body, HTTPException, Request
 from pydantic import BaseModel
 
+from auth import (
+    ResolveIsMcpServicePrincipalIfEnabled,
+    request_presents_mcp_service_credential,
+)
+from auth.dependencies import require_admin_for
+from auth.mcp_capabilities import (
+    mcp_channel_group_update_refusal_detail,
+    mcp_channel_group_update_refused_fields,
+)
+from channel_group_delete import (
+    group_delete_failure_detail,
+    hide_associated_group,
+    read_group_name,
+)
+from operator_names import UNREAD_GROUP, name_phrase
 from channel_group_reparent import (
     UNGROUPED_TARGET_GROUP_NAME,
     UngroupedTargetUnavailable,
+    delete_group_channels,
     reparent_group_channels,
 )
 from database import get_session
 from dispatcharr_client import get_client, upstream_http_exception
+from log_utils import (
+    exception_type_text,
+    redact_exception,
+    redact_exception_text,
+)
 # The ONE journal writer, which CHECKS both of `journal`'s return values (bead
 # …-kz089, fix round 5). Imported from the channels router rather than
 # reimplemented here for the same reason `reparent_group_channels` lives in its
@@ -26,10 +47,17 @@ from dispatcharr_client import get_client, upstream_http_exception
 # cycle — `routers.channels` does not import this module.
 from routers.channels import write_journal_rows
 import journal
+import journal_residue
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/channel-groups", tags=["Channel Groups"])
+
+# bead vrjwg: channel groups live in Dispatcharr and the hidden-group list is
+# ECM's, both shared by every user, so every write here is admin-only. The
+# reads stay open. The MCP principal is admitted by this gate; its effective
+# authority is ``auth.mcp_capabilities``.
+_ADMIN_GROUP_WRITE = require_admin_for("change channel groups")
 
 
 # ---------------------------------------------------------------------------
@@ -108,11 +136,11 @@ async def get_channel_groups():
         logger.debug("[GROUPS] Fetched %s channel groups in %.1fms", len(result), elapsed_ms)
         return result
     except Exception as e:
-        logger.exception("[GROUPS] Failed to fetch channel groups")
+        logger.error("[GROUPS] Failed to fetch channel groups: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.post("")
+@router.post("", dependencies=[_ADMIN_GROUP_WRITE])
 async def create_channel_group(request: CreateChannelGroupRequest):
     """Create a channel group."""
     logger.debug("[GROUPS] POST /channel-groups - name=%s", request.name)
@@ -136,14 +164,43 @@ async def create_channel_group(request: CreateChannelGroupRequest):
                         return group
                 logger.warning("[GROUPS] Group exists error but could not find group by name: %s", request.name)
             except Exception as search_err:
-                logger.error("[GROUPS] Error searching for existing group: %s", search_err)
-        logger.exception("[GROUPS] Channel group creation failed: %s", e)
+                logger.error(
+                    "[GROUPS] Error searching for existing group: %s",
+                    redact_exception_text(search_err),
+                )
+        logger.error("[GROUPS] Channel group creation failed: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.patch("/{group_id}")
-async def update_channel_group(group_id: int, data: dict):
-    """Update a channel group."""
+def _reject_mcp_fields_other_than_name(data: dict, caller_is_mcp: bool, http_request: Request) -> None:
+    """Refuse the MCP sidecar any channel group field but the name.
+
+    ``auth.mcp_capabilities.MCP_CHANNEL_GROUP_UPDATE_FIELDS`` says why (bead
+    spdn1). The sidecar is recognised by its credential as well as by the
+    principal, so the refusal holds in every auth posture, as the middleware's
+    allow-list does. Runs before Dispatcharr is called, so a refused request
+    changes nothing.
+    """
+    if not (caller_is_mcp or request_presents_mcp_service_credential(http_request)):
+        return
+    refused = mcp_channel_group_update_refused_fields(data)
+    if refused:
+        logger.warning(
+            "[GROUPS] MCP service principal refused channel group fields: %s",
+            ", ".join(refused),
+        )
+        raise HTTPException(status_code=403, detail=mcp_channel_group_update_refusal_detail(refused))
+
+
+@router.patch("/{group_id}", dependencies=[_ADMIN_GROUP_WRITE])
+async def update_channel_group(
+    group_id: int,
+    data: dict,
+    http_request: Request,
+    caller_is_mcp: bool = ResolveIsMcpServicePrincipalIfEnabled,
+):
+    """Update a channel group. The MCP sidecar may change only its name."""
+    _reject_mcp_fields_other_than_name(data, caller_is_mcp, http_request)
     logger.debug("[GROUPS] PATCH /channel-groups/%s - data=%s", group_id, data)
     client = get_client()
     try:
@@ -153,7 +210,9 @@ async def update_channel_group(group_id: int, data: dict):
         logger.info("[GROUPS] Updated channel group id=%s in %.1fms", group_id, elapsed_ms)
         return result
     except Exception as e:
-        logger.exception("[GROUPS] Failed to update channel group id=%s", group_id)
+        logger.error(
+            "[GROUPS] Failed to update channel group id=%s: %s", group_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -267,6 +326,28 @@ def build_channel_groups_diagnostic(groups: list[dict], channels: list[dict]) ->
 
     return {
         "dispatcharr_group_count": len(groups),
+        # The shape the rule analyzer reads for MERGE_STREAMS_NO_TARGET_CHANNELS
+        # (enhancedchannelmanager-0la8g). channels_by_group_id below cannot
+        # stand in for it: it only holds groups that HAVE channels, so an empty
+        # target group is absent, not zero. channel_count is Dispatcharr's own
+        # per-group field, the source /rules/analyze-body also uses, and not a
+        # count of ``channels``: a partially fetched catalog would turn a
+        # skipped page into false zeros. A missing upstream count stays None,
+        # which the analyzer treats as unknown.
+        "groups": [
+            {
+                "id": g.get("id"),
+                "name": g.get("name"),
+                "channel_count": (
+                    g.get("channel_count")
+                    if isinstance(g.get("channel_count"), int)
+                    and not isinstance(g.get("channel_count"), bool)
+                    else None
+                ),
+            }
+            for g in groups
+            if isinstance(g, dict)
+        ],
         "duplicate_group_names": duplicate_names,
         "hidden_records": hidden_analysis,
         "channel_count": len(channels),
@@ -311,8 +392,12 @@ async def diagnose_channel_groups():
 
         return build_channel_groups_diagnostic(groups, channels)
     except Exception as e:
-        logger.exception("[GROUPS-DIAG] Diagnostic failed: %s", e)
-        raise HTTPException(status_code=500, detail="Diagnostic failed: %s" % str(e))
+        logger.error("[GROUPS-DIAG] Diagnostic failed: %s", redact_exception(e))
+        # Fixed text only: the exception can quote a provider URL or a
+        # credential (enhancedchannelmanager-f88y3.21). The chain is logged above.
+        raise HTTPException(
+            status_code=500, detail="Diagnostic failed: %s" % exception_type_text(e)
+        )
 
 
 @router.get("/hidden")
@@ -326,7 +411,7 @@ async def get_hidden_channel_groups():
             hidden_groups = db.query(HiddenChannelGroup).all()
             return [g.to_dict() for g in hidden_groups]
     except Exception as e:
-        logger.exception("[GROUPS] Failed to get hidden channel groups: %s", e)
+        logger.error("[GROUPS] Failed to get hidden channel groups: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -444,11 +529,13 @@ async def get_orphaned_channel_groups():
             "groups_with_content": len(set(list(group_stream_count.keys()) + list(str(gid) for gid in group_channel_count.keys()))),
         }
     except Exception as e:
-        logger.exception("[GROUPS-ORPHAN] Failed to find orphaned channel groups: %s", e)
+        logger.error(
+            "[GROUPS-ORPHAN] Failed to find orphaned channel groups: %s", redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.delete("/orphaned")
+@router.delete("/orphaned", dependencies=[_ADMIN_GROUP_WRITE])
 async def delete_orphaned_channel_groups(request: DeleteOrphanedGroupsRequest | None = Body(None)):
     """Delete channel groups that are truly orphaned.
 
@@ -595,12 +682,24 @@ async def delete_orphaned_channel_groups(request: DeleteOrphanedGroupsRequest | 
                 deleted_groups.append({"id": group_id, "name": group_name, "reason": orphan["reason"]})
                 logger.info("[GROUPS-ORPHAN] Successfully deleted orphaned channel group: %s (%s) - %s", group_id, group_name, orphan['reason'])
             except Exception as group_err:
-                failed_groups.append({"id": group_id, "name": group_name, "error": str(group_err)})
-                logger.error("[GROUPS-ORPHAN] Failed to delete orphaned channel group %s (%s): %s", group_id, group_name, group_err)
+                # Journaled below and returned: fixed, scrubbed prose naming the
+                # group and any known Dispatcharr refusal, such as 0.33+'s
+                # M3U-association 400 (beads f88y3.14, iu79c).
+                failed_groups.append({
+                    "id": group_id, "name": group_name,
+                    "error": group_delete_failure_detail(
+                        group_err, group_id, group_name=group_name,
+                    ),
+                })
+                logger.error(
+                    "[GROUPS-ORPHAN] Failed to delete orphaned channel group %s (%s): %s",
+                    group_id, group_name, redact_exception(group_err),
+                )
 
         # Log to journal
+        journaled: list = []
         if deleted_groups:
-            journal.log_entry(
+            journaled.append(journal.log_entry(
                 category="channel",
                 action_type="cleanup",
                 entity_id=None,
@@ -610,16 +709,20 @@ async def delete_orphaned_channel_groups(request: DeleteOrphanedGroupsRequest | 
                     "deleted_groups": deleted_groups,
                     "failed_groups": failed_groups,
                 },
-            )
+            ))
 
-        return {
+        # Same journalRowsUnwritten contract as this router's single-group
+        # delete (bead ftidn); the no-op exits above owe no row.
+        return journal_residue.respond({
             "status": "ok",
             "message": f"Deleted {len(deleted_groups)} orphaned channel groups",
             "deleted_groups": deleted_groups,
             "failed_groups": failed_groups,
-        }
+        }, journaled, context="delete orphaned channel groups", log_tag="GROUPS-ORPHAN")
     except Exception as e:
-        logger.exception("[GROUPS-ORPHAN] Failed to delete orphaned channel groups: %s", e)
+        logger.error(
+            "[GROUPS-ORPHAN] Failed to delete orphaned channel groups: %s", redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -694,7 +797,9 @@ async def get_groups_with_auto_created_channels():
             "total_auto_created_channels": total_auto_created,
         }
     except Exception as e:
-        logger.exception("[GROUPS] Failed to find groups with auto_created channels: %s", e)
+        logger.error(
+            "[GROUPS] Failed to find groups with auto_created channels: %s", redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -877,7 +982,9 @@ async def get_channel_groups_with_streams():
             "total_groups": len(all_groups)
         }
     except Exception as e:
-        logger.exception("[GROUPS] Failed to get channel groups with streams: %s", e)
+        logger.error(
+            "[GROUPS] Failed to get channel groups with streams: %s", redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -895,7 +1002,9 @@ def _delete_failure_status(error: Exception) -> int:
     return mapped.status_code if mapped is not None else 500
 
 
-def _delete_failure_detail(error: Exception, channels_moved: int) -> str:
+def _delete_failure_detail(
+    error: Exception, channels_moved: int, channels_deleted: int = 0,
+) -> str:
     """What the operator is told when a group delete fails.
 
     Names the reparent that already LANDED, when one did. A group delete moves
@@ -911,6 +1020,19 @@ def _delete_failure_detail(error: Exception, channels_moved: int) -> str:
     """
     mapped = upstream_http_exception(error)
     detail = mapped.detail if mapped is not None else "Internal server error"
+    if channels_deleted:
+        # ``delete_channels=true`` (bead hjtln.11). A deletion cannot be undone,
+        # so the advisory says so rather than "stay moved".
+        moved_too = (
+            f" and {channels_moved} had been moved to '{UNGROUPED_TARGET_GROUP_NAME}'"
+            if channels_moved else ""
+        )
+        return (
+            f"{detail} — the group still exists, but {channels_deleted} of its "
+            f"channel(s) had already been deleted{moved_too} before the group "
+            f"delete failed. The deletions are permanent. Check the Journal for "
+            f"which ones before retrying."
+        )
     if not channels_moved:
         return detail
     return (
@@ -921,9 +1043,23 @@ def _delete_failure_detail(error: Exception, channels_moved: int) -> str:
     )
 
 
-@router.delete("/{group_id}")
-async def delete_channel_group(group_id: int):
+@router.delete("/{group_id}", dependencies=[_ADMIN_GROUP_WRITE])
+async def delete_channel_group(
+    group_id: int,
+    delete_channels: bool = False,
+):
     """Delete a channel group (hides M3U-synced groups instead).
+
+    ``delete_channels=true`` deletes the group's channels instead of moving
+    them to the fallback group, and does so ONLY on the path that goes on to
+    delete the group (bead ``enhancedchannelmanager-hjtln.11``). The
+    association guard runs first; when it hides the group, no channel is
+    touched and the answer says so. A caller that deleted the channels itself
+    and then asked for the group delete lost them whenever the group was only
+    hidden, which is why the route owns the whole operation. The whole route is
+    admin-only (bead vrjwg), so the channel delete is never a way around the
+    gate on ``DELETE /api/channels/{id}``. The answer carries
+    ``channels_deleted`` alongside ``channels_moved``.
 
     Answers with ``{status, channels_moved, journalRowsUnwritten}``: the last is
     the number of this request's journal rows that could NOT be written, always
@@ -948,31 +1084,31 @@ async def delete_channel_group(group_id: int):
     logger.debug("[GROUPS] DELETE /channel-groups/%s", group_id)
     client = get_client()
     try:
-        # Check if this group has M3U sync settings
         start = time.time()
-        m3u_settings = await client.get_all_m3u_group_settings()
-        has_m3u_sync = group_id in m3u_settings
-
-        if has_m3u_sync:
-            # Hide the group instead of deleting to preserve M3U sync
-            from models import HiddenChannelGroup
-
-            # Get the group name before hiding
-            groups = await client.get_channel_groups()
-            group_name = next((g.get("name") for g in groups if g.get("id") == group_id), f"Group {group_id}")
-
-            with get_session() as db:
-                # Check if already hidden
-                existing = db.query(HiddenChannelGroup).filter_by(group_id=group_id).first()
-                if not existing:
-                    hidden_group = HiddenChannelGroup(group_id=group_id, group_name=group_name)
-                    db.add(hidden_group)
-                    db.commit()
-                    logger.info("[GROUPS] Hidden channel group id=%s name=%s due to M3U sync settings", group_id, group_name)
-
+        hidden = await hide_associated_group(client, group_id)
+        if hidden is not None:
             elapsed_ms = (time.time() - start) * 1000
             logger.debug("[GROUPS] Hid channel group %s in %.1fms", group_id, elapsed_ms)
-            return {"status": "hidden", "message": "Group hidden (M3U sync active)"}
+            # Name the association that blocked the delete. Any association
+            # hides, whatever its sync flag, so the answer must not call it
+            # "sync settings" (bead enhancedchannelmanager-3ot61).
+            message = hidden.reason
+            if delete_channels:
+                # The guard ran before any channel write, so nothing was
+                # deleted; the caller asked for deletions and must hear why
+                # they did not happen (bead hjtln.11).
+                message += (
+                    " Its channels were not deleted: ECM deletes a group's "
+                    "channels only when it deletes the group itself."
+                )
+            return {
+                "status": "hidden",
+                "message": message,
+                "m3u_account_id": hidden.m3u_account_id,
+                "m3u_account_name": hidden.m3u_account_name,
+                "auto_channel_sync": hidden.auto_channel_sync,
+                "channels_deleted": 0,
+            }
         else:
             # No M3U sync, safe to delete — once the group is EMPTY. Dispatcharr
             # refuses to delete a group that still has channels, and refuses a
@@ -988,6 +1124,12 @@ async def delete_channel_group(group_id: int):
             # three rows an operator has to correlate by timestamp.
             batch_id = str(uuid.uuid4())[:8]
             pending_rows: list[dict] = []
+            # Journal rows name the group, never its ID number (ly1ns); read
+            # before the delete, while the group still exists.
+            group_name = await read_group_name(client, group_id)
+            group_text = name_phrase(
+                {"name": group_name} if group_name else None, "channel group"
+            )
 
             def journal_moved_channel(
                 channel_id: int, channel_name: str, target_group: dict,
@@ -1007,7 +1149,7 @@ async def delete_channel_group(group_id: int):
                     "entity_name": channel_name,
                     "description": (
                         f"Moved channel '{channel_name}' to '{target_name}' "
-                        f"before channel group {group_id} was deleted"
+                        f"before {group_text} was deleted"
                     ),
                     "before_value": {"channel_group_id": group_id},
                     "after_value": {"channel_group_id": target_group.get("id")},
@@ -1029,7 +1171,51 @@ async def delete_channel_group(group_id: int):
                     draining, batch_id=batch_id, log_tag="GROUPS",
                 )
 
+            deleted = 0
+
+            def journal_deleted_channel(
+                channel_id: int, channel_name: str, channel_number,
+            ) -> None:
+                """Queue a row the moment a channel's DELETE returns (hjtln.11).
+
+                The channel is gone upstream, so this row is the only record of
+                what it was, and it must survive a later failure.
+                """
+                nonlocal deleted
+                deleted += 1
+                pending_rows.append({
+                    "category": "channel",
+                    "action_type": "delete",
+                    "entity_id": channel_id,
+                    "entity_name": channel_name,
+                    "description": (
+                        f"Deleted channel '{channel_name}' with {group_text}"
+                    ),
+                    "before_value": {
+                        "name": channel_name,
+                        "channel_number": channel_number,
+                        "channel_group_id": group_id,
+                    },
+                    "batch_id": batch_id,
+                })
+
             try:
+                if delete_channels:
+                    try:
+                        await delete_group_channels(
+                            client, group_id, on_channel_deleted=journal_deleted_channel,
+                        )
+                    except Exception as channel_err:
+                        logger.error(
+                            "[GROUPS] Deleting the channels of group %s FAILED "
+                            "after %s had been deleted; the group was not "
+                            "deleted: %s",
+                            group_id, deleted, redact_exception_text(channel_err),
+                        )
+                        raise HTTPException(
+                            status_code=_delete_failure_status(channel_err),
+                            detail=_delete_failure_detail(channel_err, 0, deleted),
+                        ) from channel_err
                 try:
                     moved = await reparent_group_channels(
                         client, group_id, on_channel_moved=journal_moved_channel,
@@ -1037,12 +1223,20 @@ async def delete_channel_group(group_id: int):
                 except UngroupedTargetUnavailable as reparent_err:
                     # The operator can act on this, and the reason is the whole
                     # value of the answer, so it must not become an opaque 500.
-                    # Raised BEFORE any move, so there is nothing landed to
-                    # report alongside it.
+                    # Raised BEFORE any move. Channels deleted by
+                    # ``delete_channels`` before it are reported with it.
                     logger.warning(
-                        "[GROUPS] Refusing to delete channel group %s: %s", group_id, reparent_err
+                        "[GROUPS] Refusing to delete channel group %s: %s",
+                        group_id, redact_exception_text(reparent_err),
                     )
-                    raise HTTPException(status_code=400, detail=str(reparent_err))
+                    detail = str(reparent_err)
+                    if deleted:
+                        detail += (
+                            f" The group still exists, but {deleted} of its "
+                            "channel(s) had already been deleted. The deletions "
+                            "are permanent. Check the Journal for which ones."
+                        )
+                    raise HTTPException(status_code=400, detail=detail)
 
                 try:
                     await client.delete_channel_group(group_id)
@@ -1063,43 +1257,51 @@ async def delete_channel_group(group_id: int):
                             "[GROUPS] Delete of channel group %s FAILED after "
                             "%s of its channel(s) had already been moved to "
                             "'%s'; they stay moved and the group still exists: %s",
-                            group_id, moved, UNGROUPED_TARGET_GROUP_NAME, delete_err,
+                            group_id, moved, UNGROUPED_TARGET_GROUP_NAME,
+                            redact_exception_text(delete_err),
                         )
                     else:
                         logger.warning(
                             "[GROUPS] Delete of channel group %s failed: %s",
-                            group_id, delete_err,
+                            group_id, redact_exception_text(delete_err),
                         )
                     raise HTTPException(
                         status_code=_delete_failure_status(delete_err),
-                        detail=_delete_failure_detail(delete_err, moved),
+                        detail=_delete_failure_detail(delete_err, moved, deleted),
                     ) from delete_err
 
                 pending_rows.append({
                     "category": "channel",
                     "action_type": "group_delete",
                     "entity_id": group_id,
-                    "entity_name": f"Group {group_id}",
+                    "entity_name": group_name or UNREAD_GROUP,
                     "description": (
-                        f"Deleted channel group {group_id}"
+                        f"Deleted {group_text}"
+                        + (f" (deleted {deleted} channel(s))" if deleted else "")
                         + (
                             f" (moved {moved} channel(s) to "
                             f"'{UNGROUPED_TARGET_GROUP_NAME}')" if moved else ""
                         )
                     ),
-                    "before_value": {"group_id": group_id, "channels_moved": moved},
+                    "before_value": {
+                        "group_id": group_id,
+                        "channels_moved": moved,
+                        "channels_deleted": deleted,
+                    },
                     "batch_id": batch_id,
                 })
 
                 elapsed_ms = (time.time() - start) * 1000
                 logger.debug("[GROUPS] Deleted channel group %s via API in %.1fms", group_id, elapsed_ms)
                 logger.info(
-                    "[GROUPS] Deleted channel group id=%s (moved %s channel(s) to '%s')",
-                    group_id, moved, UNGROUPED_TARGET_GROUP_NAME,
+                    "[GROUPS] Deleted channel group id=%s (deleted %s channel(s), "
+                    "moved %s channel(s) to '%s')",
+                    group_id, deleted, moved, UNGROUPED_TARGET_GROUP_NAME,
                 )
                 return {
                     "status": "deleted",
                     "channels_moved": moved,
+                    "channels_deleted": deleted,
                     "journalRowsUnwritten": flush_rows(),
                 }
             finally:
@@ -1122,13 +1324,15 @@ async def delete_channel_group(group_id: int):
         # protected) instead of masking it as a generic 500 (bd-1wq7z.22).
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[GROUPS] Delete channel group %s rejected by Dispatcharr: %s", group_id, e)
+            logger.warning("[GROUPS] Delete channel group %s rejected by Dispatcharr: %s", group_id, redact_exception_text(e))
             raise mapped
-        logger.exception("[GROUPS] Failed to delete/hide channel group %s: %s", group_id, e)
+        logger.error(
+            "[GROUPS] Failed to delete/hide channel group %s: %s", group_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.post("/{group_id}/restore")
+@router.post("/{group_id}/restore", dependencies=[_ADMIN_GROUP_WRITE])
 async def restore_channel_group(group_id: int):
     """Restore a hidden channel group back to the visible list."""
     logger.debug("[GROUPS] POST /channel-groups/%s/restore", group_id)
@@ -1147,5 +1351,7 @@ async def restore_channel_group(group_id: int):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[GROUPS] Failed to restore channel group %s: %s", group_id, e)
+        logger.error(
+            "[GROUPS] Failed to restore channel group %s: %s", group_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")

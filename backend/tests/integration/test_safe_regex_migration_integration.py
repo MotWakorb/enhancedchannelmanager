@@ -22,10 +22,13 @@ from sqlalchemy.orm import sessionmaker
 
 import database
 from models import M3UChangeLog, M3UDigestSettings
+from tests._safe_regex_spy import HANG_GUARD_SECONDS, recording_safe_regex
 
 
 REAL_REDOS_PATTERN = r"(a|aa)+b"
-WALL_CLOCK_BUDGET_MS = 2000  # Integration budget (digest does extra work around filter)
+# Bead eskiw: each path is checked to hit the safe_regex timeout, by count
+# (tests/_safe_regex_spy.py), instead of inferring it from a 2 s wall-clock
+# budget that a loaded runner can exceed. HANG_GUARD_SECONDS is catastrophic.
 
 
 @pytest.fixture
@@ -77,15 +80,16 @@ class TestStreamProberProfileRewriteIntegration:
         }
         original_url = "http://cdn.example.com/" + "a" * 30 + "!"
 
-        with caplog.at_level(logging.WARNING, logger="safe_regex"):
+        with caplog.at_level(logging.WARNING, logger="safe_regex"), recording_safe_regex() as record:
             start = time.monotonic()
             rewritten = prober._rewrite_url_for_profile(original_url, evil_profile)
-            elapsed_ms = (time.monotonic() - start) * 1000
+            elapsed = time.monotonic() - start
 
         # On timeout the probe continues using the unrewritten URL.
         assert rewritten == original_url
         assert "SHOULD_NOT_APPEAR" not in rewritten
-        assert elapsed_ms < WALL_CLOCK_BUDGET_MS
+        assert record.timeouts, record
+        assert elapsed < HANG_GUARD_SECONDS
         # safe_regex emitted the expected WARN log.
         assert any(
             "[SAFE_REGEX]" in rec.getMessage() and rec.levelno == logging.WARNING
@@ -168,16 +172,14 @@ class TestM3UDigestExcludePatternIntegration:
             task, "_send_digest_discord", AsyncMock(return_value=True),
         )
 
-        with caplog.at_level(logging.WARNING, logger="safe_regex"):
+        with caplog.at_level(logging.WARNING, logger="safe_regex"), recording_safe_regex() as record:
             start = time.monotonic()
             result = await task.execute(force=True)
-            elapsed_ms = (time.monotonic() - start) * 1000
+            elapsed = time.monotonic() - start
 
         assert result.success, f"digest failed: {result.message}"
-        assert elapsed_ms < WALL_CLOCK_BUDGET_MS, (
-            f"digest elapsed {elapsed_ms:.1f}ms — filter did not short-circuit "
-            f"on ReDoS pattern"
-        )
+        assert record.timeouts, "filter did not time out on the ReDoS pattern"
+        assert elapsed < HANG_GUARD_SECONDS
         # safe_regex should have emitted at least one WARN per timeout.
         assert any(
             "[SAFE_REGEX]" in rec.getMessage()
@@ -209,13 +211,14 @@ class TestM3UDigestExcludePatternIntegration:
             task, "_send_digest_discord", AsyncMock(return_value=True),
         )
 
-        with caplog.at_level(logging.WARNING, logger="safe_regex"):
+        with caplog.at_level(logging.WARNING, logger="safe_regex"), recording_safe_regex() as record:
             start = time.monotonic()
             result = await task.execute(force=True)
-            elapsed_ms = (time.monotonic() - start) * 1000
+            elapsed = time.monotonic() - start
 
         assert result.success
-        assert elapsed_ms < WALL_CLOCK_BUDGET_MS
+        assert record.timeouts, "filter did not time out on the ReDoS pattern"
+        assert elapsed < HANG_GUARD_SECONDS
 
     @pytest.mark.asyncio
     async def test_put_settings_accepts_evil_pattern_and_digest_still_completes(
@@ -269,15 +272,13 @@ class TestM3UDigestExcludePatternIntegration:
             _fake_send_discord,
         )
 
-        with caplog.at_level(logging.WARNING, logger="safe_regex"):
+        with caplog.at_level(logging.WARNING, logger="safe_regex"), recording_safe_regex() as record:
             start = time.monotonic()
             post_response = await async_client.post("/api/m3u/digest/test")
-            elapsed_ms = (time.monotonic() - start) * 1000
+            elapsed = time.monotonic() - start
 
         assert post_response.status_code == 200, post_response.text
         data = post_response.json()
         assert data.get("success") is True, data
-        assert elapsed_ms < WALL_CLOCK_BUDGET_MS, (
-            f"digest HTTP flow elapsed {elapsed_ms:.1f}ms — ReDoS pattern "
-            f"stalled the endpoint"
-        )
+        assert record.timeouts, "the digest filter did not time out on the ReDoS pattern"
+        assert elapsed < HANG_GUARD_SECONDS

@@ -12,7 +12,7 @@ rule kind: master_group_id, secondary_group_ids[], optional parse patterns
 (shared or per-group title/time/date regexes), time_window_minutes,
 attach_threshold, enabled. A rule with a non-NULL value IS an event_sync
 rule; NULL means a standard (pre-feature) rule — every legacy row reads
-back NULL and behaves exactly as before. NO new tables (PO decision:
+back NULL and behaves exactly as before. NO new tables (policy decision:
 stateless recompute — durable state is this one config column plus journal
 provenance rows; channel IDs are never persisted across runs).
 

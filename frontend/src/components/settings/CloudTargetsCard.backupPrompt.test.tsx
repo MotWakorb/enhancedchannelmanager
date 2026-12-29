@@ -18,7 +18,8 @@ vi.mock('../../services/cloudTargetsApi', () => ({
   getCloudTargets: vi.fn().mockResolvedValue([]),
   createCloudTarget: vi.fn().mockResolvedValue({ id: 1 }),
   updateCloudTarget: vi.fn().mockResolvedValue({ id: 1 }),
-  deleteCloudTarget: vi.fn().mockResolvedValue(undefined),
+  // Bead hjtln.7: the delete answers 200 with journalRowsUnwritten.
+  deleteCloudTarget: vi.fn().mockResolvedValue({ journalRowsUnwritten: 0 }),
   testCloudTarget: vi.fn().mockResolvedValue({ success: true }),
   testCloudConnectionInline: vi.fn().mockResolvedValue({ success: true }),
 }));
@@ -92,10 +93,35 @@ describe('CloudTargetsCard — backup-destination trigger (s5a3o)', () => {
     renderCard();
     const deleteButton = await screen.findByRole('button', { name: 'Delete cloud target' });
     fireEvent.click(deleteButton);
-    const dialog = screen.getByRole('dialog', { name: 'Delete Target' });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    const dialog = screen.getByRole('dialog', { name: 'Delete Cloud Target' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete cloud target' }));
     await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled());
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(dialog).toBeInTheDocument();
+  });
+
+  it('names the target and states the consequence before anything is deleted', async () => {
+    vi.mocked(cloudApi.getCloudTargets).mockResolvedValue([{
+      id: 7, name: 'Synthetic target', provider_type: 's3', credentials: {}, upload_path: '/',
+      enabled: true, insecure: false, created_at: '', updated_at: '',
+    }]);
+    renderCard();
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete cloud target' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Delete Cloud Target' });
+    expect(dialog).toHaveAccessibleDescription(/Synthetic target/);
+    expect(dialog).toHaveAccessibleDescription(/stop uploading/i);
+    expect(dialog).toHaveAccessibleDescription(/already uploaded/i);
+    expect(cloudApi.deleteCloudTarget).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog', { name: 'Delete Cloud Target' })).not.toBeInTheDocument();
+    expect(cloudApi.deleteCloudTarget).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete cloud target' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Delete Cloud Target' }))
+      .getByRole('button', { name: 'Delete cloud target' }));
+    await waitFor(() => expect(cloudApi.deleteCloudTarget).toHaveBeenCalledWith(7));
+    expect(cloudApi.deleteCloudTarget).toHaveBeenCalledTimes(1);
   });
 });

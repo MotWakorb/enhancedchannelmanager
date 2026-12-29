@@ -314,7 +314,9 @@ def _unreadable_report() -> RestoreReport:
     report.destination_unreadable = (
         "authentication to the destination was rejected (HTTP 401)"
     )
-    report.notes.append("sync aborted: could not read the destination")
+    report.notes.append(
+        "Sync stopped before changing anything on the sync target: could not read the destination"
+    )
     return report
 
 

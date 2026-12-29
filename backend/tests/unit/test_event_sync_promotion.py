@@ -145,7 +145,7 @@ START = EASTERN.localize(datetime(2026, 7, 11, 23, 0, 0))
 
 class TestPromotionPlan:
     def test_cross_provider_streams_sharing_event_key_form_one_unit(self):
-        """PO decision 2: exact-event-key clustering, any provider. The
+        """Policy decision 2: exact-event-key clustering, any provider. The
         cleaner forgives case/whitespace (LOCALS mode), so two providers'
         spellings of the same title cluster."""
         rows = [
@@ -165,7 +165,7 @@ class TestPromotionPlan:
         assert [r.stream.stream_id for r in unit.rows] == [301, 555]
 
     def test_clustering_is_exact_key_no_fuzzy(self):
-        """PO decision 2, the other half: EXACT key only. 'vs.' and 'vs'
+        """Policy decision 2, the other half: EXACT key only. 'vs.' and 'vs'
         survive the cleaner as distinct titles, so they mint two units —
         promotion never fuzzy-clusters."""
         rows = [
@@ -629,7 +629,7 @@ class TestDatelessPromotion:
 
 
 class TestReconciliationLifecycle:
-    """AC-5: reconciliation-driven deletion (PO decision 1) + protections."""
+    """AC-5: reconciliation-driven deletion (policy decision 1) + protections."""
 
     def test_stream_gone_next_run_deletes_promoted_channel(
         self, db_session_factory
@@ -712,7 +712,7 @@ class TestSelfHealing:
         second, _ = _manual_run(client, db_session_factory)
         summary = second["event_sync"][0]
         # The stream now attaches to the MASTER (promoted channels are not
-        # matcher candidates — PO decision 2).
+        # matcher candidates — policy decision 2).
         assert summary["attached"] == 1
         assert 7301 in state.stream_ids_of(120)
         # And the promoted duplicate is gone, same run.

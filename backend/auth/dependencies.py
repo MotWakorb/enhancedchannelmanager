@@ -12,10 +12,12 @@ from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from config import MCP_SERVICE_FILE, get_settings  # get_settings retained for test/back-compat patch seams
+from auth.mcp_capabilities import MCP_HUMAN_ONLY_DENIAL_DETAIL, is_mcp_route_allowed
 from auth.mcp_service import load_mcp_service_credentials
 from database import get_session
 from models import User
-from .tokens import decode_token, TokenExpiredError, InvalidTokenError, TokenRevokedError
+from route_resolution import resolve_route
+from .tokens import decode_access_token, TokenExpiredError, InvalidTokenError, TokenRevokedError
 from .settings import get_auth_settings
 
 
@@ -89,6 +91,83 @@ def _build_mcp_service_principal() -> User:
         is_active=True,
         auth_provider="mcp",
     )
+
+
+# Attribute a gate dependency carries when it refuses the MCP principal with a
+# message naming its own surface. ``mcp_refusal_detail_for_route`` finds it.
+MCP_DENIAL_DETAIL_ATTR = "mcp_denial_detail"
+
+
+def mcp_refusal_detail_for_route(route) -> str:
+    """The 403 body that refuses the sidecar credential on ``route``.
+
+    A gate that already refuses the MCP principal with a message naming its own
+    surface (``require_admin_if_enabled(reject_mcp_service_principal=True)``,
+    :func:`require_authenticated_human_admin`) carries that message as
+    :data:`MCP_DENIAL_DETAIL_ATTR`, so the operator still learns which surface
+    refused. Every other route gets the generic refusal.
+    """
+    pending = list(getattr(getattr(route, "dependant", None), "dependencies", ()) or ())
+    while pending:
+        dependant = pending.pop(0)
+        detail = getattr(dependant.call, MCP_DENIAL_DETAIL_ATTR, None)
+        if isinstance(detail, str):
+            return detail
+        pending.extend(dependant.dependencies)
+    return MCP_HUMAN_ONLY_DENIAL_DETAIL
+
+
+class MCPHumanOnlyRouteRefusal(HTTPException):
+    """The sidecar principal was refused on a route off its allow-list.
+
+    A gate that already refuses the MCP principal with a message naming its own
+    surface catches this and raises that message instead, so the operator still
+    learns which surface refused.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=MCP_HUMAN_ONLY_DENIAL_DETAIL,
+        )
+
+
+def _refuse_mcp_service_principal_off_allow_list(request: Request) -> None:
+    """Refuse the sidecar principal on any route off ``MCP_ALLOWED_ROUTES``.
+
+    ``main.auth_middleware`` already refuses every such ``/api/`` request in
+    every auth posture. This is the second, independent check, at the one place
+    the principal is created, so a route the middleware does not see, or a
+    future change to the middleware, cannot hand the sidecar an admin principal.
+
+    The route is resolved with the middleware's own resolver, so both layers
+    classify a request identically. Without an application in scope (a direct
+    call outside routing) there is no route to classify.
+    """
+    scope = getattr(request, "scope", None)
+    if not scope or scope.get("app") is None:
+        return
+    route = resolve_route(scope["app"].routes, request.method, scope["path"])
+    template = None if route is None else route.path
+    if not is_mcp_route_allowed(request.method, template):
+        logger.warning(
+            "[AUTH] MCP service principal denied: %s %s",
+            request.method,
+            scope["path"],
+        )
+        raise MCPHumanOnlyRouteRefusal()
+
+
+def request_presents_mcp_service_credential(request: Request) -> bool:
+    """Return True iff ``request`` carries the sidecar's backend credential.
+
+    Decided from the credential, not from the principal a gate returned, so it
+    holds in every auth posture: with authentication off, an admin gate returns
+    no principal at all, yet ``main.auth_middleware`` still holds the sidecar to
+    its allow-list. A route that applies its own per-request MCP limit uses this
+    to stay consistent with that.
+    """
+    return _is_mcp_service_token(get_token_from_request(request) or "")
 
 
 def is_mcp_service_principal(user: User) -> bool:
@@ -170,19 +249,28 @@ def get_token_from_request(request: Request) -> Optional[str]:
 
 
 def decode_token_safe(token: str) -> Optional[dict]:
-    """Decode a JWT token without raising exceptions. Returns payload or None."""
+    """Decode an ACCESS token without raising. Returns its payload or None.
+
+    None for anything that is not a valid, unexpired, unrevoked access token,
+    a refresh token included (bead uwwtp): every caller treats a payload as
+    "this request carries the operator's access credential", whether to
+    authenticate it (``main.auth_middleware``) or to attribute it (journal
+    source, rate-limit bucket, deprecated-router log).
+    """
     try:
-        return decode_token(token)
+        return decode_access_token(token)
     except (TokenExpiredError, InvalidTokenError, TokenRevokedError):
         return None
 
 
 def token_matches_user_auth_epoch(payload: dict, user: User) -> bool:
-    """Return whether an access-token epoch is current for ``user``.
+    """Return whether a token's epoch is current for ``user``.
 
-    Tokens issued before the epoch claim was introduced are epoch zero. Using
-    one shared comparison keeps dependency-guarded and middleware-only routes
-    on the same invalidation policy.
+    Used for access tokens on every request and for refresh tokens at
+    ``/api/auth/refresh`` (bead uwwtp). Tokens issued before the epoch claim
+    was introduced are epoch zero. Using one shared comparison keeps
+    dependency-guarded routes, middleware-only routes and the refresh route on
+    the same invalidation policy.
     """
     token_epoch = payload.get("auth_epoch", 0)
     return type(token_epoch) is int and token_epoch == user.auth_epoch
@@ -240,15 +328,17 @@ async def get_current_user(
 
     # Static MCP API key: recognize it BEFORE attempting JWT decode. The key
     # is not a 3-part JWT, so decode_token() would reject it as "Malformed
-    # token". The global auth_middleware first restricts this key through the
-    # deny-by-default method+route capability matrix; honoring it here lets an
-    # explicitly admitted request satisfy ordinary route dependencies.
+    # token". The global auth_middleware first restricts this key to the
+    # default-deny MCP allow-list; honoring it here lets an allow-listed
+    # request satisfy ordinary route dependencies. The allow-list is checked
+    # again here, ahead of building the principal.
     if _is_mcp_service_token(token):
+        _refuse_mcp_service_principal_off_allow_list(request)
         logger.debug("[AUTH] Authenticated request via static MCP service key")
         return _build_mcp_service_principal()
 
     try:
-        payload = decode_token(token)
+        payload = decode_access_token(token)
     except TokenExpiredError:
         raise AuthenticationError("Token has expired")
     except TokenRevokedError:
@@ -296,6 +386,9 @@ async def get_current_active_admin(
     return current_user
 
 
+_DEBUG_ARTIFACT_MCP_DETAIL = "Debug artifacts must be created and downloaded by a human admin"
+
+
 async def require_authenticated_human_admin(
     request: Request,
     session: Session = Depends(get_session),
@@ -307,16 +400,21 @@ async def require_authenticated_human_admin(
     intentionally admin-equivalent for automation, but it is not a stable
     operator identity and cannot own or download a debug artifact.
     """
-    user = await get_current_user(request, session)
+    debug_artifact_detail = _DEBUG_ARTIFACT_MCP_DETAIL
+    try:
+        user = await get_current_user(request, session)
+    except MCPHumanOnlyRouteRefusal:
+        raise PermissionError(debug_artifact_detail) from None
     if not user.is_admin:
         raise PermissionError("Admin access required")
     if is_mcp_service_principal(user):
-        raise PermissionError(
-            "Debug artifacts must be created and downloaded by a human admin"
-        )
+        raise PermissionError(debug_artifact_detail)
     if not isinstance(user.id, int) or user.id <= 0:
         raise PermissionError("Debug artifacts require a stable human identity")
     return user
+
+
+setattr(require_authenticated_human_admin, MCP_DENIAL_DETAIL_ATTR, _DEBUG_ARTIFACT_MCP_DETAIL)
 
 
 def require_auth_if_enabled():
@@ -355,6 +453,21 @@ _MCP_DENIAL_DETAIL_DEFAULT = (
     "channel/stream automation credential, not an operator identity, and this "
     "route must be driven by a human operator admin."
 )
+
+_NON_ADMIN_DETAIL_DEFAULT = "Admin access required"
+
+
+def admin_only_refusal(action: str) -> str:
+    """The operator-facing 403 text for a non-admin refused ``action``.
+
+    ``action`` names the thing in words an operator recognises ("change the
+    Event Sync team aliases"), never a record id. Same shape as the refusal
+    ``POST /api/settings`` gives for an install-wide setting (bead 69z37).
+    """
+    return (
+        f"Only an administrator can {action}. Nothing was changed. "
+        "Ask an ECM administrator to do it."
+    )
 
 
 def instance_has_operator_identity(session: Session) -> bool:
@@ -396,6 +509,7 @@ def require_admin_if_enabled(
     mcp_denial_detail: str = _MCP_DENIAL_DETAIL_DEFAULT,
     enforce_when_auth_disabled: bool = False,
     always_require_auth: bool = False,
+    non_admin_detail: str = _NON_ADMIN_DETAIL_DEFAULT,
 ):
     """
     Factory function to create a dependency that requires admin when auth is enabled.
@@ -404,8 +518,8 @@ def require_admin_if_enabled(
     the endpoint is publicly accessible. When auth is enabled, the
     caller must be an authenticated admin.
 
-    ``enforce_when_auth_disabled`` (bead jy006, PO decision 2026-08-13;
-    extended by bead 2u4e0, PO decision 2026-08-15): when True, the
+    ``enforce_when_auth_disabled`` (bead jy006, policy decision of 2026-08-13;
+    extended by bead 2u4e0, policy decision of 2026-08-15): when True, the
     auth-disabled short-circuit above applies ONLY while the instance holds no
     operator identity. ``require_auth: false`` is a supported ECM operating
     mode and stays fully permissive for ordinary data and configuration routes.
@@ -489,6 +603,10 @@ def require_admin_if_enabled(
     restore" sends incident triage the wrong way. Every message names the MCP
     principal so a caller can tell this refusal apart from a plain non-admin
     one.
+
+    ``non_admin_detail`` is the 403 body for an authenticated non-admin. Use
+    :func:`require_admin_for` rather than passing it directly, so the refusal
+    names what was refused (bead suwcv).
     """
     async def check_admin(
         request: Request,
@@ -515,6 +633,14 @@ def require_admin_if_enabled(
         # Auth is required - get the user and check admin
         try:
             user = await get_current_user(request, session)
+        except MCPHumanOnlyRouteRefusal:
+            if reject_mcp_service_principal:
+                # This gate names its own surface in its MCP refusal.
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=mcp_denial_detail,
+                ) from None
+            raise
         except HTTPException:
             if enforcing_over_disabled_auth:
                 # The refusal an operator most wants to see in the log: an
@@ -533,7 +659,7 @@ def require_admin_if_enabled(
         if not user.is_admin:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Admin access required"
+                detail=non_admin_detail,
             )
         # kgz3k / 6n76m: the MCP service principal is is_admin=True but must be
         # denied the settings-write path (restore rewrites the whole settings
@@ -547,10 +673,23 @@ def require_admin_if_enabled(
             )
         return user
 
+    if reject_mcp_service_principal:
+        setattr(check_admin, MCP_DENIAL_DETAIL_ATTR, mcp_denial_detail)
     return check_admin
 
 
 RequireAdminIfEnabled = Depends(require_admin_if_enabled())
+
+
+def require_admin_for(action: str):
+    """``RequireAdminIfEnabled`` whose non-admin 403 names what was refused.
+
+    The same gate in every other respect: it no-ops with auth disabled and
+    admits the MCP service principal, whose effective authority stays with
+    ``auth.mcp_capabilities``. ``action`` completes "Only an administrator
+    can ...", for example "change the Event Sync team aliases".
+    """
+    return Depends(require_admin_if_enabled(non_admin_detail=admin_only_refusal(action)))
 
 # kgz3k / bead 6n76m — admin gate that ALSO rejects the static MCP service
 # principal. Use for endpoints that write the settings blob wholesale (the
@@ -577,7 +716,7 @@ RequireHumanAdminIfEnabled = Depends(
 # exact principal kgz3k denies on the settings WRITE path able to drive the
 # probe.
 #
-# bead 2u4e0 (PO decision 2026-08-15) — the gate now also ENFORCES WHEN
+# bead 2u4e0 (policy decision of 2026-08-15) — the gate now also ENFORCES WHEN
 # ``require_auth`` IS FALSE, once the instance has an operator identity. It
 # carries twelve routes, and jy006 left every one of them open because the
 # decision it implemented named three identity primitives and none of these.
@@ -734,7 +873,7 @@ RequireHumanAdminForTLSMaterial = Depends(
 # their policy writable by the same principal is a partial control: the
 # principal cannot drive the probe, but it can move the fence the probe would
 # have been measured against. Note the always-on half (link-local / IMDS /
-# ULA / CGNAT / multicast, ``security/ssrf.py``) is NOT operator-togglable and
+# multicast, ``security/ssrf.py``) is NOT operator-togglable and
 # is unaffected either way.
 RequireHumanAdminForOutboundPolicy = Depends(
     require_admin_if_enabled(
@@ -938,3 +1077,39 @@ def resolve_is_admin_if_enabled():
 
 
 ResolveIsAdminIfEnabled = Depends(resolve_is_admin_if_enabled())
+
+
+def resolve_is_human_admin_if_enabled():
+    """Factory: resolve whether the caller is a human admin, WITHOUT rejecting.
+
+    :func:`resolve_is_admin_if_enabled` with the MCP service principal counted
+    as NOT an admin, as ``routers.settings._resolve_settings_admin`` counts it
+    for the admin-only settings fields (kgz3k): the MCP key is an automation
+    credential, not an operator identity. For a read that shows a human admin
+    more than other callers (bead nqob0: the M3U account's server URL,
+    username and profile patterns).
+
+    Returns:
+        A dependency that yields ``True`` with auth disabled or setup
+        incomplete, or for an authenticated human admin, and ``False`` for an
+        authenticated non-admin or the MCP service principal. A missing or
+        invalid token in auth-enabled mode still raises via
+        :func:`get_current_user`.
+    """
+    async def check(
+        request: Request,
+        session: Session = Depends(get_session),
+    ) -> bool:
+        settings = get_auth_settings()
+        if not settings.require_auth or not settings.setup_complete:
+            return True
+
+        user = await get_current_user(request, session)
+        if is_mcp_service_principal(user):
+            return False
+        return bool(user.is_admin)
+
+    return check
+
+
+ResolveIsHumanAdminIfEnabled = Depends(resolve_is_human_admin_if_enabled())

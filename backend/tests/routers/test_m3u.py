@@ -367,6 +367,139 @@ class TestDeleteM3UAccount:
         assert response.status_code == 404
         assert "Not found" in response.json()["detail"]
 
+    @pytest.mark.asyncio
+    async def test_deletes_all_snapshots_of_deleted_account(self, async_client, test_session):
+        """Bead qbd8j: Database Cleanup always keeps an account's newest
+        snapshot, so it never ages out. Deleting the account must remove every
+        one of its snapshots, newest included, and leave other accounts' alone."""
+        from datetime import datetime, timedelta
+        from models import M3USnapshot
+
+        now = datetime.utcnow()
+        for account_id, age_days in ((5, 200), (5, 3), (6, 200), (6, 1)):
+            test_session.add(M3USnapshot(
+                m3u_account_id=account_id,
+                snapshot_time=now - timedelta(days=age_days),
+                total_streams=1,
+            ))
+        test_session.commit()
+
+        mock_client = AsyncMock()
+        mock_client.get_m3u_account.return_value = {"id": 5, "name": "IPTV"}
+        mock_client.get_m3u_accounts.return_value = [{"id": 5, "name": "IPTV", "channel_groups": []}]
+        mock_client.delete_m3u_account.return_value = None
+
+        with patch("routers.m3u.get_client", return_value=mock_client), \
+             patch("routers.m3u.journal"):
+            response = await async_client.delete("/api/m3u/accounts/5")
+
+        assert response.status_code == 200
+        test_session.expire_all()
+        remaining = sorted(
+            r.m3u_account_id for r in test_session.query(M3USnapshot).all()
+        )
+        assert remaining == [6, 6]
+
+    @pytest.mark.asyncio
+    async def test_deletes_the_baseline_marker_of_deleted_account(self, async_client, test_session):
+        """Bead eq3sx: the marker says ECM has captured this account before.
+        Left behind, a later account reusing the id would have its first
+        listing treated as a lost baseline and not logged."""
+        from datetime import datetime
+        from models import M3UAccountBaseline
+
+        for account_id in (5, 6):
+            test_session.add(M3UAccountBaseline(
+                m3u_account_id=account_id, first_captured_at=datetime.utcnow(),
+            ))
+        test_session.commit()
+
+        mock_client = AsyncMock()
+        mock_client.get_m3u_account.return_value = {"id": 5, "name": "IPTV"}
+        mock_client.get_m3u_accounts.return_value = [{"id": 5, "name": "IPTV", "channel_groups": []}]
+        mock_client.delete_m3u_account.return_value = None
+
+        with patch("routers.m3u.get_client", return_value=mock_client), \
+             patch("routers.m3u.journal"):
+            response = await async_client.delete("/api/m3u/accounts/5")
+
+        assert response.status_code == 200
+        test_session.expire_all()
+        assert [r.m3u_account_id for r in test_session.query(M3UAccountBaseline).all()] == [6]
+
+    @pytest.mark.asyncio
+    async def test_deletes_the_change_rows_of_deleted_account(self, async_client, test_session):
+        """Bead s9k0z: the account's M3U change-log rows go with it; another
+        account's rows stay."""
+        from datetime import datetime
+        from models import M3UChangeLog
+
+        for account_id in (5, 5, 6):
+            test_session.add(M3UChangeLog(
+                m3u_account_id=account_id, change_time=datetime.utcnow(),
+                change_type="group_added", group_name="Sports", count=1,
+            ))
+        test_session.commit()
+
+        mock_client = AsyncMock()
+        mock_client.get_m3u_account.return_value = {"id": 5, "name": "IPTV"}
+        mock_client.get_m3u_accounts.return_value = [{"id": 5, "name": "IPTV", "channel_groups": []}]
+        mock_client.delete_m3u_account.return_value = None
+
+        with patch("routers.m3u.get_client", return_value=mock_client), \
+             patch("routers.m3u.journal"):
+            response = await async_client.delete("/api/m3u/accounts/5")
+
+        assert response.status_code == 200
+        test_session.expire_all()
+        assert [r.m3u_account_id for r in test_session.query(M3UChangeLog).all()] == [6]
+
+    @pytest.mark.asyncio
+    async def test_snapshot_cleanup_failure_still_reports_delete(self, async_client):
+        """The account is already gone upstream when snapshots are removed, so
+        a database failure there is logged and the response still says
+        deleted."""
+        mock_client = AsyncMock()
+        mock_client.get_m3u_account.return_value = {"id": 5, "name": "IPTV"}
+        mock_client.get_m3u_accounts.return_value = [{"id": 5, "name": "IPTV", "channel_groups": []}]
+        mock_client.delete_m3u_account.return_value = None
+
+        with patch("routers.m3u.get_client", return_value=mock_client), \
+             patch("routers.m3u.journal"), \
+             patch("database.get_session", side_effect=RuntimeError("db down")):
+            response = await async_client.delete("/api/m3u/accounts/5")
+
+        assert response.status_code == 200
+        assert response.json()["status"] == "deleted"
+        mock_client.delete_m3u_account.assert_awaited_once_with(5)
+
+    @pytest.mark.asyncio
+    async def test_failed_upstream_delete_keeps_snapshots(self, async_client, test_session):
+        """If Dispatcharr refuses the delete, the account still exists, so its
+        snapshots (its change-detection baseline) must stay."""
+        from datetime import datetime
+        from models import M3USnapshot
+
+        test_session.add(M3USnapshot(
+            m3u_account_id=5, snapshot_time=datetime.utcnow(), total_streams=1,
+        ))
+        test_session.commit()
+
+        mock_client = AsyncMock()
+        mock_client.get_m3u_account.return_value = {"id": 5, "name": "IPTV"}
+        mock_client.get_m3u_accounts.return_value = [{"id": 5, "name": "IPTV", "channel_groups": []}]
+        mock_client.delete_m3u_account.side_effect = _upstream_404(
+            "DELETE", "http://disp/api/m3u/accounts/5/",
+        )
+
+        with patch("routers.m3u.get_client", return_value=mock_client), \
+             patch("routers.m3u.journal"):
+            response = await async_client.delete("/api/m3u/accounts/5")
+
+        assert response.status_code == 404
+        test_session.expire_all()
+        assert test_session.query(M3USnapshot).count() == 1
+
 
 class TestRefreshAll:
     """Tests for POST /api/m3u/refresh."""
@@ -609,11 +742,13 @@ class TestUpdateGroupSettings:
 
     @pytest.mark.asyncio
     async def test_updates_group_settings(self, async_client):
-        """Updates M3U group settings and returns the result from update_m3u_group_settings."""
+        """Updates M3U group settings and answers in ECM's own shape."""
         mock_client = AsyncMock()
         mock_client.get_m3u_account.return_value = {"id": 1, "name": "IPTV", "channel_groups": []}
         mock_client.get_channel_groups.return_value = []
-        mock_client.update_m3u_group_settings.return_value = {"id": 1, "server_groups": []}
+        mock_client.update_m3u_group_settings.return_value = {
+            "message": "Group settings updated successfully", "id": 1, "server_groups": [],
+        }
 
         with patch("routers.m3u.get_client", return_value=mock_client), \
              patch("routers.m3u.journal"):
@@ -622,10 +757,13 @@ class TestUpdateGroupSettings:
             })
 
         assert response.status_code == 200
-        # GH #720 Part B (#9): the Dispatcharr result is passed through with an
-        # additive per-group profile-apply summary (empty here — no
-        # group_settings with a selection were edited).
-        assert response.json() == {"id": 1, "server_groups": [], "ecm_profile_apply": []}
+        # Bead nlea5: only Dispatcharr's message is kept; its other keys are
+        # dropped. GH #720 Part B (#9) adds the per-group profile-apply
+        # summary (empty here: no group_settings with a selection were edited).
+        assert response.json() == {
+            "message": "Group settings updated successfully", "ecm_profile_apply": [],
+            "journalRowsUnwritten": 0,  # always present since bead ftidn
+        }
         mock_client.update_m3u_group_settings.assert_called_once_with(1, {"auto_channel_sync": True})
 
 
@@ -673,7 +811,7 @@ class TestCreateServerGroup:
             })
 
         assert response.status_code == 200
-        assert response.json() == {"id": 2, "name": "News"}
+        assert response.json() == {"id": 2, "name": "News", "journalRowsUnwritten": 0}
         mock_client.create_server_group.assert_called_once_with({"name": "News"})
 
 
@@ -694,7 +832,7 @@ class TestUpdateServerGroup:
             })
 
         assert response.status_code == 200
-        assert response.json() == {"id": 1, "name": "New"}
+        assert response.json() == {"id": 1, "name": "New", "journalRowsUnwritten": 0}
         mock_client.update_server_group.assert_called_once_with(1, {"name": "New"})
 
 

@@ -4,7 +4,8 @@ Unit tests for DispatcharrClient authentication status-code handling.
 Covers Dispatcharr 0.23.0 behavior:
   - HTTP 429 -> DispatcharrRateLimitError (login throttle)
   - HTTP 403 -> DispatcharrNetworkPolicyError (UI network allow-list)
-  - /me endpoint moved to /api/accounts/users/me/ with /api/accounts/me/ fallback.
+  - the user lookup is /api/accounts/users/me/ only; a failed lookup fails
+    the login (bead mzsi9, no /api/accounts/me/ fallback).
 """
 import pytest
 from unittest.mock import AsyncMock, patch
@@ -89,27 +90,26 @@ async def test_authenticate_success_tries_users_me_first():
 
 
 @pytest.mark.asyncio
-async def test_authenticate_users_me_404_falls_back_to_legacy_me():
-    """If /users/me/ 404s, the client tries the legacy /api/accounts/me/ path."""
+async def test_authenticate_users_me_404_fails_without_a_legacy_retry():
+    """Bead mzsi9: a 404 from /users/me/ fails the login. The legacy
+    /api/accounts/me/ path is no Dispatcharr API route (a live 0.35.0 answers
+    it with the web UI's HTML), so it is not tried."""
+    from auth.providers.dispatcharr import DispatcharrUserLookupError
+
     client = DispatcharrClient(base_url="http://dispatcharr.local")
     try:
         token_resp = _mock_response(200, {"access": "tok-abc"})
         users_me_resp = _mock_response(404)
-        legacy_me_resp = _mock_response(
-            200,
-            {"id": 7, "username": "bob", "email": "b@c.d"},
-        )
 
         post_mock = AsyncMock(return_value=token_resp)
-        get_mock = AsyncMock(side_effect=[users_me_resp, legacy_me_resp])
+        get_mock = AsyncMock(return_value=users_me_resp)
 
         with patch.object(client._client, "post", post_mock), \
              patch.object(client._client, "get", get_mock):
-            result = await client.authenticate("bob", "pw")
+            with pytest.raises(DispatcharrUserLookupError):
+                await client.authenticate("bob", "pw")
 
-        assert result.email == "b@c.d"
-        assert get_mock.await_count == 2
+        assert get_mock.await_count == 1
         assert get_mock.await_args_list[0].args[0].endswith("/api/accounts/users/me/")
-        assert get_mock.await_args_list[1].args[0].endswith("/api/accounts/me/")
     finally:
         await client.close()

@@ -217,9 +217,19 @@ recovery instruction that works on a pinned browser. Use one of these instead:
 **Volumes:**
 - `/config` — Persistent storage for database, settings, logos, TLS certificates, and backups
 
+#### Startup and interpreter variables (advanced)
+
+Most installs never set these. They matter when the container refuses to start
+or when you build a custom image.
+
+- **CONFIG_DIR** (default: `/config`, which the image sets for you): The directory ECM's application code treats as its durable data location: `settings.json`, `journal.db`, `backups/`, uploaded logos, TLS files and the credential files it writes. **Leave it at `/config` and mount your volume there.** If you do set it, the application and the container's startup checks both use it: startup creates the directory, gives it to the `PUID`/`PGID` account, tests that ECM can write to it, reports its TLS status and checks that it is on a mounted volume. Because startup changes ownership as root, it refuses a relative path, a path with `.`, `..` or `//` in it, a symbolic link, and anything in or resolving into the system and code trees (`/`, `/bin`, `/sbin`, `/lib*`, `/usr`, `/etc`, `/opt`, `/proc`, `/sys`, `/dev`, `/boot`, `/root`, `/app`, `/run`, and the bare `/home`, `/mnt`, `/media`, `/srv`, `/tmp` and `/var`). The container does not start until you fix the value. Paths such as `/data`, `/srv/ecm` or `/var/lib/ecm` are fine. Mount your volume at the new path, not at `/config`. Changing `CONFIG_DIR` does not move existing data: copy the old directory's contents to the new location yourself.
+- **ECM_PYTHON** (default: `/opt/venv/bin/python`): The interpreter the startup preflight checks run with (the Python version, package and application-import checks). ECM's Python packages live in the image's virtualenv at `/opt/venv`. If the default is not executable, the script falls back to `python3` found on `PATH`. If you set `ECM_PYTHON` to a path that is not executable, startup prints a warning naming the value and falls back the same way. That fallback can land on a system interpreter without ECM's packages, and preflight then fails with the interpreter diagnostics. Set it only in a custom image whose virtualenv is not at `/opt/venv`. The image's Docker `HEALTHCHECK` resolves its interpreter by the same rule (`ECM_PYTHON`, else `/opt/venv/bin/python`, else `python3` on `PATH`), so a relocated virtualenv does not leave the container reported unhealthy.
+- **PATH**, **ECM_VERSION**, **GIT_COMMIT**, **RELEASE_CHANNEL**: set by the image; do not set them yourself. A container update in Portainer, Unraid or Watchtower can copy an older container's values onto a new image. Startup puts `/opt/venv/bin` back at the front of `PATH` for the run, and warns when the container's `PATH` lacks it or when `ECM_VERSION` disagrees with the version of the code in the image. Remove the copied values from the container's environment and recreate it.
+- **ECM_UVICORN** (default: `/opt/venv/bin/uvicorn`): The `uvicorn` launcher the container execs to start ECM. It follows the same rule as `ECM_PYTHON`: if it is not executable, startup falls back to `uvicorn` on `PATH`, and a non-executable explicit value is reported by name. Preflight fails if the launcher it ends up with is not executable. Set it together with `ECM_PYTHON` when you point at a different virtualenv.
+
 ### Backup & Restore
 
-ECM supports full backup and restore of all configuration. You can create backups from Settings, or restore from a backup during the first-run setup wizard.
+ECM has two in-app backup types, on **Settings → Backup & Restore**. A Configuration (DBAS) backup, manual or scheduled, restores the Dispatcharr-side configuration, logos and ECM's own settings; it does not apply ECM's login accounts, rules or schedules. The legacy Full Backup restores ECM's rules, schedules and other configuration tables plus its settings, with credentials removed, and is also what the first-run setup wizard accepts. A backup taken on a current build restores neither ECM's login accounts nor its TLS private key, and no backup restores the key for stored cloud credentials. To keep everything, back up the whole `/config` directory. See the [backup overview](docs/user_guide/backup-restore/backup-overview.md).
 
 ### Development Setup
 
@@ -237,7 +247,7 @@ cd backend && pip install -r requirements.txt && uvicorn main:app --reload
 Full CRUD for channels and groups with a split-pane layout. Drag-and-drop streams onto channels, reorder streams by priority, bulk-create channels from stream groups with smart name normalization (quality variants, country prefixes, timezone handling), and organize everything into numbered channel groups. Staged edit mode lets you queue changes locally and commit or discard them as a batch.
 
 ### M3U Manager
-Manage Standard M3U, XtreamCodes, and HD Homerun accounts. Link related accounts so group enable/disable changes cascade automatically. Track changes detected across M3U refreshes with filtering, search, and optional email digest notifications.
+Manage Standard M3U, XtreamCodes, and HD Homerun accounts. Link related accounts so group enable/disable changes cascade automatically. Track changes detected across M3U refreshes with filtering, search, and optional email digest notifications. Reduce noisy Insights / M3U Changes with saved account-specific group exclusions, managed from the tab or MCP without deleting history or changing digest notifications.
 
 ### EPG Manager
 Configure multiple XMLTV and Schedules Direct EPG sources with drag-and-drop priority ordering. Create dummy EPG entries for channels without guide data. Bulk EPG assignment uses country-aware matching, call sign scoring, and HD preference to automatically map EPG data to channels.
@@ -249,7 +259,9 @@ EPG grid view with now-playing highlights, date/time navigation, channel profile
 A rules-based automation engine for channel creation, stream merging, and lifecycle management. Build complex conditions (stream name, group, quality, codec, normalized matching, etc.) with AND/OR logic, then define actions (create channel/group, merge streams, assign metadata, set variables, name transforms). Per-rule normalization group selection lets each rule apply specific normalization groups. Supports dry-run preview, execution rollback, YAML import/export, orphan reconciliation, and a diagnostic debug bundle for troubleshooting.
 
 ### Stream Health & Probing
-Automated stream probing with configurable schedules, batch sizes, retry logic, and rate limit detection. Profile-aware probing distributes connections across M3U profiles. Results drive smart stream sorting by resolution, bitrate, framerate, video codec, and M3U priority with configurable ordering for deprioritized stream categories. Black screen detection identifies streams showing dark/blank content, and low FPS detection flags streams below a configurable threshold (5/10/15/20 FPS). Both are deprioritized in Smart Sort. A strikeout system tracks consecutive failures for bulk cleanup.
+Automated stream probing with configurable schedules, batch sizes, retry logic, and rate limit detection. Profile-aware probing distributes connections across M3U profiles. Results drive smart stream sorting by resolution, bitrate, framerate, video codec, and M3U priority with configurable ordering for deprioritized stream categories. Black screen detection identifies streams showing dark/blank content, and low FPS detection flags streams below a configurable threshold (5/10/15/20 FPS). Both are deprioritized in Smart Sort. The Playback Probe task plays the lead stream of the most-watched channels for a few minutes on a free M3U login and counts in-place reconnects and failed starts; timestamp discontinuities are recorded for information only. A strikeout system tracks consecutive failures for bulk cleanup.
+
+Probe startup has a separate deadline covering DNS and redirects. Eligible transient provider failures share the configured metadata-probe retry budget. If optional black-screen sampling cannot reach the provider, successful metadata and bitrate results are retained without clearing the previous black-screen finding. Policy refusals still fail the probe.
 
 ### Logo Manager
 Browse, search, upload, and assign logos to channels. Supports URL import and file upload to Dispatcharr with usage tracking and pagination.
@@ -261,15 +273,17 @@ Live dashboard showing active channels, M3U connection counts, per-channel FFmpe
 Activity log tracking all changes to channels, EPG, and M3U accounts with filtering by category, action type, and time range. A daily Journal Noise Purge task auto-deletes automated-noise entries (watch start/stop telemetry and automated Channel Pipeline rule create/delete churn) older than a configurable retention window (default 3 days); operator-initiated entries and all other categories are kept.
 
 ### Settings
-Comprehensive configuration including Dispatcharr connection, channel defaults, stream name normalization (tag-based and rule-based engines), stream probing, scheduled tasks (EPG/M3U refresh, probing, cleanup), alert methods (Discord, Telegram, email), authentication (local + Dispatcharr SSO), user management, TLS certificates, VLC integration, appearance themes, and backup/restore.
+Comprehensive configuration including Dispatcharr connection, channel defaults, stream name normalization (tag-based and rule-based engines), stream probing, scheduled tasks (EPG/M3U refresh, probing, cleanup), alert methods (Discord, Telegram, email, ntfy), authentication (local + Dispatcharr SSO), user management, TLS certificates, VLC integration, appearance themes, and backup/restore.
 
 ### Authentication
 First-run setup wizard, local auth with bcrypt hashing, Dispatcharr SSO, account linking, email-based password reset, and CLI password reset for lockout recovery. JWT-based sessions with automatic token refresh.
 
 ### Notification Center
-In-app notification bell with history, active task pinning, and external alert methods (Discord webhooks, Telegram bots, SMTP email) with digest batching and source filtering.
+In-app notification bell with history, active task pinning, and external alert methods (Discord webhooks, Telegram bots, SMTP email, ntfy) with digest batching and source filtering.
 
 ## MCP Server (Claude Integration)
+
+The MCP sidecar bounds stateful HTTP sessions: idle sessions expire after 30 minutes, and at most 10,000 sessions are retained. An expired session returns 404 and the client must initialize again; open GET streams and in-progress requests keep a session active.
 
 ECM includes an MCP (Model Context Protocol) server: an optional sidecar container that exposes ECM's functionality to Claude — **Claude Desktop**, **Claude Code**, or any MCP-capable client — so you can manage your install in plain language instead of clicking through the UI. **130 tools across 14 domains** (channels, channel groups, streams, M3U accounts, EPG sources, channel pipeline, scheduled tasks, stats, system/backup, notifications, profiles, normalization, deduplication, Emby integration), plus an `overview` resource that gives Claude a one-shot snapshot of your install.
 
@@ -449,7 +463,7 @@ If running ECM locally, use `localhost` as your host. If the MCP container is on
 | `list_channels` | List channels with optional group/search/stream count filtering |
 | `get_channel` | Get detailed channel info (streams, EPG, logo) |
 | `create_channel` | Create a new channel |
-| `update_channel` | Update channel name, number, or group |
+| `update_channel` | Update channel name, number, or group (a number change takes `expected_number`, the number you last read) |
 | `delete_channel` | Delete a channel |
 | `bulk_delete_channels` | Delete multiple channels at once |
 | `add_stream_to_channel` | Add a stream to a channel |
@@ -462,13 +476,14 @@ If running ECM locally, use `localhost` as your host. If the MCP container is on
 | `bulk_merge_duplicate_channels` | Merge multiple groups of duplicates at once |
 | `bulk_commit_channels` | Commit a batch of channel operations atomically |
 | `build_channel_lineup` | Bulk-create channels and fuzzy-match streams |
-| `clear_auto_created` | Remove auto-created channels by group |
+| `clear_auto_created` | Clear auto-created flags in chosen groups or in every group (`all_groups=True`); the preview names the groups and channels, you confirm with a token, and channels are kept |
 | `bulk_add_streams_to_channel` | Add multiple streams to a channel in one backend call (single Dispatcharr roundtrip) |
 | `bulk_assign_epg` | Assign EPG IDs (tvg_id) to multiple channels |
 | `set_logo_from_epg` | Set channel logos from their linked EPG entry's icon_url |
-| **Groups (8)** | |
+| **Groups (9)** | |
 | `list_channel_groups` | List all groups with channel counts |
 | `create_channel_group` | Create a new group |
+| `rename_channel_group` | Rename a group (only its name changes) |
 | `get_orphaned_groups` | Find groups with no channels |
 | `delete_channel_group` | Delete a group, optionally deleting its channels |
 | `delete_orphaned_groups` | Delete groups with no channels assigned |
@@ -494,16 +509,19 @@ If running ECM locally, use `localhost` as your host. If the MCP container is on
 | `fuzzy_match_stream` | Find best fuzzy match for a stream name |
 | `preview_fuzzy_matches` | Preview scored stream→channel fuzzy matches without writing anything |
 | `match_streams_to_channels` | Match streams to channels by name similarity |
-| **M3U (9)** | |
+| **M3U** | |
 | `list_m3u_accounts` | List all M3U provider accounts |
 | `get_m3u_account` | Get detailed account info |
-| `create_m3u_account` | Create a new M3U account |
-| `update_m3u_account` | Update account name or URL |
-| `delete_m3u_account` | Delete an M3U account |
+| `create_m3u_account` | Create a new M3U account. **Not usable over MCP**: ECM refuses the MCP service key with `403`, by design, and the tool says so and names the account. An admin adds it in M3U Manager |
+| `update_m3u_account` | Update account name, server URL, password or active flag. ECM refuses it to the MCP key; an admin makes the change in the M3U Manager tab |
+| `delete_m3u_account` | Delete an M3U account. **Not usable over MCP**: ECM refuses the MCP service key with `403`, by design; the preview names the account and the tool says nothing was changed. An admin deletes it in M3U Manager |
 | `refresh_m3u` | Refresh a specific M3U account |
 | `refresh_all_m3u` | Refresh all M3U accounts |
 | `update_m3u_group_settings` | Enable/disable stream groups on an account |
 | `bulk_update_m3u_group_settings` | Enable/disable multiple stream groups at once |
+| `list_m3u_change_groups` | Discover recorded account/group identities for Changes view filtering |
+| `get_m3u_change_exclusions` | Read the saved exclusions shared with Insights / M3U Changes |
+| `update_m3u_change_exclusions` | Add/remove exact account/group exclusions, or clear them; display only, not digest rules |
 | **EPG (15)** | |
 | `list_epg_sources` | List EPG data sources |
 | `create_epg_source` | Create a new EPG source |
@@ -574,7 +592,7 @@ If running ECM locally, use `localhost` as your host. If the MCP container is on
 | `list_notifications` | List notifications with unread count |
 | `mark_notifications_read` | Mark all as read |
 | `delete_all_notifications` | Clear all notifications |
-| `list_alert_methods` | List configured alert methods (Discord, Telegram, email) |
+| `list_alert_methods` | List configured alert methods (Discord, Telegram, email, ntfy) |
 | `test_alert_method` | Send a test notification through an alert method. **Not usable over MCP** (build 0089): the endpoint refuses the MCP service key with `403`, by design. An admin runs the test from Settings > Alert Methods |
 | **Profiles (3)** | |
 | `list_channel_profiles` | List channel profiles |

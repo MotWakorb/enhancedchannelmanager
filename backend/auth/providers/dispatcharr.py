@@ -7,9 +7,12 @@ import logging
 from dataclasses import dataclass
 from typing import Optional
 
-import httpx
+import httpx  # ssrf-ok: every request goes through security.stream_outbound.SSRFPinnedTransport
 
 from config import get_settings
+from log_utils import redact_exception_text
+from security.ssrf import SSRFError, outbound_refusal_message
+from security.stream_outbound import SSRFPinnedTransport
 
 
 logger = logging.getLogger(__name__)
@@ -36,6 +39,18 @@ class DispatcharrConnectionError(DispatcharrAuthError):
 
 class DispatcharrAuthenticationError(DispatcharrAuthError):
     """Authentication with Dispatcharr failed."""
+    pass
+
+
+class DispatcharrUserLookupError(DispatcharrConnectionError):
+    """The password was accepted but Dispatcharr did not say whose it is (bead mzsi9).
+
+    ``GET /api/accounts/users/me/`` failed or answered with something that is
+    not a user record. The login fails: ECM finds the local account by the
+    Dispatcharr user id, and without one it has no account it may sign in.
+    A subclass of :class:`DispatcharrConnectionError`, so every caller that
+    maps a connection failure (503) maps this one too.
+    """
     pass
 
 
@@ -85,7 +100,11 @@ class DispatcharrClient:
                 )
             self._base_url = settings.url.rstrip("/")
 
-        self._client = httpx.AsyncClient(timeout=30.0)
+        # Bead 8mpbh: the user's password goes to this address, and the name
+        # can resolve differently from when it was saved (DNS rebinding), so
+        # every request resolves once under the live outbound mode and
+        # connects to the checked address.
+        self._client = httpx.AsyncClient(timeout=30.0, transport=SSRFPinnedTransport())
 
     async def close(self) -> None:
         """Close the HTTP client."""
@@ -162,17 +181,25 @@ class DispatcharrClient:
                 logger.error("[AUTH-DISPATCHARR] Dispatcharr response missing access token")
                 raise DispatcharrAuthenticationError("Invalid response from Dispatcharr")
 
-            # Try to get user info (optional - some Dispatcharr versions may not have this)
-            user_info = await self._get_user_info(access_token, username)
+            # Bead mzsi9: who the token belongs to. Required: any failure here
+            # fails the login (see _get_user_info).
+            user_info = await self._get_user_info(access_token)
 
             logger.info("[AUTH-DISPATCHARR] Successfully authenticated user '%s' via Dispatcharr", username)
 
             return DispatcharrAuthResult(
-                user_id=user_info.get("id", f"dispatcharr:{username}"),
-                username=user_info.get("username", username),
+                user_id=user_info["id"],
+                username=user_info["username"],
                 email=user_info.get("email"),
                 display_name=user_info.get("display_name") or user_info.get("first_name"),
             )
+
+        except SSRFError as e:
+            logger.warning(
+                "[AUTH-DISPATCHARR] Login request refused before connecting: %s",
+                redact_exception_text(e),
+            )
+            raise DispatcharrConnectionError(outbound_refusal_message("Dispatcharr", e)) from e
 
         except httpx.TimeoutException:
             logger.error("[AUTH-DISPATCHARR] Dispatcharr connection timed out: %s", self._base_url)
@@ -184,6 +211,7 @@ class DispatcharrClient:
 
         except (
             DispatcharrAuthenticationError,
+            DispatcharrConnectionError,
             DispatcharrRateLimitError,
             DispatcharrNetworkPolicyError,
             TimeoutError,
@@ -194,49 +222,62 @@ class DispatcharrClient:
             logger.exception("[AUTH-DISPATCHARR] Unexpected error during Dispatcharr auth: %s", e)
             raise DispatcharrAuthError(f"Authentication error: {e}")
 
-    async def _get_user_info(self, access_token: str, username: str) -> dict:
-        """
-        Get user information from Dispatcharr.
+    async def _get_user_info(self, access_token: str) -> dict:
+        """The Dispatcharr user ``access_token`` belongs to, or raise.
 
-        Args:
-            access_token: JWT access token
-            username: Username to use as fallback
+        ``GET /api/accounts/users/me/``, the users viewset's ``me`` action,
+        which Dispatcharr has served since v0.6.0 (ECM's floor is 0.23.0).
+        ECM finds the local account by the ``id`` this returns, so there is
+        no fallback (bead mzsi9). The one this replaced came with the first
+        auth module (2b9e67502) for "some Dispatcharr versions" and pointed at
+        ``/api/accounts/me/``, which is no Dispatcharr API route; it read any
+        failure as ``external_id = "dispatcharr:<typed username>"``. A miss
+        an attacker can cause (an outbound refusal between the two requests)
+        then signed the caller in as that account, or created one.
 
-        Returns:
-            Dict with user info (may be partial if endpoint not available)
+        An outbound refusal, timeout or connection error propagates to
+        :meth:`authenticate`, which reports it as it reports one on the token
+        POST. A 401 or 403 is :class:`DispatcharrAuthenticationError`. Any other
+        status, and a body that is not a user record with a non-empty ``id``
+        (text or a whole number) and ``username``, is
+        :class:`DispatcharrUserLookupError`.
         """
-        try:
-            # Dispatcharr exposes the current-user endpoint on the users viewset.
-            # Try /api/accounts/users/me/ (Dispatcharr 0.23.0+) first, then fall
-            # back to /api/accounts/me/ for older forks/custom routes.
-            response = await self._client.get(
-                f"{self._base_url}/api/accounts/users/me/",
-                headers={"Authorization": f"Bearer {access_token}"},
+        response = await self._client.get(
+            f"{self._base_url}/api/accounts/users/me/",
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+        if response.status_code in (401, 403):
+            logger.warning(
+                "[AUTH-DISPATCHARR] Dispatcharr refused the user lookup with the token it issued (HTTP %s)",
+                response.status_code,
             )
-            if response.status_code == 404:
-                response = await self._client.get(
-                    f"{self._base_url}/api/accounts/me/",
-                    headers={"Authorization": f"Bearer {access_token}"},
-                )
-
-            if response.status_code == 200:
-                user_data = response.json()
-                return {
-                    "id": str(user_data.get("id", f"dispatcharr:{username}")),
-                    "username": user_data.get("username", username),
-                    "email": user_data.get("email"),
-                    "display_name": user_data.get("display_name"),
-                    "first_name": user_data.get("first_name"),
-                }
-
-            # Endpoint might not exist, fall back to username only
-            logger.debug("[AUTH-DISPATCHARR] User info endpoint returned %s, using username only", response.status_code)
-
-        except Exception as e:
-            logger.debug("[AUTH-DISPATCHARR] Could not get user info from Dispatcharr: %s", e)
-
-        # Return minimal info using username
+            raise DispatcharrAuthenticationError("Dispatcharr did not accept the session it issued")
+        if response.status_code != 200:
+            logger.error(
+                "[AUTH-DISPATCHARR] Dispatcharr user lookup failed: HTTP %s", response.status_code,
+            )
+            raise DispatcharrUserLookupError(
+                f"Dispatcharr user lookup failed with status {response.status_code}"
+            )
+        try:
+            user_data = response.json()
+        except ValueError:
+            user_data = None
+        user_id = user_data.get("id") if isinstance(user_data, dict) else None
+        user_name = user_data.get("username") if isinstance(user_data, dict) else None
+        if (
+            isinstance(user_id, bool)
+            or not isinstance(user_id, (int, str))
+            or str(user_id).strip() == ""
+            or not isinstance(user_name, str)
+            or not user_name.strip()
+        ):
+            logger.error("[AUTH-DISPATCHARR] Dispatcharr user lookup returned no usable user record")
+            raise DispatcharrUserLookupError("Dispatcharr returned no usable user record")
         return {
-            "id": f"dispatcharr:{username}",
-            "username": username,
+            "id": str(user_id),
+            "username": user_name,
+            "email": user_data.get("email"),
+            "display_name": user_data.get("display_name"),
+            "first_name": user_data.get("first_name"),
         }

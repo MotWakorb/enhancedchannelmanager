@@ -49,7 +49,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout PR head
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           # Full history so we can diff CHANGELOG.md against `main`.
           fetch-depth: 0
@@ -188,12 +188,31 @@ jobs:
           # --paginate handles repos with >100 alerts; security_severity_level
           # is the GitHub-normalized severity (vs. .rule.severity which is
           # the CodeQL native level). HIGH and CRITICAL are the gating tiers
-          # per ADR-004 G1b.
+          # per ADR-004 G1b. GitHub omits security_severity_level entirely
+          # for non-security quality rules; an absent key is accepted (as
+          # non-gating) only when rule.tags is an array of strings without
+          # "security". Any other absent-key shape fails closed.
           all_alerts=$(gh api --paginate 'repos/${{ github.repository }}/code-scanning/alerts?state=open&per_page=100' \
             | jq -se 'if length > 0 and all(.[]; type == "array") then add
                       else error("CodeQL API must return one or more JSON array pages") end')
           alerts=$(printf '%s\n' "$all_alerts" | jq -e \
-            '[.[] | select(.rule.security_severity_level == "high" or .rule.security_severity_level == "critical")
+            'def nonempty_string: type == "string" and length > 0;
+             def non_security_tags:
+               type == "array" and all(.[]; type == "string")
+               and (index("security") | not);
+             def valid_alert:
+               type == "object"
+               and (.number | type == "number" and . > 0 and . == floor)
+               and (.html_url | nonempty_string)
+               and (.rule | type == "object"
+                 and has("id") and (.id | . == null or nonempty_string)
+                 and (if has("security_severity_level") then
+                        (.security_severity_level | . == null or . == "low"
+                          or . == "medium" or . == "high" or . == "critical")
+                      else (.tags | non_security_tags) end));
+             if all(.[]; valid_alert) then .
+             else error("malformed CodeQL alert: expected number, html_url, rule.id and either an explicit security_severity_level or, for a quality rule, string rule.tags without \"security\"") end
+             | [.[] | select(.rule.security_severity_level == "high" or .rule.security_severity_level == "critical")
                   | {number, severity: .rule.security_severity_level, rule_id: .rule.id, html_url}]')
 
           count=$(printf '%s\n' "$alerts" | jq -er \
@@ -213,7 +232,7 @@ jobs:
       # A missing branch/export fails checkout and therefore fails the gate.
       - name: G1a — Checkout authoritative board
         if: steps.shape.outputs.kind == 'release'
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: beads
           path: authoritative-board

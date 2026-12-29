@@ -11,15 +11,26 @@ Background service that manages and executes scheduled tasks:
 import asyncio
 import copy
 import contextlib
+import json
 import logging
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
 
 from sqlalchemy import and_, or_
 
 import journal
+import journal_residue
+from alert_methods import alert_category_for_task
 from database import get_session
 from log_throttle import should_log
+from log_utils import (
+    redact_exception,
+    redact_exception_text,
+    redact_log_diagnostic,
+    stored_exception_text,
+    validator_refusal_text,
+)
 from models import TaskExecution
 from task_registry import get_registry
 from task_scheduler import (
@@ -33,6 +44,18 @@ from task_scheduler import (
 from journal import log_entry
 
 logger = logging.getLogger(__name__)
+
+
+class ScheduleParameterError(ValueError):
+    """A task's ``validate_schedule_parameters`` refused the stored parameters.
+
+    The validators raise fixed refusal text ("rule_ids must be unique",
+    "artifact_path cannot be supplied to a manual run; ..."), which is what
+    the operator has to fix, so the engine stores it on the history row,
+    journal entry and notification. Any other failure stores only
+    ``stored_exception_text`` (enhancedchannelmanager-f88y3.14).
+    """
+
 
 
 # ---------------------------------------------------------------------------
@@ -250,81 +273,282 @@ DEFAULT_CHECK_INTERVAL = 60  # Check for due tasks every 60 seconds
 MAX_CONCURRENT_TASKS = 3  # Maximum tasks running simultaneously
 
 
-def _abandon_orphaned_auto_creation_executions(session=None) -> int:
-    """bd-exo4j crash-sentinel: reconcile ChannelPipelineExecution rows orphaned
-    by a hard restart, and trip the circuit breaker if any were found.
+#: Per-rule outcome statuses that are already final; anything else is still
+#: open when a run is abandoned or interrupted.
+_TERMINAL_RULE_OUTCOMES = frozenset({
+    "completed", "completed_with_errors", "skipped", "capped",
+    "failed", "interrupted", "not_run", "abandoned",
+})
 
-    A kernel OOM-kill is a SIGKILL — no Python ``finally`` runs — so an
+_SHUTDOWN_INTERRUPTED_MESSAGE = (
+    "Interrupted: ECM was shut down (a graceful stop, for example a container "
+    "update) while this run was in progress. It may have applied some changes "
+    "before it stopped. The run-on-refresh circuit breaker was not tripped."
+)
+_SHUTDOWN_NOT_STARTED_MESSAGE = (
+    "Interrupted: ECM was shut down before this run started. The run-on-refresh "
+    "circuit breaker was not tripped."
+)
+
+
+@dataclass
+class OrphanReconciliation:
+    """What the startup crash sentinel did with unfinished pipeline runs."""
+
+    abandoned: int = 0
+    interrupted: int = 0
+    tripped: bool = False
+    #: ``run_on_refresh_breaker.describe_run`` text for each run that tripped
+    #: the breaker, for the trip notification.
+    crashed_runs: list = field(default_factory=list)
+
+    @property
+    def total(self) -> int:
+        return self.abandoned + self.interrupted
+
+
+def _close_open_rule_outcomes(execution, final_status: str) -> None:
+    """Give every still-open per-rule outcome of a selected run a final status.
+
+    ``final_status`` is used for a rule that was running; a rule that had not
+    started yet becomes ``not_run`` when the run was interrupted, matching
+    ``ChannelPipelineEngine.fail_selected_execution``.
+    """
+    selected_state = execution.get_selected_rule_outcome_state()
+    if selected_state["integrity"] != "valid":
+        return
+    outcomes = []
+    for outcome in selected_state["outcomes"]:
+        if outcome["status"] in _TERMINAL_RULE_OUTCOMES:
+            outcomes.append(outcome)
+        elif final_status == "interrupted" and outcome["status"] != "running":
+            outcomes.append({**outcome, "status": "not_run"})
+        else:
+            outcomes.append({**outcome, "status": final_status})
+    execution.set_selected_rule_outcomes(outcomes)
+
+
+def _interrupt_unfinished_pipeline_runs(session=None) -> Optional[int]:
+    """Graceful-shutdown half of GH #1206: record unfinished runs as interrupted.
+
+    Every ``ChannelPipelineExecution`` still ``pending`` or ``running`` moves
+    to the terminal ``interrupted`` status with a message saying ECM was shut
+    down. A run that is still executing and later finalizes overwrites this
+    with its real outcome; one that is cut off keeps it. Rollback and restore
+    accept any status other than ``pending`` / ``running``, so an interrupted
+    run can be recovered from its snapshot like an abandoned one.
+
+    Args:
+        session: optional SQLAlchemy session (tests inject one).
+
+    Returns:
+        The number of rows recorded, or None when recording failed. The caller
+        writes the clean-shutdown marker only on a non-None result, so a failed
+        recording leaves the next startup to treat the runs as a crash.
+    """
+    from models import ChannelPipelineExecution
+
+    owns_session = session is None
+    try:
+        if owns_session:
+            session = get_session()
+        unfinished = session.query(ChannelPipelineExecution).filter(
+            ChannelPipelineExecution.status.in_(("pending", "running"))
+        ).all()
+        now = datetime.utcnow()
+        for execution in unfinished:
+            was_running = execution.status == "running"
+            execution.status = "interrupted"
+            execution.completed_at = now
+            if execution.started_at:
+                execution.duration_seconds = (now - execution.started_at).total_seconds()
+            execution.error_message = (
+                _SHUTDOWN_INTERRUPTED_MESSAGE if was_running
+                else _SHUTDOWN_NOT_STARTED_MESSAGE
+            )
+            _close_open_rule_outcomes(execution, "interrupted")
+        session.commit()
+        if unfinished:
+            logger.warning(
+                "[TASK-ENGINE] Recorded %s unfinished Channel Pipeline run(s) as "
+                "interrupted by a graceful shutdown (GH #1206)",
+                len(unfinished),
+            )
+        return len(unfinished)
+    except Exception as e:
+        logger.error(
+            "[TASK-ENGINE] Failed to record unfinished Channel Pipeline runs at "
+            "shutdown; no clean-shutdown marker will be written: %s",
+            redact_exception(e),
+        )
+        return None
+    finally:
+        if owns_session and session is not None:
+            session.close()
+
+
+def _record_clean_shutdown() -> bool:
+    """Record unfinished pipeline runs, then write the clean-shutdown marker.
+
+    The order matters: a marker written before the runs are recorded could be
+    followed by a kill that leaves them ``running`` under a marker that
+    vouches for them. Returns True when the marker was written.
+    """
+    import clean_shutdown
+
+    recorded_at = datetime.utcnow()
+    if _interrupt_unfinished_pipeline_runs() is None:
+        return False
+    return clean_shutdown.write_marker(recorded_at)
+
+
+def _reconcile_orphaned_auto_creation_executions(
+    session=None, clean_shutdown_at: Optional[datetime] = None,
+) -> OrphanReconciliation:
+    """bd-exo4j crash-sentinel: reconcile ChannelPipelineExecution rows orphaned
+    by a restart, and trip the circuit breaker if a crash left one running.
+
+    A kernel OOM-kill is a SIGKILL (no Python ``finally`` runs), so an
     in-flight auto-creation run leaves its ``ChannelPipelineExecution`` row at
     ``status='running'`` forever. ``task_engine`` already reconciles stale
     ``TaskExecution`` rows (``_cleanup_stale_executions``) but NOT
     ``ChannelPipelineExecution``; this closes that gap.
 
-    Idempotent: only ``status='running'`` rows are touched (``WHERE`` filter),
-    so ``completed`` / ``failed`` / ``capped`` rows are left alone and a second
-    boot finds nothing to do. The abandoned status is the DISTINCT value
-    ``'abandoned'`` (NOT ``'failed'`` — an OOM crash is operationally different
-    from a rule that errored and we want the UI/alerts to say so).
+    GH #1206: a graceful stop records its runs as ``interrupted`` and leaves a
+    clean-shutdown marker (``clean_shutdown``). ``clean_shutdown_at`` is that
+    marker's time. A row that started at or before it belonged to the cleanly
+    stopped process: it becomes ``interrupted`` and does not trip the breaker.
+    A row that started after it (the marker is stale), or any row when there
+    is no marker, is a crash: ``abandoned``, and a ``running`` one trips the
+    breaker exactly as before.
 
-    When at least one row is abandoned we set the PERSISTED circuit-breaker
-    flag (``auto_creation_run_on_refresh_disabled=True``) so the post-refresh
-    auto-fire chain stays disabled across the restart until the operator
-    deliberately clears it. NEVER auto-resets.
+    Idempotent: only ``pending`` / ``running`` rows are touched, so a second
+    boot finds nothing to do. ``abandoned`` is distinct from ``failed``: an
+    OOM crash is operationally different from a rule that errored.
 
-    MUST run before the task scheduler arms — it is called from
-    ``TaskEngine.start()`` ahead of the scheduler loop creation.
+    The breaker is the PERSISTED flag ``auto_creation_run_on_refresh_disabled``
+    so the post-refresh auto-fire chain stays disabled across the restart until
+    the operator deliberately clears it. NEVER auto-resets.
+
+    MUST run before the task scheduler arms; ``TaskEngine.start()`` calls it
+    ahead of the scheduler loop creation.
 
     Args:
         session: optional SQLAlchemy session (tests inject the in-memory one).
             When None, a fresh session is opened and closed here.
+        clean_shutdown_at: ``shutdown_at`` from the clean-shutdown marker, or
+            None when the previous stop left no marker.
 
     Returns:
-        Count of rows transitioned 'running' -> 'abandoned'.
+        What was reconciled and whether the breaker newly tripped.
     """
     from models import ChannelPipelineExecution
+    from run_on_refresh_breaker import describe_run
 
+    result = OrphanReconciliation()
     owns_session = session is None
     if owns_session:
         session = get_session()
     try:
-        abandoned_count = session.query(ChannelPipelineExecution).filter(
-            ChannelPipelineExecution.status == "running"
-        ).update({
-            "status": "abandoned",
-            "completed_at": datetime.utcnow(),
-            "error_message": (
+        # 'pending' too (bead hjtln.22, review DI22-2): rollback and restore
+        # refuse both unfinished statuses, so a row left in either must not
+        # survive a restart or it could never be reverted.
+        orphaned = session.query(ChannelPipelineExecution).filter(
+            ChannelPipelineExecution.status.in_(("pending", "running"))
+        ).all()
+        crashed_running = 0
+        now = datetime.utcnow()
+        for execution in orphaned:
+            was_running = execution.status == "running"
+            covered = clean_shutdown_at is not None and (
+                execution.started_at is None
+                or execution.started_at <= clean_shutdown_at
+            )
+            execution.completed_at = now
+            if covered:
+                execution.status = "interrupted"
+                execution.error_message = (
+                    _SHUTDOWN_INTERRUPTED_MESSAGE if was_running
+                    else _SHUTDOWN_NOT_STARTED_MESSAGE
+                )
+                _close_open_rule_outcomes(execution, "interrupted")
+                result.interrupted += 1
+                continue
+            execution.status = "abandoned"
+            execution.error_message = (
                 "Abandoned: run was interrupted by a system restart "
                 "(likely an out-of-memory kill). See GH #473."
-            ),
-        }, synchronize_session=False)
+                if was_running else
+                "Abandoned: run never started before a system restart."
+            )
+            _close_open_rule_outcomes(execution, "abandoned")
+            result.abandoned += 1
+            # Only a row that was 'running' is evidence of a run killed
+            # mid-way, which is what the circuit breaker is for. A 'pending'
+            # row never started, so on its own it does not trip the breaker.
+            if was_running:
+                crashed_running += 1
+                result.crashed_runs.append(
+                    describe_run(execution.triggered_by, execution.started_at)
+                )
         session.commit()
 
-        if abandoned_count > 0:
+        if result.interrupted:
+            logger.info(
+                "[TASK-ENGINE] Recorded %s Channel Pipeline run(s) as interrupted "
+                "by the previous clean shutdown; circuit breaker not tripped "
+                "(GH #1206)",
+                result.interrupted,
+            )
+        if crashed_running > 0:
             logger.warning(
                 "[TASK-ENGINE] Abandoned %s orphaned auto-creation execution(s) "
-                "left 'running' by a hard restart — tripping the run-on-refresh "
-                "circuit breaker (bd-exo4j / GH #473)",
-                abandoned_count,
+                "left 'running' by a hard restart (no clean shutdown) — tripping "
+                "the run-on-refresh circuit breaker (bd-exo4j / GH #473)",
+                crashed_running,
             )
-            _trip_run_on_refresh_circuit_breaker()
-
-        return abandoned_count
+            result.tripped = _trip_run_on_refresh_circuit_breaker()
+        if result.abandoned > crashed_running:
+            logger.warning(
+                "[TASK-ENGINE] Abandoned %s auto-creation execution(s) left "
+                "'pending' (never started) at restart; circuit breaker not "
+                "tripped for these (bead hjtln.22)",
+                result.abandoned - crashed_running,
+            )
+        return result
     except Exception as e:
-        logger.exception(
-            "[TASK-ENGINE] Failed to reconcile orphaned auto-creation executions: %s", e
+        logger.error(
+            "[TASK-ENGINE] Failed to reconcile orphaned auto-creation executions: %s",
+            redact_exception(e),
         )
-        return 0
+        return OrphanReconciliation()
     finally:
         if owns_session:
             session.close()
 
 
-def _trip_run_on_refresh_circuit_breaker() -> None:
+def _abandon_orphaned_auto_creation_executions(
+    session=None, clean_shutdown_at: Optional[datetime] = None,
+) -> int:
+    """Run the crash sentinel and return how many rows it reconciled.
+
+    Thin wrapper over :func:`_reconcile_orphaned_auto_creation_executions`
+    kept for callers that only need the count.
+    """
+    return _reconcile_orphaned_auto_creation_executions(
+        session=session, clean_shutdown_at=clean_shutdown_at,
+    ).total
+
+
+def _trip_run_on_refresh_circuit_breaker() -> bool:
     """Persist the run-on-refresh breaker flag (bd-exo4j).
 
     Persisted in settings.json so it survives the restart that motivated the
     breaker. Idempotent — re-tripping an already-tripped breaker is a no-op
     write. Best-effort: a settings failure is logged but never aborts startup.
+
+    Returns True only when this call moved the breaker from clear to tripped,
+    so the caller raises the trip notification once, not on every restart.
     """
     try:
         from config import (
@@ -337,19 +561,24 @@ def _trip_run_on_refresh_circuit_breaker() -> None:
                 "[TASK-ENGINE] Run-on-refresh circuit breaker was not persisted "
                 "because settings.json is valid JSON but not an object"
             )
-            return
+            return False
         settings = get_settings()
         if getattr(settings, "auto_creation_run_on_refresh_disabled", False):
-            return
+            return False
         settings.auto_creation_run_on_refresh_disabled = True
         save_settings(settings)
         logger.warning(
             "[TASK-ENGINE] Run-on-refresh circuit breaker TRIPPED — auto-creation "
             "will NOT auto-fire after M3U refresh until an operator clears it via "
-            "POST /api/auto-creation/reset-circuit-breaker."
+            "POST /api/channel-pipeline/reset-circuit-breaker."
         )
+        return True
     except Exception as e:  # pragma: no cover — best-effort, must not block boot
-        logger.warning("[TASK-ENGINE] Failed to trip run-on-refresh circuit breaker: %s", e)
+        logger.warning(
+            "[TASK-ENGINE] Failed to trip run-on-refresh circuit breaker: %s",
+            redact_exception_text(e),
+        )
+        return False
 
 
 def _task_execution_metadata_extra(task_id: str, result: TaskResult) -> dict:
@@ -375,6 +604,15 @@ def _task_execution_metadata_extra(task_id: str, result: TaskResult) -> dict:
             extra["execution_id"] = details["execution_id"]
         if details.get("mode"):
             extra["pipeline_mode"] = details["mode"]
+        # GH #1015 / PR #1016 review item 3: the deferral and its blocking
+        # rows ride on the warning metadata too, for alert channels that
+        # render metadata rather than the message line.
+        if details.get("pending_merges_added"):
+            extra["pending_merges_added"] = details["pending_merges_added"]
+            extra["pending_merge_stream_count"] = details.get(
+                "pending_merge_stream_count", details["pending_merges_added"]
+            )
+            extra["pending_merge_ids"] = list(details.get("pending_merge_ids") or [])[:50]
         return extra
 
     if task_id == "stream_probe":
@@ -386,6 +624,7 @@ def _task_execution_metadata_extra(task_id: str, result: TaskResult) -> dict:
             "streams_skipped": result.skipped_count,
             "black_screen_detections": details.get("black_screen_count", 0),
             "low_fps_detections": details.get("low_fps_count", 0),
+            "low_bitrate_detections": details.get("low_bitrate_count", 0),
             # Legacy key — alert_methods probe_failures min_failures threshold reads failed_count
             "failed_count": failed,
         })
@@ -422,6 +661,8 @@ def _success_task_completion_message(task_id: str, result: TaskResult) -> str:
         msg = f"Probed {total} stream(s){dur}: {ok} ok, {failed} failed, {skipped} skipped"
         if black or low:
             msg += f" ({black} black screen, {low} low FPS)"
+        if details.get("low_bitrate_count", 0):
+            msg += f" ({details['low_bitrate_count']} low bitrate)"
         return msg
 
     if task_id == "dbas_backup":
@@ -438,6 +679,35 @@ def _success_task_completion_message(task_id: str, result: TaskResult) -> str:
 
     skip_note = f", {result.skipped_count} skipped" if result.skipped_count else ""
     return f"Successfully completed. {result.success_count} items processed{skip_note}{dur}"
+
+
+# The alert body is pushed to Telegram, Discord, SMTP and ntfy, so the appended
+# category list is bounded; the full list stays in details and Task History.
+_DEGRADED_NAMES_IN_ALERT = 5
+
+
+def _error_task_completion_message(task_id: str, result: TaskResult) -> str:
+    """Alert body for a run routed to the error branch.
+
+    The error code stays the primary signal. A DBAS backup that failed its cloud
+    upload AND stubbed Dispatcharr categories also names those categories,
+    because the error code alone would let the operator fix the upload and never
+    learn the artifact is missing data. The body is plain text with no markup,
+    and bounded, because it is pushed to Telegram, Discord, email and ntfy.
+    """
+    body = result.error or result.message or "Unknown error"
+    if task_id != "dbas_backup":
+        return body
+    details = result.details if isinstance(result.details, dict) else {}
+    degraded = details.get("degraded_categories")
+    if not isinstance(degraded, list) or not degraded:
+        return body
+    names = [str(name) for name in degraded[:_DEGRADED_NAMES_IN_ALERT]]
+    if len(degraded) > _DEGRADED_NAMES_IN_ALERT:
+        names.append("+%d more" % (len(degraded) - _DEGRADED_NAMES_IN_ALERT))
+    return "%s; also: %d categor%s degraded - %s" % (
+        body, len(degraded), "y" if len(degraded) == 1 else "ies", ", ".join(names),
+    )
 
 
 def _warning_task_completion_message(task_id: str, result: TaskResult) -> str:
@@ -479,6 +749,24 @@ def _warning_task_completion_message(task_id: str, result: TaskResult) -> str:
                 )
             )
 
+    if task_id == "auto_creation":
+        # GH #1015 / PR #1016 review item 3: the ONE warning an unattended
+        # failed-action run emits must carry the deferral diagnosis and the
+        # blocking pending-merge rows, or the operator cannot tell "the
+        # queue stopped the run" from "the provider had nothing" without
+        # opening Execution History.
+        deferred_note = details.get("deferred_note") or ""
+        base = (
+            f"Completed with {result.failed_count} failures out of {result.total_items} items. "
+            f"({result.success_count} succeeded, {result.skipped_count} skipped)"
+        )
+        if deferred_note:
+            return (
+                f"{base} {deferred_note[0].upper() + deferred_note[1:]}. Resolve the pending "
+                f"merge rows in Pending Merges to let those channels be created."
+            )
+        return base
+
     return (
         f"Completed with {result.failed_count} failures out of {result.total_items} items. "
         f"({result.success_count} succeeded, {result.skipped_count} skipped)"
@@ -502,6 +790,7 @@ class TaskEngine:
         self._running = False
         self._task: Optional[asyncio.Task] = None
         self._active_tasks: set[str] = set()  # Currently running task IDs
+        self._shutdown_begun = False
         self._lock = asyncio.Lock()
         # Notification callbacks for task progress
         self._create_notification_callback = None
@@ -528,6 +817,7 @@ class TaskEngine:
 
         logger.info("[TASK-ENGINE] Starting task execution engine")
         self._running = True
+        self._shutdown_begun = False
 
         # Cleanup any stale "running" executions from previous runs. Runs
         # BEFORE the scheduler loop arms (below) so a doomed auto-creation run
@@ -535,8 +825,9 @@ class TaskEngine:
         self._cleanup_stale_executions()
         # bd-exo4j (GH #473): reconcile orphaned ChannelPipelineExecution rows the
         # OOM SIGKILL left 'running', and trip the run-on-refresh breaker if
-        # any were found. MUST be before the scheduler loop starts.
-        _abandon_orphaned_auto_creation_executions()
+        # any were found. A clean stop's runs are interrupted, not a crash
+        # (GH #1206). MUST be before the scheduler loop starts.
+        await self._reconcile_pipeline_runs_at_startup()
 
         # Initialize registry from database
         registry = get_registry()
@@ -545,6 +836,46 @@ class TaskEngine:
         # Start the scheduler loop
         self._task = asyncio.create_task(self._scheduler_loop())
         logger.info("[TASK-ENGINE] Task engine started (check_interval=%ss, max_concurrent=%s)", self.check_interval, self.max_concurrent)
+
+    async def _reconcile_pipeline_runs_at_startup(self) -> OrphanReconciliation:
+        """Consume the clean-shutdown marker, run the crash sentinel, and raise
+        the one trip notification if the breaker newly tripped (GH #1206).
+
+        The marker is consumed (read and deleted) before anything else, so a
+        marker from this boot's predecessor can vouch for at most this boot.
+        """
+        import clean_shutdown
+        from run_on_refresh_breaker import notify_tripped
+
+        clean_shutdown_at = clean_shutdown.consume_marker()
+        outcome = _reconcile_orphaned_auto_creation_executions(
+            clean_shutdown_at=clean_shutdown_at,
+        )
+        if outcome.tripped:
+            await notify_tripped(outcome.crashed_runs)
+        return outcome
+
+    async def begin_shutdown(self) -> None:
+        """First, time-critical step of a graceful stop (GH #1206).
+
+        Stops the scheduler loop so no new run can start, records every
+        unfinished Channel Pipeline run as interrupted, then writes the
+        clean-shutdown marker. Docker's stop timeout (10 s by default) can kill
+        ECM at any point after SIGTERM, so this runs before anything slow
+        (stopping the HTTPS child, waiting for active tasks). Idempotent.
+        """
+        if self._shutdown_begun:
+            return
+        self._shutdown_begun = True
+        if self._task:
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                logger.debug("[TASK-ENGINE] Task loop cancelled during shutdown")
+            self._task = None
+        if _record_clean_shutdown():
+            logger.info("[TASK-ENGINE] Clean-shutdown marker written")
 
     def _cleanup_stale_executions(self) -> None:
         """Mark any 'running' task executions as 'terminated'.
@@ -568,7 +899,9 @@ class TaskEngine:
             if stale_count > 0:
                 logger.info("[TASK-ENGINE] Cleaned up %s stale 'running' task execution(s) - marked as terminated", stale_count)
         except Exception as e:
-            logger.exception("[TASK-ENGINE] Failed to cleanup stale executions: %s", e)
+            logger.error(
+                "[TASK-ENGINE] Failed to cleanup stale executions: %s", redact_exception(e)
+            )
 
     async def stop(self) -> None:
         """Stop the task execution engine."""
@@ -578,18 +911,17 @@ class TaskEngine:
         logger.info("[TASK-ENGINE] Stopping task execution engine")
         self._running = False
 
-        if self._task:
-            self._task.cancel()
-            try:
-                await self._task
-            except asyncio.CancelledError:
-                logger.debug("[TASK-ENGINE] Task loop cancelled during shutdown")
-            self._task = None
+        # Records unfinished pipeline runs and the clean-shutdown marker BEFORE
+        # the wait below: the stop timeout may kill ECM during that wait.
+        await self.begin_shutdown()
 
         # Wait for active tasks to complete (with timeout)
         if self._active_tasks:
             logger.info("[TASK-ENGINE] Waiting for %s active tasks to complete...", len(self._active_tasks))
-            timeout = 30  # 30 second timeout
+            # Bounded by the shutdown budget (GH #1206): the hook still has to
+            # stop the prober and flush alerts inside Docker's stop window.
+            from clean_shutdown import ACTIVE_TASK_GRACE_SECONDS
+            timeout = ACTIVE_TASK_GRACE_SECONDS
             start = datetime.utcnow()
             while self._active_tasks and (datetime.utcnow() - start).total_seconds() < timeout:
                 await asyncio.sleep(1)
@@ -610,6 +942,40 @@ class TaskEngine:
     def active_task_ids(self) -> list[str]:
         """Get list of currently running task IDs."""
         return list(self._active_tasks)
+
+    def _persist_journal_residue(
+        self,
+        task_id: str,
+        execution_id: Optional[int],
+        residue: "journal_residue.RunResidue",
+    ) -> None:
+        """Record the run's unwritten journal rows on its TaskExecution row.
+
+        RULE 1 of the ftidn split: the artifact that already exists for the
+        run carries the count, as ``details.journal_rows_unwritten`` (surfaced
+        by ``TaskExecution.to_dict`` as a top-level ``journal_rows_unwritten``,
+        ``0`` when absent). A clean run writes nothing extra. A failure here is
+        logged and swallowed: the run's outcome is already settled, and the
+        rows themselves were logged at ERROR when they were lost.
+        """
+        if not execution_id or not residue.total:
+            return
+        try:
+            session = get_session()
+            try:
+                execution = session.query(TaskExecution).get(execution_id)
+                if execution:
+                    details = json.loads(execution.details) if execution.details else {}
+                    details["journal_rows_unwritten"] = residue.total
+                    execution.details = json.dumps(details)
+                    session.commit()
+            finally:
+                session.close()
+        except Exception as e:  # noqa: BLE001 - the run is settled; report and move on
+            logger.error(
+                "[%s] Could not record %s unwritten journal row(s) on execution %s: %s",
+                task_id, residue.total, execution_id, type(e).__name__,
+            )
 
     async def _notify_task_result(
         self,
@@ -634,7 +1000,8 @@ class TaskEngine:
             title: Notification title
             message: Notification message
             result: Optional TaskResult with execution details
-            alert_category: Category for granular filtering (e.g., "probe_failures")
+            alert_category: Category for granular filtering, from
+                alert_methods.alert_category_for_task
         """
         try:
             # Import here to avoid circular imports
@@ -644,7 +1011,7 @@ class TaskEngine:
             # Check task-level notification and alert settings
             should_send_alert = True
             should_show_notification = True
-            channel_settings = None  # Per-task channel settings (email, discord, telegram)
+            channel_settings = None  # Per-task channel settings (email, discord, telegram, webhook)
             try:
                 session = get_session()
                 try:
@@ -654,7 +1021,7 @@ class TaskEngine:
                     if scheduled_task:
                         logger.info(
                             "[%s] Alert settings: type=%s send_alerts=%s on_success=%s on_warning=%s on_error=%s on_info=%s "
-                            "to_email=%s to_discord=%s to_telegram=%s show_notifications=%s",
+                            "to_email=%s to_discord=%s to_telegram=%s to_webhook=%s show_notifications=%s",
                             task_id, notification_type,
                             scheduled_task.send_alerts,
                             scheduled_task.alert_on_success,
@@ -664,6 +1031,7 @@ class TaskEngine:
                             scheduled_task.send_to_email,
                             scheduled_task.send_to_discord,
                             scheduled_task.send_to_telegram,
+                            scheduled_task.send_to_webhook,
                             scheduled_task.show_notifications,
                         )
                         # Check if notifications should appear in NotificationCenter
@@ -694,11 +1062,15 @@ class TaskEngine:
                                 "send_to_email": scheduled_task.send_to_email,
                                 "send_to_discord": scheduled_task.send_to_discord,
                                 "send_to_telegram": scheduled_task.send_to_telegram,
+                                "send_to_webhook": scheduled_task.send_to_webhook,
                             }
                 finally:
                     session.close()
             except Exception as e:
-                logger.warning("[%s] Failed to check task alert settings, defaulting to send: %s", task_id, e)
+                logger.warning(
+                    "[%s] Failed to check task alert settings, defaulting to send: %s",
+                    task_id, redact_exception_text(e),
+                )
 
             metadata = {
                 "task_id": task_id,
@@ -749,7 +1121,9 @@ class TaskEngine:
             )
         except Exception as e:
             # Don't let notification failures affect task execution
-            logger.exception("[TASK-ENGINE] Failed to send task notification: %s", e)
+            logger.error(
+                "[TASK-ENGINE] Failed to send task notification: %s", redact_exception(e)
+            )
 
     async def _scheduler_loop(self) -> None:
         """Main scheduler loop - checks for due tasks and executes them."""
@@ -765,7 +1139,7 @@ class TaskEngine:
             try:
                 await self._check_and_run_due_tasks()
             except Exception as e:
-                logger.exception("[TASK-ENGINE] Error in scheduler loop: %s", e)
+                logger.error("[TASK-ENGINE] Error in scheduler loop: %s", redact_exception(e))
 
             # bd-qxi02 P1 fix: refresh the
             # ecm_task_schedule_next_run_null_count gauge on every
@@ -783,7 +1157,10 @@ class TaskEngine:
                 from observability import update_task_schedule_null_count
                 update_task_schedule_null_count()
             except Exception as obs_err:  # pragma: no cover — best-effort
-                logger.debug("[TASK-ENGINE] task_schedule null-count refresh failed: %s", obs_err)
+                logger.debug(
+                    "[TASK-ENGINE] task_schedule null-count refresh failed: %s",
+                    redact_exception_text(obs_err),
+                )
 
             # Wait for next check
             try:
@@ -877,7 +1254,9 @@ class TaskEngine:
             finally:
                 session.close()
         except Exception as e:
-            logger.exception("[TASK-ENGINE] Error checking schedules from database: %s", e)
+            logger.error(
+                "[TASK-ENGINE] Error checking schedules from database: %s", redact_exception(e)
+            )
 
             # Fallback to legacy behavior (check instance._next_run)
             for task_id in registry.list_task_ids():
@@ -977,7 +1356,10 @@ class TaskEngine:
                 finally:
                     session.close()
             except Exception as e:
-                logger.exception("[%s] Failed to update schedule next_run_at: %s", task_id, e)
+                logger.error(
+                    "[%s] Failed to update schedule next_run_at: %s",
+                    task_id, redact_exception(e),
+                )
 
         return results[-1][1] if results else None
 
@@ -987,6 +1369,7 @@ class TaskEngine:
         triggered_by: str = "manual",
         parameters: Optional[dict] = None,
         schedule_id: Optional[int] = None,
+        run_id: Optional[str] = None,
     ) -> Optional[TaskResult]:
         """
         Execute a task and record the result.
@@ -1033,7 +1416,9 @@ class TaskEngine:
             execution_id = execution.id
             session.close()
         except Exception as e:
-            logger.exception("[%s] Failed to create execution record: %s", task_id, e)
+            logger.error(
+                "[%s] Failed to create execution record: %s", task_id, redact_exception(e)
+            )
             execution_id = None
 
         # Attribute every journal row made by this run to "scheduler" when the
@@ -1049,6 +1434,51 @@ class TaskEngine:
             else None
         )
         invocation_config = None
+        validation_result = None
+
+        # Journal rows this run could not write (bead
+        # enhancedchannelmanager-ftidn, PO split of 2026-08-16). The five
+        # lifecycle rows below are RULE 1: counted here, persisted on the
+        # TaskExecution row as ``journal_rows_unwritten``, logged at ERROR, and
+        # never alerted on. A row recording an upstream MUTATION the run made
+        # is RULE 2: it is counted here too (``journal_residue.note`` finds
+        # this run through a context variable) and amends the run's one
+        # completion alert below.
+        residue, residue_token = journal_residue.open_run()
+
+        def journal_lifecycle(action_type: str, **row) -> None:
+            journal_residue.note(
+                log_entry(action_type=action_type, **row),
+                kind=journal_residue.LIFECYCLE,
+                context=f"task {task_id} {action_type} (execution {execution_id})",
+                log_tag=task_id,
+            )
+
+        def amend_for_mutation_residue(
+            notification_type: str, title: str, message: str,
+        ) -> tuple[str, str, str]:
+            """The run's ONE completion alert, carrying any lost mutation rows."""
+            if not residue.mutation:
+                return notification_type, title, message
+            if notification_type not in ("warning", "error"):
+                notification_type = "warning"
+                title = f"Task Completed with Warnings: {instance.task_name}"
+            line = journal_residue.mutation_alert_line(residue.mutation)
+            return notification_type, title, f"{message}\n\n{line}"
+
+        async def notify(notification_type: str, title: str, message: str, result_) -> None:
+            notification_type, title, message = amend_for_mutation_residue(
+                notification_type, title, message,
+            )
+            await self._notify_task_result(
+                task_name=instance.task_name,
+                task_id=task_id,
+                notification_type=notification_type,
+                title=title,
+                message=message,
+                result=result_,
+                alert_category=alert_category,
+            )
 
         try:
             # Registry instances are long-lived singletons. Treat run parameters
@@ -1061,14 +1491,54 @@ class TaskEngine:
             if prepare_invocation:
                 prepare_invocation(triggered_by)
 
+            async def validate_stored_schedule_parameters(candidate):
+                validator = getattr(instance, "validate_schedule_parameters", None)
+                if not validator:
+                    return None
+                try:
+                    validator(candidate)
+                except ValueError as error:
+                    handler = getattr(
+                        instance, "handle_schedule_validation_error", None
+                    )
+                    if handler is None:
+                        # ECM's own refusal text, or the safe mapping for a
+                        # ValueError a dependency raised (S8-5).
+                        refusal = ScheduleParameterError(validator_refusal_text(error))
+                        # A validator's machine code (``error_code``) is what
+                        # the TaskExecution row stores as ``error``.
+                        code = getattr(error, "error_code", None)
+                        if code is not None:
+                            refusal.error_code = code
+                        raise refusal from error
+                    return await handler(candidate, error)
+                return None
+
+            # A manual "run now" with schedule_id replays a stored row, which may
+            # predate the task's validator. Tasks that opt in
+            # (validate_manual_schedule_replay; dbas_restore only, bead iuf0f)
+            # have that row validated as stored, BEFORE
+            # prepare_invocation_parameters. Other tasks keep their own
+            # manual-replay semantics: channel_pipeline audits a stale
+            # selection as a manual run of that schedule, and dbas_sync
+            # turns any replay into a preview.
+            if (
+                triggered_by != "scheduled"
+                and schedule_id is not None
+                and getattr(instance, "validate_manual_schedule_replay", False) is True
+            ):
+                validation_result = await validate_stored_schedule_parameters(
+                    parameters
+                )
+
             prepare_parameters = getattr(instance, "prepare_invocation_parameters", None)
             if prepare_parameters:
                 parameters = prepare_parameters(triggered_by, schedule_id, parameters)
 
             if triggered_by == "scheduled":
-                validator = getattr(instance, "validate_schedule_parameters", None)
-                if validator:
-                    validator(parameters)
+                validation_result = await validate_stored_schedule_parameters(
+                    parameters
+                )
 
             # Apply schedule parameters to the task instance
             if parameters and hasattr(instance, 'update_config'):
@@ -1098,7 +1568,10 @@ class TaskEngine:
                 finally:
                     session.close()
             except Exception as e:
-                logger.warning("[%s] Failed to get notification settings: %s", task_id, e)
+                logger.warning(
+                    "[%s] Failed to get notification settings: %s",
+                    task_id, redact_exception_text(e),
+                )
 
             # Set notification callbacks on the task instance.
             #
@@ -1121,9 +1594,9 @@ class TaskEngine:
                 )
 
             # Log task start to journal
-            log_entry(
+            journal_lifecycle(
+                "start",
                 category="task",
-                action_type="start",
                 entity_name=instance.task_name,
                 description=f"Started {instance.task_name} ({triggered_by})",
                 entity_id=execution_id,
@@ -1133,7 +1606,13 @@ class TaskEngine:
             )
 
             instance.set_run_trigger(triggered_by)
-            result = await instance.run()
+            result = validation_result or (
+                await instance.run(run_id=run_id) if run_id is not None else await instance.run()
+            )
+            if run_id is not None:
+                # Transport-issued identity, not task parameters or a clock.
+                # Existing JSON details persist it without changing the schema.
+                result.details = {**result.details, "run_id": run_id}
 
             # Update execution record
             if execution_id:
@@ -1158,19 +1637,20 @@ class TaskEngine:
                         execution.failed_count = result.failed_count
                         execution.skipped_count = result.skipped_count
                         if result.details:
-                            import json
                             execution.details = json.dumps(result.details)
                         session.commit()
                     session.close()
                 except Exception as e:
-                    logger.exception("[%s] Failed to update execution record: %s", task_id, e)
+                    logger.error(
+                        "[%s] Failed to update execution record: %s",
+                        task_id, redact_exception(e),
+                    )
 
             # Update registry
             registry.sync_to_database(task_id)
 
-            # Determine alert category for granular filtering
-            # For stream_probe tasks, use "probe_failures" to allow min_failures threshold
-            alert_category = "probe_failures" if task_id == "stream_probe" else None
+            # Determine alert category for granular filtering (GH #1026)
+            alert_category = alert_category_for_task(task_id)
 
             # ONE branch per TaskOutcome (bead …-fexq1). Severity is derived
             # once, in task_scheduler.task_outcome, and the Journal row, the
@@ -1181,9 +1661,9 @@ class TaskEngine:
             # while its history row said ``failed``.
             outcome = task_outcome(result)
             if outcome is TaskOutcome.CANCELLED:
-                log_entry(
+                journal_lifecycle(
+                    "cancel",
                     category="task",
-                    action_type="cancel",
                     entity_name=instance.task_name,
                     description=f"Cancelled {instance.task_name}: {result.success_count} completed before cancellation",
                     entity_id=execution_id,
@@ -1215,20 +1695,25 @@ class TaskEngine:
                         + (f", {result.skipped_count} skipped" if result.skipped_count > 0 else "")
                         + f" (out of {result.total_items} total)"
                     )
-                await self._notify_task_result(
-                    task_name=instance.task_name,
-                    task_id=task_id,
-                    notification_type=completion_notification_type(result),
-                    title=f"Task Cancelled: {instance.task_name}",
-                    message=cancel_msg,
-                    result=result,
-                    alert_category=alert_category,
+                self._persist_journal_residue(task_id, execution_id, residue)
+                await notify(
+                    completion_notification_type(result),
+                    f"Task Cancelled: {instance.task_name}",
+                    cancel_msg,
+                    result,
                 )
             elif outcome is TaskOutcome.ERROR:
-                logger.error("[%s] Task failed: %s (error=%s)", task_id, result.message, result.error)
-                log_entry(
+                # ``message`` / ``error`` are task-authored and often carry
+                # ``str(e)`` of an upstream failure (f88y3.13).
+                logger.error(
+                    "[%s] Task failed: %s (error=%s)",
+                    task_id,
+                    redact_log_diagnostic(str(result.message)),
+                    redact_log_diagnostic(str(result.error)),
+                )
+                journal_lifecycle(
+                    "fail",
                     category="task",
-                    action_type="fail",
                     entity_name=instance.task_name,
                     description=f"Failed {instance.task_name}: {result.error or result.message}",
                     entity_id=execution_id,
@@ -1241,14 +1726,12 @@ class TaskEngine:
                     },
                     user_initiated=(triggered_by == "manual"),
                 )
-                await self._notify_task_result(
-                    task_name=instance.task_name,
-                    task_id=task_id,
-                    notification_type=completion_notification_type(result),
-                    title=f"Task Failed: {instance.task_name}",
-                    message=result.error or result.message or "Unknown error",
-                    result=result,
-                    alert_category=alert_category,
+                self._persist_journal_residue(task_id, execution_id, residue)
+                await notify(
+                    completion_notification_type(result),
+                    f"Task Failed: {instance.task_name}",
+                    _error_task_completion_message(task_id, result),
+                    result,
                 )
             else:
                 # SUCCESS or WARNING — the run reached the end and left real,
@@ -1289,7 +1772,7 @@ class TaskEngine:
                     except Exception as obs_err:  # pragma: no cover — best-effort
                         logger.debug(
                             "[%s] Failed to record task success gauge: %s",
-                            task_id, obs_err,
+                            task_id, redact_exception_text(obs_err),
                         )
 
                 if getattr(result, "completed_degraded", False):
@@ -1298,7 +1781,8 @@ class TaskEngine:
                     # run would put a WARNING line in the log for each routine
                     # probe that could not reach two streams.
                     logger.warning(
-                        "[%s] Task completed in a degraded state: %s", task_id, result.message
+                        "[%s] Task completed in a degraded state: %s",
+                        task_id, redact_log_diagnostic(str(result.message)),
                     )
 
                 # fexq1: the Journal row said "Completed X: 0 ok, 1 failed"
@@ -1306,9 +1790,9 @@ class TaskEngine:
                 # an operator scanning the Journal rather than the notification.
                 # The severity now LEADS the line, and the row carries it
                 # explicitly instead of leaving it to be inferred from counts.
-                log_entry(
+                journal_lifecycle(
+                    "complete",
                     category="task",
-                    action_type="complete",
                     entity_name=instance.task_name,
                     description=(
                         f"Completed with warnings — {instance.task_name}: "
@@ -1336,73 +1820,87 @@ class TaskEngine:
                 # that was BOTH capped and had failed actions) sets
                 # suppress_completion_notification so we do NOT emit a second,
                 # competing warning here. Journal + gauge above still ran.
+                self._persist_journal_residue(task_id, execution_id, residue)
                 if result.suppress_completion_notification:
                     logger.debug(
                         "[%s] Completion notification suppressed by task "
                         "(single coherent notification already emitted)", task_id,
                     )
+                    # The task's own notification was sent before anything
+                    # here could know a mutation row was lost, so the lost
+                    # rows (RULE 2) need an alert of their own. Only then.
+                    if residue.mutation:
+                        await self._notify_task_result(
+                            task_name=instance.task_name,
+                            task_id=task_id,
+                            notification_type="warning",
+                            title=f"Task Completed with Warnings: {instance.task_name}",
+                            message=journal_residue.mutation_alert_line(residue.mutation),
+                            result=result,
+                            alert_category=alert_category,
+                        )
                 elif warned:
                     # Two shapes of warning message, both preserved exactly:
                     # a run with failed ITEMS gets the per-task count summary,
                     # and a degraded run with clean counts gets its own message,
                     # which is the only place the shortfall is named.
-                    await self._notify_task_result(
-                        task_name=instance.task_name,
-                        task_id=task_id,
-                        notification_type=completion_notification_type(result),
-                        title=f"Task Completed with Warnings: {instance.task_name}",
-                        message=(
+                    await notify(
+                        completion_notification_type(result),
+                        f"Task Completed with Warnings: {instance.task_name}",
+                        (
                             _warning_task_completion_message(task_id, result)
                             if result.failed_count > 0
                             else result.message or result.error or "Completed with warnings"
                         ),
-                        result=result,
-                        alert_category=alert_category,
+                        result,
                     )
                 else:
-                    await self._notify_task_result(
-                        task_name=instance.task_name,
-                        task_id=task_id,
-                        notification_type=completion_notification_type(result),
-                        title=f"Task Completed: {instance.task_name}",
-                        message=_success_task_completion_message(task_id, result),
-                        result=result,
-                        alert_category=alert_category,
+                    await notify(
+                        completion_notification_type(result),
+                        f"Task Completed: {instance.task_name}",
+                        _success_task_completion_message(task_id, result),
+                        result,
                     )
 
             return result
 
         except Exception as e:
-            logger.exception("[%s] Task execution failed: %s", task_id, e)
-            failure_error = getattr(e, "error_code", str(e))
+            logger.error("[%s] Task execution failed: %s", task_id, redact_exception(e))
+            # The journal row, the notification, the TaskExecution row and the
+            # returned result all store this text: the safe mapping, never
+            # ``str(e)`` (f88y3.14). The chain is in the log line above.
+            # A schedule-parameter refusal is ECM's own validator text and is
+            # what the operator must fix, so it is kept.
+            stored = (
+                str(e) if isinstance(e, ScheduleParameterError)  # stored-exception-text: ScheduleParameterError wraps a task validator's fixed refusal text
+                else stored_exception_text(e)
+            )
+            failure_error = getattr(e, "error_code", stored)
 
-            # Determine alert category for granular filtering
-            alert_category = "probe_failures" if task_id == "stream_probe" else None
+            # Determine alert category for granular filtering (GH #1026)
+            alert_category = alert_category_for_task(task_id)
 
             # Log exception to journal
-            log_entry(
+            journal_lifecycle(
+                "error",
                 category="task",
-                action_type="error",
                 entity_name=instance.task_name,
-                description=f"Error in {instance.task_name}: {str(e)}",
+                description=f"Error in {instance.task_name}: {stored}",
                 entity_id=execution_id,
                 after_value={
                     "task_id": task_id,
-                    "error": str(e),
+                    "error": stored,
                     "triggered_by": triggered_by,
                 },
                 user_initiated=(triggered_by == "manual"),
             )
 
             # Send error notification for exception
-            await self._notify_task_result(
-                task_name=instance.task_name,
-                task_id=task_id,
-                notification_type="error",
-                title=f"Task Error: {instance.task_name}",
-                message=f"Task failed with exception: {str(e)}",
-                result=None,
-                alert_category=alert_category,
+            await notify(
+                "error",
+                f"Task Error: {instance.task_name}",
+                f"Task failed with exception: {stored}",
+                None,
             )
 
             # Update execution record with error
@@ -1415,14 +1913,20 @@ class TaskEngine:
                         execution.status = "failed"
                         execution.success = False
                         execution.error = failure_error
+                        if run_id is not None:
+                            execution.details = json.dumps({"run_id": run_id})
                         session.commit()
                     session.close()
                 except Exception as db_err:
-                    logger.exception("[%s] Failed to update execution record: %s", task_id, db_err)
+                    logger.error(
+                        "[%s] Failed to update execution record: %s",
+                        task_id, redact_exception(db_err),
+                    )
+            self._persist_journal_residue(task_id, execution_id, residue)
 
             return TaskResult(
                 success=False,
-                message=f"Task execution failed: {str(e)}",
+                message=f"Task execution failed: {stored}",
                 error=failure_error,
                 started_at=datetime.utcnow(),
                 completed_at=datetime.utcnow(),
@@ -1433,15 +1937,19 @@ class TaskEngine:
                 if invocation_config is not None:
                     instance.restore_invocation_config(invocation_config)
             except Exception as e:
-                logger.exception("[%s] Failed to restore invocation config: %s", task_id, e)
+                logger.error(
+                    "[%s] Failed to restore invocation config: %s",
+                    task_id, redact_exception(e),
+                )
             finally:
                 instance.set_run_trigger("manual")
+                journal_residue.close_run(residue_token)
                 if _scheduler_source_token is not None:
                     journal.reset_mutation_source(_scheduler_source_token)
                 async with self._lock:
                     self._active_tasks.discard(task_id)
 
-    async def run_task(self, task_id: str, schedule_id: Optional[int] = None, parameters: Optional[dict] = None) -> Optional[TaskResult]:
+    async def run_task(self, task_id: str, schedule_id: Optional[int] = None, parameters: Optional[dict] = None, *, run_id: Optional[str] = None) -> Optional[TaskResult]:
         """
         Manually run a task (API entry point).
 
@@ -1456,6 +1964,8 @@ class TaskEngine:
         if parameters:
             logger.info("[%s] Manual run with ad-hoc parameters: %s", task_id,
                         _param_keys(parameters))
+            if run_id is not None:
+                return await self._execute_task(task_id, triggered_by="manual", parameters=parameters, run_id=run_id)
             return await self._execute_task(task_id, triggered_by="manual", parameters=parameters)
 
         if schedule_id:
@@ -1469,15 +1979,27 @@ class TaskEngine:
                         TaskSchedule.id == schedule_id,
                         TaskSchedule.task_id == task_id
                     ).first()
-                    if schedule:
-                        parameters = schedule.get_parameters()
-                        logger.info("[%s] Manual run using schedule %s parameters: %s", task_id, schedule_id,
-                                    _param_keys(parameters))
+                    if not schedule:
+                        logger.warning(
+                            "[%s] Manual run requested missing schedule %s",
+                            task_id,
+                            schedule_id,
+                        )
+                        return None
+                    parameters = schedule.get_parameters()
+                    logger.info("[%s] Manual run using schedule %s parameters: %s", task_id, schedule_id,
+                                _param_keys(parameters))
                 finally:
                     session.close()
             except Exception as e:
-                logger.exception("[%s] Failed to load schedule parameters: %s", task_id, e)
+                logger.error(
+                    "[%s] Failed to load schedule parameters: %s",
+                    task_id, redact_exception(e),
+                )
+                return None
 
+        if run_id is not None:
+            return await self._execute_task(task_id, triggered_by="manual", parameters=parameters, schedule_id=schedule_id, run_id=run_id)
         return await self._execute_task(task_id, triggered_by="manual", parameters=parameters, schedule_id=schedule_id)
 
     async def cancel_task(self, task_id: str) -> dict:
@@ -1547,7 +2069,7 @@ class TaskEngine:
             finally:
                 session.close()
         except Exception as e:
-            logger.exception("[TASK-ENGINE] Failed to get task history: %s", e)
+            logger.error("[TASK-ENGINE] Failed to get task history: %s", redact_exception(e))
             return []
 
     def purge_old_history(self, days: int = 30) -> int:
@@ -1575,7 +2097,7 @@ class TaskEngine:
             finally:
                 session.close()
         except Exception as e:
-            logger.exception("[TASK-ENGINE] Failed to purge history: %s", e)
+            logger.error("[TASK-ENGINE] Failed to purge history: %s", redact_exception(e))
             return 0
 
 
@@ -1594,6 +2116,24 @@ def get_engine() -> TaskEngine:
 async def start_engine() -> None:
     """Start the global task engine."""
     await get_engine().start()
+
+
+async def begin_engine_shutdown() -> None:
+    """Record unfinished pipeline runs and the clean-shutdown marker (GH #1206).
+
+    Called first in the application shutdown hook; ``stop_engine`` then waits
+    for active tasks.
+
+    A no-op in the HTTPS child (``ECM_HTTPS_SUBPROCESS=1``): it runs the same
+    app and its own shutdown hook whenever TLS restarts it, but it runs no
+    pipeline work. Recording there would mark the main process's live runs
+    interrupted and leave a marker vouching for them.
+    """
+    from tls.https_server import is_https_subprocess
+
+    if is_https_subprocess():
+        return
+    await get_engine().begin_shutdown()
 
 
 async def stop_engine() -> None:

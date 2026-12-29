@@ -139,6 +139,7 @@ async def _run_logo_step(
         remap=remap,
         archive_channels=archive_channels,
         created_source_ids={c["id"] for c in archive_channels},
+        matched_existing_channels=None,
     )
 
 

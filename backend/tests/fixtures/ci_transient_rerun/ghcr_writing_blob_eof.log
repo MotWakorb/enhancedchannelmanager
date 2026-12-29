@@ -1,0 +1,31 @@
+2026-12-12T19:21:28.1608298Z   GH_TOKEN: ***
+2026-12-12T19:21:28.1608666Z ##[endgroup]
+2026-12-12T19:21:48.3074749Z ##[group]Run set -euo pipefail
+2026-12-12T19:21:48.3075289Z [36;1mset -euo pipefail[0m
+2026-12-12T19:21:48.3075813Z [36;1m# A bare `test` here printed nothing and exited 1, so a digest[0m
+2026-12-12T19:21:48.3076389Z [36;1m# mismatch surfaced as a step that died with no message at all.[0m
+2026-12-12T19:21:48.3076929Z [36;1m# Name both digests: the mismatch itself is the diagnosis.[0m
+2026-12-12T19:21:48.3077701Z [36;1massert_published() {[0m
+2026-12-12T19:21:48.3078040Z [36;1m  local reference="$1" expected="$2" actual[0m
+2026-12-12T19:21:48.3078677Z [36;1m  actual=$(skopeo inspect --format '{{.Digest}}' "docker://$reference")[0m
+2026-12-12T19:21:48.3079187Z [36;1m  if test "$actual" != "$expected"; then[0m
+2026-12-12T19:21:48.3079686Z [36;1m    echo "::error::$reference stores $actual but the verified candidate is $expected"[0m
+2026-12-12T19:21:48.3080821Z [36;1m    echo "::error::Registry content differs from the artifact that was built, scanned and attested; refusing to promote it."[0m
+2026-12-12T19:21:48.3081582Z [36;1m    return 1[0m
+2026-12-12T19:21:48.3081867Z [36;1m  fi[0m
+2026-12-12T19:21:48.3082233Z [36;1m  echo "$reference published at its verified digest $actual"[0m
+2026-12-12T19:21:48.3082673Z [36;1m}[0m
+2026-12-12T19:21:48.3083203Z [36;1mpython scripts/candidate_image.py verify-archive /tmp/candidates/ecm-arm64.oci.tar --expected "$ECM_DIGEST"[0m
+2026-12-12T19:21:48.3084037Z [36;1mpython scripts/candidate_image.py verify-archive /tmp/candidates/mcp-arm64.oci.tar --expected "$MCP_DIGEST"[0m
+2026-12-12T19:21:48.3084729Z [36;1mimage="${GITHUB_REPOSITORY,,}"[0m
+2026-12-12T19:21:48.3085231Z [36;1mecho "$REGISTRY_AUTH" | skopeo login ghcr.io --username "$GITHUB_ACTOR" --password-stdin[0m
+2026-12-12T19:23:10.8005605Z Copying blob sha256:a2277c540e60720abf532a74a25d3989787b90b2d495710db534a4fb23d62ed0
+2026-12-12T19:23:12.4238361Z Copying blob sha256:497bddad69b51cb3eb303fbd6157c463a3b412cde43331b02c1cb7b87468a6fc
+2026-12-12T19:23:14.0713777Z Copying blob sha256:b5178f63753d92b895a9087d63fec73b15c57deb84a7f9c8733f028c8eca42ef
+2026-12-12T19:23:15.8998926Z Copying blob sha256:880ccd9ef571d4e8c0919eb2b9553759ad2beaccb067964da8f6574238140c5d
+2026-12-12T19:23:17.5458597Z Copying blob sha256:8b4d5fb2586dfea0bab9b4cf59436183f86c693bf219813dee02f500e14c1baa
+2026-12-12T19:23:19.3101639Z Copying blob sha256:582bf3a4db4b71cec307612a305f73b42cc4b06008676acfdcd0e1b8379a0533
+2026-12-12T19:23:22.4667495Z Copying blob sha256:c4590438846948cab1258a45f47c187a170b95df90efd66ad1fa5df995bb6cb1
+2026-12-12T19:23:24.2906478Z Copying blob sha256:24feed8aa1817e317d8ac2f7907d124b647e7279ded21440b33d1fef23b1bac9
+2026-12-12T19:23:26.1225732Z time="2026-12-12T19:23:26Z" level=fatal msg="copying system image from manifest list: writing blob: Post \"https://ghcr.io/v2/motwakorb/enhancedchannelmanager/blobs/uploads/\": EOF"
+2026-12-12T19:23:26.1249607Z ##[error]Process completed with exit code 1.

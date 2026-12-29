@@ -47,8 +47,8 @@ Clicking a user row (or navigating to the per-user detail view) shows a channel-
 
 Both views support a date-range filter. The available windows are:
 
-- **7 days**: last 7 days of data (default)
-- **30 days**: last 30 days
+- **7 days**: last 7 days of data
+- **30 days**: last 30 days (default)
 - **90 days**: last 90 days
 
 Selecting a range restricts all rows to observations within that window. Watch time, times watched, and last-watched all reflect only observations inside the chosen range.
@@ -63,7 +63,7 @@ Selecting a range restricts all rows to observations within that window. Watch t
 
 ### Polling cadence
 
-ECM's `BandwidthTracker` polls Dispatcharr for active channel activity on a fixed interval: **10 seconds by default** (configurable via `stats_poll_interval` in Settings). Each time a user is seen streaming a channel during a poll, ECM writes one row to the `session_telemetry` table recording:
+ECM's bandwidth tracker polls Dispatcharr for active channel activity on a fixed interval: **10 seconds by default** (configurable with **Poll interval (seconds)** under **Stats Polling** in General Settings). Each time a user is seen streaming a channel during a poll, ECM writes one row to the `session_telemetry` table recording:
 
 - The user's ID
 - The channel being watched

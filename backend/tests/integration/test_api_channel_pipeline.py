@@ -60,6 +60,13 @@ class TestChannelPipelineRulesAPI:
     def test_get_rules_with_data(self, test_client, mock_db_session):
         """Get rules returns list of rules."""
         mock_rule = MagicMock()
+        mock_rule.enabled = True
+        mock_rule.active_from = None
+        mock_rule.active_until = None
+        mock_rule.get_conditions.return_value = [{"type": "always"}]
+        mock_rule.get_actions.return_value = [{"type": "skip"}]
+        mock_rule.get_required_provider_ids_error.return_value = None
+        mock_rule.is_event_sync.return_value = False
         mock_rule.to_dict.return_value = {
             "id": 1,
             "name": "Test Rule",
@@ -76,6 +83,7 @@ class TestChannelPipelineRulesAPI:
         data = response.json()
         assert len(data["rules"]) == 1
         assert data["rules"][0]["name"] == "Test Rule"
+        assert data["rules"][0]["runnable"] is True
 
     def test_get_rule_by_id_found(self, test_client, mock_db_session):
         """Get single rule by ID when it exists."""
@@ -351,6 +359,7 @@ class TestAutoCreationYAMLAPI:
         mock_rule.quality_tie_break_order = "desc"
         mock_rule.quality_m3u_tie_break_enabled = True
         mock_rule.get_normalization_group_ids.return_value = []
+        mock_rule.get_required_provider_ids.return_value = []
         mock_rule.skip_struck_streams = False
         mock_rule.probe_on_sort = False
         mock_rule.orphan_action = "delete"
@@ -627,6 +636,8 @@ class TestBulkUpdateRealDBJournal:
 import re as _re_d23zy
 import time as _time_d23zy
 
+from tests._safe_regex_spy import HANG_GUARD_SECONDS, recording_safe_regex
+
 from hypothesis import given as _given_d23zy, settings as _hyp_settings_d23zy, HealthCheck as _HealthCheck_d23zy
 from hypothesis import strategies as _st_d23zy
 
@@ -651,10 +662,11 @@ _REDOS_PATTERN_SHAPES = [
 ]
 
 
-# ReDoS budget. The full HTTP roundtrip must complete well under this even
-# on a loaded CI runner — the lint should reject at AST parse time, not
-# fall through to the regex engine.
-_REDOS_REJECT_BUDGET_SECONDS = 1.5
+# Bead joe9v: the lint must reject at AST parse time, not fall through to
+# the regex engine. That is counted (no safe_regex evaluation during the
+# request, tests/_safe_regex_spy.py) instead of inferred from a 1.5 s
+# wall-clock budget, which a loaded runner can cross and a timed trial run
+# (100 ms) would pass. The hang guard is catastrophic only.
 
 
 @_hyp_settings_d23zy(
@@ -676,7 +688,7 @@ async def test_bulk_update_sort_regex_rejects_redos_patterns_fast(
     async_client, test_session, pattern_shape, pad
 ):
     """bd-d23zy + bd-k41e0: bulk-update sort_regex lint must reject ReDoS
-    patterns with HTTP 422 within a hard wall-clock budget.
+    patterns with HTTP 422 without evaluating them.
 
     Builds on bd-ltjyx (channel_pipeline_schema write-time safe_regex) and
     bd-3u6p0 (m3u_digest write-time safe_regex). The bulk-update path
@@ -693,12 +705,13 @@ async def test_bulk_update_sort_regex_rejects_redos_patterns_fast(
 
     adversarial_pattern = pad + pattern_shape + pad
 
-    start = _time_d23zy.perf_counter()
-    response = await async_client.post(
-        "/api/auto-creation/rules/bulk-update",
-        json={"rule_ids": [rule.id], "sort_regex": adversarial_pattern},
-    )
-    elapsed = _time_d23zy.perf_counter() - start
+    with recording_safe_regex() as record:
+        start = _time_d23zy.monotonic()
+        response = await async_client.post(
+            "/api/auto-creation/rules/bulk-update",
+            json={"rule_ids": [rule.id], "sort_regex": adversarial_pattern},
+        )
+        elapsed = _time_d23zy.monotonic() - start
 
     # 1) The linter must reject — never accept a ReDoS pattern.
     # _lint_auto_creation_rule_request raises HTTPException(422); a future
@@ -709,13 +722,14 @@ async def test_bulk_update_sort_regex_rejects_redos_patterns_fast(
     )
 
     # 2) Fast-fail: the lint must short-circuit at AST/parse time, not run
-    # the pattern. A hang here means the lint regressed and the regex
-    # engine is being invoked on adversarial input.
-    assert elapsed < _REDOS_REJECT_BUDGET_SECONDS, (
-        f"Lint rejection of {adversarial_pattern!r} took {elapsed:.3f}s "
-        f"(budget {_REDOS_REJECT_BUDGET_SECONDS}s) — lint may be running "
-        f"the pattern instead of statically rejecting it."
+    # the pattern. An evaluation here means the lint regressed and the
+    # regex engine is being invoked on adversarial input.
+    assert record.guarded == 0, (
+        f"Lint rejection of {adversarial_pattern!r} evaluated a pattern "
+        f"{record.guarded} time(s) — lint may be running the pattern instead "
+        f"of statically rejecting it."
     )
+    assert elapsed < HANG_GUARD_SECONDS
 
     # 3) Sanity: the response body must mention the offending field so the
     # UI can localize the error.

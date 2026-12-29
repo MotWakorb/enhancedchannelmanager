@@ -156,4 +156,32 @@ describe('EventSyncTeamAliasesSection', () => {
       screen.getByText(/No alias groups configured/i),
     ).toBeInTheDocument();
   });
+
+  // bead enhancedchannelmanager-suwcv: the dictionary is one install-wide
+  // setting, so the backend refuses a non-admin save. The section opens
+  // read-only for them instead of failing at Save.
+  it('is read-only with a notice when readOnly is set', async () => {
+    getAliases.mockResolvedValue(STORED);
+    render(<EventSyncTeamAliasesSection readOnly />);
+    await screen.findByText('Red Devils');
+
+    expect(
+      screen.getByText('Only an administrator can change the team aliases.'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /add alias group/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /save team aliases/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /remove group/i })).toBeDisabled();
+    expect(screen.getByDisplayValue('corpus 2026-07-18')).toBeDisabled();
+  });
+
+  it('shows no read-only notice to an admin', async () => {
+    getAliases.mockResolvedValue(STORED);
+    render(<EventSyncTeamAliasesSection />);
+    await screen.findByText('Red Devils');
+
+    expect(
+      screen.queryByText('Only an administrator can change the team aliases.'),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /add alias group/i })).not.toBeDisabled();
+  });
 });

@@ -396,6 +396,14 @@ export const STUB_ROUTES: StubRoute[] = [
     { name: 'UK | ENTERTAINMENT', count: 210 },
     { name: 'UK | SPORTS', count: 64 },
   ]) },
+  // The stub's locked "Default (ffmpeg passthrough)" is not a Dispatcharr
+  // built-in name, so the backend would report it (enhancedchannelmanager-owwh7).
+  { match: /\/api\/stream-profiles\/locked-report/, body: {
+    profiles: [{ id: 1, name: 'Default (ffmpeg passthrough)', reason: 'not_built_in' }],
+    basis: 'locked_not_built_in',
+    guide: 'guide-ref',
+    message: "Dispatcharr has 1 locked stream profile that is not one of its built-in profiles: 'Default (ffmpeg passthrough)' (id 1). ECM restores from before 0.18.2 build 0284 could create profiles like these, and Dispatcharr refuses to edit or delete a locked profile, so they cannot be removed from Dispatcharr's UI or from ECM. ECM keeps no lasting record of which profiles a restore created, so these are listed because they are locked and not built in. Removing one needs a manual change in Dispatcharr: see \"A stream profile is locked and cannot be deleted\" on the Troubleshoot a Restore page of the user guide.",
+  } },
   { match: /\/api\/stream-profiles/, body: envelope(stubStreamProfiles) },
   { match: /\/api\/streams\/stale-ids/, body: envelope([]) },
   { match: /\/api\/streams/, body: envelope(stubStreams) },
@@ -499,6 +507,39 @@ export const STUB_ROUTES: StubRoute[] = [
     body: { success: true, removed_channels: 12, restored_channels: 3, failed_channels: [] },
   },
   {
+    // GET rollback-preview (bead hjtln.30). One later change and one field
+    // that cannot be restored, so the rollback confirm renders its warning
+    // lists rather than the plain confirmation.
+    match: /\/api\/channel-pipeline\/executions\/\d+\/rollback-preview/,
+    body: {
+      success: true, execution_id: 1, field_restores_checked: true,
+      overwritten_field_changes: [{
+        channelId: 101, channelName: 'ESPN', field: 'tvg_id',
+        replacedValue: 'espn.manual', restoredValue: 'espn.us', runValue: 'espn.run',
+        reason: 'changed_since_run',
+      }, {
+        channelId: 101, channelName: 'ESPN', field: 'channel_number',
+        replacedValue: 555, restoredValue: 105, runValue: 130,
+        reason: 'changed_since_run',
+      }],
+      skipped_field_restores: [{
+        channelId: 102, channelName: 'CNN', field: 'logo_id', previousValue: 7,
+        reason: 'channel_deleted',
+      }],
+      // Review M1 (round 1): a stream list written back over a changed list.
+      stream_list_changes: [{
+        channelId: 101, channelName: 'ESPN', removedStreams: [{ id: 512, name: 'ESPN HD backup' }],
+        restoredStreams: [{ id: 498 }], orderOnly: false,
+      }],
+      // Bead 96wbv: a restored number another channel uses.
+      number_collisions: [{
+        channelId: 101, channelName: 'ESPN', number: 105,
+        otherChannelId: 103, otherChannelName: 'TNT',
+      }],
+      number_collisions_checked: true,
+    },
+  },
+  {
     // TWO rows on purpose. The executions table shows Rollback only on a
     // has_snapshot=false completed execute run and "Undo this run" only on a
     // has_snapshot=true one (ChannelPipelineTab.tsx:1379/1401), so one row
@@ -536,7 +577,41 @@ export const STUB_ROUTES: StubRoute[] = [
       },
     ]),
   },
-  { match: /\/api\/event-sync-reviews/, body: envelope([]) },
+  {
+    match: /^\/api\/event-sync-reviews(?:\?|$)/,
+    method: 'GET',
+    body: envelope([
+      {
+        id: 17,
+        rule_id: 2,
+        provider_id: 1,
+        stream_name_hash: 'a1b2c3d4e5f6a7b8c9d0',
+        event_key: 'football:2026-07-29:man-utd-v-arsenal',
+        status: 'pending',
+        created_at: 1_785_320_000_000,
+        last_seen_at: 1_785_320_000_000,
+        resolved_at: null,
+        resolution_source: null,
+        evidence: {
+          rule_name: 'Event sync — Premier League',
+          stream_name: 'UK| PPV 04: MAN UTD V ARSENAL',
+          provider: 'Primary Provider (EU edge)',
+          stream_id: 3,
+          stream_parsed_title: 'Manchester United v Arsenal',
+          stream_parsed_start: '2026-07-29T20:00:00Z',
+          master_channel_name: 'Sky Sports Main Event Ultra HD',
+          master_channel_id: 2,
+          master_parsed_title: 'Manchester United v Arsenal',
+          master_parsed_start: '2026-07-29T20:15:00Z',
+          score: 0.71,
+          band: 'review',
+          team_verdict: 'agree',
+          time_delta_minutes: 15,
+          ambiguous_reason: 'contested_top_candidates',
+        },
+      },
+    ]),
+  },
   { match: /\/api\/event-sync\/team-aliases/, body: { aliases: { 'Man Utd': ['Manchester United'] } } },
   { match: /\/api\/channel-merges\/snapshot/, body: { pending: 2, merged: 8, dismissed: 1, total: 11 } },
   { match: /\/api\/channel-merges/, body: envelope([stubPendingMerge()]) },

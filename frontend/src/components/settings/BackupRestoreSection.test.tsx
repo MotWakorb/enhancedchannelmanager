@@ -20,6 +20,7 @@ vi.mock('../../services/api', () => ({
   ])),
   listSavedBackups: vi.fn(() => Promise.resolve([])),
   getSavedBackupDownloadUrl: vi.fn((f: string) => `/api/backup/saved/${f}`),
+  checkSavedBackupDownload: vi.fn(),
   deleteSavedBackup: vi.fn(),
   restoreSavedBackup: vi.fn(),
   restoreDbasBackupSaved: vi.fn(),
@@ -90,7 +91,13 @@ function confirmFullRestoreOf(filename: string) {
 
 describe('BackupRestoreSection', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    // resetAllMocks, not clearAllMocks (bead lqfds.4). Clearing keeps queued
+    // mockResolvedValueOnce values and any mockResolvedValue a test set, so a
+    // test that fails before consuming its queue hands those responses to the
+    // next test. Reset drains both and puts each vi.fn(impl) in the api mock
+    // factory back to its default implementation. Every beforeEach in this
+    // file resets for the same reason.
+    vi.resetAllMocks();
     globalThis.fetch = vi.fn();
   });
 
@@ -161,6 +168,35 @@ describe('BackupRestoreSection', () => {
       });
     });
 
+    // Bead enhancedchannelmanager-lqfds.2. The chooser called the Full Backup
+    // the pre-v0.18.0 format, "only needed to restore an older backup file".
+    // Download Full Backup still writes it, a Full Backup from this build
+    // restores (lqfds.1), and it is the only in-app backup that carries ECM's
+    // rules and task schedules, which a DBAS restore does not apply.
+    it('describes the Full Backup as a current format with its own job (bead lqfds.2)', async () => {
+      render(<BackupRestoreSection isAdmin={true} />);
+
+      const chooserCard = screen.getByText('Which one do I need?').closest('.backup-chooser-card') as HTMLElement;
+      expect(chooserCard).not.toHaveTextContent(/pre-v0\.18/i);
+      expect(chooserCard).not.toHaveTextContent(/older backup file/i);
+      const fullItem = within(chooserCard).getByText(/Full Backup \(legacy \.zip\)/).closest('li') as HTMLElement;
+      expect(fullItem).toHaveTextContent(/Download Full Backup makes one today/i);
+      expect(fullItem).toHaveTextContent(/rules and task schedules/i);
+      const dbasItem = within(chooserCard).getByText(/DBAS Backup \(\.zip artifact\)/).closest('li') as HTMLElement;
+      expect(dbasItem).toHaveTextContent(/does not restore ECM's own rules or task schedules/i);
+
+      const savedCard = screen
+        .getByRole('heading', { name: 'Saved Backups' })
+        .closest('.backup-card') as HTMLElement;
+      expect(within(savedCard).getByText(/Backups saved on the server/i)).toHaveTextContent(
+        /taken before v0\.18\.1 also carries TLS certificates/i,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText('Settings')).toBeInTheDocument();
+      });
+    });
+
     // Bead enhancedchannelmanager-pui76. Seven action buttons on this page and
     // exactly one produced a DBAS artifact — the encrypted one, behind a
     // 12-character passphrase and an unrecoverable-loss acknowledgement. The
@@ -183,13 +219,13 @@ describe('BackupRestoreSection', () => {
 
     // Bead enhancedchannelmanager-pui76, review round 2. The page's own "Which
     // one do I need?" helper recommends the DBAS format for disaster recovery
-    // and reserves the full backup for restoring pre-v0.18.0 files — while the
+    // and the full backup only for ECM's rules and schedules, while the
     // deprecated producer rendered first, so it was the first backup control
     // an operator met. It is also the riskier artifact to hold — plaintext, and
     // not a redacted artifact — which makes it the last thing that should sit
     // next to the DBAS cards' redaction language. (The "TLS private keys,
     // uploaded playlists" reason this comment used to give stopped being true in
-    // 0.18.1: BACKUP_DIRS is ["uploads/logos"], bead 04c0u.13. A pre-v0.18.0
+    // 0.18.1: BACKUP_DIRS is ["uploads/logos"], bead 04c0u.13. A pre-v0.18.1
     // .zip on disk still carries them, which is what the caption test below is
     // about.)
     it('renders the deprecated full-backup producer last, below both DBAS cards (bead pui76)', async () => {
@@ -211,7 +247,7 @@ describe('BackupRestoreSection', () => {
     });
 
     // Bead enhancedchannelmanager-pui76, review round 2. `list_saved_backups`
-    // globs ecm-backup-*.zip as well as *.yaml, so a pre-v0.18.0 full backup —
+    // globs ecm-backup-*.zip as well as *.yaml, so a pre-v0.18.1 full backup —
     // TLS private keys, raw uploads — is listed in this card too. Calling every
     // .zip here a DBAS artifact tells the operator the riskiest file on the
     // list is the redacted one.
@@ -587,6 +623,57 @@ describe('BackupRestoreSection', () => {
       });
     });
 
+    // Bead enhancedchannelmanager-lqfds.1. A failed restore used to reach
+    // the operator only as an 8-second toast; QA's screenshot taken after it
+    // had gone showed no error anywhere on the page. The reason now stays in
+    // the Restore Full Backup card until the next attempt.
+    it('keeps a failed restore visible in the Restore Full Backup card', async () => {
+      const detail =
+        'The backup could not be restored. Nothing was changed: ECM is still running on your previous configuration.';
+      vi.mocked(api.restoreBackup).mockRejectedValue(new Error(detail));
+
+      render(<BackupRestoreSection isAdmin={true} />);
+
+      const file = new File(['zip-content'], 'ecm-backup-2026-12-13_201421.zip', { type: 'application/zip' });
+      const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+      Object.defineProperty(input, 'files', { value: [file] });
+
+      fireEvent.click(screen.getByText('Restore'));
+      confirmFullRestoreOf('ecm-backup-2026-12-13_201421.zip');
+
+      const alert = await screen.findByRole('alert');
+      const card = alert.closest('.backup-card') as HTMLElement;
+      expect(within(card).getByRole('heading', { name: 'Restore Full Backup' })).toBeInTheDocument();
+      expect(alert).toHaveTextContent('Restore of ecm-backup-2026-12-13_201421.zip failed');
+      expect(alert).toHaveTextContent(detail);
+      expect(within(card).queryByText('Restore Complete')).not.toBeInTheDocument();
+    });
+
+    it('clears the failure once a later restore succeeds', async () => {
+      vi.mocked(api.restoreBackup)
+        .mockRejectedValueOnce(new Error('The backup could not be restored.'))
+        .mockResolvedValueOnce({
+          status: 'ok',
+          backup_version: '0.18.2-0224',
+          backup_date: '2026-12-15T00:00:00Z',
+          restored_files: ['journal.db', 'settings.json'],
+        });
+
+      render(<BackupRestoreSection isAdmin={true} />);
+      const file = new File(['zip-content'], 'backup.zip', { type: 'application/zip' });
+      const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+      Object.defineProperty(input, 'files', { value: [file] });
+
+      fireEvent.click(screen.getByText('Restore'));
+      confirmFullRestoreOf('backup.zip');
+      await screen.findByRole('alert');
+
+      fireEvent.click(screen.getByText('Restore'));
+      confirmFullRestoreOf('backup.zip');
+      await screen.findByText('Restore Complete');
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
     // Bead enhancedchannelmanager-gi4zn. A standard artifact carries no ECM
     // account credentials, so a restore can report success and still leave
     // nobody able to log in until first-run setup runs. The success toast
@@ -664,8 +751,8 @@ describe('BackupRestoreSection', () => {
         expect(screen.getByText(savedZip.filename)).toBeInTheDocument();
       });
 
-      expect(screen.getByLabelText('Restore as legacy full backup')).toBeInTheDocument();
-      expect(screen.getByLabelText('Restore as DBAS backup')).toBeInTheDocument();
+      expect(screen.getByLabelText(`Restore as legacy full backup ${savedZip.filename}`)).toBeInTheDocument();
+      expect(screen.getByLabelText(`Restore as DBAS backup ${savedZip.filename}`)).toBeInTheDocument();
     });
 
     it('opens a type-to-confirm dialog for legacy restore and requires exact filename', async () => {
@@ -680,9 +767,9 @@ describe('BackupRestoreSection', () => {
       vi.mocked(api.restoreSavedBackup).mockResolvedValue(mockResult);
 
       render(<BackupRestoreSection isAdmin={true} />);
-      await waitFor(() => screen.getByLabelText('Restore as legacy full backup'));
+      await waitFor(() => screen.getByLabelText(`Restore as legacy full backup ${savedZip.filename}`));
 
-      fireEvent.click(screen.getByLabelText('Restore as legacy full backup'));
+      fireEvent.click(screen.getByLabelText(`Restore as legacy full backup ${savedZip.filename}`));
 
       const confirmBtn = screen.getByRole('button', { name: 'Restore this backup' });
       expect(confirmBtn).toBeDisabled();
@@ -697,26 +784,55 @@ describe('BackupRestoreSection', () => {
       });
     });
 
+    it('keeps a failed legacy restore of a saved backup visible, naming the file (bead lqfds.1)', async () => {
+      vi.mocked(api.listSavedBackups).mockResolvedValue([savedZip]);
+      const detail = 'The backup could not be restored. Nothing was changed.';
+      vi.mocked(api.restoreSavedBackup).mockRejectedValue(new Error(detail));
+
+      render(<BackupRestoreSection isAdmin={true} />);
+      await waitFor(() => screen.getByLabelText(`Restore as legacy full backup ${savedZip.filename}`));
+      fireEvent.click(screen.getByLabelText(`Restore as legacy full backup ${savedZip.filename}`));
+      fireEvent.change(screen.getByLabelText(/type/i), { target: { value: savedZip.filename } });
+      fireEvent.click(screen.getByRole('button', { name: 'Restore this backup' }));
+
+      const card = screen.getByRole('heading', { name: 'Saved Backups' }).closest('.backup-card') as HTMLElement;
+      const alert = await within(card).findByRole('alert');
+      expect(alert).toHaveTextContent(`Restore of ${savedZip.filename} failed`);
+      expect(alert).toHaveTextContent(detail);
+      // The dialog closes so the reason is not hidden behind it.
+      expect(screen.queryByRole('button', { name: 'Restore this backup' })).not.toBeInTheDocument();
+    });
+
     it('cancelling the legacy restore dialog does not call the API', async () => {
       vi.mocked(api.listSavedBackups).mockResolvedValue([savedZip]);
 
       render(<BackupRestoreSection isAdmin={true} />);
-      await waitFor(() => screen.getByLabelText('Restore as legacy full backup'));
+      await waitFor(() => screen.getByLabelText(`Restore as legacy full backup ${savedZip.filename}`));
 
-      fireEvent.click(screen.getByLabelText('Restore as legacy full backup'));
+      fireEvent.click(screen.getByLabelText(`Restore as legacy full backup ${savedZip.filename}`));
       fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
       expect(api.restoreSavedBackup).not.toHaveBeenCalled();
       expect(screen.queryByLabelText(/type/i)).not.toBeInTheDocument();
     });
 
+    it('keeps icon ligature text out of the restore opener and names the download by file', async () => {
+      vi.mocked(api.listSavedBackups).mockResolvedValue([savedZip]);
+
+      render(<BackupRestoreSection isAdmin={true} />);
+      await waitFor(() => screen.getByLabelText(`Restore as DBAS backup ${savedZip.filename}`));
+
+      expect(screen.getByRole('button', { name: 'Restore from artifact...' })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: `Download ${savedZip.filename}` })).toBeInTheDocument();
+    });
+
     it('opens the DBAS-saved restore modal with the clicked filename', async () => {
       vi.mocked(api.listSavedBackups).mockResolvedValue([savedZip]);
 
       render(<BackupRestoreSection isAdmin={true} />);
-      await waitFor(() => screen.getByLabelText('Restore as DBAS backup'));
+      await waitFor(() => screen.getByLabelText(`Restore as DBAS backup ${savedZip.filename}`));
 
-      fireEvent.click(screen.getByLabelText('Restore as DBAS backup'));
+      fireEvent.click(screen.getByLabelText(`Restore as DBAS backup ${savedZip.filename}`));
 
       expect(screen.getByTestId('dbas-restore-saved-modal')).toHaveTextContent(savedZip.filename);
 
@@ -753,14 +869,14 @@ describe('BackupRestoreSection — scoped destructive confirmations (04c0u.12)',
   };
 
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
     vi.mocked(api.listSavedBackups).mockResolvedValue([savedZip]);
     vi.mocked(api.deleteSavedBackup).mockResolvedValue(undefined as never);
   });
 
   it('names the artifact before deleting it, and deletes nothing until confirmed', async () => {
     render(<BackupRestoreSection isAdmin={true} />);
-    fireEvent.click(await screen.findByLabelText('Delete backup'));
+    fireEvent.click(await screen.findByLabelText(`Delete backup ${savedZip.filename}`));
 
     const dialog = await screen.findByRole('dialog', { name: /delete saved backup/i });
     expect(dialog).toHaveTextContent(savedZip.filename);
@@ -769,7 +885,7 @@ describe('BackupRestoreSection — scoped destructive confirmations (04c0u.12)',
 
   it('deletes the named artifact once its exact filename is typed', async () => {
     render(<BackupRestoreSection isAdmin={true} />);
-    fireEvent.click(await screen.findByLabelText('Delete backup'));
+    fireEvent.click(await screen.findByLabelText(`Delete backup ${savedZip.filename}`));
     await screen.findByRole('dialog', { name: /delete saved backup/i });
 
     fireEvent.change(screen.getByLabelText(new RegExp(`type ${savedZip.filename} to confirm`, 'i')), {
@@ -782,7 +898,7 @@ describe('BackupRestoreSection — scoped destructive confirmations (04c0u.12)',
 
   it('keeps the artifact when the delete confirmation is cancelled', async () => {
     render(<BackupRestoreSection isAdmin={true} />);
-    fireEvent.click(await screen.findByLabelText('Delete backup'));
+    fireEvent.click(await screen.findByLabelText(`Delete backup ${savedZip.filename}`));
     await screen.findByRole('dialog', { name: /delete saved backup/i });
 
     fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
@@ -805,5 +921,124 @@ describe('BackupRestoreSection — scoped destructive confirmations (04c0u.12)',
     expect(dialog).toHaveTextContent('operator-full-backup.zip');
     expect(dialog).toHaveTextContent(/replace all current settings/i);
     expect(api.restoreBackup).not.toHaveBeenCalled();
+  });
+});
+
+describe('BackupRestoreSection — saved-backup row actions name their file', () => {
+  const first = {
+    filename: 'ecm-backup-2026-01-01_000000.zip',
+    size_bytes: 1024,
+    created_at: '2026-01-01T00:00:00Z',
+    type: 'zip' as const,
+  };
+  const second = {
+    filename: 'ecm-backup-2026-01-02_000000.zip',
+    size_bytes: 2048,
+    created_at: '2026-01-02T00:00:00Z',
+    type: 'zip' as const,
+  };
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(api.listSavedBackups).mockResolvedValue([first, second]);
+  });
+
+  it('gives every row action an accessible name that includes its filename', async () => {
+    render(<BackupRestoreSection isAdmin={true} />);
+    await screen.findByText(first.filename);
+
+    for (const backup of [first, second]) {
+      const f = backup.filename;
+      expect(screen.getByRole('button', { name: `Restore as legacy full backup ${f}` })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: `Restore as DBAS backup ${f}` })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: `Download ${f}` })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: `Delete backup ${f}` })).toBeInTheDocument();
+    }
+  });
+
+  it('leaves the visible tooltips unchanged', async () => {
+    render(<BackupRestoreSection isAdmin={true} />);
+    await screen.findByText(first.filename);
+
+    const button = screen.getByRole('button', { name: `Restore as DBAS backup ${second.filename}` });
+    expect(button).toHaveAttribute('title', 'Restore as DBAS backup (v0.18.0+ format, dry-run first)');
+    expect(screen.getByRole('button', { name: `Delete backup ${second.filename}` })).toHaveAttribute(
+      'title',
+      'Delete backup',
+    );
+  });
+
+  // Bead lqfds.2: the legacy row action restores the format Download Full
+  // Backup writes today, so its tooltip no longer calls it pre-v0.18.0.
+  it('names the legacy row action by the format Download Full Backup writes (bead lqfds.2)', async () => {
+    render(<BackupRestoreSection isAdmin={true} />);
+    await screen.findByText(first.filename);
+
+    expect(
+      screen.getByRole('button', { name: `Restore as legacy full backup ${second.filename}` }),
+    ).toHaveAttribute('title', 'Restore as full backup (the Download Full Backup format, no preview)');
+  });
+
+  it('acts on the row whose action was clicked', async () => {
+    render(<BackupRestoreSection isAdmin={true} />);
+    await screen.findByText(first.filename);
+
+    fireEvent.click(screen.getByRole('button', { name: `Restore as DBAS backup ${second.filename}` }));
+
+    expect(screen.getByTestId('dbas-restore-saved-modal')).toHaveTextContent(second.filename);
+  });
+
+  it('keeps icon names out of the section buttons', async () => {
+    render(<BackupRestoreSection isAdmin={true} />);
+    await screen.findByText(first.filename);
+
+    expect(screen.getByRole('button', { name: /^Export YAML/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Restore from YAML...' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download Full Backup' })).toBeInTheDocument();
+  });
+});
+
+describe('BackupRestoreSection — saved-backup download checks the server first (bead iyl5r)', () => {
+  const zip = {
+    filename: 'ecm-backup-2026-01-01_000000.zip',
+    size_bytes: 1024,
+    created_at: '2026-01-01T00:00:00Z',
+    type: 'zip' as const,
+  };
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(api.listSavedBackups).mockResolvedValue([zip]);
+    vi.mocked(api.getSavedBackupDownloadUrl).mockImplementation((f: string) => `/api/backup/saved/${f}`);
+  });
+
+  it('shows the server message and starts no download when the download is refused', async () => {
+    vi.mocked(api.checkSavedBackupDownload).mockRejectedValue(
+      new Error(`'${zip.filename}' in the backups folder is a symbolic link, not a saved backup file. Nothing was downloaded.`),
+    );
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    render(<BackupRestoreSection isAdmin={true} />);
+    fireEvent.click(await screen.findByRole('link', { name: `Download ${zip.filename}` }));
+
+    await waitFor(() => expect(mockError).toHaveBeenCalledWith(
+      expect.stringContaining('is a symbolic link'), 'Download Failed',
+    ));
+    expect(api.checkSavedBackupDownload).toHaveBeenCalledWith(zip.filename);
+    expect(click).not.toHaveBeenCalled();
+    click.mockRestore();
+  });
+
+  it('starts the browser download once the server accepts it', async () => {
+    vi.mocked(api.checkSavedBackupDownload).mockResolvedValue(undefined);
+    const hrefs: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      hrefs.push(this.getAttribute('href') ?? '');
+    });
+    render(<BackupRestoreSection isAdmin={true} />);
+    fireEvent.click(await screen.findByRole('link', { name: `Download ${zip.filename}` }));
+
+    await waitFor(() => expect(hrefs).toEqual([`/api/backup/saved/${zip.filename}`]));
+    expect(mockError).not.toHaveBeenCalledWith(expect.anything(), 'Download Failed');
+    click.mockRestore();
   });
 });

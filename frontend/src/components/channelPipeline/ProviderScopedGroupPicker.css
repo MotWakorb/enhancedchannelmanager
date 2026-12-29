@@ -11,7 +11,7 @@
   padding: 6px 10px;
   border: 1px solid var(--border-primary);
   border-radius: 6px;
-  background: var(--bg-input, var(--bg-secondary));
+  background: var(--input-bg);
   color: var(--text-primary);
   font-size: var(--type-body-size);
   line-height: var(--type-body-line-height);
@@ -39,7 +39,7 @@
 }
 
 .psg-provider-row {
-  border-bottom: 1px solid var(--border-subtle, var(--border-primary));
+  border-bottom: 1px solid var(--border-primary);
 }
 .psg-provider-row:last-child {
   border-bottom: none;
@@ -106,12 +106,12 @@
   font-size: var(--icon-badge);
 }
 .psg-sync-ok {
-  color: var(--text-success, var(--text-secondary));
-  border-color: var(--border-success, var(--border-primary));
+  color: var(--success);
+  border-color: var(--success-border);
 }
 .psg-sync-mismatch {
-  color: var(--text-warning, var(--text-secondary));
-  border-color: var(--border-warning, var(--border-primary));
+  color: var(--warning-text);
+  border-color: var(--warning-border);
 }
 
 /* Meta role. 12px -> 11px. */
@@ -129,7 +129,7 @@
 .psg-fix-btn {
   align-self: flex-start;
   padding: 4px 10px;
-  border: 1px solid var(--border-warning, var(--border-primary));
+  border: 1px solid var(--warning-border);
   border-radius: 6px;
   background: var(--bg-secondary);
   color: var(--text-primary);
@@ -139,7 +139,7 @@
 
 /* Multi-provider parent node. */
 .psg-group-node {
-  border-bottom: 1px solid var(--border-subtle, var(--border-primary));
+  border-bottom: 1px solid var(--border-primary);
 }
 .psg-group-node:last-child {
   border-bottom: none;
@@ -181,7 +181,7 @@
   list-style: none;
   margin: 0;
   padding: 0 0 0 16px;
-  background: var(--bg-subtle, transparent);
+  background: var(--bg-tertiary);
 }
 
 /* Selected-scope chips (secondary multi-select). */

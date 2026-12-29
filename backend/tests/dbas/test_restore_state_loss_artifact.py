@@ -123,7 +123,12 @@ def test_decoder_produces_an_ecm_settings_category():
     cat = plan.category(EntityType.ECM_SETTINGS)
     assert cat is not None
     assert cat.entities == [
-        {"values": {"user_timezone": "America/Chicago", "stats_poll_interval": 37}}
+        {
+            "values": {"user_timezone": "America/Chicago", "stats_poll_interval": 37},
+            # No categories/alert_methods.yaml: an artifact from before that
+            # category (security review F6 keys a restore note off this).
+            "alert_methods_in_artifact": False,
+        }
     ]
 
 

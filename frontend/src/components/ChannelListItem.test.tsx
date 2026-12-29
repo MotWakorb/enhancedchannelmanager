@@ -272,6 +272,7 @@ describe('ChannelListItem — canonical identity and compact health summary', ()
     ['stale', { hasStaleStreams: true, staleStreamCount: 1 }, 'history', '1 stream; stale'],
     ['black screen', { hasBlackScreenStreams: true }, 'videocam_off', '1 stream; black screen'],
     ['low FPS', { hasLowFpsStreams: true }, 'slow_motion_video', '1 stream; low FPS'],
+    ['low bitrate', { hasLowBitrateStreams: true }, 'speed', '1 stream; low bitrate'],
     ['healthy', {}, 'lan', '1 stream; healthy'],
   ])('renders one non-color-only summary for %s', (_name, flags, icon, label) => {
     const streams = _name === 'no streams' ? [] : [1];
@@ -564,5 +565,25 @@ describe('ChannelListItem — catch-up badge (bead enhancedchannelmanager-sy1sz)
   it('does not show the catch-up badge when the fields are absent', () => {
     renderRow({ channel: { ...baseChannel } });
     expect(document.querySelector('.catchup-badge')).not.toBeInTheDocument();
+  });
+});
+
+describe('ChannelListItem — Probe Channel for a non-admin (bead enhancedchannelmanager-n9vo6)', () => {
+  async function openMenu(overrides: Partial<React.ComponentProps<typeof ChannelListItem>>) {
+    const user = userEvent.setup();
+    renderRow({ channel: { ...makeChannel(), streams: [1] }, onProbeChannel: vi.fn(), ...overrides });
+    await user.click(screen.getByRole('button', { name: 'Channel actions' }));
+    return screen.getByRole('menuitem', { name: /Probe Channel/ });
+  }
+
+  it('disables Probe Channel with an explanatory title when probeDisabled', async () => {
+    const item = await openMenu({ probeDisabled: true });
+    expect(item).toBeDisabled();
+    expect(item).toHaveAttribute('title', 'Only an administrator can probe streams.');
+  });
+
+  it('leaves Probe Channel enabled by default', async () => {
+    const item = await openMenu({});
+    expect(item).toBeEnabled();
   });
 });

@@ -251,7 +251,9 @@ def register(mcp: FastMCP):
                 strip "NFL: X" and not "NFL X" (condition_type='tag_group')
             conditions: Compound conditions list, takes precedence over
                 condition_type/condition_value: [{"type": <condition_type>,
-                "value": ..., "negate": bool, "case_sensitive": bool}, ...]
+                "value": ..., "negate": bool, "case_sensitive": bool}, ...].
+                'tag_group' is not allowed here (an entry has no tag group
+                id or position); the server refuses it with a 422
             condition_logic: 'AND' or 'OR' — how compound conditions combine
                 (default 'AND')
             action_value: Value for action_type (e.g. replacement text for
@@ -260,8 +262,10 @@ def register(mcp: FastMCP):
             else_action_type: Action to apply when the condition does NOT
                 match — same vocabulary as action_type
             else_action_value: Value for else_action_type
-            stop_processing: If True, stop evaluating further normalization
-                rules once this rule fires (default False)
+            stop_processing: If True, a condition match preserves the exact
+                action output and halts all further normalization, even when
+                unchanged (default False). An executed else action still stops
+                only its own group for the current pass.
         """
         try:
             client = get_ecm_client()
@@ -342,7 +346,8 @@ def register(mcp: FastMCP):
             tag_match_position: New tag match position ('prefix'/'suffix'/'contains')
             require_delimiter: New require-delimiter setting (tag_group)
             conditions: Replacement compound conditions list (replaces the
-                existing list wholesale, not merged)
+                existing list wholesale, not merged); 'tag_group' entries
+                are refused with a 422, as on create
             condition_logic: New compound-condition logic ('AND'/'OR')
             action_type: New action type
             action_value: New action value

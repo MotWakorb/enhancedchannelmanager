@@ -20,7 +20,7 @@
 
 /* Section role. Card and panel titles across the product rendered at 14,
    15, 16 and 18px. They are all the same thing — a heading inside a page
-   — so they all take the 15px section role now (PO decision, bead
+   — so they all take the 15px section role now (policy decision, bead
    enhancedchannelmanager-6z299).
    This one declared no font-size at all, so it rendered at the UA
    default 16px. */
@@ -75,6 +75,11 @@
   line-height: var(--type-body-line-height);
 }
 
+.event-sync-review-notice > .material-icons {
+  font-size: var(--icon-status);
+  flex-shrink: 0;
+}
+
 /* Contested-pairing caution (bead 8rzkq): rejecting one side may auto-attach
    the sibling — surface it inline on contested cards so the reject is not a
    surprise.
@@ -87,9 +92,9 @@
   gap: 8px;
   margin: 0 0 10px;
   padding: 8px 12px;
-  border: 1px solid var(--border-warning, var(--border-primary));
+  border: 1px solid var(--warning-border);
   border-radius: 6px;
-  background: var(--bg-warning-subtle, var(--bg-secondary));
+  background: var(--warning-bg);
   color: var(--text-secondary);
   font-size: var(--type-body-size);
   font-weight: var(--type-body-weight);
@@ -99,7 +104,7 @@
 .event-sync-review-contested-note .material-icons {
   font-size: var(--icon-status);
   flex-shrink: 0;
-  color: var(--text-warning, var(--text-secondary));
+  color: var(--warning-text);
 }
 
 .event-sync-review-list {
@@ -109,6 +114,36 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.event-sync-review-bulk-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-primary);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+}
+
+.event-sync-review-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-primary);
+  font-size: var(--type-body-size);
+}
+
+.event-sync-review-selector {
+  flex: 0 0 auto;
+}
+
+@media (max-width: 600px) {
+  .event-sync-review-bulk-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
 }
 
 .event-sync-review-card {
@@ -176,7 +211,7 @@
    pattern-matching against, not UI chrome. Only the size is tokenized, and it
    was already 13px, so nothing moves. */
 .event-sync-review-raw-name {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: var(--type-body-size);
   color: var(--text-primary);
   overflow-wrap: anywhere;

@@ -27,6 +27,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field as _dc_field
 from typing import Iterable, Literal
 
+from channel_pipeline_action_shape import flatten_actions_lenient
 from regex_lint import (
     LintViolation,
     lint_conditions_json_advisory,
@@ -606,7 +607,9 @@ def analyze_rule(
     rule_id = rule.get("id") if isinstance(rule, dict) else None
     rule_name = rule.get("name") or "" if isinstance(rule, dict) else ""
     conditions = rule.get("conditions") if isinstance(rule, dict) else None
-    actions = rule.get("actions") if isinstance(rule, dict) else None
+    # GH #1055: a bundle from an older ECM can hold nested ``params``
+    # actions; analyze the flat values the executor actually runs with.
+    actions = flatten_actions_lenient(rule.get("actions")) if isinstance(rule, dict) else None
     target_group_id = rule.get("target_group_id") if isinstance(rule, dict) else None
     normalization_group_ids = (
         rule.get("normalization_group_ids") if isinstance(rule, dict) else None

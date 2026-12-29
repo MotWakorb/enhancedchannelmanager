@@ -35,7 +35,7 @@ Adding new fixtures:
    downstream test with `pytest.mark.xfail(reason=...)` — don't skip the
    fixture here.
 
-Homoglyph fixtures are intentionally out of scope (PO decision 5b,
+Homoglyph fixtures are intentionally out of scope (policy decision 5b,
 2026-04-22 grooming). Track confusables/skeleton work in bd-sc5s4.
 """
 from __future__ import annotations

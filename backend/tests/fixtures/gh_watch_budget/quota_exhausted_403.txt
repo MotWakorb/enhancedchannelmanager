@@ -1,0 +1,9 @@
+HTTP/2.0 403 Forbidden
+Content-Type: application/json; charset=utf-8
+X-Ratelimit-Limit: 5000
+X-Ratelimit-Remaining: 0
+X-Ratelimit-Reset: 1794108583
+X-Ratelimit-Resource: core
+X-Ratelimit-Used: 5000
+
+{"message":"API rate limit exceeded for user ID 1. If you reach out to GitHub Support for help, please include the request ID.","documentation_url":"https://docs.github.com/rest/overview/rate-limits-for-the-rest-api","status":"403"}

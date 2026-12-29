@@ -2,8 +2,9 @@
 Unit tests for exit_diagnostics (bd-0gt2i / GH #546).
 
 The hooks must log loudly with the [EXIT-DIAG] prefix and remain
-side-effect-free: they delegate to the previously-installed hook (or the
-interpreter default) after logging.
+side-effect-free: they delegate to the previously-installed hook after
+logging, unless it is the interpreter's raw printer (f88y3.31, pinned in
+test_f88y3_31_crash_hook_redaction.py).
 """
 import asyncio
 import atexit
@@ -29,8 +30,10 @@ def hook_state():
         ed._installed,
         ed._prev_sys_excepthook,
         ed._prev_threading_excepthook,
+        ed._prev_unraisablehook,
         sys.excepthook,
         threading.excepthook,
+        sys.unraisablehook,
     )
     yield ed
     atexit.unregister(ed.log_atexit)
@@ -38,8 +41,10 @@ def hook_state():
         ed._installed,
         ed._prev_sys_excepthook,
         ed._prev_threading_excepthook,
+        ed._prev_unraisablehook,
         sys.excepthook,
         threading.excepthook,
+        sys.unraisablehook,
     ) = saved
     if ed._installed:
         atexit.register(ed.log_atexit)

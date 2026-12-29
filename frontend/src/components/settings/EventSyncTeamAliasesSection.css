@@ -7,7 +7,7 @@
  */
 
 .team-alias-group {
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-primary);
   border-radius: 6px;
   padding: 12px;
   margin-top: 12px;
@@ -35,12 +35,18 @@
 }
 
 .team-alias-remove-group {
-  color: var(--error-color, #e57373);
+  color: var(--danger-text);
 }
 
 .team-alias-note-input {
   width: 100%;
   box-sizing: border-box;
+}
+
+.team-aliases-description {
+  font-size: var(--type-body-size);
+  font-weight: var(--type-body-weight);
+  line-height: var(--type-body-line-height);
 }
 
 /* Type and colour come from `.empty-inline` in shared/common.css § 7, added to

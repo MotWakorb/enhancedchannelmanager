@@ -192,10 +192,7 @@ const settingsBase = {
   smtp_use_tls: true,
   smtp_use_ssl: false,
   discord_configured: false,
-  discord_webhook_url: '',
   telegram_configured: false,
-  telegram_bot_token: '',
-  telegram_chat_id: '',
   mcp_api_key_configured: false,
   telemetry_client_errors_enabled: true,
   dedup_threshold: 0.80,
@@ -211,6 +208,9 @@ const settingsBase = {
   jellyfin_api_key_configured: false,
   trusted_media_networks: [],
   ssrf_outbound_mode: 'lan_friendly' as const,
+  m3u_snapshot_days: 30,
+  m3u_change_log_days: 90,
+  unique_client_connection_days: 90,
 };
 
 function renderOnGeneral() {

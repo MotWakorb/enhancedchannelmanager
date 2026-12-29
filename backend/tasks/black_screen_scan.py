@@ -2,20 +2,32 @@
 Black Screen Scan Task.
 
 Standalone task that runs black screen detection on already-probed streams
-without repeating the full probe (ffprobe/bitrate). Calls StreamProber._detect_black_screen()
-directly on each stream URL.
+without repeating the full probe (ffprobe/bitrate). Uses the prober's shared
+admission and owned cleanup with a black-screen-only measurement.
 """
 import asyncio
 import logging
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Optional
 
 from database import get_session
+from log_utils import redact_exception, stored_exception_text
+from safe_detail import log_safe_detail, operator_safe_detail
+from stream_prober import PROBE_MAX_IN_FLIGHT
 from models import StreamStats
 from task_scheduler import TaskScheduler, TaskResult, ScheduleConfig, ScheduleType
 from task_registry import register_task
 
 logger = logging.getLogger(__name__)
+
+# Most streams the scan lets inside probe admission at once, across all M3U
+# accounts (capacity wait plus media). At least the 1-10 max_concurrent range,
+# and half the shared Dispatcharr client's 20 connections, so admission reads
+# leave room for the rest of ECM. When several accounts are scanned, one
+# account gets at most half of it (run_account_queues); a single-account scan
+# uses the full max_concurrent. The same cap as probe-all and bulk probe, which
+# share the prober run claim with the scan (stream_prober.PROBE_MAX_IN_FLIGHT).
+SCAN_MAX_IN_FLIGHT = PROBE_MAX_IN_FLIGHT
 
 
 @register_task
@@ -86,10 +98,19 @@ class BlackScreenScanTask(TaskScheduler):
         return True, ""
 
     async def execute(self) -> TaskResult:
-        """Execute the black screen scan."""
-        started_at = datetime.utcnow()
+        """Execute the black screen scan.
 
-        if self._prober is None:
+        The prober is captured once, so a settings restart that installs a new
+        one with ``set_prober`` cannot move the claim or the cancel flag mid-run.
+        The scan claims the prober's run ownership (``claim_probe_run``), the
+        same ownership a stream probe takes, so neither runs beside the other,
+        ``cancel_probe`` cancels an in-flight detection and ``stop()`` joins its
+        ffmpeg before returning.
+        """
+        started_at = datetime.utcnow()
+        prober = self._prober
+
+        if prober is None:
             return TaskResult(
                 success=False,
                 message="StreamProber not initialized",
@@ -98,7 +119,8 @@ class BlackScreenScanTask(TaskScheduler):
                 completed_at=datetime.utcnow(),
             )
 
-        if self._prober._probing_in_progress:
+        owner = prober.claim_probe_run(self.task_name)
+        if owner is None:
             return TaskResult(
                 success=False,
                 message="A probe is already in progress — cannot run black screen scan concurrently",
@@ -107,6 +129,17 @@ class BlackScreenScanTask(TaskScheduler):
                 completed_at=datetime.utcnow(),
             )
 
+        try:
+            return await self._scan(prober, owner, started_at)
+        finally:
+            prober.release_probe_run(owner)
+
+    async def _scan(self, prober, owner, started_at: datetime) -> TaskResult:
+        """Scan probed streams while the caller holds the prober's run claim.
+
+        Pause holds each stream in shared admission, before any provider
+        connection is reserved; a running detection is not interrupted.
+        """
         self._set_progress(status="starting", current_item="Finding probed streams...")
 
         # 1. Get successfully-probed stream IDs from StreamStats
@@ -133,7 +166,7 @@ class BlackScreenScanTask(TaskScheduler):
 
         # 2. Fetch streams from Dispatcharr to get URLs
         self._set_progress(status="fetching", current_item="Fetching stream URLs from Dispatcharr...")
-        all_streams = await self._prober._fetch_all_streams()
+        all_streams = await prober._fetch_all_streams()
         stream_map = {s["id"]: s for s in all_streams}
 
         # 3. Intersect: only scan streams we have both probe data and URLs for
@@ -144,8 +177,8 @@ class BlackScreenScanTask(TaskScheduler):
             logger.info("[%s] Auto-sync enabled, scanning all probed streams", self.task_id)
         elif self._channel_groups:
             try:
-                group_names = await self._resolve_group_names()
-                channel_stream_ids, _, _ = await self._prober._fetch_channel_stream_ids(
+                group_names = await self._resolve_group_names(prober)
+                channel_stream_ids, _, _ = await prober._fetch_channel_stream_ids(
                     channel_groups_override=group_names
                 )
                 candidate_ids = candidate_ids & channel_stream_ids
@@ -178,10 +211,10 @@ class BlackScreenScanTask(TaskScheduler):
                            current_item=f"Scanning {total} streams...")
 
         # 5. Save/restore prober sample duration
-        original_sample_duration = self._prober.black_screen_sample_duration
+        original_sample_duration = prober.black_screen_sample_duration
         if self._sample_duration_override is not None:
-            self._prober.black_screen_sample_duration = max(3, min(30, self._sample_duration_override))
-            logger.info("[%s] Using sample_duration=%ss", self.task_id, self._prober.black_screen_sample_duration)
+            prober.black_screen_sample_duration = max(3, min(30, self._sample_duration_override))
+            logger.info("[%s] Using sample_duration=%ss", self.task_id, prober.black_screen_sample_duration)
 
         max_concurrent = max(1, min(10, self._max_concurrent_override or 3))
         semaphore = asyncio.Semaphore(max_concurrent)
@@ -189,17 +222,43 @@ class BlackScreenScanTask(TaskScheduler):
         black_count = 0
         clear_count = 0
         error_count = 0
+        deferred_count = 0
         completed = 0
         black_streams = []
         error_streams = []
 
+        def stop_requested() -> bool:
+            return self._cancel_requested or prober.probe_run_cancelled(owner)
+
+        # Accounts on which a capacity wait has run out because the PROVIDER
+        # account was busy (viewers, tuner, rate-limit backoff, ramp) in this
+        # scan. Their remaining streams are deferred at the first provider
+        # refusal instead of waiting it out, so a saturated account costs
+        # about one wait window, not streams x window, while the scan holds
+        # the run. They still wait normally for ECM's own limits (global probe
+        # capacity, the media semaphore); waits that ran out on those, or on
+        # a failed status read, never mark an account.
+        saturated_accounts: set = set()
+
         async def scan_one(stream_id: int, name: str, url: str):
-            nonlocal black_count, clear_count, error_count, completed
-            async with semaphore:
-                if self._cancel_requested:
-                    return
+            nonlocal black_count, clear_count, error_count, completed, deferred_count
+            if not stop_requested():
+                account_id = prober._extract_m3u_account_id(stream_map[stream_id].get("m3u_account"))
                 try:
-                    is_black = await self._prober._detect_black_screen(url)
+                    result = await prober.probe_stream_in_run(
+                        stream_id, url, name, black_screen_only=True,
+                        _media_semaphore=semaphore,
+                        _cancel_check=stop_requested,
+                        _provider_wait_timeout=0 if account_id in saturated_accounts else None,
+                    )
+                    if result.get("probe_status") == "cancelled":
+                        return
+                    if result.get("probe_status") == "skipped":
+                        if result.get("capacity_wait_expired"):
+                            saturated_accounts.add(account_id)
+                        deferred_count += 1
+                        return
+                    is_black = result["is_black_screen"]
 
                     # None = indeterminate (ffmpeg timed out or returned no
                     # YAVG samples). Count as an error and leave the existing
@@ -222,6 +281,10 @@ class BlackScreenScanTask(TaskScheduler):
                                 db.commit()
                         finally:
                             db.close()
+                        # GH-1062: mirror the definitive result into Dispatcharr's
+                        # stream_stats as blank_detected (opt-in, change-only,
+                        # never raises). Indeterminate results never reach here.
+                        await prober.push_blank_detected_to_dispatcharr(stream_id, is_black)
 
                         if is_black:
                             black_count += 1
@@ -229,9 +292,12 @@ class BlackScreenScanTask(TaskScheduler):
                         else:
                             clear_count += 1
                 except Exception as e:
+                    # The log may name a refused host and address; the report may not (bead sfmql).
+                    detail = operator_safe_detail(e) or "Black screen detection failed"
                     error_count += 1
-                    error_streams.append({"id": stream_id, "name": name, "error": str(e)})
-                    logger.warning("[%s] Black screen check failed for stream %s: %s", self.task_id, stream_id, e)
+                    error_streams.append({"id": stream_id, "name": name, "error": detail})
+                    logger.warning("[%s] Black screen check failed for stream %s: %s", self.task_id, stream_id,
+                                   log_safe_detail(e) or detail)
                 finally:
                     completed += 1
                     self._set_progress(
@@ -241,14 +307,14 @@ class BlackScreenScanTask(TaskScheduler):
                         current_item=name,
                         success_count=clear_count,
                         failed_count=black_count,
-                        skipped_count=error_count,
+                        skipped_count=error_count + deferred_count,
                     )
 
         # Save group names before finally block clears them (needed for post-scan reorder)
         reorder_group_names = None
         if self._channel_groups and not self._auto_sync_groups:
             try:
-                reorder_group_names = await self._resolve_group_names()
+                reorder_group_names = await self._resolve_group_names(prober)
             except Exception as resolve_err:
                 # Group-name lookup failure is non-fatal: post-scan reorder is a
                 # convenience step. Leaving reorder_group_names=None means the
@@ -260,20 +326,43 @@ class BlackScreenScanTask(TaskScheduler):
                 )
 
         try:
-            tasks = [scan_one(sid, name, url) for sid, name, url in work_items]
-            await asyncio.gather(*tasks)
+            # Bounded fan-out, mirroring probe_streams_by_ids: a few workers per
+            # M3U account pull streams one at a time. Starting one coroutine per
+            # stream (2000+) made every one of them run probe admission at once,
+            # i.e. thousands of concurrent get_stream/get_channel_stats calls
+            # against a 20-connection Dispatcharr client. Those calls are wrapped
+            # in asyncio.wait_for(timeout=10); cancelling queued/in-flight httpx
+            # requests en masse leaked pool slots until every Dispatcharr call in
+            # ECM failed with PoolTimeout (CLOSE-WAIT sockets) until a restart.
+            #
+            # Bounded per account (max_concurrent, at most half of
+            # SCAN_MAX_IN_FLIGHT when several accounts have work) and overall
+            # (SCAN_MAX_IN_FLIGHT): the overall
+            # cap keeps many accounts from multiplying the per-account bound
+            # back up, and no single saturated account can hold every slot.
+            # Media concurrency stays max_concurrent (the media semaphore).
+            # Workers are joined before this returns, so a cancelled holder
+            # leaves none behind.
+            await prober.run_account_queues(
+                work_items, lambda item: scan_one(*item),
+                account_of=lambda item: stream_map[item[0]].get("m3u_account"),
+                per_account=max_concurrent, total=SCAN_MAX_IN_FLIGHT, stop=stop_requested,
+            )
         except Exception as e:
-            logger.exception("[%s] Black screen scan failed: %s", self.task_id, e)
+            logger.error(
+                "[%s] Black screen scan failed: %s", self.task_id, redact_exception(e)
+            )
+            stored = stored_exception_text(e)
             return TaskResult(
                 success=False,
-                message=f"Black screen scan failed: {e}",
-                error=str(e),
+                message=f"Black screen scan failed: {stored}",
+                error=stored,
                 started_at=started_at,
                 completed_at=datetime.utcnow(),
             )
         finally:
             # Restore original sample duration
-            self._prober.black_screen_sample_duration = original_sample_duration
+            prober.black_screen_sample_duration = original_sample_duration
 
             # Clear overrides
             self._sample_duration_override = None
@@ -281,23 +370,24 @@ class BlackScreenScanTask(TaskScheduler):
             self._channel_groups = None
             self._auto_sync_groups = False
 
-        status = "cancelled" if self._cancel_requested else "completed"
+        cancelled = stop_requested()
+        status = "cancelled" if cancelled else "deferred" if deferred_count else "completed"
         self._set_progress(
             status=status,
             current=completed,
             total=total,
             success_count=clear_count,
             failed_count=black_count,
-            skipped_count=error_count,
+            skipped_count=error_count + deferred_count,
         )
 
         # Re-sort channels if black screens were found and auto-reorder is enabled
         reorder_count = 0
-        if black_count > 0 and not self._cancel_requested and self._prober.auto_reorder_after_probe:
+        if black_count > 0 and not cancelled and not deferred_count and prober.auto_reorder_after_probe:
             logger.info("[%s] %d black screen streams found, triggering smart sort reorder", self.task_id, black_count)
             self._set_progress(status="reordering", current_item="Reordering streams after black screen scan...")
             try:
-                reordered = await self._prober._auto_reorder_channels(reorder_group_names)
+                reordered = await prober._auto_reorder_channels(reorder_group_names)
                 reorder_count = len(reordered)
                 logger.info("[%s] Reordered %d channels after black screen scan", self.task_id, reorder_count)
             except Exception as e:
@@ -306,11 +396,11 @@ class BlackScreenScanTask(TaskScheduler):
         details = {
             "black_screen_streams": black_streams[:50],
             "error_streams": error_streams[:50],
-            "sample_duration": self._prober.black_screen_sample_duration,
+            "sample_duration": prober.black_screen_sample_duration,
             "reordered_channels": reorder_count,
         }
 
-        if self._cancel_requested:
+        if cancelled:
             return TaskResult(
                 success=False,
                 message="Black screen scan cancelled",
@@ -320,8 +410,19 @@ class BlackScreenScanTask(TaskScheduler):
                 total_items=total,
                 success_count=clear_count,
                 failed_count=black_count,
-                skipped_count=error_count,
+                skipped_count=error_count + deferred_count,
                 details=details,
+            )
+
+        if deferred_count:
+            from stream_prober import PROBE_DEFERRED_REASON
+
+            details["deferred_reason"] = PROBE_DEFERRED_REASON
+            return TaskResult(
+                success=False, message=PROBE_DEFERRED_REASON, error="PROBE_DEFERRED",
+                started_at=started_at, completed_at=datetime.now(UTC).replace(tzinfo=None), total_items=total,
+                success_count=clear_count, failed_count=black_count,
+                skipped_count=error_count + deferred_count, details=details,
             )
 
         reorder_msg = f", reordered {reorder_count} channels" if reorder_count else ""
@@ -337,7 +438,7 @@ class BlackScreenScanTask(TaskScheduler):
             details=details,
         )
 
-    async def _resolve_group_names(self) -> list[str]:
+    async def _resolve_group_names(self, prober) -> list[str]:
         """Resolve channel_groups (which may be IDs or names) to group names."""
         if not self._channel_groups:
             return []
@@ -346,7 +447,7 @@ class BlackScreenScanTask(TaskScheduler):
             return self._channel_groups
         # IDs → names
         try:
-            all_groups = await self._prober.client.get_channel_groups()
+            all_groups = await prober.client.get_channel_groups()
             id_to_name = {g["id"]: g.get("name") for g in all_groups}
             return [id_to_name[gid] for gid in self._channel_groups if gid in id_to_name]
         except Exception as e:

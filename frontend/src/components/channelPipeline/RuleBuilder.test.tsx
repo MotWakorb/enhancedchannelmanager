@@ -14,8 +14,9 @@ import {
   createMockChannelGroup,
 } from '../../test/mocks/server';
 import { RuleBuilder } from './RuleBuilder';
+import { createChannelPipelineRule, getChannelPipelineRule, updateChannelPipelineRule } from '../../services/channelPipelineApi';
 import { ModalOverlay } from '../ModalOverlay';
-import type { ChannelPipelineRule } from '../../types/channelPipeline';
+import type { ChannelPipelineRule, CreateRuleData } from '../../types/channelPipeline';
 
 /**
  * Reveal a wizard step by clicking its pill (bead 09x38.10). The Standard
@@ -438,6 +439,34 @@ describe('RuleBuilder', () => {
       expect(onSave).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ['unassign_profile', /stream profile is required for selected removal/i],
+      ['unassign_channel_profile', /at least one channel profile is required for selected removal/i],
+    ] as const)('blocks selected %s removal without its profile selection', async (type, message) => {
+      const user = userEvent.setup();
+      const onSave = vi.fn();
+      const rule: Partial<ChannelPipelineRule> = {
+        name: 'Cleanup',
+        conditions: [{ type: 'always' }],
+        actions: [{ type, target: 'selected' }],
+      };
+
+      render(
+        <RuleBuilder
+          rule={rule as ChannelPipelineRule}
+          onSave={onSave}
+          onCancel={vi.fn()}
+        />
+      );
+
+      await user.click(screen.getByRole('button', { name: /^save$/i }));
+
+      expect(onSave).not.toHaveBeenCalled();
+      expect(screen.getAllByRole('alert').some(alert => (
+        message.test(alert.textContent || '')
+      ))).toBe(true);
+    });
+
     it('shows inline validation errors for conditions', async () => {
       const user = userEvent.setup();
       render(<RuleBuilder onSave={vi.fn()} onCancel={vi.fn()} />);
@@ -577,6 +606,61 @@ describe('RuleBuilder', () => {
   });
 
   describe('merge scope group (GH #298)', () => {
+    it.each([
+      { pin: null, editing: false }, { pin: 42, editing: false },
+      { pin: null, editing: true }, { pin: 42, editing: true },
+    ])('GH970 preserves unchecked scope through Next, save, and API reload ($pin, editing $editing)', async ({ pin, editing }) => {
+      const user = userEvent.setup();
+      let stored: Partial<ChannelPipelineRule> = {};
+      const requests: unknown[] = [];
+      const persist = async ({ request }: { request: Request }) => {
+        const body = await request.json();
+        requests.push(body);
+        stored = { ...body, id: 970 };
+        return HttpResponse.json(stored);
+      };
+      server.use(
+        http.post('/api/channel-pipeline/rules', persist),
+        http.put('/api/channel-pipeline/rules/970', persist),
+        http.get('/api/channel-pipeline/rules/970', () => HttpResponse.json(stored)),
+      );
+      const rule: Partial<ChannelPipelineRule> = {
+        name: 'GH970', conditions: [{ type: 'always' }],
+        actions: [{ type: 'create_channel', group_id: 42, if_exists: 'merge' }],
+        match_scope_group_id: pin, ...(editing ? { id: 970, match_scope_target_group: true } : {}),
+      };
+      const onSave = vi.fn(async (data: CreateRuleData) => {
+        if (editing) await updateChannelPipelineRule(970, data);
+        else await createChannelPipelineRule(data);
+      });
+      const view = render(<RuleBuilder rule={rule} onSave={onSave} onCancel={vi.fn()} />);
+      await gotoStep(user, 2);
+      const checkbox = screen.getByRole('checkbox', { name: /scope merge lookups to a target group/i });
+      expect(checkbox).toBeChecked();
+      await user.click(checkbox);
+      expect(checkbox).not.toBeChecked();
+      await user.click(screen.getByRole('button', { name: /next/i }));
+      await user.click(screen.getByRole('button', { name: /save/i }));
+      await waitFor(() => expect(requests).toHaveLength(1));
+      const loaded = await getChannelPipelineRule(970);
+      expect(requests[0]).toEqual(expect.objectContaining({
+        match_scope_target_group: false, match_scope_group_id: null,
+        actions: rule.actions,
+      }));
+      view.unmount();
+
+      render(<RuleBuilder rule={loaded} onSave={async data => { await updateChannelPipelineRule(970, data); }} onCancel={vi.fn()} />);
+      await gotoStep(user, 2);
+      expect(screen.getByRole('checkbox', { name: /scope merge lookups to a target group/i })).not.toBeChecked();
+      expect(screen.queryByText('Scope group')).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /next/i }));
+      await user.click(screen.getByRole('button', { name: /save/i }));
+      await waitFor(() => expect(requests).toHaveLength(2));
+      expect(await getChannelPipelineRule(970)).toEqual(expect.objectContaining({
+        match_scope_target_group: false, match_scope_group_id: null,
+      }));
+    });
+
     it('shows the Scope group selector when merge scope is on', async () => {
       const user = userEvent.setup();
       mockDataStore.channelGroups.push(
@@ -792,6 +876,7 @@ describe('RuleBuilder', () => {
       expect(
         screen.getByRole('checkbox', { name: /ignore spacing and case differences/i }),
       ).not.toBeChecked();
+      expect(screen.getByText(/Merge Streams with Auto-detect/i)).toBeInTheDocument();
     });
 
     it('round-trips a rule with the flag enabled', async () => {
@@ -1101,6 +1186,7 @@ describe('RuleBuilder', () => {
           quality_tie_break_order: 'desc',
           quality_m3u_tie_break_enabled: true,
           normalization_group_ids: [],
+          required_provider_ids: [],
           skip_struck_streams: true,
           orphan_action: 'move_uncategorized',
           match_scope_target_group: true,
@@ -1503,7 +1589,8 @@ describe('RuleBuilder', () => {
       } as ChannelPipelineRule;
       render(<RuleBuilder rule={rule} onSave={onSave} onCancel={vi.fn()} />);
 
-      expect(screen.getByText(/Dates are inclusive UTC calendar days/)).toBeInTheDocument();
+      expect(screen.getByText('Active date window (optional), in UTC')).toBeInTheDocument();
+      expect(screen.getByText(/Dates are inclusive calendar days in UTC\. To use your local days, choose a timezone in Settings → General → Timezone\./)).toBeInTheDocument();
       expect(screen.getByText(/does not undo prior changes/)).toBeInTheDocument();
       expect(screen.getByLabelText('Start date')).toHaveValue('2026-09-01');
       expect(screen.getByLabelText('End date')).toHaveValue('2027-02-15');
@@ -1515,6 +1602,142 @@ describe('RuleBuilder', () => {
           active_until: '2027-02-15',
         }),
       ));
+    });
+
+    // oo2mx: the dates are days in the Settings timezone, and the editor says which.
+    describe('operator timezone (oo2mx)', () => {
+      const windowedRule = {
+        name: 'Football season',
+        conditions: [{ type: 'always' }],
+        actions: [{ type: 'skip' }],
+        active_from: '2026-09-01',
+        active_until: '2027-02-15',
+      } as ChannelPipelineRule;
+
+      it('names the configured zone, with its Settings label, in the legend, hint and summary', () => {
+        render(
+          <RuleBuilder rule={windowedRule} onSave={vi.fn()} onCancel={vi.fn()} userTimezone="America/Chicago" />,
+        );
+
+        expect(screen.getByText('Active date window (optional), in US: Central Time (CT)')).toBeInTheDocument();
+        expect(screen.getByText(
+          /^Dates are inclusive calendar days in US: Central Time \(CT\), the timezone set in Settings → General → Timezone\. Leaving a date blank/,
+        )).toBeInTheDocument();
+        expect(screen.getByText(/Active from 2026-09-01 through 2027-02-15, in US: Central Time \(CT\)\./)).toBeInTheDocument();
+        expect(screen.queryByText(/in UTC/)).not.toBeInTheDocument();
+      });
+
+      it('names a zone missing from the Settings list by its IANA name', () => {
+        render(
+          <RuleBuilder rule={windowedRule} onSave={vi.fn()} onCancel={vi.fn()} userTimezone="America/Santiago" />,
+        );
+
+        expect(screen.getByText('Active date window (optional), in America/Santiago')).toBeInTheDocument();
+        expect(screen.getByText(/^Dates are inclusive calendar days in America\/Santiago, the timezone set in/))
+          .toBeInTheDocument();
+      });
+
+      // UX review 1: the hint is the date inputs' description, as in Event Sync.
+      it('describes both date inputs with the hint, plus the error while one shows', async () => {
+        const user = userEvent.setup();
+        render(
+          <RuleBuilder
+            rule={{ ...windowedRule, active_from: '2026-09-10', active_until: '2026-09-01' }}
+            onSave={vi.fn()} onCancel={vi.fn()} userTimezone="America/Chicago"
+          />,
+        );
+        const describedText = (input: HTMLElement) => (input.getAttribute('aria-describedby') ?? '')
+          .split(' ').map(i => document.getElementById(i)?.textContent ?? '').join(' | ');
+
+        for (const input of [screen.getByLabelText('Start date'), screen.getByLabelText('End date')]) {
+          expect(describedText(input)).toMatch(/^Dates are inclusive calendar days in US: Central Time \(CT\)/);
+        }
+
+        await user.click(screen.getByRole('button', { name: /save/i }));
+        for (const input of [screen.getByLabelText('Start date'), screen.getByLabelText('End date')]) {
+          await waitFor(() => expect(input).toHaveAttribute('aria-invalid', 'true'));
+          expect(describedText(input)).toMatch(/End date must be on or after start date/);
+          expect(describedText(input)).toMatch(/Dates are inclusive calendar days in US: Central Time \(CT\)/);
+        }
+      });
+
+      it.each([
+        ['unset', ''],
+        ['invalid', 'Not/AZone'],
+      ])('says UTC and points to Settings when the zone is %s', (_label, zone) => {
+        render(<RuleBuilder rule={windowedRule} onSave={vi.fn()} onCancel={vi.fn()} userTimezone={zone} />);
+
+        expect(screen.getByText('Active date window (optional), in UTC')).toBeInTheDocument();
+        expect(screen.getByText(
+          /^Dates are inclusive calendar days in UTC\. To use your local days, choose a timezone in Settings → General → Timezone\./,
+        )).toBeInTheDocument();
+        expect(screen.getByText(/through 2027-02-15, in UTC\./)).toBeInTheDocument();
+      });
+    });
+  });
+
+  describe('required provider coverage', () => {
+    it('requires two providers and includes their stable ids in the save payload', async () => {
+      const user = userEvent.setup();
+      const onSave = vi.fn();
+      const rule = {
+        name: 'Redundant sports',
+        conditions: [{ type: 'always' }],
+        actions: [{ type: 'skip' }],
+      } as ChannelPipelineRule;
+      render(<RuleBuilder rule={rule} onSave={onSave} onCancel={vi.fn()} />);
+
+      await gotoStep(user, 2);
+      await user.click(await screen.findByRole('button', { name: 'Required Providers' }));
+      const providers = await screen.findByRole('group', { name: 'Required Providers' });
+      await user.click(within(providers).getByText('Test Provider 1'));
+      expect(screen.getByText(/select at least two distinct providers/i)).toBeInTheDocument();
+      await user.click(within(providers).getByText('Test Provider 2'));
+      expect(screen.queryByText(/select at least two distinct providers/i)).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: /save/i }));
+
+      await waitFor(() => expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({ required_provider_ids: [1, 2] }),
+      ));
+    });
+
+    it('round-trips configured provider ids when editing', async () => {
+      const user = userEvent.setup();
+      const rule = {
+        name: 'Redundant sports',
+        conditions: [{ type: 'always' }],
+        actions: [{ type: 'skip' }],
+        required_provider_ids: [1, 2],
+      } as ChannelPipelineRule;
+      render(<RuleBuilder rule={rule} onSave={vi.fn()} onCancel={vi.fn()} />);
+
+      await gotoStep(user, 2);
+
+      expect(await screen.findByRole('button', { name: 'Required Providers' }))
+        .toHaveTextContent('2 providers selected');
+    });
+
+    it('routes a one-provider save error to Targeting and focuses the provider control', async () => {
+      const user = userEvent.setup();
+      const onSave = vi.fn();
+      const rule = {
+        name: 'Incomplete coverage',
+        conditions: [{ type: 'always' }],
+        actions: [{ type: 'skip' }],
+        required_provider_ids: [1],
+      } as ChannelPipelineRule;
+      render(<RuleBuilder rule={rule} onSave={onSave} onCancel={vi.fn()} />);
+
+      await gotoStep(user, 3);
+      await user.click(screen.getByRole('button', { name: /^save$/i }));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('rule-step-2')).toHaveAttribute('aria-current', 'step');
+        expect(screen.getByText(/select at least two distinct providers/i)).toBeVisible();
+        expect(screen.getByRole('button', { name: 'Required Providers' })).toHaveFocus();
+      });
+      expect(onSave).not.toHaveBeenCalled();
     });
   });
 });

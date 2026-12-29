@@ -106,6 +106,7 @@ def test_sync_alert_has_for_window_and_annotations(_rules):
     assert "partial" in annotations["description"].lower()
 
 
+@pytest.mark.docs_content
 def test_sync_alert_runbook_exists(_rules):
     alert = _find_alert(_rules, "ecm_task_scheduler", _ALERT_NAME)
     runbook_rel = alert["annotations"]["runbook_url"]

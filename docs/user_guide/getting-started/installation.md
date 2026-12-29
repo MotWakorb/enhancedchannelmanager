@@ -69,11 +69,21 @@ Watchtower, and `docker compose up --force-recreate`.
 1. Decide where `/config` should live on the host: a bind mount
    (`./config:/config`, as in the compose file above) or a named volume
    (`ecm-config:/config`, with a matching top-level `volumes:` entry). Either
-   is durable; a bind mount is easier to browse and back up directly.
+   is durable; a bind mount is easier to browse and back up directly. A
+   `tmpfs` mount (`--tmpfs /config`, or `tmpfs:` in compose, often added
+   alongside `read_only: true`) is **not** durable: it lives in memory and is
+   emptied every time the container stops or restarts.
 2. Start (or recreate) the container with that mount in place.
 3. If you're recreating a container that already holds data you care about,
-   take a backup first (**Settings → Backup & Restore**) before recreating
-   without confirming the mount. ECM's own startup check (next section)
+   copy the whole `/config` directory out first (for example with
+   `docker cp`) before recreating without confirming the mount. Copy while
+   the container is still running, and do not stop or remove it first: a
+   container started with `--rm` is deleted when it stops, and its data goes
+   with it.
+   A Configuration (DBAS) backup from **Settings → Backup & Restore**
+   does not restore ECM's accounts, rules or schedules. The legacy Full
+   Backup restores rules and schedules, but a current one carries no ECM
+   accounts. ECM's own startup check (next section)
    only warns after the fact.
 
 **Result:** the container's own preflight output confirms the mount. See
@@ -105,11 +115,14 @@ instead.
 This exact response (fields and shape) was captured from a running ECM
 instance. `/api/health` is intentionally public. It needs no credentials,
 which is what makes it usable for external health checks and the Docker
-`HEALTHCHECK` the image ships with.
+`HEALTHCHECK` the image ships with. That `HEALTHCHECK` runs every 30 seconds
+after a 120-second start period, and uses the same Python as the startup
+checks: `ECM_PYTHON` if you set it, otherwise the image's own
+`/opt/venv/bin/python`.
 
 ## Going deeper
 
 - [First run](first-run.md): what you'll see the first time you load the UI, and how the preflight checks and config-persistence warning work.
 - The project's root [`README.md`](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/README.md) (in the repository, not part of this published guide): the full compose reference, including the optional MCP server overlay and `PUID`/`PGID`/port environment variables.
-- [Troubleshooting](../troubleshooting/index.md): if the container fails to start or exits immediately after `docker compose up`, this is where the dedicated `container-wont-start.md` article will live once written (tracked separately; not yet published).
+- [The Container Won't Start](../troubleshooting/container-wont-start.md): if the container fails to start or exits immediately after `docker compose up`, this maps each preflight message to its fix. It also covers rescuing data from a container with no mounted `/config`, and QNAP Container Station.
 - [`docs/runbooks/`](https://github.com/MotWakorb/enhancedchannelmanager/tree/main/docs/runbooks) (in the repository, not part of this published guide): operational runbooks for post-install incidents (SLO breaches, rollback procedures).

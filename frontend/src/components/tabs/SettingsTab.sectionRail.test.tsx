@@ -23,6 +23,13 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, within, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+
+vi.mock('../../services/channelNameMappings', () => ({
+  getChannelNameMappings: vi.fn(),
+  saveChannelNameMapping: vi.fn(),
+  deleteChannelNameMapping: vi.fn(),
+}));
 
 vi.mock('../../services/api', () => ({
   getSettings: vi.fn(),
@@ -98,6 +105,7 @@ vi.mock('../DeleteOrphanedGroupsModal', () => ({
 }));
 
 import * as api from '../../services/api';
+import * as mappings from '../../services/channelNameMappings';
 import type { SettingsPage } from '../../hooks';
 import { SettingsTab } from './SettingsTab';
 
@@ -154,10 +162,142 @@ describe('Settings section rail — complete from first paint (bead b32co)', () 
       ['Frequency', 'settings-m3u-digest-section-frequency'],
       ['Content Filters', 'settings-m3u-digest-section-content-filters'],
       ['Account Filter', 'settings-m3u-digest-section-account-filter'],
+      // GH #1069 (bead w17a3): include scoping sits before the exclusions.
+      ['Include Patterns', 'settings-m3u-digest-section-include-patterns'],
       ['Exclude Patterns', 'settings-m3u-digest-section-exclude-patterns'],
       ['Email Recipients', 'settings-m3u-digest-section-email-recipients'],
       ['Discord Notification', 'settings-m3u-digest-section-discord-notification'],
+      // Bead 0m06f.7.2: the digest can also go to generic webhooks.
+      ['Webhook Notification', 'settings-m3u-digest-section-webhook-notification'],
+      // Policy decision of 2026-11-29 (bead ue130): listed before any digest exists.
+      ['Last Digest', 'settings-m3u-digest-section-last-digest'],
     ]);
+  });
+
+  it('explains an empty Last Digest in the section once the digest settings have loaded (bead ue130)', async () => {
+    vi.mocked(api.getM3UDigestSettings).mockResolvedValue({
+      id: 1, enabled: false, frequency: 'daily', email_recipients: [],
+      include_group_changes: true, include_stream_changes: true, show_detailed_list: false,
+      min_changes_threshold: 1, send_to_discord: false,
+      exclude_group_patterns: [], exclude_stream_patterns: [], account_ids: [],
+      last_digest_at: null, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+    } as unknown as Awaited<ReturnType<typeof api.getM3UDigestSettings>>);
+
+    const { container } = renderPage('m3u-digest');
+
+    // The settled card replaces the loading placeholder, so wait on the text
+    // rather than on the section element (which exists from first paint).
+    const hint = await screen.findByText('No digest sent yet.');
+    expect(hint.closest('.settings-section')).toBe(
+      container.querySelector('#settings-m3u-digest-section-last-digest'),
+    );
+  });
+
+  it('lists Probe History with an empty state while the probe-history fetch is still pending (bead ue130)', async () => {
+    vi.mocked(api.getProbeHistory).mockReturnValue(pending());
+
+    const { container } = renderPage('maintenance');
+
+    await expectRail(container, [
+      ['Stream Probing', 'settings-maintenance-section-stream-probing'],
+      ['Reset Probe State', 'settings-maintenance-section-reset-probe-state'],
+      ['Probe History', 'settings-maintenance-section-probe-history'],
+      ['Orphaned Channel Groups', 'settings-maintenance-section-orphaned-channel-groups'],
+      ['Strike Rule', 'settings-maintenance-section-strike-rule'],
+      ['Stale Streams', 'settings-maintenance-section-stale-streams'],
+      ['Auto-Created Channels', 'settings-maintenance-section-auto-created-channels'],
+      ['Channel Groups Diagnostic', 'settings-maintenance-section-channel-groups-diagnostic'],
+      ['Channel Groups With Streams', 'settings-maintenance-section-channel-groups-with-streams'],
+    ]);
+    const section = container.querySelector<HTMLElement>('#settings-maintenance-section-probe-history');
+    // Still pending: the section must not claim there are no runs.
+    expect(within(section as HTMLElement).queryByText('No probe runs yet.')).not.toBeInTheDocument();
+    expect(within(section as HTMLElement).getByText('Loading…')).toBeInTheDocument();
+  });
+
+  it('says "No probe runs yet." only once the probe-history fetch resolves with zero rows (bead ue130)', async () => {
+    vi.mocked(api.getProbeHistory).mockResolvedValue([]);
+
+    const { container } = renderPage('maintenance');
+
+    expect(await screen.findByText('No probe runs yet.')).toBeInTheDocument();
+    const section = container.querySelector<HTMLElement>('#settings-maintenance-section-probe-history');
+    expect(within(section as HTMLElement).queryByText('Loading…')).not.toBeInTheDocument();
+  });
+
+  it('does not claim "No probe runs yet." when the probe-history fetch fails (bead ue130)', async () => {
+    vi.mocked(api.getProbeHistory).mockRejectedValue(new Error('boom'));
+
+    const { container } = renderPage('maintenance');
+
+    expect(await screen.findByText('Probe history could not be loaded.')).toBeInTheDocument();
+    expect(container.textContent).not.toContain('No probe runs yet.');
+  });
+
+  it('keeps the stale Probe History rows and says so when a later reload fails (bead ue130)', async () => {
+    const run = {
+      timestamp: '2026-11-28T10:00:00Z', end_timestamp: '2026-11-28T10:05:00Z', duration_seconds: 300,
+      total: 12, success_count: 10, failed_count: 2, skipped_count: 0, status: 'completed',
+      success_streams: [], failed_streams: [],
+    } as unknown as Awaited<ReturnType<typeof api.getProbeHistory>>[number];
+    vi.mocked(api.getProbeHistory)
+      .mockResolvedValueOnce([run])
+      .mockRejectedValue(new Error('reload failed'));
+    // First poll sees a probe running (arms the poll); the next sees it done,
+    // which is what triggers the history reload.
+    vi.mocked(api.getProbeProgress)
+      .mockResolvedValueOnce({ ...idleProbe, in_progress: true, total: 12, status: 'running' })
+      .mockResolvedValue(idleProbe);
+
+    const { container } = renderPage('maintenance');
+
+    expect(await screen.findByText('Could not refresh probe history.', {}, { timeout: 4000 })).toBeInTheDocument();
+    const section = container.querySelector<HTMLElement>('#settings-maintenance-section-probe-history');
+    expect(section?.querySelectorAll('.probe-history-item')).toHaveLength(1);
+    expect(within(section as HTMLElement).queryByText('No probe runs yet.')).not.toBeInTheDocument();
+  });
+
+  it('mounts the mapping manager with its own CRUD saves and a stable section anchor', async () => {
+    const user = userEvent.setup();
+    vi.mocked(mappings.getChannelNameMappings).mockResolvedValue({ mappings: [] });
+    vi.mocked(mappings.saveChannelNameMapping).mockResolvedValue({ id: 1, preferred_name: 'Stars TV', aliases: ['Stars.TV'] });
+    vi.mocked(mappings.deleteChannelNameMapping).mockResolvedValue(undefined);
+    const { container } = renderPage('normalization');
+    expect(screen.getByRole('heading', { name: 'Mapped channels' })).toBeInTheDocument();
+    await expectRail(container, [
+      ['Default Behavior', 'settings-normalization-section-default-behavior'],
+      ['Country Prefix Format', 'settings-normalization-section-country-prefix-format'],
+      ['Mapped channels', 'settings-normalization-section-mapped-channels'],
+    ]);
+    const manager = within(screen.getByRole('region', { name: 'Mapped channels' }));
+    await user.click(await manager.findByRole('button', { name: 'Add mapping' }));
+    await user.type(manager.getByLabelText('Preferred name'), 'Stars TV');
+    await user.type(manager.getByLabelText('Alternative names (one per line)'), 'Stars.TV');
+    await user.click(manager.getByRole('button', { name: 'Save mapping' }));
+    expect(mappings.saveChannelNameMapping).toHaveBeenCalledWith({ preferred_name: 'Stars TV', aliases: ['Stars.TV'] }, undefined);
+    await user.click(await manager.findByRole('button', { name: 'Edit Stars TV' }));
+    await user.click(manager.getByRole('button', { name: 'Save mapping' }));
+    expect(mappings.saveChannelNameMapping).toHaveBeenLastCalledWith({ preferred_name: 'Stars TV', aliases: ['Stars.TV'] }, 1);
+    await user.click(await manager.findByRole('button', { name: 'Remove Stars TV' }));
+    expect(mappings.deleteChannelNameMapping).toHaveBeenCalledWith(1);
+    expect(await manager.findByText('No mappings defined.')).toBeInTheDocument();
+    expect(api.saveSettings).not.toHaveBeenCalled();
+    expect(screen.queryByRole('status', { name: 'Unsaved settings' })).not.toBeInTheDocument();
+  });
+
+  it('keeps mapping API permission denials visible in Settings without saving', async () => {
+    const user = userEvent.setup();
+    vi.mocked(mappings.getChannelNameMappings).mockResolvedValue({ mappings: [] });
+    vi.mocked(mappings.saveChannelNameMapping).mockRejectedValue(new Error('Admin access required'));
+    renderPage('normalization');
+    const manager = within(screen.getByRole('region', { name: 'Mapped channels' }));
+    await user.click(await manager.findByRole('button', { name: 'Add mapping' }));
+    await user.type(manager.getByLabelText('Preferred name'), 'Stars TV');
+    await user.click(manager.getByRole('button', { name: 'Save mapping' }));
+    expect(await manager.findByRole('alert')).toHaveTextContent('Admin access required');
+    expect(manager.getByLabelText('Preferred name')).toHaveValue('Stars TV');
+    expect(manager.queryByText(/Mapping saved/)).not.toBeInTheDocument();
+    expect(api.saveSettings).not.toHaveBeenCalled();
   });
 
   it('lists every Authentication section while the auth fetch is still pending', async () => {
@@ -181,12 +321,38 @@ describe('Settings section rail — complete from first paint (bead b32co)', () 
     const { container } = renderPage('mcp-settings');
 
     expect(screen.getByText('Loading MCP settings...')).toBeInTheDocument();
-    // "Connection" and "Available Tools" are gated on a key being configured,
-    // which is data, not loading — deliberately not listed here (bead ue130).
+    // "Connection" and "Available Tools" are listed even before a key exists
+    // (policy decision of 2026-11-29, bead ue130): the rail is a stable map of the page.
     await expectRail(container, [
       ['Server Status', 'settings-mcp-settings-section-server-status'],
       ['API Key', 'settings-mcp-settings-section-api-key'],
+      ['Connection', 'settings-mcp-settings-section-connection'],
+      ['Available Tools', 'settings-mcp-settings-section-available-tools'],
     ]);
+  });
+
+  it('keeps Connection and Available Tools in the rail with in-section empty states when no MCP key is configured (bead ue130)', async () => {
+    vi.mocked(api.getSettings).mockResolvedValue(
+      { mcp_api_key_configured: false } as unknown as Awaited<ReturnType<typeof api.getSettings>>,
+    );
+    vi.mocked(api.getMCPStatus).mockReturnValue(pending());
+
+    const { container } = renderPage('mcp-settings');
+
+    await waitFor(() => {
+      expect(screen.queryByText('Loading MCP settings...')).not.toBeInTheDocument();
+    });
+    await expectRail(container, [
+      ['Server Status', 'settings-mcp-settings-section-server-status'],
+      ['API Key', 'settings-mcp-settings-section-api-key'],
+      ['Connection', 'settings-mcp-settings-section-connection'],
+      ['Available Tools', 'settings-mcp-settings-section-available-tools'],
+    ]);
+    const connection = container.querySelector<HTMLElement>('#settings-mcp-settings-section-connection');
+    expect(within(connection as HTMLElement).getByText('Generate a key above.')).toBeInTheDocument();
+    const tools = container.querySelector<HTMLElement>('#settings-mcp-settings-section-available-tools');
+    // The static catalog renders with no key at all.
+    expect(tools?.querySelectorAll('.mcp-tool-card').length).toBeGreaterThan(0);
   });
 });
 
@@ -242,6 +408,7 @@ describe('Settings section rail — the probe-progress banner is not a section (
     await expectRail(container, [
       ['Stream Probing', 'settings-maintenance-section-stream-probing'],
       ['Reset Probe State', 'settings-maintenance-section-reset-probe-state'],
+      ['Probe History', 'settings-maintenance-section-probe-history'],
       ['Orphaned Channel Groups', 'settings-maintenance-section-orphaned-channel-groups'],
       ['Strike Rule', 'settings-maintenance-section-strike-rule'],
       ['Stale Streams', 'settings-maintenance-section-stale-streams'],

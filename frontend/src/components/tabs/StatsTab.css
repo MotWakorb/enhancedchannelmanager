@@ -362,7 +362,7 @@
    Watched Channels", "Bandwidth Usage"). They are tracked uppercase captions
    over a hairline rule, the `.list-header` idiom rather than a card title, and
    they take the MICRO role: a documented deviation from "all panel titles take
-   the section role" (PO decision 3, bead enhancedchannelmanager-6z299), made
+   the section role" (policy decision 3, bead enhancedchannelmanager-6z299), made
    because at 14px/600/uppercase they were off-scale in both directions, too
    big for a caption and too shouty for a heading.
 
@@ -716,7 +716,7 @@
 }
 
 .stat-value.speed-good {
-  color: var(--success-text);
+  color: var(--success);
 }
 
 .stat-value.speed-warning {
@@ -779,7 +779,7 @@
   display: flex;
   align-items: center;
   gap: 0.25rem;
-  color: var(--accent, #646cff);
+  color: var(--accent-primary);
   font-weight: 500;
 }
 
@@ -845,7 +845,7 @@
   justify-content: center;
   padding: 0.25rem;
   background: transparent;
-  border: 1px solid var(--border-color, #3a3a5a);
+  border: 1px solid var(--border-primary);
   border-radius: var(--radius-sm, 4px);
   color: var(--text-secondary);
   cursor: pointer;
@@ -1196,8 +1196,8 @@
 }
 
 .top-watched-toggle .toggle-btn.active {
-  background: var(--color-primary);
-  color: var(--color-primary-text);
+  background: var(--button-primary-bg);
+  color: var(--button-primary-text);
 }
 
 .top-watched-list {

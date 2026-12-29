@@ -31,6 +31,21 @@ from models import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _drop_restored_settings_from_cache():
+    """Clear the process settings cache after each test.
+
+    A restore test points ``CONFIG_FILE`` at ``tmp_path`` and patches the
+    router's ``clear_settings_cache``, but ``save_settings`` still caches what
+    it wrote. Without this, the restored ``admin``/``pass`` stays in
+    ``config._cached_settings`` for every later test on the worker, and the
+    credential scrubbers sweep it from unrelated text
+    (bead enhancedchannelmanager-x7z20).
+    """
+    yield
+    config_mod.clear_settings_cache()
+
+
 def _write_empty_journal_db(path):
     """A REAL, empty SQLite database at ``path``.
 
@@ -765,7 +780,7 @@ class TestRestoreInitialIdentityGate:
     async def test_refuses_anonymous_when_operator_disabled_auth(
         self, async_client, test_session
     ):
-        """bead jy006, PO decision 2026-08-13 — REVERSED from what shipped here.
+        """bead jy006, policy decision of 2026-08-13 — REVERSED from what shipped here.
 
         This test asserted 200 until bead jy006. The reasoning then was that
         ``RequireAdminIfEnabled`` already serves anonymous callers on an
@@ -1070,7 +1085,12 @@ class TestExportYaml:
         # the dispatcharr blob (zt3kf — explicit per-category isolation, not a
         # shared connectivity-style failure).
         assert "_warning" in dispatcharr["m3u_accounts"]
-        assert "Connection refused" in dispatcharr["m3u_accounts"]["_warning"]
+        # bead enhancedchannelmanager-f88y3.11 (security review): the stub no
+        # longer carries the exception's own text, which can name a provider
+        # URL with credentials; an error with no upstream status gets fixed text.
+        assert dispatcharr["m3u_accounts"]["_warning"] == (
+            "Failed to fetch m3u_accounts — check server logs for details"
+        )
         # Sibling categories requested in the SAME call are unaffected.
         assert dispatcharr["epg_sources"] == [{"id": 1, "name": "EPG1", "url": "http://epg"}]
         assert dispatcharr["channel_groups"] == [{"id": 1, "name": "News"}]
@@ -1665,12 +1685,16 @@ class TestRestoreYaml:
 
     @pytest.mark.asyncio
     async def test_settings_restore_preserves_redacted(self, async_client, test_session):
-        """Redacted password fields are kept from existing settings."""
+        """Redacted password fields are kept from existing settings.
+
+        The stored url is the archive's: a url the archive moves clears the
+        kept Dispatcharr secrets instead (bead vbbhy).
+        """
         content = _make_yaml_export()
 
         mock_settings = MagicMock()
         mock_settings.model_dump.return_value = {
-            "url": "http://old:9191",
+            "url": "http://test:9191",
             "username": "old_user",
             "password": "real_password",
             "smtp_password": "real_smtp",
@@ -2089,6 +2113,7 @@ class TestZipExportRedaction:
         smtp_password_literal = "TOPSECRET-SMTP-LITERAL-XYZ"
         webhook_url_literal = "https://discord.example/leakme-WEBHOOK-XYZ"
         bot_token_literal = "tg-bot-LEAK-XYZ"
+        ntfy_token_literal = "ntfy-token-LEAK-XYZ"
         _create_journal_db_with_alert_methods(db_file, [
             {
                 "id": 1,
@@ -2113,6 +2138,16 @@ class TestZipExportRedaction:
                 "method_type": "telegram",
                 "config": {"bot_token": bot_token_literal, "chat_id": "1234"},
             },
+            {
+                "id": 4,
+                "name": "ntfy Alerts",
+                "method_type": "ntfy",
+                "config": {
+                    "server_url": "https://ntfy.example.test/base",
+                    "topic": "ecm",
+                    "access_token": ntfy_token_literal,
+                },
+            },
         ])
 
         mock_engine = MagicMock()
@@ -2129,7 +2164,7 @@ class TestZipExportRedaction:
         assert response.status_code == 200
         # The whole archive payload must not contain any of the raw secrets.
         archive_bytes = response.content
-        for literal in (smtp_password_literal, webhook_url_literal, bot_token_literal):
+        for literal in (smtp_password_literal, webhook_url_literal, bot_token_literal, ntfy_token_literal):
             assert literal.encode() not in archive_bytes, (
                 f"raw alert_methods credential {literal!r} leaked into the ZIP"
             )
@@ -2153,6 +2188,9 @@ class TestZipExportRedaction:
         assert configs[1]["host"] == "smtp.example.com"  # non-cred preserved
         assert configs[2]["webhook_url"] == "***REDACTED***"
         assert configs[3]["bot_token"] == "***REDACTED***"
+        assert configs[4]["access_token"] == "***REDACTED***"
+        assert configs[4]["server_url"] == "https://ntfy.example.test/base"
+        assert configs[4]["topic"] == "***REDACTED***"
         # ``chat_id`` was asserted here as "non-cred preserved". Bead …-gi4zn
         # reclassifies it: a Telegram chat id is a bearer capability to post
         # into a chat, which is why the SETTINGS-level ``telegram_chat_id`` is
@@ -2193,10 +2231,12 @@ class TestZipRestoreRedactionAware:
         db_file = tmp_path / "journal.db"
 
         # Build a ZIP whose settings.json carries the redacted sentinels and a
-        # *new* url/username — those non-cred fields must override; the creds
-        # must survive from the existing on-disk file.
+        # *new* username — that non-cred field must override; the creds must
+        # survive from the existing on-disk file. The url is the stored one: a
+        # url the archive moves clears the kept Dispatcharr secrets instead
+        # (bead vbbhy, tests/routers/test_vbbhy_restore_secret_destination.py).
         zipped_settings = json.dumps({
-            "url": "http://restored:9191",
+            "url": "http://old:9191",
             "username": "restored_user",
             "password": "***REDACTED***",
             "api_key": "***REDACTED***",
@@ -2228,7 +2268,7 @@ class TestZipRestoreRedactionAware:
         assert restored["telegram_bot_token"] == "EXISTING-TG-9999"
         assert restored["mcp_api_key"] == "EXISTING-MCP-9999"
         # Non-credential fields took the restored values
-        assert restored["url"] == "http://restored:9191"
+        assert restored["url"] == "http://old:9191"
         assert restored["username"] == "restored_user"
 
     @pytest.mark.asyncio
@@ -2313,6 +2353,59 @@ class TestZipRestoreRedactionAware:
         assert by_id[2][1]["webhook_url"] == existing_webhook
 
     @pytest.mark.asyncio
+    async def test_real_restore_endpoint_does_not_transplant_ntfy_on_row_id_collision(
+        self, async_client, tmp_path
+    ):
+        settings_file = tmp_path / "settings.json"
+        settings_file.write_text(json.dumps({"url": "http://test:9191"}))
+        db_file = tmp_path / "journal.db"
+        local_topic = "local-private-topic"
+        local_token = "<local-private-token>"
+        _create_journal_db_with_alert_methods(db_file, [{
+            "id": 1,
+            "name": "Local ntfy",
+            "method_type": "ntfy",
+            "config": {
+                "server_url": "https://ntfy.example.test",
+                "topic": local_topic,
+                "access_token": local_token,
+            },
+        }])
+
+        zipped_db = tmp_path / "zipped-journal.db"
+        _create_journal_db_with_alert_methods(zipped_db, [{
+            "id": 1,
+            "name": "Colliding SMTP",
+            "method_type": "smtp",
+            "config": {"host": "smtp.archive", "password": "***REDACTED***"},
+        }])
+        backup = _make_backup_zip(db_content=zipped_db.read_bytes())
+
+        with patch("routers.backup.CONFIG_DIR", tmp_path), \
+             patch("routers.backup.CONFIG_FILE", settings_file), \
+             patch("routers.backup.JOURNAL_DB_FILE", db_file), \
+             patch("routers.backup.close_db"), \
+             patch("routers.backup.init_db"), \
+             patch("routers.backup.clear_settings_cache"), \
+             patch("routers.backup.reset_client"):
+            response = await async_client.post(
+                "/api/backup/restore",
+                files={"file": ("backup.zip", backup, "application/zip")},
+            )
+
+        assert response.status_code == 200
+        conn = sqlite3.connect(str(db_file))
+        try:
+            method_type, config = conn.execute(
+                "SELECT method_type, config FROM alert_methods WHERE id=1"
+            ).fetchone()
+        finally:
+            conn.close()
+        assert method_type == "smtp"
+        assert local_topic not in config
+        assert local_token not in config
+
+    @pytest.mark.asyncio
     async def test_zip_restore_legacy_non_redacted_preserves_only_destination_mcp_key(
         self, async_client, tmp_path
     ):
@@ -2360,3 +2453,7 @@ class TestZipRestoreRedactionAware:
         assert restored["password"] == "raw-restored-pass"
         assert restored["smtp_password"] == "raw-restored-smtp"
         assert restored["mcp_api_key"] == "destination-mcp-key"
+
+
+# Bead 1pqgo: a restore looks up an archived outbound host; never on the network.
+pytestmark = pytest.mark.usefixtures("no_real_dns")

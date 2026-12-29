@@ -1,0 +1,22 @@
+2026-12-11T23:51:07.5954374Z ........................................................................ [ 99%]
+2026-12-11T23:51:45.1879735Z ........................................................................ [ 99%]
+2026-12-11T23:51:45.3502067Z ..sssssssssssssssssssssssssssssssss..................................... [ 99%]
+2026-12-11T23:52:05.1201841Z .........................ssssssssssssssssss...........                   [100%]
+2026-12-11T23:52:05.1202395Z =================================== FAILURES ===================================
+2026-12-11T23:52:05.1203003Z _ TestCollisionLookupIsLinear.test_ten_thousand_channels_and_a_thousand_restores_is_fast _
+2026-12-11T23:52:05.1203683Z [gw2] linux -- Python 3.12.16 /opt/hostedtoolcache/Python/3.12.16/x64/bin/python
+2026-12-11T23:52:05.1204440Z tests/unit/test_96wbv_merge_rollback_numbers_warn.py:448: in test_ten_thousand_channels_and_a_thousand_restores_is_fast
+2026-12-11T23:52:05.1205048Z     assert elapsed < 0.5, elapsed
+2026-12-11T23:52:05.1205361Z E   AssertionError: 0.8988682010000275
+2026-12-11T23:52:05.1205836Z E   assert 0.8988682010000275 < 0.5
+2026-12-11T23:52:05.1218694Z ================================ tests coverage ================================
+2026-12-11T23:52:05.1219290Z _______________ coverage: platform linux, python 3.12.16-final-0 _______________
+2026-12-11T23:52:05.8311868Z SKIPPED [3] tests/unit/test_stream_probe_io_timeout.py:622: ffprobe/ffmpeg not installed (present in the ECM image)
+2026-12-11T23:52:05.8312419Z SKIPPED [3] tests/unit/test_stream_probe_io_timeout.py:647: ffprobe/ffmpeg not installed (present in the ECM image)
+2026-12-11T23:52:05.8312978Z SKIPPED [1] tests/unit/test_stream_probe_io_timeout.py:690: ffprobe/ffmpeg not installed (present in the ECM image)
+2026-12-11T23:52:05.8313535Z SKIPPED [3] tests/unit/test_stream_probe_io_timeout.py:707: ffprobe/ffmpeg not installed (present in the ECM image)
+2026-12-11T23:52:05.8314087Z SKIPPED [3] tests/unit/test_stream_probe_io_timeout.py:733: ffprobe/ffmpeg not installed (present in the ECM image)
+2026-12-11T23:52:05.8314911Z FAILED tests/unit/test_96wbv_merge_rollback_numbers_warn.py::TestCollisionLookupIsLinear::test_ten_thousand_channels_and_a_thousand_restores_is_fast - AssertionError: 0.8988682010000275
+2026-12-11T23:52:05.8315516Z assert 0.8988682010000275 < 0.5
+2026-12-11T23:52:05.8315790Z 1 failed, 25072 passed, 109 skipped in 663.97s (0:11:03)
+2026-12-11T23:52:07.7383626Z ##[error]Process completed with exit code 1.

@@ -45,14 +45,16 @@ import json
 import logging
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi import status as http_status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 import journal
+import journal_residue
 from auth import RequireAdminIfEnabled, RequireAuthIfEnabled
 from database import get_session
+from log_utils import redact_exception
 from models import ChannelPipelineRule, EventSyncExclusion
 from services.event_sync_review_store import now_epoch_ms
 
@@ -104,6 +106,9 @@ class EventSyncExclusionRecord(BaseModel):
     # True on POST responses when the fingerprint already existed and the
     # stored row was returned instead of a duplicate being created.
     already_existed: bool = False
+    # Journal rows this request could not write (bead ftidn). Always 0 on a
+    # read, and on a POST that found an existing row (nothing was journaled).
+    journalRowsUnwritten: int = 0
 
 
 class EventSyncExclusionsListResponse(BaseModel):
@@ -150,7 +155,7 @@ def _actor_token_id(user) -> str:
 
 
 def _journal_exclusion(row: EventSyncExclusion, action_type: str,
-                       actor: str) -> None:
+                       actor: str) -> bool:
     """Write the exclusion audit entry (category event_sync).
 
     Best-effort by journal.log_entry's own contract — the DB row is the
@@ -168,22 +173,30 @@ def _journal_exclusion(row: EventSyncExclusion, action_type: str,
         "note": row.note,
         "actor_token_id": actor,
     }
-    journal.log_entry(
-        category="event_sync",
-        action_type=action_type,
-        entity_id=row.id,
-        entity_name=(
-            evidence.get("stream_name") or f"exclusion {row.id}"
+    # Whether the row was written (bead ftidn): the create and delete
+    # responses both carry it as journalRowsUnwritten (the delete since bead
+    # hjtln.7), and a lost row is logged at ERROR.
+    return journal_residue.note(
+        journal.log_entry(
+            category="event_sync",
+            action_type=action_type,
+            entity_id=row.id,
+            entity_name=(
+                evidence.get("stream_name") or f"exclusion {row.id}"
+            ),
+            description=(
+                f"Never-attach exclusion {verb}: stream "
+                f"'{evidence.get('stream_name', '?')}' ↔ master "
+                f"'{evidence.get('master_channel_name', '?')}' "
+                f"(rule '{evidence.get('rule_name', row.rule_id)}')"
+            ),
+            before_value=None if action_type == "exclusion_create" else payload,
+            after_value=payload if action_type == "exclusion_create" else None,
+            user_initiated=True,
         ),
-        description=(
-            f"Never-attach exclusion {verb}: stream "
-            f"'{evidence.get('stream_name', '?')}' ↔ master "
-            f"'{evidence.get('master_channel_name', '?')}' "
-            f"(rule '{evidence.get('rule_name', row.rule_id)}')"
-        ),
-        before_value=None if action_type == "exclusion_create" else payload,
-        after_value=payload if action_type == "exclusion_create" else None,
-        user_initiated=True,
+        kind=journal_residue.MUTATION,
+        context=f"{action_type} exclusion {row.id}",
+        log_tag="EVENT-SYNC",
     )
 
 
@@ -301,9 +314,9 @@ async def create_event_sync_exclusion(
         db.commit()
     except Exception as e:  # noqa: BLE001
         db.rollback()
-        logger.exception(
+        logger.error(
             "[EVENT-SYNC] exclusion create failed to persist "
-            "(rule=%s): %s", body.rule_id, e,
+            "(rule=%s): %s", body.rule_id, redact_exception(e),
         )
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -311,12 +324,14 @@ async def create_event_sync_exclusion(
         )
     db.refresh(row)
 
-    _journal_exclusion(row, "exclusion_create", actor)
+    journaled = _journal_exclusion(row, "exclusion_create", actor)
     logger.info(
         "[EVENT-SYNC] exclusion created: id=%s rule=%s provider=%s actor=%s",
         row.id, row.rule_id, row.provider_id, actor,
     )
-    return EventSyncExclusionRecord(**_record_to_dict(row))
+    return EventSyncExclusionRecord(
+        **_record_to_dict(row), journalRowsUnwritten=0 if journaled else 1,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -324,15 +339,20 @@ async def create_event_sync_exclusion(
 # ---------------------------------------------------------------------------
 
 
-@router.delete("/{exclusion_id}", status_code=http_status.HTTP_204_NO_CONTENT)
+@router.delete("/{exclusion_id}")
 async def delete_event_sync_exclusion(
     exclusion_id: int,
     db: Session = Depends(get_session),
     user=RequireAdminIfEnabled,
-) -> Response:
+) -> dict:
     """Remove a standing order — the pairing becomes matchable again on the
     next run/preview (nothing is re-attached here; the idempotent run is
-    the applier, exactly as with review accepts)."""
+    the applier, exactly as with review accepts).
+
+    Answers ``200`` with ``{"journalRowsUnwritten": n}`` (bead hjtln.7, PO
+    decision 2026-11-29; it was a body-free ``204``). ``n`` is ``0`` normally
+    and ``1`` when the Journal row could not be written, which is also logged
+    at ERROR by identifier."""
     row = db.query(EventSyncExclusion).filter(
         EventSyncExclusion.id == exclusion_id
     ).first()
@@ -344,15 +364,15 @@ async def delete_event_sync_exclusion(
 
     actor = _actor_token_id(user)
     # Journal BEFORE the delete so the entry can read the row's evidence.
-    _journal_exclusion(row, "exclusion_delete", actor)
+    journaled = _journal_exclusion(row, "exclusion_delete", actor)
     db.delete(row)
     try:
         db.commit()
     except Exception as e:  # noqa: BLE001
         db.rollback()
-        logger.exception(
+        logger.error(
             "[EVENT-SYNC] exclusion delete failed to persist (id=%s): %s",
-            exclusion_id, e,
+            exclusion_id, redact_exception(e),
         )
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -362,4 +382,6 @@ async def delete_event_sync_exclusion(
         "[EVENT-SYNC] exclusion removed: id=%s rule=%s actor=%s",
         exclusion_id, row.rule_id, actor,
     )
-    return Response(status_code=http_status.HTTP_204_NO_CONTENT)
+    # Bead hjtln.7: the lost-row count rides on the 200 (ftidn contract);
+    # _journal_exclusion has already logged a lost row at ERROR.
+    return {"journalRowsUnwritten": 0 if journaled else 1}

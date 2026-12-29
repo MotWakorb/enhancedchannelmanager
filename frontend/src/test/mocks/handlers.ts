@@ -5,6 +5,7 @@
  * enabling realistic API testing without a backend.
  */
 import { http, HttpResponse } from 'msw'
+import type { ExecutionLogEntry, ExecutionLogFilterCategory, RollbackNotReverted } from '../../types/channelPipeline'
 
 // API base URL
 const API_BASE = '/api'
@@ -168,6 +169,8 @@ export function createMockChannelPipelineExecution(overrides: Partial<MockChanne
   const id = overrides.id ?? nextId()
   return {
     id,
+    rule_id: overrides.rule_id ?? null,
+    rule_name: overrides.rule_name ?? null,
     mode: overrides.mode ?? 'execute',
     triggered_by: overrides.triggered_by ?? 'manual',
     started_at: overrides.started_at ?? new Date().toISOString(),
@@ -187,12 +190,24 @@ export function createMockChannelPipelineExecution(overrides: Partial<MockChanne
     dry_run_results: overrides.dry_run_results ?? undefined,
     rolled_back_at: overrides.rolled_back_at ?? undefined,
     rolled_back_by: overrides.rolled_back_by ?? undefined,
+    rollback_incomplete: overrides.rollback_incomplete ?? false,
+    rollback_not_reverted: overrides.rollback_not_reverted ?? null,
     error: overrides.error ?? undefined,
     has_snapshot: overrides.has_snapshot ?? false,
     has_non_reversible_profile_changes: overrides.has_non_reversible_profile_changes ?? false,
     warnings: overrides.warnings ?? undefined,
     is_event_sync: overrides.is_event_sync ?? false,
     event_sync_summary: overrides.event_sync_summary ?? undefined,
+    run_scope: overrides.run_scope ?? 'all',
+    selected_rule_integrity: overrides.selected_rule_integrity ?? 'not_selected',
+    selected_rule_ids: overrides.selected_rule_ids ?? [],
+    selected_rule_outcomes: overrides.selected_rule_outcomes ?? [],
+    execution_log: overrides.execution_log ?? undefined,
+    execution_log_total: overrides.execution_log_total ?? undefined,
+    execution_log_filtered_total: overrides.execution_log_filtered_total ?? undefined,
+    execution_log_filter_counts: overrides.execution_log_filter_counts ?? undefined,
+    execution_log_limit: overrides.execution_log_limit ?? undefined,
+    execution_log_offset: overrides.execution_log_offset ?? undefined,
   }
 }
 
@@ -340,12 +355,14 @@ interface MockChannelPipelineRule {
 
 interface MockChannelPipelineExecution {
   id: number
+  rule_id: number | null
+  rule_name: string | null
   mode: 'execute' | 'dry_run'
   triggered_by: 'manual' | 'scheduled' | 'm3u_refresh'
   started_at: string
   completed_at: string | null
   duration_seconds: number | null
-  status: 'running' | 'completed' | 'completed_with_errors' | 'failed' | 'rolled_back' | 'capped' | 'abandoned'
+  status: 'running' | 'completed' | 'completed_with_errors' | 'failed' | 'rolled_back' | 'capped' | 'abandoned' | 'interrupted'
   streams_evaluated: number
   streams_matched: number
   channels_created: number
@@ -356,9 +373,17 @@ interface MockChannelPipelineExecution {
   streams_excluded: number
   created_entities: object[]
   modified_entities: object[]
+  execution_log?: ExecutionLogEntry[]
+  execution_log_total?: number
+  execution_log_filtered_total?: number
+  execution_log_filter_counts?: Partial<Record<ExecutionLogFilterCategory, number>>
+  execution_log_limit?: number
+  execution_log_offset?: number
   dry_run_results?: object[]
   rolled_back_at?: string
   rolled_back_by?: string
+  rollback_incomplete?: boolean
+  rollback_not_reverted?: RollbackNotReverted | null
   error?: string
   /** ADR-010 §D6 — true when a pre-run ChannelPipelineSnapshot row exists. */
   has_snapshot?: boolean
@@ -382,6 +407,16 @@ interface MockChannelPipelineExecution {
         channel_ids: number[]
         message: string
       }
+    | {
+        /** GH #1018 — predicted (dry-run) pending-merge deferrals. */
+        type: 'pending_merge_deferral_predicted'
+        predicted: true
+        stream_count: number
+        action_count: number
+        pending_merge_ids: number[]
+        new_row_count: number
+        message: string
+      }
   )[]
   /** enhancedchannelmanager-7wuhd — pure-event_sync run flag. */
   is_event_sync?: boolean
@@ -399,6 +434,30 @@ interface MockChannelPipelineExecution {
     review_enqueued?: number
     capped?: boolean
     cap_overage?: number
+  }[]
+  run_scope?: 'all' | 'single' | 'selected'
+  selected_rule_integrity?: 'not_selected' | 'valid' | 'corrupt'
+  selected_rule_ids?: number[]
+  selected_rule_outcomes?: {
+    rule_id: number
+    rule_name: string
+    rule_kind: 'standard' | 'event_sync'
+    status:
+      | 'pending'
+      | 'running'
+      | 'completed'
+      | 'completed_with_errors'
+      | 'skipped'
+      | 'capped'
+      | 'failed'
+      | 'interrupted'
+      | 'not_run'
+      | 'abandoned'
+    match_count?: number
+    attach_count?: number
+    error_count?: number
+    skip_reason?: string
+    cap_reason?: string
   }[]
 }
 
@@ -512,6 +571,10 @@ export function resetMockDataStore(): void {
 // =============================================================================
 
 export const handlers = [
+  http.post('/api/normalization/mappings/resolve', async ({ request }) => {
+    const { texts } = await request.json() as { texts: string[] };
+    return HttpResponse.json({ results: [...new Set(texts)].map(original => ({ original, preferred_name: null })) });
+  }),
   // -------------------------------------------------------------------------
   // Auth (no-auth mode — tests run with require_auth=false so no user is needed)
   // -------------------------------------------------------------------------
@@ -1186,6 +1249,34 @@ export const handlers = [
     )
   }),
 
+  http.post(`${API_BASE}/channel-pipeline/run-selected`, async ({ request }) => {
+    const body = await request.json() as { dry_run?: boolean; rule_ids?: number[] }
+    const outcomes = (body.rule_ids ?? []).map(ruleId => {
+      const rule = mockDataStore.channelPipelineRules.find(item => item.id === ruleId)
+      return {
+        rule_id: ruleId,
+        rule_name: rule?.name ?? `Rule ${ruleId}`,
+        rule_kind: rule?.event_sync_config ? 'event_sync' as const : 'standard' as const,
+        status: 'completed' as const,
+        match_count: 0,
+        error_count: 0,
+      }
+    })
+    const execution = createMockChannelPipelineExecution({
+      mode: body.dry_run ? 'dry_run' : 'execute',
+      status: 'completed',
+      run_scope: 'selected',
+      selected_rule_integrity: 'valid',
+      selected_rule_ids: body.rule_ids ?? [],
+      selected_rule_outcomes: outcomes,
+    })
+    mockDataStore.channelPipelineExecutions.unshift(execution)
+    return HttpResponse.json(
+      { execution_id: execution.id, status: 'running', message: 'started' },
+      { status: 202 },
+    )
+  }),
+
   http.post(`${API_BASE}/channel-pipeline/rules/:ruleId/run`, async ({ params, request }) => {
     // bd-enfsy: 202 + poll for the per-rule run too.
     const ruleId = parseInt(params.ruleId as string)
@@ -1209,6 +1300,26 @@ export const handlers = [
       },
       { status: 202 }
     )
+  }),
+
+  // Bead hjtln.30: the read-only rollback preview. Nothing to warn about by
+  // default; tests that need overwrites override this handler.
+  http.get(`${API_BASE}/channel-pipeline/executions/:id/rollback-preview`, ({ params }) => {
+    const id = parseInt(params.id as string)
+    const execution = mockDataStore.channelPipelineExecutions.find(e => e.id === id)
+    if (!execution) {
+      return HttpResponse.json({ detail: 'Execution not found' }, { status: 404 })
+    }
+    return HttpResponse.json({
+      success: true,
+      execution_id: id,
+      field_restores_checked: false,
+      overwritten_field_changes: [],
+      skipped_field_restores: [],
+      stream_list_changes: [],
+      number_collisions: [],
+      number_collisions_checked: false,
+    })
   }),
 
   http.post(`${API_BASE}/channel-pipeline/executions/:id/rollback`, ({ params }) => {

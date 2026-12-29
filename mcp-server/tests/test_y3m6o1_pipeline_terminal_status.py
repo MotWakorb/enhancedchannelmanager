@@ -52,10 +52,11 @@ async def _run(mock_client) -> str:
 # (alembic 0039 + finalization branches in channel_pipeline_engine.py + the
 # 'abandoned' crash-reconciliation transition in task_engine, GH #473). This is
 # the EXHAUSTIVE persisted-terminal set — keep it in sync with
-# tools.channel_pipeline._TERMINAL_STATUSES.
+# tools.channel_pipeline._TERMINAL_STATUSES. 'interrupted' is the
+# graceful-shutdown counterpart of 'abandoned' (GH #1206).
 _ALL_TERMINAL = [
     "completed", "failed", "rolled_back", "capped", "completed_with_errors",
-    "abandoned",
+    "abandoned", "interrupted",
 ]
 
 
@@ -155,6 +156,33 @@ async def test_abandoned_surfaces_interrupted_outcome():
     assert "circuit breaker" in result
     # Not silently reported as a clean completion.
     assert "complete (execution_id=15)" not in result
+
+
+@pytest.mark.asyncio
+async def test_interrupted_surfaces_clean_shutdown_without_breaker_claim():
+    """GH #1206: a run cut off by a graceful shutdown is INTERRUPTED. The
+    summary carries its message and says the breaker was NOT tripped, instead
+    of the abandoned run's "this trips the circuit breaker" note."""
+    kickoff = {"execution_id": 16, "status": "running"}
+    interrupted_msg = (
+        "Interrupted: ECM was shut down (a graceful stop, for example a "
+        "container update) while this run was in progress."
+    )
+    final = {
+        "id": 16, "status": "interrupted", "mode": "execute",
+        "streams_evaluated": 0, "streams_matched": 0, "channels_created": 0,
+        "duration_seconds": 0.0, "error_message": interrupted_msg,
+    }
+    mock_client = _client(side_effect=[kickoff, final])
+    with patch("tools.channel_pipeline._poll_sleep", new=AsyncMock(return_value=None)):
+        result = await _run(mock_client)
+
+    assert "still running after" not in result
+    assert "INTERRUPTED" in result
+    assert interrupted_msg in result
+    assert "circuit breaker was not tripped" in result
+    assert "this trips the run-on-refresh circuit breaker" not in result
+    assert "complete (execution_id=16)" not in result
 
 
 @pytest.mark.asyncio

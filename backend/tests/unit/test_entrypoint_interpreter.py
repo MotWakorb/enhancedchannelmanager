@@ -49,6 +49,10 @@ PATH_TAIL = "/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 # answers --version with a reassuring string, can report sys.prefix, and has
 # none of ECM's packages.
 DECOY_PYTHON3 = """#!/bin/sh
+# Root-run probes pass -I (bead f88y3.3); the decoy accepts it like python.
+if [ "$1" = "-I" ]; then
+    shift
+fi
 if [ "$1" = "--version" ]; then
     echo "Python 3.12.13"
     exit 0
@@ -61,6 +65,14 @@ if [ "$1" = "-c" ]; then
 fi
 exit 1
 """
+
+
+_ANSI = re.compile(r"(\x1b|\\033)\[[0-9;]*m")
+
+
+def _plain_lines(out):
+    """Output lines with colour codes removed, real or literal."""
+    return [_ANSI.sub("", line) for line in out.splitlines()]
 
 
 def _preflight_prelude():
@@ -131,12 +143,21 @@ def launcherless_path(tmp_path):
     """
     bin_dir = tmp_path / "launcherless-bin"
     bin_dir.mkdir()
-    for tool in ("cut",):
-        src = shutil.which(tool)
-        assert src, f"{tool} not found on the test host"
-        (bin_dir / tool).symlink_to(src)
-    assert shutil.which("uvicorn", path=str(bin_dir)) is None
-    return str(bin_dir)
+    links = []
+    try:
+        for tool in ("cut",):
+            src = shutil.which(tool)
+            assert src, f"{tool} not found on the test host"
+            (bin_dir / tool).symlink_to(src)
+            links.append(bin_dir / tool)
+        assert shutil.which("uvicorn", path=str(bin_dir)) is None
+        yield str(bin_dir)
+    finally:
+        # Host-tool links point outside tmp_path; leave none for a results
+        # upload to follow (bead enhancedchannelmanager-nz8q4).
+        for link in links:
+            if link.is_symlink():
+                link.unlink()
 
 
 class TestPreflightUnderStrippedPath:
@@ -200,7 +221,36 @@ class TestFailureDiagnostics:
         # Whether the image virtualenv is still where ECM expects it
         assert "/opt/venv/bin/python: MISSING" in out
         # And what the operator should do about it
-        assert "bind-mount over /opt/venv" in out
+        assert "volume mounted over /opt/venv" in out
+
+    def test_dump_lines_are_detail_not_routine_status(self, decoy_path):
+        # Bead 4ysp0 (2): every diagnostic line used the blue "→" routine
+        # status glyph, a wall of FYI under the one red line that mattered.
+        # The dump is now indented detail belonging to the error above it.
+        _rc, out = _run_check_python({"PATH": decoy_path})
+        lines = _plain_lines(out)
+        dump = [l for l in lines if "resolved python :" in l or "sys.prefix" in l]
+        assert dump and all(l.startswith("  ") for l in dump)
+
+    def test_fix_is_a_warning_that_says_where_the_override_lives(self, decoy_path):
+        # "Remove the override" never said WHERE. The field case was a stray
+        # PATH in the container's Environment Variables, carried over by an
+        # update flow.
+        _rc, out = _run_check_python({"PATH": decoy_path})
+        lines = _plain_lines(out)
+        fix_start = next(i for i, l in enumerate(lines) if l.startswith("! Fix:"))
+        fix = " ".join(lines[fix_start:])
+        assert "environment variables" in fix
+        assert "Portainer" in fix and "Unraid" in fix
+        assert "'environment:' in compose" in fix
+        assert "recreate the container" in fix
+        assert "ECM_PYTHON and ECM_UVICORN" in fix
+
+    def test_sys_prefix_says_what_a_good_value_looks_like(self, decoy_path):
+        _rc, out = _run_check_python({"PATH": decoy_path})
+        line = next(l for l in _plain_lines(out) if "sys.prefix" in l)
+        assert "/usr" in line
+        assert "/opt/venv" in line
 
     def test_unrunnable_interpreter_is_reported_not_silently_skipped(self, tmp_path):
         empty = tmp_path / "empty-bin"
@@ -217,7 +267,7 @@ class TestFailureDiagnostics:
 class TestLauncherIsAsserted:
     """Bead enhancedchannelmanager-wpzo6 (1). ``check_python`` probed the
     uvicorn *module* but never the launcher it is about to exec, so preflight
-    printed all-green and ``exec gosu appuser "$ECM_UVICORN"`` then died with a
+    printed all-green and ``exec su-exec appuser "$ECM_UVICORN"`` then died with a
     bare not-found and no diagnostics — the exact failure class the pin exists
     to eliminate."""
 
@@ -328,8 +378,8 @@ class TestInterpreterPinningIsStructural:
         # uvicorn exists ONLY in /opt/venv/bin, so fixing preflight alone
         # would just move the field failure one line down.
         script = ENTRYPOINT.read_text()
-        assert 'exec gosu appuser "$ECM_UVICORN" main:app' in script
-        assert "exec gosu appuser uvicorn" not in script
+        assert 'exec su-exec appuser "$ECM_UVICORN" main:app' in script
+        assert "exec su-exec appuser uvicorn" not in script
 
     def test_no_bare_interpreter_invocations_remain(self):
         # Matches an interpreter being *invoked* (`python3 -c`, `python --version`)
@@ -345,8 +395,85 @@ class TestInterpreterPinningIsStructural:
             f"interpreter (bead 0oi96). Offending lines: {offenders}"
         )
 
-    def test_dockerfile_healthcheck_pins_the_interpreter(self):
+    def test_dockerfile_healthcheck_defaults_to_the_venv_interpreter(self):
+        # Behavior, fallback and parity with this script are covered in
+        # test_dockerfile_healthcheck.py (bead enhancedchannelmanager-6gwju).
         dockerfile = (BACKEND_DIR.parent / "Dockerfile").read_text()
-        healthcheck = dockerfile[dockerfile.index("HEALTHCHECK"):]
-        assert "CMD /opt/venv/bin/python -c" in healthcheck
+        healthcheck = dockerfile[dockerfile.index("\nHEALTHCHECK"):]
+        assert 'CMD py="${ECM_PYTHON:-/opt/venv/bin/python}"; ' in healthcheck
         assert "CMD python -c" not in healthcheck
+
+
+class TestRootProbesAreIsolated:
+    """Bead f88y3.3 / security review P1. The preflight runs as root with cwd
+    /app, which appuser can write. A plain `python -c` puts the cwd first on
+    sys.path and honors PYTHONPATH, so a planted fastapi.py ran as root."""
+
+    PLANTED = (
+        "import pathlib\n"
+        "pathlib.Path(__file__).resolve().parent.parent.joinpath('PLANTED_RAN').write_text('x')\n"
+    )
+
+    def test_planted_module_in_cwd_does_not_run_as_root(self, tmp_path, launcher_stub):
+        workdir = tmp_path / "app"
+        workdir.mkdir()
+        for name in ("fastapi.py", "uvicorn.py"):
+            (workdir / name).write_text(self.PLANTED)
+
+        proc = subprocess.run(
+            [SH, "-c", _preflight_prelude() + "\ncheck_python\n"],
+            capture_output=True, text=True, cwd=workdir,
+            env={"PATH": PATH_TAIL, "ECM_PYTHON": sys.executable,
+                 "ECM_UVICORN": launcher_stub},
+        )
+
+        assert not (tmp_path / "PLANTED_RAN").exists(), "planted module ran as root"
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+
+    def test_every_root_run_interpreter_call_is_isolated(self):
+        # The one exception imports the app itself, which needs /app on
+        # sys.path, so it runs as appuser instead of as root.
+        calls = [
+            (n, line.strip())
+            for n, line in enumerate(ENTRYPOINT.read_text().splitlines(), 1)
+            if '"$ECM_PYTHON" -' in line and not line.lstrip().startswith("#")
+        ]
+        assert calls
+        offenders = [
+            (n, line) for n, line in calls
+            if '"$ECM_PYTHON" -I ' not in line
+            and 'su-exec appuser "$ECM_PYTHON" -c "import main"' not in line
+        ]
+        assert offenders == []
+
+    def test_application_import_runs_as_appuser(self):
+        script = ENTRYPOINT.read_text()
+        body = script[script.index("check_application() {"):]
+        body = body[: body.index("\n}\n")]
+        imports = [l for l in body.splitlines() if "import main" in l and "ECM_PYTHON" in l]
+        assert imports and all('su-exec appuser "$ECM_PYTHON"' in l for l in imports)
+
+
+class TestPrivilegeDropUsesAlpinesSuExec:
+    """Bead enhancedchannelmanager-zazmk.2 (PO decision 2026-12-10): every
+    privilege drop goes through Alpine's signed ``su-exec`` package. ECM's
+    owned gosu build is gone from the image, so any remaining ``gosu`` call
+    would fail at container start; none may remain, not even in a comment
+    that could be mistaken for current behavior."""
+
+    def test_no_gosu_reference_remains(self):
+        assert "gosu" not in ENTRYPOINT.read_text().lower()
+
+    def test_every_drop_is_su_exec_to_the_appuser_account(self):
+        lines = ENTRYPOINT.read_text().splitlines()
+        drops = [
+            line.strip() for line in lines
+            if "su-exec" in line and not line.lstrip().startswith("#")
+        ]
+        assert drops == [
+            'if su-exec appuser touch "${_config_real}/.write_test" 2>/dev/null; then',
+            '"${MCP_SECRETS_DIR:-}" appuser appuser su-exec appuser || return 1',
+            'if su-exec appuser "$ECM_PYTHON" -c "import main" 2>/dev/null; then',
+            'su-exec appuser "$ECM_PYTHON" -c "import main" 2>&1',
+            'exec su-exec appuser "$ECM_UVICORN" main:app \\',
+        ]

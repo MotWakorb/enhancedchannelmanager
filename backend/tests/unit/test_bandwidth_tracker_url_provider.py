@@ -31,27 +31,27 @@ class TestParseUrlHostname:
 
     def test_extracts_bare_hostname(self):
         """Plain ``.ts`` URL → lowercased hostname."""
-        url = "https://infinity.gives/live/mot/16118141/85796.ts"
-        assert _parse_url_hostname(url) == "infinity.gives"
+        url = "https://provider.example.invalid/live/example-user/00000000/85796.ts"
+        assert _parse_url_hostname(url) == "provider.example.invalid"
 
     def test_lowercases_uppercase_hostname(self):
         """Mixed-case hostname → lowercased (the M3U match is
         case-insensitive — the matcher lowercases both sides)."""
-        url = "https://INFINITY.gives/live/x/y.ts"
-        assert _parse_url_hostname(url) == "infinity.gives"
+        url = "https://Provider.Example.Invalid/live/x/y.ts"
+        assert _parse_url_hostname(url) == "provider.example.invalid"
 
     def test_strips_port(self):
         """Hostname with port → bare hostname (no port). The M3U match
         compares hostnames only — port differences between the active
         URL and the configured M3U server URL must not block the match."""
-        url = "https://infinity.gives:8080/live/x/y.ts"
-        assert _parse_url_hostname(url) == "infinity.gives"
+        url = "https://provider.example.invalid:8080/live/x/y.ts"
+        assert _parse_url_hostname(url) == "provider.example.invalid"
 
     def test_tolerates_query_string(self):
         """Active URLs carry session-token query strings — must not
         affect hostname parse."""
-        url = "https://infinity.gives/live/x/y.ts?session=tok123"
-        assert _parse_url_hostname(url) == "infinity.gives"
+        url = "https://provider.example.invalid/live/x/y.ts?session=tok123"
+        assert _parse_url_hostname(url) == "provider.example.invalid"
 
     def test_returns_none_for_none(self):
         """``None`` input → ``None`` output (caller guard)."""
@@ -78,21 +78,21 @@ class TestMatchProviderFromUrl:
     so the operator still sees something concrete."""
 
     def test_m3u_match_by_hostname_returns_account_id_and_name(self):
-        """The PO's exact scenario: ``infinity.gives`` stream URL and
+        """The PO's exact scenario: ``provider.example.invalid`` stream URL and
         an ``Infinity TV`` M3U account with ``server_url`` pointing at
         the same host."""
-        url = "https://infinity.gives/live/mot/16118141/85796.ts"
+        url = "https://provider.example.invalid/live/example-user/00000000/85796.ts"
         accounts = [
-            {"id": 6, "name": "Infinity TV", "server_url": "https://infinity.gives/list.m3u"},
+            {"id": 6, "name": "Infinity TV", "server_url": "https://provider.example.invalid/list.m3u"},
         ]
-        assert _match_provider_from_url(url, accounts) == (6, "Infinity TV", "infinity.gives")
+        assert _match_provider_from_url(url, accounts) == (6, "Infinity TV", "provider.example.invalid")
 
     def test_m3u_match_is_port_tolerant(self):
         """Active URL on port 443 (default https), M3U ``server_url``
         explicit-port 8080 — hostnames still match."""
-        url = "https://infinity.gives/live/85796.ts"
+        url = "https://provider.example.invalid/live/85796.ts"
         accounts = [
-            {"id": 6, "name": "Infinity TV", "server_url": "http://infinity.gives:8080/get.php"},
+            {"id": 6, "name": "Infinity TV", "server_url": "http://provider.example.invalid:8080/get.php"},
         ]
         provider_id, provider_name, hostname = _match_provider_from_url(url, accounts)
         assert provider_id == 6
@@ -101,25 +101,25 @@ class TestMatchProviderFromUrl:
     def test_no_match_returns_bare_hostname_as_provider_name(self):
         """No M3U account configured for the URL's hostname →
         ``provider_name`` is the bare hostname so the operator sees
-        ``infinity.gives`` instead of "Unknown"."""
-        url = "https://infinity.gives/live/85796.ts"
+        ``provider.example.invalid`` instead of "Unknown"."""
+        url = "https://provider.example.invalid/live/85796.ts"
         accounts = [
             {"id": 1, "name": "Other", "server_url": "https://other.example/list.m3u"},
         ]
         provider_id, provider_name, hostname = _match_provider_from_url(url, accounts)
         assert provider_id is None
-        assert provider_name == "infinity.gives"
-        assert hostname == "infinity.gives"
+        assert provider_name == "provider.example.invalid"
+        assert hostname == "provider.example.invalid"
 
     def test_empty_accounts_list_returns_bare_hostname(self):
         """Empty M3U accounts list (Dispatcharr fetch returned nothing
         OR ECM hasn't been configured with any sources yet) — bare
         hostname still surfaces so the badge has a label."""
-        url = "https://infinity.gives/live/85796.ts"
+        url = "https://provider.example.invalid/live/85796.ts"
         provider_id, provider_name, hostname = _match_provider_from_url(url, [])
         assert provider_id is None
-        assert provider_name == "infinity.gives"
-        assert hostname == "infinity.gives"
+        assert provider_name == "provider.example.invalid"
+        assert hostname == "provider.example.invalid"
 
     def test_unparsable_url_returns_all_none(self):
         """When the URL itself is unparsable (None, empty, no scheme +
@@ -132,11 +132,11 @@ class TestMatchProviderFromUrl:
         """Defensive: an account dict with no ``server_url`` (or a
         non-string ``server_url``) is skipped rather than raised on —
         Dispatcharr serialization changes must not break the resolver."""
-        url = "https://infinity.gives/live/85796.ts"
+        url = "https://provider.example.invalid/live/85796.ts"
         accounts = [
             {"id": 1, "name": "No URL"},  # No server_url at all.
             {"id": 2, "name": "Bad URL", "server_url": None},  # NULL.
-            {"id": 6, "name": "Infinity TV", "server_url": "https://infinity.gives/list.m3u"},
+            {"id": 6, "name": "Infinity TV", "server_url": "https://provider.example.invalid/list.m3u"},
         ]
         provider_id, provider_name, _ = _match_provider_from_url(url, accounts)
         assert provider_id == 6
@@ -147,10 +147,10 @@ class TestMatchProviderFromUrl:
         provider configured twice for different group filters), the
         first match wins. Documented behavior so the resolver is
         deterministic across runs."""
-        url = "https://infinity.gives/live/85796.ts"
+        url = "https://provider.example.invalid/live/85796.ts"
         accounts = [
-            {"id": 5, "name": "Infinity Group A", "server_url": "https://infinity.gives/a.m3u"},
-            {"id": 6, "name": "Infinity Group B", "server_url": "https://infinity.gives/b.m3u"},
+            {"id": 5, "name": "Infinity Group A", "server_url": "https://provider.example.invalid/a.m3u"},
+            {"id": 6, "name": "Infinity Group B", "server_url": "https://provider.example.invalid/b.m3u"},
         ]
         provider_id, provider_name, _ = _match_provider_from_url(url, accounts)
         assert provider_id == 5

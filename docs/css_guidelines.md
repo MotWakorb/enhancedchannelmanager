@@ -477,19 +477,46 @@ Three shapes let a size hide even when someone has clearly thought about it:
   an `<h2>` had a 24px glyph beside an 18px title. When one rule enumerates two
   equivalent selectors, the rules that qualify it must enumerate both.
 
-**The base rule was deliberately not restructured.** Wrapping it as
-`:where(.material-icons)` would let every single-class override win as written
-and would permanently kill the trap. It is the honest fix and it should
-happen. It was rejected *for this pass* because the blast radius is measured
-and large: **33 single-class `font-size` rules on icon co-classes exist
-app-wide**, all currently dormant, and only 11 of them were in this pass's
-measured scope. The other 22 would have started rendering silently, at values
-authored blind and never once observed (`.drop-icon` 36px,
-`.error-boundary-icon` 40px, three banner icons at 1.625rem), on routes this
-pass does not measure. Turning a measured 146-element change into an
-unmeasured 22-rule change is the same "declared is not rendered" failure
-running the other way. Do it as its own pass, behind its own route-wide
-measurement.
+**The base rule is now restructured (bead `enhancedchannelmanager-3vjk2`).**
+The 7bsxj pass deliberately left it, because the blast radius was unmeasured.
+3vjk2 measured it and then moved *only* `font-size: 24px` into
+`:where(.material-icons)` (specificity 0), so an ordinary single-class override
+on an icon co-class wins as written and the trap above no longer exists for
+`font-size`. The glyph-rendering declarations (`font-family`, `display`,
+`width`, `line-height`, ...) stay in the plain `.material-icons` rule on
+purpose: a same-shaped override of those has never been measured.
+`cssAudits/materialIconsBase.audit.test.ts` pins this. `:where()` on the
+*consumer* side still does not help; the base is what is at zero.
+
+What the change did, measured on the real built CSS in Chromium (31
+single-class `font-size` rules sit on icon co-classes today: 27 plain, 4 with
+`!important` that never lost):
+
+- **Production page order.** In the built entry stylesheet the `.material-icons`
+  base sits near the END, after the component CSS of the entry chunk; lazy route
+  chunks (Settings, Channel Pipeline, M3U Manager, EPG Manager, Logo Manager) are
+  appended after the entry stylesheet. So the 23 rules in a lazy chunk follow the
+  base and already won on source order, and do not move. **Four rules in the entry
+  chunk PRECEDE the base, tie with it, and lose** (the base used to be (0,1,0)); they
+  now render:
+  `.drag-overlay-icon` 24 to 20px, `.auto-rename-arrow` 24 to 16px,
+  `.irreversible-action-notice-icon` 24 to 20px, `.immediate-action-note-icon`
+  (non-compact) 24 to 18px.
+- **Dev server and the modal harness** load `index.css` after component
+  stylesheets, so all 27 were dormant there. That order difference is why the
+  bead measured them as dormant and the production build mostly did not: the
+  rendered size of these icons depended on which stylesheet loaded last. After
+  the change both orders agree.
+- Three rules never take effect before or after, and are left alone:
+  `.drop-icon` 36px in `LogoModal.css` is shadowed by `.drop-zone .drop-icon`
+  (64px, `--icon-empty`); `.immediate-action-note-icon` in the compact variant
+  is shadowed by `.immediate-action-note--compact .immediate-action-note-icon`
+  (15px); `.rcs-outcome-icon` and `.restore-progress-icon` say `1.5rem`, which is
+  the 24px they already rendered.
+
+A banner hero glyph at `1.625rem` (26px) is deliberate and off the icon scale,
+per the comment on `.backup-schedule-banner-icon`; do not remap it to
+`--icon-status` without a PO decision.
 
 ### Rollout status
 
@@ -596,7 +623,9 @@ number.
 ### Forms
 - `.form-group`: wrapper: `label` + `input/select` with consistent spacing
 - `.form-group label`: block label on the label role (13px / 500)
-- `.form-hint`: small helper text below inputs
+- `.form-hint`: small helper text below inputs. Block-level, so a `<small>`
+  or `<span>` hint starts on its own line even after a narrow control
+  (bead i9kqa)
 - `.field-hint` / `.field-error`: the hint and validation error under a form
   control (§ 26)
 - `.form-input` / `.form-select`: standalone inputs outside `.form-group`
@@ -621,6 +650,8 @@ number.
 - `.error-message`: inline red notice (no dismiss button)
 - `.success-message`: green banner with slide-in animation
 - `.warning-message`: yellow/amber banner
+- `.admin-only-notice`: neutral read-only notice for a non-admin on a page or
+  dialog whose writes are admin-only ("Only an administrator can change ...")
 
 ### Badges
 - `.badge`: neutral default (bg-tertiary, text-secondary)
@@ -665,7 +696,11 @@ number.
   while the Dashboard and Settings `aria-live` regions rendered it, so those
   announcements were visible text until that tab was opened
   (bead `enhancedchannelmanager-zncyv`). Use either name; prefer
-  `.visually-hidden` in new markup.
+  `.visually-hidden` in new markup. The utility zeroes `min-width` and
+  `min-height` as well as setting the 1px box, because a minimum size wins
+  over `height`: App.css's 18rem floor on `.main` children once made the
+  created-channel-profiles announcer 1x288 (bead
+  `enhancedchannelmanager-3bxzn`).
 - `.file-info` / `.file-name` / `.file-size`: the picked-file chip (§ 17)
 - `.search-box`: icon + input search field
 - `.action-btn`: icon-only row action button, 32x32
@@ -871,6 +906,103 @@ captured at 1440x900 and `--diff` refuses any other viewport for that reason;
 `--viewport` + `--out`. Mobile is not a target, so the `max-width: 480/500/600px`
 blocks in the modal estate are deliberately unverified. None of them is active
 at either supported width.
+
+## Supported viewport floor
+
+ECM supports a desktop viewport of **1280×720 and larger**. That floor is a
+deliberate accessibility choice for a self-hosted operator tool, not an
+oversight, and it is the width every layout, screenshot and visual-regression
+baseline is checked against. Mobile is not a target.
+
+What that does and does not claim against WCAG 2.2:
+
+- **1.4.4 Resize Text (200% zoom)** is in scope. At 200% zoom a 1280px window
+  is a 640px CSS viewport, and the modal estate canonicalises on a 650px
+  breakpoint for that reason.
+- **1.4.10 Reflow (400% zoom, a 320px CSS viewport with no two-dimensional
+  scrolling) is not targeted.** ECM's operator workspace shell assumes a wide
+  viewport, nothing has been tested at 320px, and no work is planned to make it
+  so. A self-hosted tool run by the person who administers it has a different
+  obligation profile from a public consumer site.
+
+Decision recorded 2026-11-29 (bead `enhancedchannelmanager-3ie14`, no spike
+run). Do not add 320px reflow work to a bead without revisiting this decision.
+
+## Custom property resolution contract
+
+Enforced by `frontend/src/cssAudits/cssTokenResolution.audit.test.ts` (runs in
+`npm test`, so in the blocking Frontend Tests job). The analyzer is
+`cssTokenResolution.ts`; its fixtures are `cssTokenResolution.test.ts`. The
+current inventory and classification is `docs/css_token_inventory.md`.
+
+Themes are `dark` (`:root`, also `[data-theme=""]`), `light` and
+`high-contrast`. A rule applies in every theme unless its selector carries a
+`[data-theme=...]` or `:not([data-theme=...])` term.
+
+1. **A reference resolves in a theme only through a root-scope declaration
+   that matches that theme** (`:root`, `html`, `body`, `*`, optionally with a
+   theme term). A declaration scoped to another theme never satisfies it:
+   a token defined only under `[data-theme="light"]` is undefined in dark and
+   high-contrast.
+2. **No fallback, unresolved in some theme: fails.** The declaration is
+   silently dropped (a `border` shorthand loses its border entirely).
+3. **A fallback may not be what makes a reference resolve.** A reference to a
+   token that is unresolved in a theme where it applies is `fallback-masked`
+   and fails. `cssTokenFallbackBaseline.ts` is **empty** (bead xx1cn resolved
+   all 160 recorded references) and the audit asserts that it stays empty, so a
+   new fallback-only reference cannot be grandfathered: use a token defined in
+   `:root` and in every theme, or define it there. A fallback on a token that is
+   defined everywhere is dead code and is not flagged.
+4. **Element-local seams are accepted.** A token declared only on a component
+   selector (`.modal { --modal-bg: ... }`) or inline (`style={{'--x': v}}`)
+   is exempt, because ancestry is not decidable from CSS text. It must not
+   also be read as a global token. The exemption applies only to a token with
+   no root-scope declaration at all: a token that is global in some themes but
+   not others still fails in the missing themes, even if a component also
+   declares it locally.
+   A `var()` nested in the fallback of another (`var(--a, var(--zz))`) is
+   checked strictly: `--zz` is reported when undefined even though `--a`
+   is defined everywhere and the fallback is never used.
+5. Comments are stripped before parsing; `var()` text in comments is ignored.
+   `.tsx`/`.ts` string references (`'var(--x)'`) count as references in every
+   theme.
+
+### Mistaken token names and what replaced them (bead xx1cn)
+
+These 33 names were never defined, so every site resolved through its literal
+fallback and light and high-contrast showed a dark-era colour. They are now
+replaced. Do not reintroduce the left-hand names; use the right-hand token.
+Text and 3px accent stripes use the `*-text` colour (solid, at least 4.5:1 on
+`--bg-secondary` in all three themes); the 1px outline of a status box or an
+invalid control uses the new semantic border family; fills use `--error` /
+`--success` / `--warning`.
+
+| Mistaken token | Replaced by |
+|-|-|
+| `--border-color`, `--border-subtle` | `--border-primary` (`--border-secondary` for the one hover border in `SettingsModal.css`) |
+| `--error-color`, `--error-text`, `--status-error` as text or stripe | `--danger-text` |
+| `--error-color` as `border-color` | `--danger-border` |
+| `--error-color` as a fill (`.btn-danger`, active errors chip) | `--error` |
+| `--error-border`, `--danger-border` (undefined spelling) | `--danger-border` (now defined) |
+| `--status-warning`, `--warning-color`, `--color-warning`, `--accent-warning`, `--text-warning` | `--warning-text` |
+| `--border-warning`, `--warning-border` (undefined spelling) | `--warning-border` (now defined) |
+| `--bg-warning-subtle` | `--warning-bg` |
+| `--status-success`, `--success-color`, `--accent-green`, `--text-success` | `--success` |
+| `--border-success`, `--success-border` (undefined spelling) | `--success-border` (now defined) |
+| `--info`, `--color-info` | `--info-text` |
+| `--info-border` | `--info-border` (now defined) |
+| `--accent`, `--accent-color` | `--accent-primary` for text, outlines and stripes; `--info-text` where the accent is a link or control that must keep its hue (`--accent-primary` is white in dark): the Protected Route link and the Pending Merges checkbox |
+| `--accent` as a fill (`.channel-manager-subnav-badge`) | `--button-primary-bg` with `--button-primary-text` (`--accent-primary` is white in dark) |
+| `--accent-primary-rgb` in `rgba(var(...), a)` | `--accent-5` / `--accent-10` / `--accent-20` (theme-aware tints) |
+| `--text-tertiary` | `--text-secondary` (the three tinted notices rendered it through their `--text-secondary` fallback; `--text-muted` is under AA on a warning or error tint in dark, 3.66 to 4.13) |
+| `--bg-input` | `--input-bg` |
+| `--bg-subtle`, `--bg-elevated` | `--bg-tertiary` |
+| `--button-primary-hover-bg` | defined in all three themes |
+| `--font-mono` | defined in `:root` (not theme-dependent) |
+
+The semantic border family is `--success-border`, `--warning-border`,
+`--danger-border` and `--info-border`, defined in `:root`, `[data-theme="light"]`
+and `[data-theme="high-contrast"]` (the audit checks all three blocks).
 
 ## Theme Variables: Critical Rules
 

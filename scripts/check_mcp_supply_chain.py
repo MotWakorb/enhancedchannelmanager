@@ -1,13 +1,23 @@
 #!/usr/bin/env python3
-"""Fail closed when MCP publication supply-chain controls drift."""
+"""Fail closed when MCP publication supply-chain controls drift.
+
+Also guards the ECM image's freshness control (bead wf6dq.24): its
+runtime-base `apk upgrade` layer must run fresh on every CI build.
+"""
 
 from __future__ import annotations
 
 import re
-import shlex
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from generate_sbom import (
+    SbomError,
+    _docker_stages,
+    parse_dockerfile_images,
+    validate_native_runtime_docker_contract,
+)
 
 POLICY_FILES = (
     Path(".github/workflows/build.yml"),
@@ -17,30 +27,105 @@ POLICY_FILES = (
     Path("mcp-server/Dockerfile"),
 )
 
-MCP_BASE_IMAGE = "python:3.12-alpine@sha256:" + "".join(
+MCP_BASE_IMAGE = "python:3.12-alpine3.24@sha256:" + "".join(
     (
-        "d09d15e6",
-        "0962ca36",
-        "5d1cd544",
-        "a48773ba",
-        "c9d33f2f",
-        "b1b00f2a",
-        "a0deec78",
-        "ade7dc31",
+        "e064671c",
+        "a452259b",
+        "ab50e8e2",
+        "c7bd896e",
+        "39e9a343",
+        "bb06ca25",
+        "234adf6f",
+        "e18d0fc7",
     )
 )
 MCP_OPENSSL_MINIMUM = "3.5.8-r0"
+# Bead enhancedchannelmanager-f88y3.6: the published MCP image ships no pip.
+# Exactly the base's pip 25.0.1 and its ensurepip seed wheel are removed after
+# the requirements install; rm without -f fails if any path is missing.
+MCP_PIP_REMOVAL = (
+    "RUN rm -r /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.12 "
+    "/usr/local/lib/python3.12/site-packages/pip "
+    "/usr/local/lib/python3.12/site-packages/pip-25.0.1.dist-info "
+    "/usr/local/lib/python3.12/ensurepip/_bundled/pip-25.0.1-py3-none-any.whl "
+    "&& python -I -B -c 'import importlib.util, sys; "
+    'sys.exit(importlib.util.find_spec("pip") is not None)\''
+)
+
+MCP_BUILD_JOBS = ("build-mcp-amd64", "build-mcp-arm64")
+ECM_BUILD_JOBS = ("build-amd64", "build-arm64")
+ATTESTATION_JOB = "attest-image-candidates"
+ATTESTATION_MCP_NEEDS = (
+    "trivy-scan-mcp-amd64",
+    "trivy-scan-mcp-arm64",
+    "build-mcp-amd64",
+    "build-mcp-arm64",
+)
+
+# Bead wf6dq.24: a value unique to each run attempt. github.sha alone would
+# repeat on a rerun of the same commit and reuse that commit's layer.
+ECM_UPGRADE_NONCE = "ECM_ALPINE_UPGRADE_NONCE"
+ECM_UPGRADE_NONCE_BUILD_ARG = (
+    ECM_UPGRADE_NONCE + "=${{ github.run_id }}-${{ github.run_attempt }}"
+)
+ECM_UPGRADE_STAGE = "runtime-base"
 
 _FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
+_JOB_HEADER = re.compile(r"^  [A-Za-z0-9_-]+:[ \t]*$")
+_STEP_START = re.compile(r"^      - ")
+# Image builds outside docker/build-push-action. Any of these can import a
+# stale cache (a bake file, --cache-from, a buildkitd config) that the
+# cache-from/cache-to check never sees, so none may run in an MCP build job,
+# and none may run in a job that is not a reviewed image build.
+_IMAGE_BUILD_COMMAND = re.compile(
+    r"\b(?:docker\s+(?:image\s+)?build|docker\s+buildx|docker\s+compose\s+build"
+    r"|buildctl|buildah|podman\s+(?:image\s+)?build|nerdctl\s+build|kaniko|bake)\b"
+)
 _USES = re.compile(r"^\s*-?\s*uses:\s*([^\s#]+)", re.MULTILINE)
 _FROM = re.compile(r"^FROM\s+(\S+)", re.MULTILINE)
 
 
-def _has_apk_add_argument(dockerfile: str, required: str) -> bool:
+def _has_canonical_mcp_instructions(dockerfile: str) -> bool:
+    """Recognize the reviewed recipe, not arbitrary Docker or shell semantics.
+
+    Freeze the entire sequence: later RUN/COPY, SHELL, ENV or parser directives
+    could otherwise undo or bypass an effective apk add. Quotes are significant;
+    only horizontal whitespace, continuations and ordinary comments may vary.
+    Final immutable-image scans still verify the resulting artifact.
+    """
+    expected = [
+        f"FROM {MCP_BASE_IMAGE}",
+        "WORKDIR /app",
+        "RUN apk upgrade --no-cache && apk add --no-cache "
+        f"'libcrypto3>={MCP_OPENSSL_MINIMUM}' 'libssl3>={MCP_OPENSSL_MINIMUM}' "
+        "'libuuid>=2.42.3-r1' 'musl>=1.2.6-r3' 'musl-utils>=1.2.6-r3' "
+        "'sqlite-libs>=3.54.1-r1' 'busybox>=1.37.0-r35' "
+        "&& addgroup -g 1000 appgroup "
+        "&& adduser -D -u 1000 -G appgroup appuser",
+        "COPY requirements.txt .",
+        "RUN pip install --no-cache-dir -r requirements.txt",
+        MCP_PIP_REMOVAL,
+        "COPY . .",
+        "RUN chown -R appuser:appgroup /app",
+        "ENV MCP_SECRETS_DIR=/run/secrets/ecm-mcp",
+        "ENV ECM_URL=http://ecm:6100",
+        "ENV MCP_PORT=6101",
+        "ENV MCP_BIND_ADDRESS=127.0.0.1",
+        "ENV HOME=/tmp",
+        "EXPOSE 6101",
+        "HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 "
+        'CMD python -c "import urllib.request; '
+        "urllib.request.urlopen('http://localhost:6101/health')\" || exit 1",
+        "USER appuser:appgroup",
+        'CMD ["python", "server.py"]',
+    ]
+    instructions: list[str] = []
     instruction_lines: list[str] = []
-    for raw_line in dockerfile.splitlines():
-        line = raw_line.strip()
+    for raw_line in dockerfile.split("\n"):
+        line = raw_line.strip(" \t\r")
         if line.startswith("#"):
+            if re.match(r"#\s*(syntax|escape|check)\s*=", line, re.IGNORECASE):
+                return False
             continue
         if not instruction_lines and not line:
             continue
@@ -49,24 +134,208 @@ def _has_apk_add_argument(dockerfile: str, required: str) -> bool:
         if line.endswith("\\"):
             continue
 
-        instruction = " ".join(instruction_lines)
+        instructions.append(re.sub(r"[ \t]+", " ", " ".join(instruction_lines)))
         instruction_lines = []
-        if not instruction.startswith("RUN "):
-            continue
+    return not instruction_lines and instructions == expected
 
-        lexer = shlex.shlex(instruction[4:], posix=True, punctuation_chars=";&|")
-        lexer.whitespace_split = True
-        lexer.commenters = "#"
-        tokens = list(lexer)
-        command: list[str] = []
-        for token in tokens + [";"]:
-            if token not in {"&&", ";", "||", "|", "&"}:
-                command.append(token)
-                continue
-            if command[:2] == ["apk", "add"] and required in command[2:]:
-                return True
-            command = []
-    return False
+
+def _workflow_jobs(workflow: str) -> dict[str, list[str]] | None:
+    """Map each job id under top-level `jobs:` to its non-comment lines."""
+    lines = workflow.split("\n")
+    if "jobs:" not in lines:
+        return None
+    jobs: dict[str, list[str]] = {}
+    current: list[str] | None = None
+    for line in lines[lines.index("jobs:") + 1 :]:
+        if line and not line[0].isspace() and not line.startswith("#"):
+            break
+        header = _JOB_HEADER.match(line)
+        if header:
+            current = jobs.setdefault(line.strip().removesuffix(":").strip(), [])
+            continue
+        if current is not None and not line.lstrip().startswith("#"):
+            current.append(line)
+    return jobs
+
+
+def _attestation_needs(jobs: dict[str, list[str]]) -> set[str]:
+    """The exact job ids the attestation job needs, from a block or flow list."""
+    lines = jobs.get(ATTESTATION_JOB, [])
+    needs: set[str] = set()
+    for index, line in enumerate(lines):
+        flow = re.match(r"^    needs:\s*\[(.*)\]\s*$", line)
+        if flow:
+            needs.update(item.strip() for item in flow.group(1).split(","))
+        elif line.rstrip() == "    needs:":
+            for entry in lines[index + 1 :]:
+                item = re.match(r"^      - ([A-Za-z0-9_-]+)\s*$", entry)
+                if not item:
+                    break
+                needs.add(item.group(1))
+    return needs
+
+
+def _unreviewed_image_build_jobs(jobs: dict[str, list[str]]) -> list[str]:
+    """Jobs other than the four reviewed image builds that build an image,
+    and ECM build jobs that reference the MCP server tree."""
+    unreviewed = []
+    for name, lines in jobs.items():
+        if name in MCP_BUILD_JOBS:
+            continue
+        builds = any(
+            "docker/build-push-action@" in line or _IMAGE_BUILD_COMMAND.search(line)
+            for line in lines
+        )
+        if name in ECM_BUILD_JOBS:
+            if any("mcp-server" in line for line in lines):
+                unreviewed.append(name)
+        elif builds:
+            unreviewed.append(name)
+    return unreviewed
+
+
+def _job_lines(workflow: str, job: str) -> list[str] | None:
+    """The job's non-comment lines, or None when the job is absent."""
+    lines = workflow.split("\n")
+    try:
+        start = lines.index(f"  {job}:") + 1
+    except ValueError:
+        return None
+    end = next(
+        (i for i in range(start, len(lines)) if _JOB_HEADER.match(lines[i])),
+        len(lines),
+    )
+    return [line for line in lines[start:end] if not line.lstrip().startswith("#")]
+
+
+def _sole_build_push_settings(job_lines: list[str]) -> list[str] | None:
+    """The `with:` lines of the job's only build-push step, else None."""
+    build_steps = [
+        i
+        for i, line in enumerate(job_lines)
+        if re.match(r"^      (- |  )uses: docker/build-push-action@", line)
+    ]
+    if len(build_steps) != 1:
+        return None
+    step_start = build_steps[0]
+    while not _STEP_START.match(job_lines[step_start]):
+        step_start -= 1
+        if step_start < 0:
+            return None
+    step_end = next(
+        (
+            i
+            for i in range(step_start + 1, len(job_lines))
+            if _STEP_START.match(job_lines[i])
+        ),
+        len(job_lines),
+    )
+    step = job_lines[step_start:step_end]
+    if "        with:" not in step:
+        return None
+    settings = step[step.index("        with:") + 1 :]
+    return settings[
+        : next(
+            (i for i, line in enumerate(settings) if not line.startswith("          ")),
+            len(settings),
+        )
+    ]
+
+
+def _ecm_build_refreshes_upgrade(workflow: str, job: str) -> bool:
+    """Bead wf6dq.24: every ECM build runs the runtime-base upgrade fresh.
+
+    Require exactly one build-push step whose `build-args: |` block carries
+    the literal per-run-attempt nonce line, the nonce name nowhere else in
+    the job (a later duplicate build-arg wins), and no other image build
+    command in any step. Comment lines are ignored; any other shape fails
+    closed.
+    """
+    job_lines = _job_lines(workflow, job)
+    if job_lines is None:
+        return False
+    if any(_IMAGE_BUILD_COMMAND.search(line) for line in job_lines):
+        return False
+    if sum(ECM_UPGRADE_NONCE in line for line in job_lines) != 1:
+        return False
+    settings = _sole_build_push_settings(job_lines)
+    if settings is None or "          build-args: |" not in settings:
+        return False
+    block = settings[settings.index("          build-args: |") + 1 :]
+    block = block[
+        : next(
+            (i for i, line in enumerate(block) if not line.startswith("            ")),
+            len(block),
+        )
+    ]
+    return "            " + ECM_UPGRADE_NONCE_BUILD_ARG in block
+
+
+def _runtime_base_reads_upgrade_nonce(dockerfile: str) -> bool:
+    """Bead wf6dq.24: the upgrade RUN's cache key includes the nonce.
+
+    The runtime-base stage must declare exactly `ARG ECM_ALPINE_UPGRADE_NONCE`
+    (no default) before every RUN that runs `apk upgrade`, and each such RUN
+    must read the value.
+    """
+    try:
+        stages = _docker_stages(dockerfile, "Dockerfile")
+    except SbomError:
+        return False
+    declaring = [
+        stage
+        for stage in stages
+        if any(
+            kind == "ARG" and args.split("=", 1)[0] == ECM_UPGRADE_NONCE
+            for kind, args, _line in stage["instructions"]
+        )
+    ]
+    if [stage["alias"] for stage in declaring] != [ECM_UPGRADE_STAGE]:
+        return False
+    instructions = [(kind, args) for kind, args, _line in declaring[0]["instructions"]]
+    declarations = [
+        index
+        for index, (kind, args) in enumerate(instructions)
+        if kind == "ARG" and args.split("=", 1)[0] == ECM_UPGRADE_NONCE
+    ]
+    if len(declarations) != 1 or instructions[declarations[0]][1] != ECM_UPGRADE_NONCE:
+        return False
+    declared_at = declarations[0]
+    upgrades = [
+        index
+        for index, (kind, args) in enumerate(instructions)
+        if kind == "RUN" and "apk upgrade" in args
+    ]
+    return bool(upgrades) and all(
+        index > declared_at
+        and re.search(r"\$\{?" + ECM_UPGRADE_NONCE + r"\b", instructions[index][1])
+        for index in upgrades
+    )
+
+
+def _mcp_build_is_uncached(workflow: str, job: str) -> bool:
+    """Bead wf6dq.23: the MCP image build must not reuse BuildKit layer cache.
+
+    BuildKit keys the `apk upgrade` layer on the base digest and the RUN text,
+    never on the Alpine package index. A cached layer therefore silently skips
+    every Alpine security fix released after it was written, until a scan
+    blocks the publish. Require exactly one build-push step whose own `with:`
+    block sets the literal `no-cache: true`, exactly one `no-cache` key in the
+    job, no cache import or export anywhere in the job, and no other image
+    build command (buildx, bake, docker build, buildctl and the like) in any
+    of its steps. Comment lines are ignored; any other shape fails closed.
+    """
+    job_lines = _job_lines(workflow, job)
+    if job_lines is None:
+        return False
+    if any("cache-from" in line or "cache-to" in line for line in job_lines):
+        return False
+    if any(_IMAGE_BUILD_COMMAND.search(line) for line in job_lines):
+        return False
+    if sum(line.strip().startswith("no-cache:") for line in job_lines) != 1:
+        return False
+    settings = _sole_build_push_settings(job_lines)
+    return settings is not None and "          no-cache: true" in settings
 
 
 def check_repository(root: Path) -> list[str]:
@@ -83,13 +352,36 @@ def check_repository(root: Path) -> list[str]:
             "MCP image must use the reviewed Alpine base digest: "
             f"expected {MCP_BASE_IMAGE}, found {mcp_base_images}"
         )
+    canonical_mcp = _has_canonical_mcp_instructions(mcp_dockerfile)
     for package in ("libcrypto3", "libssl3"):
         required = f"{package}>={MCP_OPENSSL_MINIMUM}"
-        if not _has_apk_add_argument(mcp_dockerfile, required):
+        if not canonical_mcp:
             failures.append(
                 "MCP image must enforce the reviewed OpenSSL package floor: "
-                f"missing '{required}' from executable apk add arguments"
+                f"'{required}' requires the canonical MCP Docker instruction sequence"
             )
+    if not canonical_mcp:
+        failures.append(
+            "MCP image must enforce the reviewed libuuid package floor: "
+            "'libuuid>=2.42.3-r1' requires the canonical MCP Docker instruction sequence"
+        )
+        for package in ("musl", "musl-utils"):
+            failures.append(
+                "MCP image must enforce the reviewed musl package floor: "
+                f"'{package}>=1.2.6-r3' requires the canonical MCP Docker instruction sequence"
+            )
+        failures.append(
+            "MCP image must enforce the reviewed sqlite-libs package floor: "
+            "'sqlite-libs>=3.54.1-r1' requires the canonical MCP Docker instruction sequence"
+        )
+        failures.append(
+            "MCP image must enforce the reviewed busybox package floor: "
+            "'busybox>=1.37.0-r35' requires the canonical MCP Docker instruction sequence"
+        )
+        failures.append(
+            "MCP image must ship without pip: the exact pip removal after the "
+            "requirements install requires the canonical MCP Docker instruction sequence"
+        )
 
     if "pip-audit -r mcp-server/requirements.txt" not in build:
         failures.append("MCP dependency audit is absent from the publication workflow")
@@ -106,17 +398,53 @@ def check_repository(root: Path) -> list[str]:
         failures.append("MCP vulnerable-fixture matcher is output-format brittle")
     if "workflows: [Tests, Build and Push Docker Image]" not in publish:
         failures.append("publication is not triggered by both verification workflows")
-    if publish.count("image_publish_policy.py") != 2:
+    # Both phases of the publish decision (run evidence, then the Build
+    # attestation) go through the policy script. The docs-only successor
+    # check (bead fapr2) is a third call: it only decides whether a moved
+    # branch head leaves the candidate current, which both decision calls
+    # re-judge themselves from the same compare evidence.
+    decision_calls = re.findall(
+        r"decision=\$\(python scripts/image_publish_policy\.py \\\n\s+--trigger ",
+        publish,
+    )
+    if len(decision_calls) != 2:
         failures.append("publication does not enforce the exact-SHA policy")
 
-    for required in (
-        "- trivy-scan-mcp-amd64",
-        "- trivy-scan-mcp-arm64",
-        "- build-mcp-amd64",
-        "- build-mcp-arm64",
-    ):
-        if required not in build:
+    jobs = _workflow_jobs(build)
+    if jobs is None:
+        failures.append("build.yml has no top-level jobs: block")
+        jobs = {}
+    attestation_needs = _attestation_needs(jobs)
+    for required in ATTESTATION_MCP_NEEDS:
+        if required not in attestation_needs:
             failures.append("candidate attestation is not gated by both MCP architectures")
+    for name in _unreviewed_image_build_jobs(jobs):
+        failures.append(
+            f"unreviewed image build in job {name}: only build-mcp-amd64 and "
+            "build-mcp-arm64 may build the MCP image, and only build-amd64 and "
+            "build-arm64 may build the ECM image"
+        )
+    for job in MCP_BUILD_JOBS:
+        if not _mcp_build_is_uncached(build, job):
+            failures.append(
+                f"MCP image job {job} must build without layer cache: a cached "
+                "'apk upgrade' layer skips Alpine security fixes; require "
+                "'no-cache: true' on its one build-push step and no cache-from/cache-to"
+            )
+    for job in ECM_BUILD_JOBS:
+        if not _ecm_build_refreshes_upgrade(build, job):
+            failures.append(
+                f"ECM image job {job} must run the runtime-base apk upgrade fresh: "
+                "a cached 'apk upgrade' layer skips Alpine security fixes; require "
+                f"'{ECM_UPGRADE_NONCE_BUILD_ARG}' once in the build-args of its one "
+                "build-push step and no other image build command"
+            )
+    if not _runtime_base_reads_upgrade_nonce(dockerfile):
+        failures.append(
+            f"Dockerfile {ECM_UPGRADE_STAGE} must declare ARG {ECM_UPGRADE_NONCE} "
+            "(no default) before its apk upgrade RUN and read it there, so each "
+            "CI build's per-run nonce runs the upgrade fresh"
+        )
     for job in ("trivy-scan-mcp-amd64:", "trivy-scan-mcp-arm64:"):
         if job not in build:
             failures.append(f"MCP image scan job missing: {job[:-1]}")
@@ -167,9 +495,15 @@ def check_repository(root: Path) -> list[str]:
                 )
 
     for name, contents in (("Dockerfile", dockerfile), ("mcp-server/Dockerfile", mcp_dockerfile)):
-        for image in _FROM.findall(contents):
-            if "@sha256:" not in image:
-                failures.append(f"digest-pinned FROM requirement violated in {name}: {image}")
+        try:
+            parse_dockerfile_images(contents, name)
+        except SbomError as exc:
+            failures.append(f"digest-pinned FROM/COPY requirement violated in {name}: {exc}")
+
+    try:
+        validate_native_runtime_docker_contract(dockerfile, "Dockerfile")
+    except SbomError as exc:
+        failures.append(f"reviewed ECM native contract violated: {exc}")
 
     if "RUN npm ci" not in dockerfile or "RUN npm install" in dockerfile:
         failures.append("npm production build must install from the lockfile with npm ci")

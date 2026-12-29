@@ -58,7 +58,9 @@ def get_dns_provider(
     elif provider_name == "route53":
         if not _route53_available:
             raise ValueError(
-                "Route53 support requires boto3. Install with: pip install boto3"
+                "Route53 support requires boto3, which is missing from this "
+                "ECM image. The image pins boto3, so this indicates a broken "
+                "or modified image; rebuild or re-pull it."
             )
         return Route53DNS(
             access_key_id=aws_access_key_id,

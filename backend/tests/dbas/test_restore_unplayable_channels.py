@@ -725,10 +725,10 @@ async def test_the_report_json_names_every_channel_the_note_points_at():
     named = [row["name"] for row in payload["stream_reattach_details"]]
     assert named == ["Obscure"]
 
-    # The note fires, and it points at the field that holds the names rather
-    # than promising "named channel" with no way to find them.
+    # The note fires and says the restore lists the channels (bead dyxdz: in
+    # the operator's words, not the field name; the array above holds them).
     note = next(n for n in payload["notes"] if "cannot play" in n)
-    assert "stream_reattach_details" in note
+    assert "each channel the restore lists as needing one" in note
 
 
 # ---------------------------------------------------------------------------
@@ -830,9 +830,9 @@ async def test_a_destination_channel_holding_no_streams_is_counted_unplayable():
     # so rather than inventing one.
     assert detail.placeholder_streams == []
 
-    # And the note fires and points at the array holding the name.
+    # And the note fires and says the restore lists the channel.
     note = next(n for n in report.notes if "cannot play" in n)
-    assert "stream_reattach_details" in note
+    assert "each channel the restore lists as needing one" in note
 
     assert compute_outcome(
         report=report, failure_occurred=False, rollback=None

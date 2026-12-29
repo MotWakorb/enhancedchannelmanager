@@ -7,27 +7,46 @@ import logging
 import time
 from typing import Literal, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, model_validator
 
-from auth import ResolveIsAdminIfEnabled, ResolveIsMcpServicePrincipalIfEnabled
+from auth import (
+    ResolveIsMcpServicePrincipalIfEnabled,
+    request_presents_mcp_service_credential,
+    require_admin_for,
+)
+from auth.mcp_capabilities import (
+    mcp_task_parameter_refusal_detail,
+    mcp_task_refusal_detail,
+    mcp_task_refused_parameters,
+)
 from database import get_session
 from dispatcharr_client import get_client
+from log_utils import redact_exception, redact_exception_text, validator_refusal_text
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Tasks"])
 
-# Task ids that may ONLY be driven by an admin (or in auth-disabled setup mode).
-# These tasks restore/produce credential-bearing backup artifacts or push config
-# OUTBOUND to a remote instance, and reach the same destructive restore path as
-# the admin-gated /restore-dbas endpoint. The generic POST /api/tasks/{task_id}/run
-# endpoint is reachable by ordinary users for ordinary tasks, so it must NOT carry
-# a blanket admin dependency — instead it admin-gates exactly these privileged ids
-# (O8TBV-1). ``dbas_sync`` is here because it is an outbound-write op (it mutates a
-# remote Dispatcharr-B on apply) — equally privileged to backup/restore (bead
-# 5gzg5). Keep this set in sync with any new privileged task registered in
-# backend/tasks/.
+# bead vrjwg: tasks and their schedules are shared by every user, so every task
+# write, run and cancel is admin-only at the route. The MCP principal is
+# admitted by this gate (the run_task, cancel_task and schedule tools call
+# these routes) and refused the privileged tasks below in the handler.
+#
+# Before vrjwg the routes were open to every signed-in user, so the handlers
+# refused a non-admin the privileged and M3U-refresh task ids and stamped a
+# non-admin's Stream Probe runs to skip their M3U refresh. The route gate made
+# both dead (bead 5k016 removed them): a caller it admits is an admin, the MCP
+# principal, or anyone with authentication off, which counts as an admin.
+# ``tasks.stream_probe`` still honours a ``requested_by_non_admin`` flag stamped
+# before then.
+_ADMIN_TASK_CHANGE = require_admin_for("change scheduled tasks")
+_ADMIN_TASK_RUN = require_admin_for("run or cancel scheduled tasks")
+
+# Task ids the MCP service principal may not activate or configure. These tasks
+# delete application data, restore/produce credential-bearing backup artifacts,
+# or push config OUTBOUND to another instance, so they stay under a human
+# admin's authority.
 #
 # 7ipq2.3: cross-instance sync tasks are registered PER TARGET as
 # ``dbas_sync_<sync_target_id>`` (ADR-013 S6 — dynamic ids, one per SyncTarget
@@ -35,7 +54,9 @@ router = APIRouter(tags=["Tasks"])
 # :func:`is_privileged_task_id`, which also matches the per-target prefix.
 # The legacy ``dbas_sync`` id stays in the set as defence in depth (it is no
 # longer registered, so a run attempt 404s — but it must never be less gated).
-PRIVILEGED_TASK_IDS = frozenset({"dbas_restore", "dbas_backup", "dbas_sync"})
+PRIVILEGED_TASK_IDS = frozenset({
+    "cleanup", "dbas_restore", "dbas_backup", "dbas_sync",
+})
 
 # Prefixes of dynamically registered privileged task-id families (currently
 # only per-target cross-instance sync). Dynamic ids come from code-controlled
@@ -45,15 +66,26 @@ PRIVILEGED_TASK_ID_PREFIXES = ("dbas_sync_",)
 
 
 def is_privileged_task_id(task_id: str) -> bool:
-    """Whether this task id requires an admin to run/cancel (O8TBV-1)."""
+    """Whether the MCP principal is refused this task id (O8TBV-1)."""
     return task_id in PRIVILEGED_TASK_IDS or task_id.startswith(
         PRIVILEGED_TASK_ID_PREFIXES
     )
 
 
-def _reject_mcp_privileged_task(task_id: str, caller_is_mcp: bool) -> None:
-    """Keep outbound/restore task activation under human authority."""
-    if caller_is_mcp and is_privileged_task_id(task_id):
+def _reject_mcp_task(task_id: str, caller_is_mcp: bool, request: Request) -> None:
+    """Keep tasks whose direct routes refuse the MCP sidecar under human authority.
+
+    Privileged tasks (destructive and credential-bearing) keep their own
+    refusal. Every other task is refused when it does what a route off the
+    sidecar's allow-list does (``auth.mcp_capabilities.MCP_TASK_ROUTES``, bead
+    8mijk). The sidecar is recognised by its credential as well as by the
+    principal, so the refusal holds in every auth posture, as the middleware's
+    allow-list does.
+    """
+    is_mcp = caller_is_mcp or request_presents_mcp_service_credential(request)
+    if not is_mcp:
+        return
+    if is_privileged_task_id(task_id):
         raise HTTPException(
             status_code=403,
             detail=(
@@ -61,15 +93,32 @@ def _reject_mcp_privileged_task(task_id: str, caller_is_mcp: bool) -> None:
                 "privileged task; a human operator admin is required"
             ),
         )
+    detail = mcp_task_refusal_detail(task_id)
+    if detail is not None:
+        logger.warning("[TASKS] MCP service principal refused task %s", task_id)
+        raise HTTPException(status_code=403, detail=detail)
 
 
-def _authorize_privileged_task_write(
-    task_id: str, is_admin: bool, caller_is_mcp: bool
+def _reject_mcp_task_parameters(
+    task_id: str, parameters: Optional[dict], caller_is_mcp: bool, request: Request,
 ) -> None:
-    """Require a human admin for privileged task configuration or activation."""
-    if is_privileged_task_id(task_id) and not is_admin:
-        raise HTTPException(status_code=403, detail="Admin access required")
-    _reject_mcp_privileged_task(task_id, caller_is_mcp)
+    """Refuse the MCP sidecar task parameters it may not pass.
+
+    ``auth.mcp_capabilities.MCP_TASK_PARAMETERS`` names, per task, the run and
+    schedule parameters the sidecar may pass (bead spdn1); the tasks in
+    ``MCP_STORED_CONFIG_TASKS`` take none. Runs before any work, so a refused
+    request runs and stores nothing. Recognises the sidecar the way
+    :func:`_reject_mcp_task` does.
+    """
+    if not (caller_is_mcp or request_presents_mcp_service_credential(request)):
+        return
+    refused = mcp_task_refused_parameters(task_id, parameters)
+    if refused:
+        logger.warning(
+            "[TASKS] MCP service principal refused %s task parameters: %s",
+            task_id, ", ".join(refused),
+        )
+        raise HTTPException(status_code=403, detail=mcp_task_parameter_refusal_detail(task_id, refused))
 
 
 # -------------------------------------------------------------------------
@@ -95,6 +144,7 @@ class TaskConfigUpdate(BaseModel):
     send_to_email: Optional[bool] = None  # Send alerts via email
     send_to_discord: Optional[bool] = None  # Send alerts via Discord
     send_to_telegram: Optional[bool] = None  # Send alerts via Telegram
+    send_to_webhook: Optional[bool] = None  # Send alerts to every generic webhook alert method
     show_notifications: Optional[bool] = None  # Show in NotificationCenter (bell icon)
 
 
@@ -223,6 +273,13 @@ TASK_PARAMETER_SCHEMAS = {
                 "source": "channel_groups",  # Tells UI to fetch from channel groups API
             },
             {
+                "name": "allow_reorder_after_probe",
+                "type": "boolean",
+                "label": "Allow stream reordering",
+                "description": "Allow this schedule to apply the global auto-reorder setting after probing",
+                "default": True,
+            },
+            {
                 "name": "timeout",
                 "type": "number",
                 "label": "Timeout (seconds)",
@@ -316,8 +373,8 @@ TASK_PARAMETER_SCHEMAS = {
                 "name": "rule_ids",
                 "type": "number_array",
                 "label": "Rules",
-                "description": "Which auto-creation rules to run (empty = all enabled rules)",
-                "default": [],
+                "description": "Exact rules to run; empty selections are rejected",
+                "required": True,
                 "source": "auto_creation_rules",
             },
         ],
@@ -357,6 +414,53 @@ TASK_PARAMETER_SCHEMAS = {
                 "description": "Only scan streams in these channel groups",
                 "default": [],
                 "source": "channel_groups",
+            },
+        ],
+    },
+    "playback_probe": {
+        "description": "Play top watched channels' streams and count in-place reconnects and failed starts",
+        "parameters": [
+            {
+                "name": "top_channels",
+                "type": "number",
+                "label": "Top Channels",
+                "description": "Number of most-watched channels (by watch time) to sample",
+                "default": 10,
+                "min": 1,
+                "max": 100,
+            },
+            {
+                "name": "sample_minutes",
+                "type": "number",
+                "label": "Sample Length (minutes)",
+                "description": (
+                    "How long to play each stream (at least 4 minutes, so three samples reach the "
+                    "10 minutes needed to classify a stream); streams are sampled one at a time"
+                ),
+                "default": 5,
+                "min": 4,
+                "max": 30,
+            },
+            {
+                "name": "playback_retest_days",
+                "type": "number",
+                "label": "Retest After (days)",
+                "description": "Also sample a channel's other streams when their last playback sample is older than this",
+                "default": 7,
+                "min": 1,
+                "max": 90,
+            },
+            {
+                "name": "run_budget_minutes",
+                "type": "number",
+                "label": "Run Budget (minutes)",
+                "description": (
+                    "Wall-clock limit for one run. A sample starts only if it fits in what is left; "
+                    "streams not reached are sampled first on the next run"
+                ),
+                "default": 60,
+                "min": 1,
+                "max": 720,
             },
         ],
     },
@@ -402,7 +506,7 @@ async def get_engine_status():
         engine = get_engine()
         return engine.get_status()
     except Exception as e:
-        logger.exception("[TASKS] Failed to get engine status: %s", e)
+        logger.error("[TASKS] Failed to get engine status: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -416,7 +520,7 @@ async def get_all_task_history(limit: int = 100, offset: int = 0):
         history = engine.get_task_history(task_id=None, limit=limit, offset=offset)
         return {"history": history}
     except Exception as e:
-        logger.exception("[TASKS] Failed to get all task history: %s", e)
+        logger.error("[TASKS] Failed to get all task history: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -456,6 +560,7 @@ async def list_tasks():
                         task['send_to_email'] = db_task.send_to_email
                         task['send_to_discord'] = db_task.send_to_discord
                         task['send_to_telegram'] = db_task.send_to_telegram
+                        task['send_to_webhook'] = db_task.send_to_webhook
                         task['show_notifications'] = db_task.show_notifications
 
                     # Get schedules
@@ -471,6 +576,11 @@ async def list_tasks():
                             days_of_week=schedule.get_days_of_week_list(),
                             day_of_month=schedule.day_of_month,
                         )
+                        selection_error = _schedule_parameter_error(
+                            task_id, schedule.get_parameters()
+                        )
+                        if selection_error:
+                            schedule_dict['selection_error'] = selection_error
                         task['schedules'].append(schedule_dict)
 
                     # Source "Next Run" from the child schedule rows (the real
@@ -505,7 +615,7 @@ async def list_tasks():
         )
         return {"tasks": tasks}
     except Exception as e:
-        logger.exception("[TASKS] Failed to list tasks: %s", e)
+        logger.error("[TASKS] Failed to list tasks: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -537,6 +647,7 @@ async def get_task(task_id: str):
                 status['send_to_email'] = db_task.send_to_email
                 status['send_to_discord'] = db_task.send_to_discord
                 status['send_to_telegram'] = db_task.send_to_telegram
+                status['send_to_webhook'] = db_task.send_to_webhook
                 status['show_notifications'] = db_task.show_notifications
 
             # Get schedules
@@ -552,6 +663,11 @@ async def get_task(task_id: str):
                     days_of_week=schedule.get_days_of_week_list(),
                     day_of_month=schedule.day_of_month,
                 )
+                selection_error = _schedule_parameter_error(
+                    task_id, schedule.get_parameters()
+                )
+                if selection_error:
+                    schedule_dict['selection_error'] = selection_error
                 status['schedules'].append(schedule_dict)
 
             # Source "Next Run" from the child schedule rows (the real firing
@@ -573,21 +689,33 @@ async def get_task(task_id: str):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TASKS] Failed to get task %s: %s", task_id, e)
+        logger.error("[TASKS] Failed to get task %s: %s", task_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.patch("/api/tasks/{task_id}", tags=["Tasks"])
+@router.patch("/api/tasks/{task_id}", tags=["Tasks"], dependencies=[_ADMIN_TASK_CHANGE])
 async def update_task(
     task_id: str,
     config: TaskConfigUpdate,
-    is_admin: bool = ResolveIsAdminIfEnabled,
+    http_request: Request,
     caller_is_mcp: bool = ResolveIsMcpServicePrincipalIfEnabled,
 ):
     """Update task configuration."""
-    _authorize_privileged_task_write(task_id, is_admin, caller_is_mcp)
+    _reject_mcp_task(task_id, caller_is_mcp, http_request)
     logger.debug("[TASKS] PATCH /api/tasks/%s", task_id)
     try:
+        if (
+            task_id == "cleanup"
+            and config.config is not None
+            and "event_sync_review_retention_days" in config.config
+        ):
+            from services.event_sync_review_store import validate_review_retention_days
+            try:
+                validate_review_retention_days(
+                    config.config["event_sync_review_retention_days"]
+                )
+            except ValueError as e:
+                raise HTTPException(status_code=422, detail=validator_refusal_text(e)) from e
         from task_registry import get_registry
         registry = get_registry()
 
@@ -608,6 +736,7 @@ async def update_task(
             send_to_email=config.send_to_email,
             send_to_discord=config.send_to_discord,
             send_to_telegram=config.send_to_telegram,
+            send_to_webhook=config.send_to_webhook,
             show_notifications=config.show_notifications,
         )
 
@@ -617,35 +746,79 @@ async def update_task(
         return result
     except HTTPException:
         raise
+    except ValueError as e:
+        # The registry's config validation: ECM's own refusal text, or the
+        # safe mapping for a ValueError a dependency raised (f88y3.18, S8-5).
+        raise HTTPException(status_code=422, detail=validator_refusal_text(e)) from e
     except Exception as e:
-        logger.exception("[TASKS] Failed to update task %s: %s", task_id, e)
+        logger.error("[TASKS] Failed to update task %s: %s", task_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.post("/api/tasks/{task_id}/run", tags=["Tasks"])
+def _validate_run_parameters(task_id: str, parameters: Optional[dict]) -> None:
+    """Apply task-specific invariants before ad-hoc parameters reach the engine."""
+    try:
+        from task_registry import get_registry
+        task_class = get_registry().get_task_class(task_id)
+    except Exception as e:
+        # A privileged task's validator is a security boundary (dbas_restore
+        # refuses artifact_path, bead iuf0f), so an unavailable registry fails
+        # closed for it, as _validate_schedule_parameters does.
+        if is_privileged_task_id(task_id):
+            logger.error(
+                "[TASKS] Cannot validate privileged task run parameters for %s: %s",
+                task_id,
+                redact_exception_text(e),
+            )
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    f"Cannot validate privileged task run for {task_id}: "
+                    "task registry is unavailable"
+                ),
+            ) from e
+        logger.debug(
+            "[TASKS] Could not validate run parameters for %s: %s",
+            task_id, redact_exception_text(e),
+        )
+        return
+    # An unregistered task (task_class None) is not refused here: the engine
+    # resolves its instance from the same registry and returns 404 without
+    # running anything, so no unvalidated parameters can reach a task.
+
+    validator = getattr(task_class, "validate_run_parameters", None) if task_class else None
+    if validator:
+        try:
+            validator(parameters)
+        except ValueError as e:
+            # ECM's own refusal text, or the safe mapping for a ValueError a
+            # dependency raised (enhancedchannelmanager-f88y3.18, S8-5).
+            raise HTTPException(status_code=422, detail=validator_refusal_text(e)) from e
+
+
+@router.post("/api/tasks/{task_id}/run", tags=["Tasks"], dependencies=[_ADMIN_TASK_RUN])
 async def run_task(
     task_id: str,
+    http_request: Request,
     request: Optional[TaskRunRequest] = None,
-    is_admin: bool = ResolveIsAdminIfEnabled,
     caller_is_mcp: bool = ResolveIsMcpServicePrincipalIfEnabled,
 ):
     """Manually trigger a task execution.
 
-    Ordinary, user-triggerable tasks are unchanged. Privileged tasks
-    (:data:`PRIVILEGED_TASK_IDS` — the DBAS backup/restore tasks that reach the
-    admin-gated restore path) are refused for authenticated non-admins (O8TBV-1).
+    Admin-only at the route. Privileged tasks are also refused to the MCP
+    principal; this includes Database Cleanup because its retention parameters
+    directly delete persisted application data.
     """
     logger.debug("[TASKS] POST /api/tasks/%s/run", task_id)
-    if is_privileged_task_id(task_id) and not is_admin:
-        logger.warning(
-            "[TASKS] Refusing privileged task run for non-admin: task=%s", task_id
-        )
-        raise HTTPException(status_code=403, detail="Admin access required")
     # DBAS backup is human-only as a whole. Its ad-hoc parameters can activate
     # outbound uploads, retention pruning, or credential export; filtering a
     # few truthy spellings would leave coercion and future-parameter bypasses.
-    _reject_mcp_privileged_task(task_id, caller_is_mcp)
+    _reject_mcp_task(task_id, caller_is_mcp, http_request)
+    _reject_mcp_task_parameters(
+        task_id, request.parameters if request else None, caller_is_mcp, http_request,
+    )
     try:
+        _validate_run_parameters(task_id, request.parameters if request else None)
         from task_engine import get_engine
         engine = get_engine()
         schedule_id = request.schedule_id if request else None
@@ -659,29 +832,25 @@ async def run_task(
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TASKS] Failed to run task %s: %s", task_id, e)
+        logger.error("[TASKS] Failed to run task %s: %s", task_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.post("/api/tasks/{task_id}/cancel", tags=["Tasks"])
+@router.post("/api/tasks/{task_id}/cancel", tags=["Tasks"], dependencies=[_ADMIN_TASK_RUN])
 async def cancel_task(
     task_id: str,
-    is_admin: bool = ResolveIsAdminIfEnabled,
+    http_request: Request,
     caller_is_mcp: bool = ResolveIsMcpServicePrincipalIfEnabled,
 ):
     """Cancel a running task.
 
-    Privileged tasks (:data:`PRIVILEGED_TASK_IDS`) are refused for non-admins,
-    mirroring :func:`run_task` (O8TBV-1) so a non-admin can neither start nor
-    interfere with a privileged task.
+    Admin-only at the route. Privileged tasks (:data:`PRIVILEGED_TASK_IDS`)
+    and the tasks the MCP principal may not run (bead 8mijk) are also refused
+    to it, mirroring :func:`run_task` (O8TBV-1), so it can neither start nor
+    interfere with them.
     """
     logger.debug("[TASKS] POST /api/tasks/%s/cancel", task_id)
-    if is_privileged_task_id(task_id) and not is_admin:
-        logger.warning(
-            "[TASKS] Refusing privileged task cancel for non-admin: task=%s", task_id
-        )
-        raise HTTPException(status_code=403, detail="Admin access required")
-    _reject_mcp_privileged_task(task_id, caller_is_mcp)
+    _reject_mcp_task(task_id, caller_is_mcp, http_request)
     try:
         from task_engine import get_engine
         engine = get_engine()
@@ -692,7 +861,7 @@ async def cancel_task(
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TASKS] Failed to cancel task %s: %s", task_id, e)
+        logger.error("[TASKS] Failed to cancel task %s: %s", task_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -706,7 +875,9 @@ async def get_task_history(task_id: str, limit: int = 50, offset: int = 0):
         history = engine.get_task_history(task_id=task_id, limit=limit, offset=offset)
         return {"history": history}
     except Exception as e:
-        logger.exception("[TASKS] Failed to get history for task %s: %s", task_id, e)
+        logger.error(
+            "[TASKS] Failed to get history for task %s: %s", task_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -720,7 +891,9 @@ def _run_parameter_schema(task_id: str) -> Optional[dict]:
         from task_registry import get_registry
         task_class = get_registry().get_task_class(task_id)
     except Exception as e:  # pragma: no cover — registry lookup is best-effort
-        logger.debug("[TASKS] Could not read run parameters for %s: %s", task_id, e)
+        logger.debug(
+            "[TASKS] Could not read run parameters for %s: %s", task_id, redact_exception_text(e)
+        )
         return None
     schema = getattr(task_class, "run_parameter_schema", None) if task_class else None
     if not schema or not schema.get("parameters"):
@@ -734,7 +907,10 @@ def _schedule_parameter_schema(task_id: str) -> Optional[dict]:
         from task_registry import get_registry
         task_class = get_registry().get_task_class(task_id)
     except Exception as e:  # pragma: no cover - registry lookup is best-effort
-        logger.debug("[TASKS] Could not read schedule parameters for %s: %s", task_id, e)
+        logger.debug(
+            "[TASKS] Could not read schedule parameters for %s: %s",
+            task_id, redact_exception_text(e),
+        )
         return None
     schema = (
         getattr(task_class, "schedule_parameter_schema", None)
@@ -746,8 +922,51 @@ def _schedule_parameter_schema(task_id: str) -> Optional[dict]:
     return schema
 
 
+def _validate_playback_probe_parameters(parameters: dict) -> None:
+    """Refuse Playback Probe schedule values the task cannot use as given.
+
+    Sample Length below 4 minutes cannot reach the unstable classifier's
+    10-minute minimum exposure within the three-sample window (bead
+    enhancedchannelmanager-0m06f.6.5). Stored older values are clamped at
+    runtime by the task instead.
+    """
+    def whole_number(name):
+        value = parameters.get(name)
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value != int(value):
+            raise HTTPException(status_code=422, detail=f"{name} must be a whole number")
+        return int(value)
+
+    sample = whole_number("sample_minutes")
+    if sample is not None and not 4 <= sample <= 30:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Sample Length must be at least 4 minutes (and at most 30): three samples must reach "
+                "the 10 minutes of playback needed to classify a stream"
+            ),
+        )
+    budget = whole_number("run_budget_minutes")
+    if budget is not None and not 1 <= budget <= 720:
+        raise HTTPException(status_code=422, detail="Run Budget must be between 1 and 720 minutes")
+
+
 def _validate_schedule_parameters(task_id: str, parameters: Optional[dict]) -> None:
     """Apply task-specific invariants before a schedule can be persisted."""
+    if (
+        task_id == "stream_probe"
+        and parameters is not None
+        and "allow_reorder_after_probe" in parameters
+        and type(parameters["allow_reorder_after_probe"]) is not bool
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="allow_reorder_after_probe must be a boolean",
+        )
+    if task_id == "playback_probe" and parameters:
+        _validate_playback_probe_parameters(parameters)
+
     try:
         from task_registry import get_registry
         task_class = get_registry().get_task_class(task_id)
@@ -756,7 +975,7 @@ def _validate_schedule_parameters(task_id: str, parameters: Optional[dict]) -> N
             logger.error(
                 "[TASKS] Cannot validate privileged task schedule for %s: %s",
                 task_id,
-                e,
+                redact_exception_text(e),
             )
             raise HTTPException(
                 status_code=503,
@@ -765,7 +984,10 @@ def _validate_schedule_parameters(task_id: str, parameters: Optional[dict]) -> N
                     "task registry is unavailable"
                 ),
             ) from e
-        logger.debug("[TASKS] Could not validate schedule parameters for %s: %s", task_id, e)
+        logger.debug(
+            "[TASKS] Could not validate schedule parameters for %s: %s",
+            task_id, redact_exception_text(e),
+        )
         return
     if task_class is None and is_privileged_task_id(task_id):
         raise HTTPException(
@@ -780,7 +1002,18 @@ def _validate_schedule_parameters(task_id: str, parameters: Optional[dict]) -> N
         try:
             validator(parameters)
         except ValueError as e:
-            raise HTTPException(status_code=422, detail=str(e)) from e
+            # ECM's own refusal text, or the safe mapping for a ValueError a
+            # dependency raised (enhancedchannelmanager-f88y3.18, S8-5).
+            raise HTTPException(status_code=422, detail=validator_refusal_text(e)) from e
+
+
+def _schedule_parameter_error(task_id: str, parameters: Optional[dict]) -> Optional[str]:
+    """Return a visible stale-schedule error without mutating stored scope."""
+    try:
+        _validate_schedule_parameters(task_id, parameters)
+    except HTTPException as error:
+        return str(error.detail)
+    return None
 
 
 def _bind_sync_schedule_credential_version(
@@ -856,7 +1089,7 @@ async def get_cron_presets():
         from cron_parser import get_preset_list
         return {"presets": get_preset_list()}
     except Exception as e:
-        logger.exception("[TASKS] Failed to get cron presets: %s", e)
+        logger.error("[TASKS] Failed to get cron presets: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -884,7 +1117,7 @@ async def validate_cron(request: CronValidateRequest):
             "next_runs": [t.isoformat() + "Z" for t in next_times],
         }
     except Exception as e:
-        logger.exception("[TASKS] Failed to validate cron expression: %s", e)
+        logger.error("[TASKS] Failed to validate cron expression: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -917,7 +1150,10 @@ async def list_task_schedules(task_id: str):
                     client = get_client()
                     current_groups_data = await client.get_channel_groups()
                 except Exception as e:
-                    logger.debug("[TASKS] Could not fetch current groups for validation: %s", e)
+                    logger.debug(
+                        "[TASKS] Could not fetch current groups for validation: %s",
+                        redact_exception_text(e),
+                    )
 
             result = []
             schedules_fixed = False
@@ -934,6 +1170,11 @@ async def list_task_schedules(task_id: str):
                     days_of_week=schedule.get_days_of_week_list(),
                     day_of_month=schedule.day_of_month,
                 )
+                selection_error = _schedule_parameter_error(
+                    task_id, schedule.get_parameters()
+                )
+                if selection_error:
+                    schedule_dict['selection_error'] = selection_error
                 # Auto-cleanup: remove stale groups (deleted from Dispatcharr).
                 # Do NOT auto-add new groups — users control which groups to probe
                 # via the schedule editor. Use auto_sync_groups for "probe all".
@@ -984,19 +1225,22 @@ async def list_task_schedules(task_id: str):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TASKS] Failed to list schedules for task %s: %s", task_id, e)
+        logger.error(
+            "[TASKS] Failed to list schedules for task %s: %s", task_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.post("/api/tasks/{task_id}/schedules", tags=["Tasks"])
+@router.post("/api/tasks/{task_id}/schedules", tags=["Tasks"], dependencies=[_ADMIN_TASK_CHANGE])
 async def create_task_schedule(
     task_id: str,
     data: TaskScheduleCreate,
-    is_admin: bool = ResolveIsAdminIfEnabled,
+    http_request: Request,
     caller_is_mcp: bool = ResolveIsMcpServicePrincipalIfEnabled,
 ):
     """Create a new schedule for a task."""
-    _authorize_privileged_task_write(task_id, is_admin, caller_is_mcp)
+    _reject_mcp_task(task_id, caller_is_mcp, http_request)
+    _reject_mcp_task_parameters(task_id, data.parameters, caller_is_mcp, http_request)
     logger.debug("[TASKS] POST /api/tasks/%s/schedules - type=%s", task_id, data.schedule_type)
     try:
         from models import TaskSchedule, ScheduledTask
@@ -1009,6 +1253,14 @@ async def create_task_schedule(
             if not task:
                 raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
 
+            if task_id == "auto_creation" and not (
+                isinstance(data.parameters, dict)
+                and (data.parameters.get("rule_ids") or data.parameters.get("run_all_rules") is True)
+            ):
+                raise HTTPException(
+                    status_code=422,
+                    detail="Channel Pipeline schedules require selected rules or explicit run_all_rules",
+                )
             _validate_schedule_parameters(task_id, data.parameters)
 
             # Create the schedule
@@ -1071,20 +1323,22 @@ async def create_task_schedule(
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TASKS] Failed to create schedule for task %s: %s", task_id, e)
+        logger.error(
+            "[TASKS] Failed to create schedule for task %s: %s", task_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.patch("/api/tasks/{task_id}/schedules/{schedule_id}", tags=["Tasks"])
+@router.patch("/api/tasks/{task_id}/schedules/{schedule_id}", tags=["Tasks"], dependencies=[_ADMIN_TASK_CHANGE])
 async def update_task_schedule(
     task_id: str,
     schedule_id: int,
     data: TaskScheduleUpdate,
-    is_admin: bool = ResolveIsAdminIfEnabled,
+    http_request: Request,
     caller_is_mcp: bool = ResolveIsMcpServicePrincipalIfEnabled,
 ):
     """Update a task schedule."""
-    _authorize_privileged_task_write(task_id, is_admin, caller_is_mcp)
+    _reject_mcp_task(task_id, caller_is_mcp, http_request)
     logger.debug("[TASKS] PATCH /api/tasks/%s/schedules/%s", task_id, schedule_id)
     try:
         from models import TaskSchedule, ScheduledTask
@@ -1101,12 +1355,24 @@ async def update_task_schedule(
             if not schedule:
                 raise HTTPException(status_code=404, detail=f"Schedule {schedule_id} not found for task {task_id}")
 
-            effective_parameters = (
-                data.parameters
-                if data.parameters is not None
-                else schedule.get_parameters()
+            # A stale schedule must remain possible to disable. Any new scope,
+            # or transition back to enabled, is revalidated before persistence.
+            existing_parameters = schedule.get_parameters()
+            disabling_unchanged_pipeline_scope = (
+                task_id == "auto_creation"
+                and data.enabled is False
+                and (
+                    data.parameters is None
+                    or data.parameters == existing_parameters
+                )
             )
-            _validate_schedule_parameters(task_id, effective_parameters)
+            if not disabling_unchanged_pipeline_scope:
+                effective_parameters = (
+                    data.parameters
+                    if data.parameters is not None
+                    else existing_parameters
+                )
+                _validate_schedule_parameters(task_id, effective_parameters)
 
             # Update fields if provided
             if data.name is not None:
@@ -1189,19 +1455,22 @@ async def update_task_schedule(
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TASKS] Failed to update schedule %s for task %s: %s", schedule_id, task_id, e)
+        logger.error(
+            "[TASKS] Failed to update schedule %s for task %s: %s",
+            schedule_id, task_id, redact_exception(e),
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.delete("/api/tasks/{task_id}/schedules/{schedule_id}", tags=["Tasks"])
+@router.delete("/api/tasks/{task_id}/schedules/{schedule_id}", tags=["Tasks"], dependencies=[_ADMIN_TASK_CHANGE])
 async def delete_task_schedule(
     task_id: str,
     schedule_id: int,
-    is_admin: bool = ResolveIsAdminIfEnabled,
+    http_request: Request,
     caller_is_mcp: bool = ResolveIsMcpServicePrincipalIfEnabled,
 ):
     """Delete a task schedule."""
-    _authorize_privileged_task_write(task_id, is_admin, caller_is_mcp)
+    _reject_mcp_task(task_id, caller_is_mcp, http_request)
     logger.debug("[TASKS] DELETE /api/tasks/%s/schedules/%s", task_id, schedule_id)
     try:
         from models import TaskSchedule
@@ -1230,7 +1499,10 @@ async def delete_task_schedule(
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TASKS] Failed to delete schedule %s for task %s: %s", schedule_id, task_id, e)
+        logger.error(
+            "[TASKS] Failed to delete schedule %s for task %s: %s",
+            schedule_id, task_id, redact_exception(e),
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 

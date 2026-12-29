@@ -228,7 +228,7 @@ is no longer papering over a read-parity hole. The gate itself is unchanged and
 is still the coarse ``RequireAdminIfEnabled``, for the reasons above.
 """
 import pytest
-from fastapi.routing import APIRoute
+from route_resolution import iter_api_routes
 
 from auth import (
     RequireAdminIfEnabled,
@@ -255,6 +255,9 @@ _CHANNEL_AUTOMATION = {
     ("POST", "/api/channels"),
     ("POST", "/api/channels/assign-numbers"),
     ("POST", "/api/channels/bulk-commit"),
+    # 04c0u.14: the poll takes its POST's gate. A completed result is evicted
+    # on first read, and the MCP bulk-commit tool polls this route.
+    ("GET", "/api/channels/bulk-commit/{job_id}"),
     ("POST", "/api/channels/bulk-merge"),
     ("POST", "/api/channels/clear-auto-created"),
     ("POST", "/api/channels/import-csv"),
@@ -270,7 +273,14 @@ _CHANNEL_AUTOMATION = {
     ("POST", "/api/channels/{channel_id}/remove-stream"),
     ("POST", "/api/channels/{channel_id}/reorder-streams"),
     ("POST", "/api/normalization/apply-to-channels"),
+    # u0ko6: local naming configuration, same admin tier as channel automation.
+    # This does not add any MCP mapping tool or outbound write on save.
+    ("POST", "/api/normalization/mappings"),
+    ("PUT", "/api/normalization/mappings/{mapping_id}"),
+    ("DELETE", "/api/normalization/mappings/{mapping_id}"),
     ("POST", "/api/m3u/accounts/{account_id}/group-auto-sync-toggle"),
+    # z6jtf: reversible local view preference, no outbound or notification write.
+    ("PATCH", "/api/m3u/changes/exclusions"),
 }
 
 # Channel Pipeline rules and runs, under both the legacy /api/auto-creation
@@ -286,18 +296,25 @@ _PIPELINE_AUTOMATION = {
         ("POST", f"{prefix}/event-sync-preview"),
         ("POST", f"{prefix}/executions/{{execution_id}}/restore-snapshot"),
         ("POST", f"{prefix}/executions/{{execution_id}}/rollback"),
+        # hjtln.30: read-only preview of what that rollback would overwrite.
+        ("GET", f"{prefix}/executions/{{execution_id}}/rollback-preview"),
         ("GET", f"{prefix}/fuzzy-preview"),
         ("POST", f"{prefix}/import/yaml"),
         ("POST", f"{prefix}/reset-circuit-breaker"),
         ("POST", f"{prefix}/rules"),
+        # w6nrx: a debug-bundle upload the server spools and inflates. No UI
+        # calls it; the MCP analyze_channel_pipeline_rules tool does.
+        ("POST", f"{prefix}/rules/analyze/from-bundle"),
         ("POST", f"{prefix}/rules/bulk-update"),
         ("POST", f"{prefix}/rules/reorder"),
+        ("PUT", f"{prefix}/rules/yaml"),
         ("DELETE", f"{prefix}/rules/{{rule_id}}"),
         ("PUT", f"{prefix}/rules/{{rule_id}}"),
         ("POST", f"{prefix}/rules/{{rule_id}}/duplicate"),
         ("POST", f"{prefix}/rules/{{rule_id}}/run"),
         ("POST", f"{prefix}/rules/{{rule_id}}/toggle"),
         ("POST", f"{prefix}/run"),
+        ("POST", f"{prefix}/run-selected"),
         ("POST", f"{prefix}/run/prepare"),
         ("POST", f"{prefix}/run/commit"),
     )
@@ -314,6 +331,7 @@ _REVIEW_QUEUES = {
     ("POST", "/api/channel-merges/{merge_id}/dismiss"),
     ("POST", "/api/event-sync-exclusions"),
     ("DELETE", "/api/event-sync-exclusions/{exclusion_id}"),
+    ("POST", "/api/event-sync-reviews/bulk-discard"),
     ("POST", "/api/event-sync-reviews/{review_id}/accept"),
     ("POST", "/api/event-sync-reviews/{review_id}/reject"),
     ("POST", "/api/epg/migration/apply"),
@@ -329,6 +347,8 @@ _REVIEW_QUEUES = {
 _EMBY_LOGO_MAINTENANCE = {
     ("POST", "/api/emby/clear-logos"),
     ("POST", "/api/emby/clear-logos/prepare"),
+    # 04c0u.14: the poll takes its POST's gate (single-shot result).
+    ("GET", "/api/emby/clear-logos/{job_id}"),
 }
 
 # bead 9kwzp.6, decided on its own merits: restart-services takes the PLAIN
@@ -338,6 +358,15 @@ _EMBY_LOGO_MAINTENANCE = {
 # admin tier, which is what it now has.
 _OPERATIONAL_RESTART = {
     ("POST", "/api/settings/restart-services"),
+}
+
+# bead f88y3.19 (SEC-9 S9-6): erasing the audit journal had no admin gate at
+# all, so any signed-in non-admin could purge it. The plain admin tier is what
+# the review asked for. The sidecar does NOT reach it: the 04c0u.4 capability
+# matrix does not list the route, so the middleware refuses the MCP principal
+# first (pinned in tests/routers/test_f88y3_19_journal_purge_admin_gate.py).
+_JOURNAL_RETENTION = {
+    ("DELETE", "/api/journal/purge"),
 }
 
 # Pinned as CORRECT since bead 9kwzp.9. These routes admit the MCP service
@@ -446,6 +475,94 @@ _ALERT_METHOD_TYPES = {
     ("GET", "/api/alert-methods/types"),
 }
 
+# bead enhancedchannelmanager-f88y3.8: the write halves of the tag,
+# normalization and dummy-EPG routers carried NO route dependency, so any
+# authenticated non-admin could rewrite the vocabularies and rules that rename
+# every channel ECM creates. They now take the plain admin tier.
+#
+# The principal is admitted for the same reason as ``_CHANNEL_AUTOMATION``:
+# this is local naming configuration, nothing here reaches a caller-named host
+# or writes the settings blob, and shipped MCP tools (``create_tag_group``,
+# ``update_normalization_rule``, ``create_dummy_epg_profile``,
+# ``generate_dummy_epg`` and their siblings) drive the CRUD halves. Effective
+# authority is still ``auth.mcp_capabilities``: the three imports, both
+# reorders and ``/migration/run`` are not in that matrix and stay refused to
+# the principal there.
+_NAMING_CONFIGURATION = {
+    ("POST", "/api/tags/groups"),
+    ("PATCH", "/api/tags/groups/{group_id}"),
+    ("DELETE", "/api/tags/groups/{group_id}"),
+    ("POST", "/api/tags/groups/{group_id}/tags"),
+    ("PATCH", "/api/tags/groups/{group_id}/tags/{tag_id}"),
+    ("DELETE", "/api/tags/groups/{group_id}/tags/{tag_id}"),
+    ("POST", "/api/tags/import"),
+    ("POST", "/api/normalization/groups"),
+    ("PATCH", "/api/normalization/groups/{group_id}"),
+    ("DELETE", "/api/normalization/groups/{group_id}"),
+    ("POST", "/api/normalization/groups/reorder"),
+    ("POST", "/api/normalization/rules"),
+    ("PATCH", "/api/normalization/rules/{rule_id}"),
+    ("DELETE", "/api/normalization/rules/{rule_id}"),
+    ("POST", "/api/normalization/groups/{group_id}/rules/reorder"),
+    ("POST", "/api/normalization/migration/run"),
+    ("POST", "/api/normalization/import"),
+    ("POST", "/api/dummy-epg/profiles"),
+    ("PATCH", "/api/dummy-epg/profiles/{profile_id}"),
+    ("DELETE", "/api/dummy-epg/profiles/{profile_id}"),
+    ("POST", "/api/dummy-epg/profiles/import/yaml"),
+    ("POST", "/api/dummy-epg/generate"),
+}
+
+# bead enhancedchannelmanager-f88y3.8 (security review 2026-11-29, finding 2):
+# the M3U file upload writes to the config partition and is read into memory
+# whole. It had no dependency. Plain admin tier; the capability matrix does not
+# list it, so the principal is refused there regardless.
+_M3U_FILE_UPLOAD = {
+    ("POST", "/api/m3u/upload"),
+}
+
+# bead enhancedchannelmanager-f88y3.10 (from the f88y3.8 review, Risk Medium
+# ~5.5): the rest of ``routers/m3u.py``'s writes carried no route dependency,
+# so a signed-in non-admin could swap a provider's credentials or server_url
+# (an attacker-chosen URL Dispatcharr then fetches) or delete an account.
+# Plain admin tier, same as the upload above.
+#
+# The principal is admitted at the dependency for the same reason as
+# ``_CHANNEL_AUTOMATION``: the shipped ``refresh_m3u``, ``refresh_all_m3u`` and
+# group-settings tools drive the refresh pair and the group-settings save.
+# EFFECTIVE authority is ``auth.mcp_capabilities``: it lists POST/PATCH/DELETE
+# on the account itself as human-only, does not declare PUT, VOD refresh,
+# filters, profiles or server groups, and so refuses the principal all of
+# them before this dependency runs.
+#
+# Trade-off: the three refresh triggers are gated. They write
+# nothing in ECM, but each makes Dispatcharr re-fetch provider playlists
+# against the providers' connection limits.
+_M3U_ACCOUNT_CONFIGURATION = {
+    ("POST", "/api/m3u/accounts"),
+    ("PUT", "/api/m3u/accounts/{account_id}"),
+    ("PATCH", "/api/m3u/accounts/{account_id}"),
+    ("DELETE", "/api/m3u/accounts/{account_id}"),
+    ("POST", "/api/m3u/refresh"),
+    ("POST", "/api/m3u/refresh/{account_id}"),
+    ("POST", "/api/m3u/accounts/{account_id}/refresh-vod"),
+    ("POST", "/api/m3u/accounts/{account_id}/filters"),
+    ("PUT", "/api/m3u/accounts/{account_id}/filters/{filter_id}"),
+    ("DELETE", "/api/m3u/accounts/{account_id}/filters/{filter_id}"),
+    ("POST", "/api/m3u/accounts/{account_id}/profiles/"),
+    ("PATCH", "/api/m3u/accounts/{account_id}/profiles/{profile_id}/"),
+    ("DELETE", "/api/m3u/accounts/{account_id}/profiles/{profile_id}/"),
+    ("PATCH", "/api/m3u/accounts/{account_id}/group-settings"),
+    ("POST", "/api/m3u/server-groups"),
+    ("PATCH", "/api/m3u/server-groups/{group_id}"),
+    ("DELETE", "/api/m3u/server-groups/{group_id}"),
+    # The security review of f88y3.10 found this one on ``routers/m3u_digest.py``:
+    # the settings name the digest e-mail recipients. The matrix admits the
+    # principal for the shipped ``update_m3u_digest_settings`` tool; the
+    # handler refuses it any change to the delivery settings (bead 0wttx).
+    ("PUT", "/api/m3u/digest/settings"),
+}
+
 # ===========================================================================
 # THIS ROUTE IS ADMITTED, AND ITS RESPONSE IS MASKED. BOTH HALVES MATTER.
 # ===========================================================================
@@ -541,15 +658,103 @@ _TLS_STATUS_READS = {
     ("GET", "/api/tls/https/status"),
 }
 
+# bead suwcv: the Event Sync team-alias dictionary is one install-wide setting
+# the matcher consults for every rule, written outside POST /api/settings, so
+# bead 69z37's admin-only rule for settings did not reach it. Plain admin tier
+# with a named refusal. The principal is admitted: the shipped
+# ``update_event_sync_team_aliases`` tool calls this route, and it is local
+# matching vocabulary like ``_NAMING_CONFIGURATION``.
+_EVENT_SYNC_CONFIGURATION = {
+    ("PUT", "/api/event-sync/team-aliases"),
+}
+
+# bead vrjwg (policy 2026-12-25: non-admins don't use ECM): install-wide writes
+# that were open to every signed-in user. Plain admin tier, each with a named
+# refusal; the full role audit is ``tests/test_write_route_roles_inventory.py``.
+# The principal is admitted at the dependency, as for ``_CHANNEL_AUTOMATION``:
+# shipped tools drive the channel-group, profile bulk-update, EPG refresh and
+# link, struck-out cleanup and task routes. EFFECTIVE authority is still
+# ``auth.mcp_capabilities``, which keeps the EPG source and Schedules Direct
+# lineup writes human-only and does not list the rest.
+_INSTALL_WIDE_WRITES = {
+    ("POST", "/api/channel-groups"),
+    ("PATCH", "/api/channel-groups/{group_id}"),
+    ("DELETE", "/api/channel-groups/{group_id}"),
+    ("DELETE", "/api/channel-groups/orphaned"),
+    ("POST", "/api/channel-groups/{group_id}/restore"),
+    ("POST", "/api/channel-profiles"),
+    ("PATCH", "/api/channel-profiles/{profile_id}"),
+    ("DELETE", "/api/channel-profiles/{profile_id}"),
+    ("PATCH", "/api/channel-profiles/{profile_id}/channels/bulk-update"),
+    ("PATCH", "/api/channel-profiles/{profile_id}/channels/{channel_id}"),
+    ("PATCH", "/api/created-channel-profiles/{profile_id}/channels/bulk-update"),
+    ("PATCH", "/api/created-channel-profiles/{profile_id}/channels/{channel_id}"),
+    ("POST", "/api/stream-profiles"),
+    ("POST", "/api/epg/sources"),
+    ("PATCH", "/api/epg/sources/{source_id}"),
+    ("DELETE", "/api/epg/sources/{source_id}"),
+    ("POST", "/api/epg/sources/{source_id}/refresh"),
+    ("POST", "/api/epg/sources/{source_id}/sd-lineups"),
+    ("DELETE", "/api/epg/sources/{source_id}/sd-lineups"),
+    ("POST", "/api/epg/sources/{source_id}/sd-lineups/search"),
+    ("POST", "/api/epg/import"),
+    ("POST", "/api/epg/channels/{channel_id}/link"),
+    ("POST", "/api/stream-stats/struck-out/remove"),
+    ("POST", "/api/stats/channels/{channel_id}/stop"),
+    ("POST", "/api/stats/channels/{channel_id}/stop-client"),
+    ("POST", "/api/stream-stats/clear"),
+    ("POST", "/api/stream-stats/clear-all"),
+    ("PATCH", "/api/tasks/{task_id}"),
+    ("POST", "/api/tasks/{task_id}/run"),
+    ("POST", "/api/tasks/{task_id}/cancel"),
+    ("POST", "/api/tasks/{task_id}/schedules"),
+    ("PATCH", "/api/tasks/{task_id}/schedules/{schedule_id}"),
+    ("DELETE", "/api/tasks/{task_id}/schedules/{schedule_id}"),
+}
+
+# bead 5k016: the install-wide writes vrjwg left open as follow-ups, and the
+# notification read-state writes (stored once for the install). Plain admin
+# tier with named refusals, so the principal is admitted at the dependency:
+# shipped tools drive the probe start, cancel and reset routes, dismiss,
+# delete-all notifications and mark-all-read. ``auth.mcp_capabilities`` does
+# not list probe pause and resume, popularity recalculation, cache
+# invalidation, notification create, the single and by-source deletes or the
+# single read-state route, so those stay unreachable for the principal.
+_INSTALL_WIDE_WRITES_5K016 = {
+    ("POST", "/api/stream-stats/probe/all"),
+    ("POST", "/api/stream-stats/probe/bulk"),
+    ("POST", "/api/stream-stats/probe/{stream_id}"),
+    ("POST", "/api/stream-stats/probe/cancel"),
+    ("POST", "/api/stream-stats/probe/pause"),
+    ("POST", "/api/stream-stats/probe/resume"),
+    ("POST", "/api/stream-stats/probe/reset"),
+    ("POST", "/api/stream-stats/dismiss"),
+    ("POST", "/api/stats/popularity/calculate"),
+    ("POST", "/api/cache/invalidate"),
+    ("POST", "/api/notifications"),
+    ("DELETE", "/api/notifications/{notification_id}"),
+    ("DELETE", "/api/notifications"),
+    ("DELETE", "/api/notifications/by-source"),
+    ("PATCH", "/api/notifications/{notification_id}"),
+    ("PATCH", "/api/notifications/mark-all-read"),
+}
+
 MCP_ADMITTED: frozenset = frozenset(
     _CHANNEL_AUTOMATION
+    | _EVENT_SYNC_CONFIGURATION
+    | _INSTALL_WIDE_WRITES
+    | _INSTALL_WIDE_WRITES_5K016
     | _PIPELINE_AUTOMATION
     | _REVIEW_QUEUES
     | _EMBY_LOGO_MAINTENANCE
     | _OPERATIONAL_RESTART
+    | _JOURNAL_RETENTION
     | _BACKUP_ARCHIVE
     | _DESTINATION_CRUD
     | _ALERT_METHOD_TYPES
+    | _NAMING_CONFIGURATION
+    | _M3U_FILE_UPLOAD
+    | _M3U_ACCOUNT_CONFIGURATION
     | _ALERT_METHOD_LIST
     | _DBAS_PREVIEW_ADMITTED_APPLY_DENIED_IN_HANDLER
     | _TLS_STATUS_READS
@@ -591,7 +796,7 @@ _WHOLESALE_CONFIG_WRITE = {
 # too. Gating the eleven sinks in ``_OUTBOUND_CREDENTIAL_TEST`` while leaving
 # this writable by the same principal was a partial control: it could not
 # drive the probe but it could move the fence the probe was measured against.
-# The always-on denylist (link-local / IMDS / ULA / CGNAT / multicast) is not
+# The always-on denylist (link-local / IMDS / multicast) is not
 # operator-togglable and is unaffected either way.
 #
 # COARSE ON PURPOSE: TIGHTENING the mode from lan_friendly to public_only is
@@ -790,19 +995,31 @@ def _walk(dependant):
     kind = _gate_kind(dependant.call)
     if kind:
         kinds.add(kind)
+    # A route dependency that applies a gate only for some requests declares
+    # the gate it calls as ``conditional_admin_gate`` (bead hjtln.11). It is
+    # classified on its own axis, so a conditional gate can never be mistaken
+    # for an unconditional one in either set above.
+    conditional = getattr(dependant.call, "conditional_admin_gate", None)
+    if conditional is not None:
+        conditional_kind = _gate_kind(conditional)
+        assert conditional_kind is not None, (
+            f"{dependant.call!r} declares a conditional_admin_gate that is not an admin gate"
+        )
+        kinds.add(f"conditional_{conditional_kind}")
     for sub in dependant.dependencies:
         kinds |= _walk(sub)
     return kinds
 
 
 def _inventory():
-    """Return ``{"admitted": {...}, "denied": {...}}`` of (METHOD, path)."""
+    """Return ``{"admitted": {...}, "denied": {...}, "conditional_*": {...}}``."""
     from main import app
 
-    found = {"admitted": set(), "denied": set()}
-    for route in app.routes:
-        if not isinstance(route, APIRoute):
-            continue
+    found = {
+        "admitted": set(), "denied": set(),
+        "conditional_admitted": set(), "conditional_denied": set(),
+    }
+    for route in iter_api_routes(app.routes):
         for kind in _walk(route.dependant):
             for method in route.methods - {"HEAD", "OPTIONS"}:
                 found[kind].add((method, route.path))
@@ -892,6 +1109,23 @@ def test_mcp_admitted_routes_match_the_recorded_verdicts():
         "newly admitted": sorted(admitted - MCP_ADMITTED),
         "no longer admitted": sorted(MCP_ADMITTED - admitted),
     }
+
+
+# Routes whose admin gate applies only to some requests, declared through a
+# dependency's ``conditional_admin_gate``. None today: bead hjtln.11 gated
+# ``DELETE /api/channel-groups/{group_id}`` only for ``delete_channels=true``,
+# and bead 5k016 removed that gate once bead vrjwg gated the whole route.
+CONDITIONALLY_ADMITTED: frozenset = frozenset()
+
+
+def test_conditionally_gated_routes_match_the_recorded_verdicts():
+    """Every route whose admin gate applies only to some requests, and only those."""
+    inventory = _inventory()
+    assert inventory["conditional_admitted"] == CONDITIONALLY_ADMITTED, {
+        "newly conditional": sorted(inventory["conditional_admitted"] - CONDITIONALLY_ADMITTED),
+        "no longer conditional": sorted(CONDITIONALLY_ADMITTED - inventory["conditional_admitted"]),
+    }
+    assert inventory["conditional_denied"] == set()
 
 
 @pytest.mark.parametrize(

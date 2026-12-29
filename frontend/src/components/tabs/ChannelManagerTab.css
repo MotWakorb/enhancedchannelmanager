@@ -92,7 +92,7 @@
   gap: 0.25rem;
   padding: 0.5rem 1rem;
   background: var(--bg-secondary, #252540);
-  border-bottom: 1px solid var(--border-color, #3a3a5a);
+  border-bottom: 1px solid var(--border-primary);
   flex-shrink: 0;
 }
 
@@ -120,7 +120,7 @@
 
 .channel-manager-subnav-link.is-active {
   background: var(--bg-tertiary, #1a1a2e);
-  border-color: var(--border-color, #3a3a5a);
+  border-color: var(--border-primary);
   color: var(--text-primary, #fff);
 }
 
@@ -138,8 +138,8 @@
   min-width: 1.5rem;
   height: 1.25rem;
   padding: 0 0.4rem;
-  background: var(--accent, #6366f1);
-  color: #fff;
+  background: var(--button-primary-bg);
+  color: var(--button-primary-text);
   /* Text inside a pill — the badge role. `line-height: 1` stays: the chip is
      a fixed 1.25rem tall and centres its digits itself. */
   font-size: var(--type-badge-size);

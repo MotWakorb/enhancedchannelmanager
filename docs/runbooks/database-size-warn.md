@@ -22,8 +22,8 @@
 
 `ecm_database_size_bytes` and `ecm_database_wal_size_bytes` are gauges sampled by `observability.update_database_size_metrics` (see `backend/observability.py`). They are emitted at exactly two points:
 
-1. Process startup, after `database._perform_maintenance` runs the boot-time VACUUM.
-2. After the weekly `CleanupTask` VACUUM completes (or fails, the gauges are still updated).
+1. Process startup, after `database._perform_maintenance` purges old journal and bandwidth rows. Startup does not VACUUM (GH #1254).
+2. After the weekly `CleanupTask` VACUUM step, whether it completed, failed, or was skipped for lack of free space.
 
 So the value lags the on-disk reality by at most "one weekly cron interval + one container lifetime." For acute investigation, run `du -sh /config/journal.db /config/journal.db-wal` to read the current truth from the filesystem.
 
@@ -107,6 +107,8 @@ Typical large contributors and the action for each:
 | `session_telemetry` | Is the StatsV2RollupTask running and pruning? Read `ecm_telemetry_raw_rows_pruned`. | Investigate per `stats-v2-row-growth.md`. ADR-007 D1 caps raw rows at 30d. |
 | `bandwidth_daily` | This table has 1-year retention, so size > 100 MB is unusual. | Check polling cadence; usually a misconfiguration. |
 | `stream_stats` | Probe history. Default retention is 30d. | Trigger manual cleanup task. |
+| `m3u_snapshots` | One row per detected provider playlist change, ~650 KB each on a large provider (GH #1254). Default retention is 30d (90d before 0.18.2-0251; installs that saved settings earlier keep the 90 they stored). From 0.18.2-0253 each provider's newest snapshot is kept whatever its age (it is the baseline for the next change), so the floor is one row per provider; deleting the M3U account in ECM removes its rows. From 0.18.2-0273 the cleanup task also removes the rows of accounts deleted directly in Dispatcharr, when Dispatcharr returns a complete account list (the task result names them, or says why it checked none). | Lower **M3U snapshot retention (days)** in the Database Cleanup task's Retention Settings, then run the task. |
+| `m3u_change_logs`, `unique_client_connections` | Default retention is 90d each. | Lower **M3U change log retention** / **Client connection history retention** in the same place, then run the task. |
 
 If a non-obvious table dominates, file a bead for retention investigation rather than ad-hoc deleting rows.
 
@@ -120,7 +122,7 @@ When the manual checkpoint truncates the WAL but it grows back within minutes, a
 
 Inspect ECM's task status:
 ```bash
-curl -s http://localhost:${ECM_PORT}/api/tasks/status | jq '.[] | select(.status == "running")'
+curl -s http://localhost:${ECM_PORT}/api/tasks | jq '.tasks[] | select(.status == "running")'
 ```
 
 Cross-reference the timestamps of WAL re-growth bursts against task start times in the logs:
@@ -135,16 +137,46 @@ If nothing in ECM accounts for the held transaction, the writer is likely the SQ
 If `ECMDatabaseSizeGrowthAnomaly` keeps firing despite the operator believing the cleanup runs automatically, verify the schedule via the API:
 
 ```bash
-curl -s http://localhost:${ECM_PORT}/api/tasks/status | jq '.[] | select(.task_id == "cleanup")'
+curl -s http://localhost:${ECM_PORT}/api/tasks/cleanup | jq '{enabled, effective_enabled, schedules}'
 ```
 
-Look at `.schedule.schedule_type`: if it's `"manual"`, the operator is on a pre-bd-ygoqr persisted config (the bd-ygoqr CRON default applies only to fresh installs that have no `ScheduledTask` row yet). To enable scheduling without losing the operator's other config:
+Look at `schedules[].schedule_type`: if it's `"manual"`, the operator is on a pre-bd-ygoqr persisted config (the bd-ygoqr CRON default applies only to fresh installs that have no `ScheduledTask` row yet). To enable scheduling without losing the operator's other config:
 
 1. Open Settings → Tasks → Database Cleanup in the UI.
 2. Change schedule type from "Manual" to "Cron" with expression `0 2 * * 0` (Sunday 02:00 UTC).
 3. Save. The next weekly run will VACUUM and emit the gauge.
 
 The bd-ygoqr CHANGELOG entry for v0.17.0-0039 documents this explicitly so operators can find the rationale.
+
+## VACUUM skipped or failed for lack of free space
+
+In WAL mode a VACUUM writes a compacted copy of the database into the WAL, so it needs about the database's live size free on the `/config` volume (twice that when SQLite's temp directory is on the same volume). The Database Cleanup task checks first. When the room is not there it skips the VACUUM, its result shows `vacuum: skipped: not enough free space`, and the log says:
+
+```
+[cleanup] VACUUM skipped: it needs about N MB free on the database volume and M MB is free.
+```
+
+The prunes before it still ran, so the freed pages are reused by new writes and the file stops growing. To reclaim the space: lower the retention windows (Settings → Scheduled Tasks → Database Cleanup → **Edit** → Retention Settings: **M3U snapshot retention**, **M3U change log retention**, **Client connection history retention**; stored as `m3u_snapshot_days`, `m3u_change_log_days`, `unique_client_connection_days`), free space on or grow the volume, then run Database Cleanup again.
+
+If a VACUUM fails anyway (`VACUUM failed: database or disk is full`), ECM immediately truncates the WAL it left behind and logs `WAL truncated after the failed VACUUM`. If it logs `WAL could not be truncated` or `WAL not truncated ... (busy)` instead, free space on the volume and restart ECM: startup's TRUNCATE checkpoint releases it. Startup itself never VACUUMs (GH #1254).
+
+## Backup refused or failed for lack of free space
+
+Every backup (the scheduled DBAS backup, **Create backup**, **Save backup**) copies `journal.db` into the system temp directory (`TMPDIR`, else `/tmp`), scrubs the copy and VACUUMs it, so a large database needs room on the temp volume as well as on `/config`. Before writing anything the backup checks each volume it writes to and refuses when one is short (bead `enhancedchannelmanager-nh5gb`). The task result, the HTTP 507 answer and the log say:
+
+```
+[BACKUP] Insufficient free disk for the backup: it needs about N MB free on the volume holding /tmp (...) and M MB is free.
+```
+
+The temp volume needs the database file's size for the copy, checked before the copy is made. The scrub runs the copy with its journal off, so dropping tables writes nothing beside it (bead `enhancedchannelmanager-5wbii`). After the drops, SQLite's temp directory (`SQLITE_TMPDIR`, else `TMPDIR`, else the first writable of `/var/tmp`, `/usr/tmp`, `/tmp`; with neither variable set, as in the image, `/var/tmp`) needs the pages the copy still holds, for the VACUUM's temporary database; that is checked then, because only then is it known, and a refusal at that point removes the copy too. The kept tables are configuration only, typically a few MB, so the peak is about the file's size: measured on 0.26 to 3.1 GB databases, the temp volume peaked at 1.00 to 1.01 times the file when 1% of its live pages were in kept tables, and at most 1.4 times at 40%. Before build 0.18.2-0255 the copy kept the live database's WAL mode, peaks reached twice the file's size, and the check asked for up to 3 times. The backups directory needs the artifact (the live pages plus logo files), twice that when encrypted. Each volume keeps 64 MiB on top; paths on one volume add up.
+
+To clear it: free space on the named volume, or point `TMPDIR` at a larger volume (Kubernetes: raise the `/tmp` `emptyDir` `sizeLimit`, or mount a volume there). Shrinking the database helps both volumes: lower the retention settings and run Database Cleanup (see the section above). The temporary copy is the whole file, so space a cleanup freed but could not VACUUM away still counts on the temp volume until a VACUUM runs.
+
+If a backup runs out of space mid-write anyway, it removes the partial artifact and the temporary database copy with its `-wal` and `-shm` files, and reports `Insufficient free disk: the backup ran out of space while writing to the volume holding ...`.
+
+**Create backup** and **Save backup** no longer build the ZIP in memory (build 0.18.2-0258, bead `enhancedchannelmanager-ju784`). **Create backup** writes it to `ecm-backup-download-XXXXXXXX.zip` in the temp directory and streams it from there; **Save backup** writes it straight into `/config/backups`, as `ecm-backup-<date>_<time>.zip.partial` until it is complete, then gives it its final name, so a save that is killed partway never leaves a truncated backup in the list. So the temp volume needs room for the ZIP as well as the database copy on **Create backup**, and `/config/backups` needs room for the ZIP on **Save backup**. The ZIP is checked as the sum of the files it archives (`settings.json`, `journal.db`, `uploads/logos/`) plus a small allowance; the message names it as "temporary backup ZIP" or "the saved backup file".
+
+A backup or restore that was killed outright (SIGKILL, the OOM killer, a lost container) cannot clean up after itself. Since build 0.18.2-0258 ECM removes what it left at startup (bead `enhancedchannelmanager-4khr9`): `ecm-backup-journal-*.db` copies with their `-wal`, `-shm` and `-journal` files, `ecm-backup-download-*.zip` and `ecm-legacy-restore-*` directories, in both the system temp directory and SQLite's temp directory; decrypted restore copies (`ecm-restore-dec-*.zip`, which can hold credentials in the clear) and, since bead `enhancedchannelmanager-uzoii`, restore upload copies (`ecm-restore-up-*.zip`, up to 2 GiB each) in `/config/dbas/restore_uploads/` and its `ecm-saved-restore-*` directories, with no age limit; and unfinished **Save backup** and DBAS backup files (`ecm-backup-*.zip.partial`, and `ecm-backup-*.zip.enc.partial` for an encrypted DBAS backup, bead `enhancedchannelmanager-nk7se`) in `/config/backups`. It removes only files with those exact names, owned by the ECM user, never through a symlink, and never one a running backup still holds (each backup keeps a lock on its files; the HTTPS subprocess runs the same startup while the main process may be mid-backup). It logs `[BACKUP] Removed N stale backup temp file(s) (X MB) from /tmp, left by a backup or restore that did not finish`. If the log instead says `Kept N backup temp file(s) ... that a running backup or restore still holds` and no backup is running, or the temp filesystem does not support `flock` (the sweep then keeps everything, and since bead `enhancedchannelmanager-n8c5i` so does the six-hour sweep of `/config/dbas/restore_uploads/`), remove them by hand while no backup or restore is running: `ls -la /tmp/ecm-backup-* /var/tmp/ecm-backup-* /tmp/ecm-legacy-restore-* /config/dbas/restore_uploads/ /config/backups/*.partial`.
 
 ## After resolution
 

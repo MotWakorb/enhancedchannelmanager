@@ -65,6 +65,8 @@ export interface JournalQueryParams {
   search?: string;
   user_initiated?: boolean;
   mutation_source?: MutationSource;
+  /** Exact-match filter on the batch id shared by one batched operation. */
+  batch_id?: string;
 }
 
 export interface JournalResponse {
@@ -83,4 +85,15 @@ export interface JournalStats {
     oldest: string | null;
     newest: string | null;
   };
+}
+
+/**
+ * The body of a delete whose only news is whether its Journal row was
+ * written (bead enhancedchannelmanager-hjtln.7): `DELETE /api/cloud-targets/{id}`,
+ * `/api/sync-targets/{id}` and `/api/event-sync-exclusions/{id}`. Always
+ * present; `0` normally. Non-zero means the delete landed but the Journal has
+ * no record of it, so do not retry.
+ */
+export interface JournalRowsUnwrittenResponse {
+  journalRowsUnwritten: number;
 }

@@ -441,3 +441,29 @@ class TestCertificateStorageMocked:
 # Note: HTTP-01 challenge tests removed - only DNS-01 is supported
 # The challenges module now only contains verify_dns_challenge() which
 # requires network access and is tested in integration tests
+
+
+class TestRoute53MissingDependencyMessage:
+    """Bead f88y3.6: the image ships no pip and boto3 is pinned in the image,
+    so a missing boto3 is a broken image, not an install the operator can do."""
+
+    def test_factory_reports_a_missing_image_dependency(self, monkeypatch):
+        import tls.dns_providers as providers
+
+        monkeypatch.setattr(providers, "_route53_available", False)
+        with pytest.raises(ValueError) as excinfo:
+            providers.get_dns_provider("route53")
+        message = str(excinfo.value)
+        assert "pip install" not in message
+        assert "missing from this ECM image" in message
+
+    def test_provider_reports_a_missing_image_dependency(self, monkeypatch):
+        import tls.dns_providers.route53 as route53
+        from tls.dns_providers import DNSProviderError
+
+        monkeypatch.setattr(route53, "_boto3_available", False)
+        with pytest.raises(DNSProviderError) as excinfo:
+            route53.Route53DNS()
+        message = str(excinfo.value)
+        assert "pip install" not in message
+        assert "missing from this ECM image" in message

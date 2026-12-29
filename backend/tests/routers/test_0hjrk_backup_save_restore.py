@@ -88,7 +88,7 @@ class TestSaveBackup:
         {filename, size_bytes, created_at}; it does not stream the archive."""
         zip_bytes = _make_backup_zip()
         with patch("routers.backup.BACKUPS_DIR", backups_dir), patch(
-            "routers.backup._create_backup_zip", return_value=io.BytesIO(zip_bytes)
+            "routers.backup._write_backup_zip", side_effect=lambda out: out.write(zip_bytes)
         ):
             response = await async_client.post("/api/backup/save")
 
@@ -111,7 +111,7 @@ class TestSaveBackup:
         assert not missing.exists()
         zip_bytes = _make_backup_zip()
         with patch("routers.backup.BACKUPS_DIR", missing), patch(
-            "routers.backup._create_backup_zip", return_value=io.BytesIO(zip_bytes)
+            "routers.backup._write_backup_zip", side_effect=lambda out: out.write(zip_bytes)
         ):
             response = await async_client.post("/api/backup/save")
 
@@ -192,21 +192,31 @@ class TestRestoreSaved:
         opened = []
         target = path.stat()
 
-        def fdopen(descriptor, mode):
+        # ``routers.backup.os`` IS the ``os`` module, so this replaces
+        # ``os.fdopen`` for the whole process while patched. Accept and forward
+        # every argument: the first settings load in a process reads the MCP
+        # key with ``os.fdopen(fd, "r", closefd=True)`` (config.py), and a
+        # two-argument fake failed these tests whenever they were the first in
+        # their worker to load settings (bead 73cht).
+        def fdopen(descriptor, *args, **kwargs):
             opened_file = os.fstat(descriptor)
             if (opened_file.st_dev, opened_file.st_ino) != (target.st_dev, target.st_ino):
-                return real_fdopen(descriptor, mode)
-            archive = _CloseCountingFile(real_fdopen(descriptor, mode))
+                return real_fdopen(descriptor, *args, **kwargs)
+            archive = _CloseCountingFile(real_fdopen(descriptor, *args, **kwargs))
             opened.append(archive)
             return archive
 
         return opened, fdopen
 
     @pytest.mark.asyncio
-    async def test_restore_saved_valid_filename(self, async_client, backups_dir, tmp_path):
+    @pytest.mark.parametrize("fname", [
+        "ecm-backup-2026-01-01_000000.zip",
+        "ecm-backup-2026-01-01_000000-0123abcd.zip",
+        "ecm-backup-lvo9lde8.zip",
+    ])
+    async def test_restore_saved_valid_filename(self, async_client, backups_dir, tmp_path, fname):
         """A valid on-disk .zip is restored via the shared restore path; the
         response echoes the restored files and backup version."""
-        fname = "ecm-backup-2026-01-01_000000.zip"
         (backups_dir / fname).write_bytes(_make_backup_zip())
 
         with patch("routers.backup.BACKUPS_DIR", backups_dir), patch(
@@ -345,11 +355,15 @@ class TestRestoreSaved:
         mock_restore.assert_not_called()
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("fname", [
+        "ecm-backup-2026-01-01_000000.zip",
+        "ecm-backup-2026-01-01_000000-0123abcd.zip",
+        "ecm-backup-lvo9lde8.zip",
+    ])
     async def test_restore_saved_does_not_follow_substituted_symlink(
-        self, async_client, backups_dir, tmp_path
+        self, async_client, backups_dir, tmp_path, fname
     ):
         """A regular file replaced after enumeration cannot redirect the open."""
-        fname = "ecm-backup-2026-01-01_000000.zip"
         selected = backups_dir / fname
         selected.write_bytes(_make_backup_zip())
         outside = tmp_path / "outside.zip"
@@ -480,3 +494,7 @@ class TestRestoreSavedPathInjection:
             response = await async_client.delete(f"/api/backup/saved/{fname}")
         assert response.status_code == 200
         assert not f.exists()
+
+
+# Bead 1pqgo: a restore looks up an archived outbound host; never on the network.
+pytestmark = pytest.mark.usefixtures("no_real_dns")

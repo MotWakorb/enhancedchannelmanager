@@ -46,6 +46,50 @@ describe('ScheduleEditor', () => {
     vi.clearAllMocks();
   });
 
+  it('saves explicit broad pipeline scope without a required rule selection', async () => {
+    const user = userEvent.setup();
+    render(<ScheduleEditor {...defaultProps} taskId="auto_creation"
+      parameterSchema={[
+        { name: 'run_all_rules', type: 'boolean', label: 'Run all enabled rules', description: 'Full pipeline' },
+        { name: 'rule_ids', type: 'number_array', label: 'Rules', description: 'Exact rules', required: true, source: 'auto_creation_rules' },
+      ]}
+      defaultParameters={{ rule_ids: [99] }}
+      parameterOptions={{ auto_creation_rules: [] }}
+      parameterSourceStatus={{ auto_creation_rules: 'empty' }}
+    />);
+    expect(screen.getByRole('button', { name: /Add Schedule/ })).toBeDisabled();
+    await user.click(screen.getByRole('checkbox', { name: 'Run all enabled rules' }));
+    await user.click(screen.getByRole('button', { name: /Add Schedule/ }));
+    expect(mockOnSave).toHaveBeenCalledWith(expect.objectContaining({
+      parameters: { run_all_rules: true },
+    }));
+    await user.click(screen.getByRole('checkbox', { name: 'Run all enabled rules' }));
+    expect(screen.getByRole('button', { name: /Add Schedule/ })).toBeDisabled();
+  });
+
+  it('keeps an installed parameterless refresh poll unchanged when editing its name', async () => {
+    const user = userEvent.setup();
+    // Installed polls can contain legacy null parameters outside the current API type.
+    const legacySchedule = {
+      ...mockSchedule, task_id: 'auto_creation', parameters: null,
+      schedule_type: 'interval', interval_seconds: 60,
+    } as unknown as TaskSchedule;
+    render(<ScheduleEditor {...defaultProps} taskId="auto_creation"
+      schedule={legacySchedule}
+      parameterSchema={[
+        { name: 'run_all_rules', type: 'boolean', label: 'Run all enabled rules', description: 'Full pipeline' },
+        { name: 'rule_ids', type: 'number_array', label: 'Rules', description: 'Exact rules', required: true, source: 'auto_creation_rules' },
+      ]}
+      defaultParameters={{ rule_ids: [], run_on_refresh: false }}
+      parameterOptions={{ auto_creation_rules: [] }}
+    />);
+    await user.type(screen.getByDisplayValue('Test Schedule'), ' renamed');
+    await user.click(screen.getByRole('button', { name: /Update Schedule/ }));
+    expect(mockOnSave).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'Test Schedule renamed', parameters: {}, interval_seconds: 60,
+    }));
+  });
+
   describe('rendering', () => {
     it('renders schedule name input', () => {
       render(<ScheduleEditor {...defaultProps} schedule={mockSchedule} />);
@@ -194,6 +238,198 @@ describe('ScheduleEditor', () => {
       );
       const batchInput = screen.getByDisplayValue('30');
       expect(batchInput).toBeInTheDocument();
+    });
+
+    it('saves parameters in schema, task default, then stored schedule precedence', async () => {
+      const user = userEvent.setup();
+      render(
+        <ScheduleEditor
+          {...defaultProps}
+          schedule={{ ...mockSchedule, parameters: { timeout: 60 } }}
+          parameterSchema={parameterSchema}
+          defaultParameters={{ batch_size: 25, timeout: 45 }}
+        />
+      );
+
+      await user.click(screen.getByRole('button', { name: /update schedule/i }));
+
+      await waitFor(() => expect(mockOnSave).toHaveBeenCalledWith(
+        expect.objectContaining({ parameters: { batch_size: 25, timeout: 60 } }),
+      ));
+    });
+
+    it('saves the Stream Probe reorder schema default without checkbox interaction', async () => {
+      const user = userEvent.setup();
+      const streamProbeSchema: TaskParameterSchema[] = [
+        {
+          name: 'channel_groups',
+          type: 'number_array',
+          label: 'Channel Groups',
+          description: 'Which channel groups to include in the probe',
+          default: [],
+        },
+        {
+          name: 'allow_reorder_after_probe',
+          type: 'boolean',
+          label: 'Allow stream reordering',
+          description: 'Allow this schedule to apply the global setting',
+          default: true,
+        },
+      ];
+
+      render(
+        <ScheduleEditor
+          {...defaultProps}
+          taskId="stream_probe"
+          parameterSchema={streamProbeSchema}
+          defaultParameters={{ channel_groups: [7] }}
+        />
+      );
+
+      expect(screen.getByRole('checkbox', { name: /allow stream reordering/i })).toBeChecked();
+      await user.click(screen.getByRole('button', { name: /add schedule/i }));
+
+      await waitFor(() => expect(mockOnSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          parameters: {
+            channel_groups: [7],
+            allow_reorder_after_probe: true,
+          },
+        }),
+      ));
+    });
+
+    it('saves false after disabling Stream Probe reordering', async () => {
+      const user = userEvent.setup();
+      const streamProbeSchema: TaskParameterSchema[] = [{
+        name: 'allow_reorder_after_probe',
+        type: 'boolean',
+        label: 'Allow stream reordering',
+        description: 'Allow this schedule to apply the global setting',
+        default: true,
+      }];
+
+      render(
+        <ScheduleEditor
+          {...defaultProps}
+          taskId="stream_probe"
+          parameterSchema={streamProbeSchema}
+          defaultParameters={{}}
+        />
+      );
+
+      const checkbox = screen.getByRole('checkbox', { name: /allow stream reordering/i });
+      await user.click(checkbox);
+      await user.click(screen.getByRole('button', { name: /add schedule/i }));
+
+      await waitFor(() => expect(mockOnSave).toHaveBeenCalledWith(
+        expect.objectContaining({ parameters: { allow_reorder_after_probe: false } }),
+      ));
+    });
+
+    it('persists defaults when the parameter schema loads after the editor opens', async () => {
+      const user = userEvent.setup();
+      const { rerender } = render(<ScheduleEditor {...defaultProps} taskId="stream_probe" />);
+      const streamProbeSchema: TaskParameterSchema[] = [{
+        name: 'allow_reorder_after_probe',
+        type: 'boolean',
+        label: 'Allow stream reordering',
+        description: 'Allow this schedule to apply the global setting',
+        default: true,
+      }];
+
+      rerender(
+        <ScheduleEditor
+          {...defaultProps}
+          taskId="stream_probe"
+          parameterSchema={streamProbeSchema}
+          defaultParameters={{}}
+        />
+      );
+
+      expect(await screen.findByRole('checkbox', { name: /allow stream reordering/i })).toBeChecked();
+      await user.click(screen.getByRole('button', { name: /add schedule/i }));
+
+      await waitFor(() => expect(mockOnSave).toHaveBeenCalledWith(
+        expect.objectContaining({ parameters: { allow_reorder_after_probe: true } }),
+      ));
+    });
+
+    it('keeps a user-disabled boolean when async defaults arrive later', async () => {
+      const user = userEvent.setup();
+      const streamProbeSchema: TaskParameterSchema[] = [{
+        name: 'allow_reorder_after_probe',
+        type: 'boolean',
+        label: 'Allow stream reordering',
+        description: 'Allow this schedule to apply the global setting',
+        default: true,
+      }];
+      const { rerender } = render(
+        <ScheduleEditor
+          {...defaultProps}
+          taskId="stream_probe"
+          parameterSchema={streamProbeSchema}
+        />
+      );
+
+      await user.click(screen.getByRole('checkbox', { name: /allow stream reordering/i }));
+      rerender(
+        <ScheduleEditor
+          {...defaultProps}
+          taskId="stream_probe"
+          parameterSchema={streamProbeSchema}
+          defaultParameters={{ allow_reorder_after_probe: true }}
+        />
+      );
+
+      expect(screen.getByRole('checkbox', { name: /allow stream reordering/i })).not.toBeChecked();
+      await user.click(screen.getByRole('button', { name: /add schedule/i }));
+      await waitFor(() => expect(mockOnSave).toHaveBeenCalledWith(
+        expect.objectContaining({ parameters: { allow_reorder_after_probe: false } }),
+      ));
+    });
+
+    it('keeps a user-cleared array when async defaults and options arrive later', async () => {
+      const user = userEvent.setup();
+      const groupSchema: TaskParameterSchema[] = [{
+        name: 'channel_groups',
+        type: 'number_array',
+        label: 'Channel Groups',
+        description: 'Which channel groups to probe',
+        default: [],
+        source: 'channel_groups',
+      }];
+      const { rerender } = render(
+        <ScheduleEditor
+          {...defaultProps}
+          taskId="stream_probe"
+          parameterSchema={groupSchema}
+          parameterOptions={{ channel_groups: [{ value: 7, label: 'Sports' }] }}
+          defaultParameters={{ channel_groups: [7] }}
+        />
+      );
+
+      await user.click(screen.getByRole('button', { name: /select none/i }));
+      rerender(
+        <ScheduleEditor
+          {...defaultProps}
+          taskId="stream_probe"
+          parameterSchema={groupSchema}
+          parameterOptions={{
+            channel_groups: [
+              { value: 7, label: 'Sports' },
+              { value: 8, label: 'News' },
+            ],
+          }}
+          defaultParameters={{ channel_groups: [7, 8] }}
+        />
+      );
+
+      expect(screen.getByText('0 of 2 selected')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /add schedule/i }));
+      await waitFor(() => expect(mockOnSave).toHaveBeenCalledWith(
+        expect.objectContaining({ parameters: { channel_groups: [] } }),
+      ));
     });
 
     it('requires explicit apply confirmation for a recurring sync schedule', async () => {

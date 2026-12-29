@@ -148,6 +148,12 @@ def _name_key(row: dict) -> Optional[str]:
     return _norm_name(row.get("name"))
 
 
+def _logo_url_key(row: dict) -> Optional[str]:
+    """A logo's identity on one instance — its ``url`` (unique in Dispatcharr)."""
+    url = row.get("url")
+    return str(url) if url else None
+
+
 def _channel_key(row: dict) -> tuple:
     """A channel's natural key — (normalized name, channel_number-or-None).
 
@@ -288,12 +294,17 @@ class StatefulDispatcharrFake:
         self.stream_profiles = _Store("stream_profile", _name_key, id_base=id_base + 500)
         self.channels = _Store("channel", _channel_key, id_base=id_base + 600)
         self.streams = _Store("stream", _stream_key, id_base=id_base + 700)
-        # Logos (bead 7ipq2.1): keyed by normalized name — the importer's tier-2
-        # match key, and the natural key upload_logo_file writes under.
-        self.logos = _Store("logo", _name_key, id_base=id_base + 800)
+        # Logos (bead 7ipq2.1): keyed by url, Dispatcharr's own uniqueness
+        # constraint on a logo row. Names may repeat, as on a real instance,
+        # which the logo match's ambiguity rules need to be exercised (bead
+        # …-5j4sd); it was keyed by name until then.
+        self.logos = _Store("logo", _logo_url_key, id_base=id_base + 800)
         # What ``fetch_logo_image`` serves for a HOSTED logo — a real 1x1 PNG,
         # the smallest thing the logos importer's post-decode validator accepts.
         self.hosted_logo_bytes: bytes = _PNG_BYTES
+        # Every ``fetch_logo_image`` call, so a test can pin that a logo shape
+        # the cache endpoint can only 404 on is never fetched (bead …-v4bh6).
+        self.logo_fetch_calls: list[int] = []
         # Every bulk_delete_logos invocation is recorded so tests can pin the
         # sync-path invariant: the destructive pre-step NEVER fires (ADR-013 S9).
         self.bulk_logo_delete_calls: list[list[int]] = []
@@ -763,6 +774,13 @@ class StatefulDispatcharrFake:
         rows = self.channels.list()
         return {"count": len(rows), "next": None, "previous": None, "results": rows}
 
+    async def get_channel(self, channel_id: int) -> dict:
+        """``GET /api/channels/channels/<id>/``: the re-read an OVERWRITE
+        reattach makes before it writes (bead …-zyp63). 404 when absent."""
+        if channel_id not in self.channels.rows:
+            raise FakeNotFoundError("channel", channel_id)
+        return dict(self.channels.rows[channel_id])
+
     async def get_channel_streams(self, channel_id: int) -> list:
         ch = self.channels.rows.get(channel_id)
         if not ch:
@@ -847,8 +865,19 @@ class StatefulDispatcharrFake:
         time, at import time (D8). Modelling that read is what lets a test drive
         the real hosted path end to end instead of the ECM-local file path,
         which is the one shape the live defect never took.
+
+        Serves only the two URL shapes Dispatcharr's ``serve_local_or_remote_image``
+        serves (a ``/data`` path or an absolute ``http(s)`` address) and 404s
+        (``None``) on anything else, which is what a relative provider path
+        copied from an EPG ``icon_url`` gets on 0.33.0 (bead …-v4bh6, GH #1061).
+        Every call is recorded in :attr:`logo_fetch_calls`.
         """
-        if logo_id not in self.logos.rows:
+        self.logo_fetch_calls.append(logo_id)
+        row = self.logos.rows.get(logo_id)
+        if row is None:
+            return None
+        url = str(row.get("url") or "")
+        if not url.startswith("/data") and not url.lower().startswith(("http://", "https://")):
             return None
         return self.hosted_logo_bytes
 

@@ -145,6 +145,67 @@ describe('OutboundPolicyCard', () => {
     expect(screen.getByTestId('outbound-policy-save')).not.toBeDisabled();
   });
 
+  it('shows a refused change in the card and keeps the saved mode (bead 8mpbh)', async () => {
+    mockMode('lan_friendly');
+    const refusal =
+      'Public internet only would block ECM from reaching Dispatcharr: its saved address ' +
+      'is on your local network. Change that address first.';
+    (api.saveSecurityMode as Mock).mockRejectedValueOnce(new Error(refusal));
+    render(<OutboundPolicyCard />);
+    await waitFor(() => expect(api.getSettings).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByTestId('outbound-mode-public_only'));
+    fireEvent.click(screen.getByTestId('outbound-policy-save'));
+
+    const alert = await screen.findByTestId('outbound-policy-error');
+    expect(alert).toHaveTextContent(refusal);
+    expect(alert).toHaveAttribute('role', 'alert');
+    expect(notify.success).not.toHaveBeenCalled();
+
+    // Picking another option clears the message.
+    fireEvent.click(screen.getByTestId('outbound-mode-lan_friendly'));
+    expect(screen.queryByTestId('outbound-policy-error')).not.toBeInTheDocument();
+  });
+
+  it('says the setting also governs Dispatcharr and the media servers (bead 8mpbh)', async () => {
+    mockMode('lan_friendly');
+    render(<OutboundPolicyCard />);
+    await waitFor(() => expect(api.getSettings).toHaveBeenCalled());
+    expect(
+      screen.getByText(/also decides which addresses ECM may connect to for Dispatcharr, Emby, Plex and Jellyfin/),
+    ).toBeInTheDocument();
+  });
+
+  it('says ECM reads M3U and EPG sources under the same setting, unchecked at the switch (bead nhwb1)', async () => {
+    mockMode('lan_friendly');
+    render(<OutboundPolicyCard />);
+    await waitFor(() => expect(api.getSettings).toHaveBeenCalled());
+    expect(
+      screen.getByText(/applies as well when ECM reads an M3U playlist or an EPG file itself/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Those addresses are not checked before the switch/)).toBeInTheDocument();
+  });
+
+  it('says IPv6 unique-local addresses count as the home network (bead m1s9w)', async () => {
+    mockMode('lan_friendly');
+    render(<OutboundPolicyCard />);
+    await waitFor(() => expect(api.getSettings).toHaveBeenCalled());
+    expect(
+      screen.getByText(/IPv6 unique-local addresses \(fd00::\), like those a Docker network with IPv6 gives its containers, count as your home network/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/never to addresses on your local network, IPv6 unique-local ones included/)).toBeInTheDocument();
+  });
+
+  it('says a stream from a provider on the internet never reaches the local network (bead cwa39)', async () => {
+    mockMode('lan_friendly');
+    render(<OutboundPolicyCard />);
+    await waitFor(() => expect(api.getSettings).toHaveBeenCalled());
+    expect(
+      screen.getByText(/Whichever you choose, a stream preview or probe refuses a stream on your local network when its M3U account's server is on the internet/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/a local cache of an internet provider is refused too/)).toBeInTheDocument();
+  });
+
   it('uses plain language — no SSRF / RFC1918 jargon', async () => {
     mockMode('lan_friendly');
     const { container } = render(<OutboundPolicyCard />);

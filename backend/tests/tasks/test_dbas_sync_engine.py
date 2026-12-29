@@ -1081,8 +1081,9 @@ async def test_sync_fuzzy_opt_in_attaches_low_confidence(tmp_path):
             target, confirm_apply=True, session=MagicMock(), ledger_dir=tmp_path,
         )
 
-    assert report.category(EntityType.STREAM).updated == 1
-    assert any("low-confidence stream match (fuzzy)" in n for n in report.notes)
+    assert report.category(EntityType.STREAM).updated == 0
+    assert report.category(EntityType.STREAM).skipped == 1
+    assert any("not an exact match. Check that it is the right stream." in n for n in report.notes)
 
 
 # ---------------------------------------------------------------------------
@@ -1251,9 +1252,11 @@ async def test_run_sync_logos_apply_uploads_misses_skips_matches(tmp_path):
     path (code-enforced clear_existing=False)."""
     png = _seed_logo_files(tmp_path)
     src = _source_client_with_logos()
-    # B already has the CNN logo (tier-2 name match); espn is a miss.
+    # B already has the CNN logo (same address as A's); espn is a miss. Until
+    # bead …-5j4sd B's row sat at a different address (http://b/...) and was
+    # matched by name alone; a different address is no longer the same logo.
     dest = _dest_client_with_logos(
-        dest_logos=[{"id": 8801, "name": "CNN Logo", "url": "http://b/data/logos/cnn.png"}]
+        dest_logos=[{"id": 8801, "name": "CNN Logo", "url": "http://a/data/logos/cnn.png"}]
     )
     target = _sync_target()
     target.sync_logos = True
@@ -1642,7 +1645,9 @@ async def test_an_ecm_local_mirror_still_wins_over_the_remote_pointer(tmp_path):
     assert [e["id"] for e in entities if e.get("id") == 77] == [77]
     correlated = next(e for e in entities if e.get("id") == 77)
     assert correlated["filename"] == "cnn.png"  # the local FILE, not a pointer
-    assert "url" not in correlated
+    # It carries the source address as match evidence only, as an archive
+    # restore's byte-bearing record does (bead …-5j4sd); bytes still upload.
+    assert correlated["url"] == "http://a/data/logos/cnn.png"
 
 
 # ---------------------------------------------------------------------------
@@ -2174,12 +2179,13 @@ async def test_logo_binding_pass_needs_both_categories(
 ):
     """The binding pass runs only when BOTH CHANNEL and LOGO are selected.
 
-    Bead ``…-lngo5`` is an OPEN defect of exactly this shape on the RESTORE
-    side: its logo reattach guards on LOGO alone while ``_entities()`` returns
-    the archived channels regardless of selection, so a CHANNEL-deselected run
-    classifies every archived channel against an EMPTY remap. Wiring a binding
-    pass into the sync path without the CHANNEL half of the gate would give that
-    defect a second home. The state is not producible through ``run_sync``
+    Bead ``…-lngo5`` was a defect of exactly this shape on the RESTORE side:
+    its logo reattach guarded on LOGO alone while ``_entities()`` returns the
+    archived channels regardless of selection, so a CHANNEL-deselected run
+    classified every archived channel against an EMPTY remap. It is now gated
+    the same way (``tests/dbas/test_lngo5_logo_reattach_gate.py``). Wiring a
+    binding pass into the sync path without the CHANNEL half of the gate would
+    reintroduce that defect here. The state is not producible through ``run_sync``
     today (``build_live_source_plan`` always appends CHANNEL selected), which is
     precisely why the gate has to be pinned HERE, at the step, rather than
     inferred from a caller that could change.

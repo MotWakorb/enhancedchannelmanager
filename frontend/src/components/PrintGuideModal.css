@@ -49,7 +49,7 @@
 
 :where(.print-guide-modal) .group-item.selected {
   border-color: var(--accent-primary);
-  background-color: rgba(var(--accent-primary-rgb, 74, 144, 226), 0.1);
+  background-color: var(--accent-10);
 }
 
 .group-checkbox-area {

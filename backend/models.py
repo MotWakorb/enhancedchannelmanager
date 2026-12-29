@@ -3,13 +3,45 @@ SQLAlchemy ORM models for the Journal and Bandwidth tracking features.
 """
 import json
 import logging
+import re
 from datetime import datetime, date
 from sqlalchemy import Column, Integer, BigInteger, String, Text, Boolean, DateTime, Date, Float, Index, ForeignKey, UniqueConstraint, CheckConstraint
 from sqlalchemy import text as sa_text
 from sqlalchemy.orm import relationship
 from db_base import Base
+from channel_pipeline_action_shape import flatten_actions_lenient
+from credential_sentinel import (
+    ALERT_METHOD_CREDENTIAL_KEYS,
+    CREDENTIAL_SECRET_KEYS,
+    PROVIDER_IDENTITY_KEYS,
+    REDACTION_SENTINEL,
+)
 
 logger = logging.getLogger(__name__)
+
+
+class ChannelNameMapping(Base):
+    """Reusable preferred spelling, independent of Dispatcharr channel IDs."""
+    __tablename__ = "channel_name_mappings"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    preferred_name = Column(String(255), nullable=False)
+    aliases = relationship(
+        "ChannelNameAlias", cascade="all, delete-orphan", order_by="ChannelNameAlias.id",
+    )
+
+    def to_dict(self):
+        return {"id": self.id, "preferred_name": self.preferred_name,
+                "aliases": [alias.name for alias in self.aliases]}
+
+
+class ChannelNameAlias(Base):
+    __tablename__ = "channel_name_aliases"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    mapping_id = Column(Integer, ForeignKey("channel_name_mappings.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(255), nullable=False)
+    match_key = Column(String(765), nullable=False, unique=True)
 
 
 class JournalEntry(Base):
@@ -83,7 +115,23 @@ class JournalEntry(Base):
     )
 
     def to_dict(self) -> dict:
-        """Convert to dictionary for API responses."""
+        """Convert to dictionary for API responses.
+
+        Scrubbed on the way out (f88y3.17): the engine's ``error`` rows
+        written before f88y3.14 hold raw exception text. ``description`` takes
+        the full scrub on a row that can quote exception text
+        (:func:`journal_entry_is_exception_derived`) and the credential-only
+        scrub otherwise, so an ordinary row keeps its clean URLs.
+        ``before_value`` / ``after_value`` take :func:`scrub_journal_row_value`:
+        the full scrub on ``error`` values, credential-named keys masked,
+        every other string credential-scrubbed, and an M3U or EPG source URL
+        reduced to its origin (f88y3.20: rows written before it stored M3U
+        passwords and credential URLs). The one-time startup
+        rewrites (``database._migrate_scrub_legacy_journal_entries`` and
+        ``database._migrate_scrub_journal_credential_values``) applied the
+        same policy to the rows stored before them, so storage (which the
+        ``search`` filter matches) and this response agree.
+        """
         return {
             "id": self.id,
             "timestamp": self.timestamp.isoformat() + "Z" if self.timestamp else None,
@@ -91,9 +139,18 @@ class JournalEntry(Base):
             "action_type": self.action_type,
             "entity_id": self.entity_id,
             "entity_name": self.entity_name,
-            "description": self.description,
-            "before_value": json.loads(self.before_value) if self.before_value else None,
-            "after_value": json.loads(self.after_value) if self.after_value else None,
+            # Defence in depth: rows are also scrubbed when written (S9-8).
+            "description": scrub_journal_description(
+                self.description, self.category, self.action_type
+            ),
+            "before_value": (
+                scrub_journal_row_value(json.loads(self.before_value), self.category)
+                if self.before_value else None
+            ),
+            "after_value": (
+                scrub_journal_row_value(json.loads(self.after_value), self.category)
+                if self.after_value else None
+            ),
             "user_initiated": self.user_initiated,
             "batch_id": self.batch_id,
             "mutation_source": self.mutation_source,
@@ -102,6 +159,47 @@ class JournalEntry(Base):
 
     def __repr__(self):
         return f"<JournalEntry(id={self.id}, category={self.category}, action={self.action_type}, entity={self.entity_name})>"
+
+
+#: The journal rows the retention purges keep for a run whose rollback is
+#: incomplete or in flight (bead hjtln.35): rows of these action types whose
+#: ``batch_id`` is the execution id. A superset of what each rollback reader
+#: takes: the Channel Pipeline replay reads ``merge_stream`` and
+#: ``remove_stream`` (``ChannelPipelineEngine._JOURNAL_REPLAY_ACTION_TYPES``;
+#: its event_sync coverage check reads ``merge_stream``), and the Event Sync
+#: cleanup rollback (``services.event_sync_cleanup.rollback_batch``) reads the
+#: run's ``event_sync`` rows, which are ``merge_stream`` and ``detach_stream``.
+#: These rows are the only record of the streams a run added or removed.
+ROLLBACK_JOURNAL_ACTION_TYPES = ("merge_stream", "remove_stream", "detach_stream")
+
+
+def journal_purgeable(held_execution_ids):
+    """Predicate for the journal purges: false for the rows a rollback of one
+    of ``held_execution_ids`` reads (bead hjtln.35), true for every other row.
+
+    The purges pass the runs whose rollback is incomplete, and those whose
+    rollback is in flight, so a retry still finds the journal it reverts
+    from. Every other row of those runs ages out as before. ``batch_id`` is
+    nullable, so a row without one is named purgeable explicitly: ``NOT IN``
+    alone would read NULL and keep it.
+
+    The Event Sync cleanup rollback's own inverse rows (``batch_id``
+    ``undo:<execution id>:<row id>``) are kept too: a retry resumes the
+    inverse an earlier attempt left open from them (bead hjtln.34).
+    """
+    from sqlalchemy import and_, or_, true
+
+    batch_ids = sorted({str(execution_id) for execution_id in held_execution_ids})
+    if not batch_ids:
+        return true()
+    return or_(
+        JournalEntry.batch_id.is_(None),
+        JournalEntry.action_type.notin_(ROLLBACK_JOURNAL_ACTION_TYPES),
+        and_(
+            JournalEntry.batch_id.notin_(batch_ids),
+            *(~JournalEntry.batch_id.like(f"undo:{batch_id}:%") for batch_id in batch_ids),
+        ),
+    )
 
 
 class BandwidthDaily(Base):
@@ -243,9 +341,22 @@ class StreamStats(Base):
     audio_codec = Column(String(50), nullable=True)  # e.g., "aac", "ac3"
     audio_channels = Column(Integer, nullable=True)  # e.g., 2, 6
     stream_type = Column(String(20), nullable=True)  # e.g., "HLS", "MPEG-TS"
-    bitrate = Column(BigInteger, nullable=True)  # bits per second (overall stream)
-    video_bitrate = Column(BigInteger, nullable=True)  # bits per second (video stream only)
-    probe_status = Column(String(20), nullable=False, default="pending")  # success, failed, pending, timeout
+    # Bits per second. When the probe could measure media time (MPEG-TS), these
+    # are bytes over the media DTS span they carry (media_bitrate.py, GH-1029):
+    # bitrate counts every transport byte, video_bitrate only the video
+    # elementary stream. Otherwise they are ffprobe's metadata estimates.
+    bitrate = Column(BigInteger, nullable=True)
+    video_bitrate = Column(BigInteger, nullable=True)
+    # Bytes received over wall-clock seconds from first byte to end of the
+    # bitrate sample. A delivery rate that includes any provider connect
+    # burst; diagnostic only, never used for sorting or health (GH-1029).
+    download_throughput_bps = Column(BigInteger, nullable=True)
+    # Media seconds the bitrates above were measured over. Set only together
+    # with a media-time measurement, so NOT NULL means "bitrate is measured";
+    # NULL means metadata, nothing, or a row stored before GH-1029. Smart Sort
+    # ranks measured bitrates above unmeasured ones (review P-3).
+    bitrate_media_seconds = Column(Float, nullable=True)
+    probe_status = Column(String(20), nullable=False, default="pending")  # success, failed, pending, timeout, error (ECM-side, no strike)
     error_message = Column(Text, nullable=True)  # Error details for failed probes
     last_probed = Column(DateTime, nullable=True)  # Last probe timestamp
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
@@ -253,6 +364,25 @@ class StreamStats(Base):
     consecutive_failures = Column(Integer, default=0, nullable=False)  # Strike rule: consecutive probe failures
     is_black_screen = Column(Boolean, default=False, nullable=False)  # Black screen detected during probe
     is_low_fps = Column(Boolean, default=False, nullable=False)  # Low FPS detected during probe (< 20 FPS)
+    is_low_bitrate = Column(Boolean, default=False, server_default=sa_text("0"), nullable=False)
+    # Playback Probe window: JSON list of the last complete samples
+    # ({at, seconds, discontinuities, reconnects}) and denormalised window sums
+    # for a later Smart Sort input. Reconnects count in-place reconnects only;
+    # discontinuities are informational. playback_start_failures counts
+    # failed starts since the last complete sample. last_playback_probed is
+    # the last complete sample or failed start; it drives the retest interval.
+    playback_samples = Column(Text, nullable=True)
+    playback_seconds = Column(Integer, default=0, server_default=sa_text("0"), nullable=False)
+    playback_discontinuities = Column(Integer, default=0, server_default=sa_text("0"), nullable=False)
+    playback_reconnects = Column(Integer, default=0, server_default=sa_text("0"), nullable=False)
+    playback_start_failures = Column(Integer, default=0, server_default=sa_text("0"), nullable=False)
+    last_playback_probed = Column(DateTime, nullable=True)
+    # NULL while unclassified: below the minimum exposure and below the start-failure threshold.
+    is_unstable = Column(Boolean, nullable=True, default=None)
+    # GH-1056: the last bitrate sample stalled (a player started at the first
+    # byte would have run out of media during it). Kept when a later bitrate
+    # request fails; a failed or timed-out probe leaves it as it was.
+    is_stalled = Column(Boolean, default=False, server_default=sa_text("0"), nullable=False)
 
     __table_args__ = (
         Index("idx_stream_stats_stream_id", stream_id),
@@ -273,6 +403,8 @@ class StreamStats(Base):
             "stream_type": self.stream_type,
             "bitrate": self.bitrate,
             "video_bitrate": self.video_bitrate,
+            "download_throughput_bps": self.download_throughput_bps,
+            "bitrate_media_seconds": self.bitrate_media_seconds,
             "probe_status": self.probe_status,
             "error_message": self.error_message,
             "last_probed": self.last_probed.isoformat() + "Z" if self.last_probed else None,
@@ -281,6 +413,14 @@ class StreamStats(Base):
             "consecutive_failures": self.consecutive_failures or 0,
             "is_black_screen": self.is_black_screen or False,
             "is_low_fps": self.is_low_fps or False,
+            "is_low_bitrate": self.is_low_bitrate or False,
+            "playback_seconds": self.playback_seconds or 0,
+            "playback_discontinuities": self.playback_discontinuities or 0,
+            "playback_reconnects": self.playback_reconnects or 0,
+            "playback_start_failures": self.playback_start_failures or 0,
+            "last_playback_probed": self.last_playback_probed.isoformat() + "Z" if self.last_playback_probed else None,
+            "is_unstable": self.is_unstable,
+            "is_stalled": self.is_stalled or False,
         }
 
     def __repr__(self):
@@ -317,6 +457,10 @@ class ScheduledTask(Base):
     send_to_email = Column(Boolean, default=True, nullable=False)  # Send alerts via email (if SMTP configured)
     send_to_discord = Column(Boolean, default=True, nullable=False)  # Send alerts via Discord (if webhook configured)
     send_to_telegram = Column(Boolean, default=True, nullable=False)  # Send alerts via Telegram (if bot configured)
+    # Every generic webhook alert method (0m06f.7.1, revision 0059). On by
+    # default: before this column webhooks received every task result the
+    # task-level gates let through, so existing rows keep that.
+    send_to_webhook = Column(Boolean, default=True, server_default=sa_text("1"), nullable=False)
     show_notifications = Column(Boolean, default=True, nullable=False)  # Show in NotificationCenter (bell icon)
     # Timestamps
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
@@ -352,6 +496,7 @@ class ScheduledTask(Base):
             "send_to_email": self.send_to_email,
             "send_to_discord": self.send_to_discord,
             "send_to_telegram": self.send_to_telegram,
+            "send_to_webhook": self.send_to_webhook,
             "show_notifications": self.show_notifications,
             "created_at": self.created_at.isoformat() + "Z" if self.created_at else None,
             "updated_at": self.updated_at.isoformat() + "Z" if self.updated_at else None,
@@ -512,7 +657,14 @@ class TaskExecution(Base):
     )
 
     def to_dict(self) -> dict:
-        """Convert to dictionary for API responses."""
+        """Convert to dictionary for API responses.
+
+        ``message``, ``error`` and the ``error`` / ``errors`` values inside
+        ``details`` are scrubbed on the way out: rows written before f88y3.14
+        hold raw exception text, and history is served until it ages out
+        (f88y3.17). The stored row is not rewritten.
+        """
+        details = json.loads(self.details) if self.details else None
         return {
             "id": self.id,
             "task_id": self.task_id,
@@ -521,18 +673,32 @@ class TaskExecution(Base):
             "duration_seconds": self.duration_seconds,
             "status": self.status,
             "success": self.success,
-            "message": self.message,
-            "error": self.error,
+            "message": scrub_execution_error_text(self.message),
+            "error": scrub_execution_error_text(self.error),
             "total_items": self.total_items,
             "success_count": self.success_count,
             "failed_count": self.failed_count,
             "skipped_count": self.skipped_count,
-            "details": json.loads(self.details) if self.details else None,
+            "details": scrub_task_details(details),
             "triggered_by": self.triggered_by,
+            # Journal rows this run could not write (bead ftidn, rule 1).
+            # Stored in ``details`` by task_engine._persist_journal_residue, so
+            # no schema change; always present here, 0 for a clean run.
+            "journal_rows_unwritten": (
+                details.get("journal_rows_unwritten", 0) if isinstance(details, dict) else 0
+            ),
         }
 
     def __repr__(self):
         return f"<TaskExecution(id={self.id}, task_id={self.task_id}, status={self.status})>"
+
+
+class EPGEventProbeClaim(Base):
+    """Durable ownership of one EPG event/channel probe trigger."""
+    __tablename__ = "epg_event_probe_claims"
+
+    trigger_key = Column(String(1000), primary_key=True)
+    claimed_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
 class Notification(Base):
@@ -569,7 +735,14 @@ class Notification(Base):
     )
 
     def to_dict(self) -> dict:
-        """Convert to dictionary for API responses."""
+        """Convert to dictionary for API responses.
+
+        Scrubbed on the way out (f88y3.17): "Task Error" and alert
+        notifications written before f88y3.14 hold raw exception text.
+        ``message`` takes the full scrub on a task or error notification
+        (:func:`notification_is_exception_derived`) and the credential-only
+        scrub otherwise; ``metadata["error"]`` always takes the full scrub.
+        """
         try:
             metadata = json.loads(self.extra_data) if self.extra_data else None
         except (TypeError, ValueError):
@@ -578,13 +751,15 @@ class Notification(Base):
             "id": self.id,
             "type": self.type,
             "title": self.title,
-            "message": self.message,
+            "message": _scrub_operator_text(
+                self.message, notification_is_exception_derived(self.type, self.source)
+            ),
             "read": self.read,
             "source": self.source,
             "source_id": self.source_id,
             "action_label": self.action_label,
             "action_url": self.action_url,
-            "metadata": metadata,
+            "metadata": scrub_stored_error_values(metadata),
             "created_at": self.created_at.isoformat() + "Z" if self.created_at else None,
             "read_at": self.read_at.isoformat() + "Z" if self.read_at else None,
             "expires_at": self.expires_at.isoformat() + "Z" if self.expires_at else None,
@@ -776,17 +951,21 @@ class AlertMethod(Base):
     method_type = Column(String(50), nullable=False)  # discord, telegram, smtp, etc.
     enabled = Column(Boolean, default=True, nullable=False)
     # Configuration (JSON) - contains type-specific settings
-    # Discord: webhook_url
+    # Discord: webhook_url (+ optional username, avatar_url)
     # Telegram: bot_token, chat_id
-    # SMTP: host, port, username, password, from_address, to_addresses
+    # SMTP: to_emails (the server settings are shared, in settings.json)
+    # ntfy: server_url, topic (+ optional access_token)
+    # webhook: webhook_url (+ optional headers {name: value}, timeout_seconds)
     config = Column(Text, nullable=False)
     # Filter settings - which notification types to send
     notify_info = Column(Boolean, default=False, nullable=False)
     notify_success = Column(Boolean, default=True, nullable=False)
     notify_warning = Column(Boolean, default=True, nullable=False)
     notify_error = Column(Boolean, default=True, nullable=False)
-    # Granular source filtering (JSON) - controls which sources trigger alerts
-    # Schema: {"version": 1, "epg_refresh": {...}, "m3u_refresh": {...}, "probe_failures": {...}}
+    # Granular source filtering (JSON) - controls which alert categories reach
+    # this method (alert_methods.ALERT_CATEGORIES). Schema: {"version": 1,
+    # "epg_refresh": {...}, "m3u_refresh": {...}, "probe_failures": {...},
+    # "<toggle category>": {"enabled": bool}}. A missing section is enabled.
     # NULL means "send all" (backwards compatible)
     alert_sources = Column(Text, nullable=True)
     # Digest tracking
@@ -808,12 +987,26 @@ class AlertMethod(Base):
         """
         config = json.loads(self.config) if self.config else {}
 
-        # Mask sensitive fields unless explicitly requested
+        # Mask sensitive fields unless explicitly requested. Two identity keys
+        # are masked per type: the ntfy topic, and the Telegram chat id, which
+        # GET /api/settings withheld from non-admins and the MCP principal
+        # while it lived in settings (bead 9ej7f, GH #1026).
         if not include_sensitive:
             masked_config = {}
             for key, value in config.items():
-                if key in ('password', 'bot_token', 'webhook_url', 'api_key'):
+                if key in ALERT_METHOD_CREDENTIAL_KEYS or (
+                    self.method_type == "ntfy" and key == "topic"
+                ) or (
+                    self.method_type == "telegram" and key == "chat_id"
+                ):
                     masked_config[key] = '********' if value else None
+                elif self.method_type == "webhook" and key == "headers" and isinstance(value, dict):
+                    # Generic webhook (GH #1026 part 2): every header VALUE is
+                    # a credential; the names stay so the edit form can list them.
+                    masked_config[key] = {
+                        name: '********' if header_value else None
+                        for name, header_value in value.items()
+                    }
                 else:
                     masked_config[key] = value
             config = masked_config
@@ -978,6 +1171,93 @@ class M3USnapshot(Base):
         return f"<M3USnapshot(id={self.id}, m3u_account_id={self.m3u_account_id}, total_streams={self.total_streams})>"
 
 
+class M3UAccountBaseline(Base):
+    """One row per M3U account whose change baseline ECM has stored.
+
+    The change detector diffs each listing against the account's newest
+    snapshot. With no snapshot it cannot tell a provider it has never
+    captured, whose first listing is logged as added, from one whose
+    baseline was lost, whose listing is stored quietly as the new baseline
+    (bead eq3sx). This row is that evidence. Retention never prunes it.
+    ECM's account delete removes it. Database Cleanup keeps it for accounts
+    no longer in Dispatcharr.
+
+    ``account_name`` is the name at the latest capture, kept so operator
+    text can name an account after Dispatcharr has forgotten it, and so the
+    first capture after a Dispatcharr URL change can tell whether the account
+    is the same one.
+
+    ``server_changed_at`` is set when the Dispatcharr URL changes and cleared
+    by the account's next capture, which first compares names (bead rcp3k;
+    see ``M3UChangeDetector.detect_changes``).
+    """
+    __tablename__ = "m3u_account_baselines"
+
+    m3u_account_id = Column(Integer, primary_key=True, autoincrement=False)
+    first_captured_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    account_name = Column(String(255), nullable=True)
+    server_changed_at = Column(DateTime, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("m3u_account_id > 0", name="ck_m3u_account_baseline_account"),
+    )
+
+    def __repr__(self):
+        return f"<M3UAccountBaseline(m3u_account_id={self.m3u_account_id})>"
+
+
+def mark_dispatcharr_server_changed(db) -> int:
+    """Flag every M3U account's baseline for an identity check (bead rcp3k).
+
+    Called when the Dispatcharr URL changes. Snapshots, change-log rows and
+    markers are all kept: most URL changes reach the same server, and
+    Dispatcharr has no instance id that would prove it. Each account's next
+    capture compares names before diffing (see
+    ``M3UChangeDetector.detect_changes``). An account with a snapshot but no
+    marker gets one, without a name, so its next capture is checked too.
+
+    Returns the number of markers flagged. The caller commits.
+    """
+    from sqlalchemy import func
+
+    now = datetime.utcnow()
+    unmarked = (
+        db.query(M3USnapshot.m3u_account_id, func.min(M3USnapshot.snapshot_time))
+        .filter(
+            M3USnapshot.m3u_account_id > 0,
+            ~M3USnapshot.m3u_account_id.in_(
+                db.query(M3UAccountBaseline.m3u_account_id)
+            ),
+        )
+        .group_by(M3USnapshot.m3u_account_id)
+        .all()
+    )
+    for account_id, first_seen in unmarked:
+        db.add(M3UAccountBaseline(
+            m3u_account_id=account_id, first_captured_at=first_seen or now,
+        ))
+    db.flush()
+    return db.query(M3UAccountBaseline).update(
+        {M3UAccountBaseline.server_changed_at: now}, synchronize_session="fetch",
+    )
+
+
+class M3UChangeExclusion(Base):
+    """Exact provider/group identities hidden by the shared Changes view."""
+    __tablename__ = "m3u_change_exclusions"
+
+    m3u_account_id = Column(Integer, primary_key=True)
+    group_name = Column(String(255), primary_key=True)
+
+    __table_args__ = (
+        CheckConstraint("m3u_account_id > 0", name="ck_m3u_change_exclusion_account"),
+        CheckConstraint("length(group_name) BETWEEN 1 AND 255", name="ck_m3u_change_exclusion_name"),
+    )
+
+    def to_dict(self):
+        return {"m3u_account_id": self.m3u_account_id, "group_name": self.group_name}
+
+
 class M3UChangeLog(Base):
     """
     Persisted log of detected changes in M3U playlists.
@@ -1011,6 +1291,10 @@ class M3UChangeLog(Base):
         Index("idx_m3u_change_time", change_time.desc()),
         Index("idx_m3u_change_account_time", m3u_account_id, change_time.desc()),
         Index("idx_m3u_change_type", change_type),
+        # The snapshot FK's child key (migration 0067, bead qbd8j): without it
+        # each snapshot the cleanup deletes scans the whole change log to
+        # apply ON DELETE SET NULL.
+        Index("idx_m3u_change_snapshot", snapshot_id),
     )
 
     def get_stream_names(self) -> list:
@@ -1064,11 +1348,24 @@ class M3UDigestSettings(Base):
     show_detailed_list = Column(Boolean, default=True, nullable=False)
     # Only send digest if at least this many changes occurred
     min_changes_threshold = Column(Integer, default=1, nullable=False)
-    # Send digest to Discord (uses shared Discord webhook from General Settings)
+    # Send digest to Discord: every enabled Discord alert method whose filters
+    # take Info alerts in the M3U refreshes category (tasks/m3u_digest.py)
     send_to_discord = Column(Boolean, default=False, nullable=False)
+    # Send digest to every enabled generic webhook alert method whose filters
+    # take Info alerts in the M3U refreshes category, as an ecm.alert.v1
+    # document of category m3u_digest (0m06f.7.2, revision 0060). Off by
+    # default, so existing digest settings deliver as before.
+    send_to_webhook = Column(Boolean, default=False, server_default=sa_text("0"), nullable=False)
     # JSON arrays of regex patterns for excluding groups/streams from digest
     exclude_group_patterns = Column(Text, nullable=True)
     exclude_stream_patterns = Column(Text, nullable=True)
+    # JSON arrays of regex patterns that SCOPE the digest to chosen groups /
+    # streams (GH #1069, revision 0063). Null/empty = no include scoping (the
+    # pre-existing behaviour). When either is set, a change is reported only
+    # if it matches an include rule; the exclude patterns above then apply on
+    # top, so an exclusion always wins (tasks.m3u_digest.apply_include_filters).
+    include_group_patterns = Column(Text, nullable=True)
+    include_stream_patterns = Column(Text, nullable=True)
     # JSON array of M3U account IDs to include in digest NOTIFICATIONS
     # (GH #496). Scopes which accounts' changes are emailed/Discorded —
     # DB logging in M3UChangeLog stays complete for every account
@@ -1123,6 +1420,32 @@ class M3UDigestSettings(Base):
         """Set exclude_stream_patterns from list."""
         self.exclude_stream_patterns = json.dumps(patterns) if patterns else None
 
+    def get_include_group_patterns(self) -> list:
+        """Parse include_group_patterns JSON into list."""
+        if not self.include_group_patterns:
+            return []
+        try:
+            return json.loads(self.include_group_patterns)
+        except (ValueError, TypeError):
+            return []
+
+    def set_include_group_patterns(self, patterns: list) -> None:
+        """Set include_group_patterns from list."""
+        self.include_group_patterns = json.dumps(patterns) if patterns else None
+
+    def get_include_stream_patterns(self) -> list:
+        """Parse include_stream_patterns JSON into list."""
+        if not self.include_stream_patterns:
+            return []
+        try:
+            return json.loads(self.include_stream_patterns)
+        except (ValueError, TypeError):
+            return []
+
+    def set_include_stream_patterns(self, patterns: list) -> None:
+        """Set include_stream_patterns from list."""
+        self.include_stream_patterns = json.dumps(patterns) if patterns else None
+
     def get_account_ids(self) -> list:
         """Parse account_ids JSON into list."""
         if not self.account_ids:
@@ -1148,8 +1471,11 @@ class M3UDigestSettings(Base):
             "show_detailed_list": self.show_detailed_list,
             "min_changes_threshold": self.min_changes_threshold,
             "send_to_discord": self.send_to_discord,
+            "send_to_webhook": self.send_to_webhook,
             "exclude_group_patterns": self.get_exclude_group_patterns(),
             "exclude_stream_patterns": self.get_exclude_stream_patterns(),
+            "include_group_patterns": self.get_include_group_patterns(),
+            "include_stream_patterns": self.get_include_stream_patterns(),
             "account_ids": self.get_account_ids(),
             "last_digest_at": self.last_digest_at.isoformat() + "Z" if self.last_digest_at else None,
             "created_at": self.created_at.isoformat() + "Z" if self.created_at else None,
@@ -1546,6 +1872,24 @@ class SessionTelemetry(Base):
             observed_at,
             bytes_delta,
         ),
+        # Top Watched Channels (migration 0066, bead
+        # enhancedchannelmanager-90qu1). The aggregate groups every retained
+        # row twice: by (channel_id, observed_at) summing poll_interval_ms,
+        # and by channel_id counting distinct session_id. Each index covers
+        # one grouping in group order, so neither needs a table scan or a
+        # temporary B-tree. The trailing bytes_delta and provider_id are for
+        # the provider x channel heatmap: it filters by channel_id and
+        # observed_at too, so the planner picks this index for it, and
+        # without those columns it would look up every row in the table.
+        Index(
+            "idx_session_telemetry_channel_observed_poll_bytes_provider",
+            channel_id,
+            observed_at,
+            poll_interval_ms,
+            bytes_delta,
+            provider_id,
+        ),
+        Index("idx_session_telemetry_channel_session", channel_id, session_id),
     )
 
     def __repr__(self):
@@ -1979,7 +2323,8 @@ class ChannelPipelineRule(Base):
     enabled = Column(Boolean, default=True, nullable=False)
     priority = Column(Integer, default=0, nullable=False)  # Lower = runs first
     # Optional inclusive calendar-date window. Null bounds are open-ended.
-    # Evaluated against the backend's UTC date before a rule can execute.
+    # Evaluated against the operator's local date (Settings user_timezone,
+    # UTC when unset; operator_time.operator_today) before a rule can execute.
     active_from = Column(Date, nullable=True)
     active_until = Column(Date, nullable=True)
 
@@ -2010,6 +2355,10 @@ class ChannelPipelineRule(Base):
 
     # Normalization - JSON array of NormalizationRuleGroup IDs to apply, null/empty = disabled
     normalization_group_ids = Column(Text, nullable=True)
+
+    # Optional provider-coverage gate. JSON array of at least two distinct M3U
+    # account IDs; null/empty preserves the historical per-stream behavior.
+    required_provider_ids = Column(Text, nullable=True)
 
     # Strike filtering - skip streams that have been struck out (consecutive_failures >= strike_threshold)
     skip_struck_streams = Column(Boolean, default=False, nullable=False)
@@ -2078,7 +2427,7 @@ class ChannelPipelineRule(Base):
     # value IS an event_sync rule (see is_event_sync()); NULL = standard rule,
     # so every pre-feature row keeps its exact prior behavior. Validated at
     # write time by channel_pipeline_schema.validate_event_sync_config().
-    # Alembic 0031. PO decision (stateless recompute): NO new tables — this
+    # Alembic 0031. Policy decision (stateless recompute): NO new tables — this
     # one nullable column plus journal provenance rows is the feature's entire
     # durable state; channel IDs are never persisted across runs.
     event_sync_config = Column(Text, nullable=True)
@@ -2109,13 +2458,19 @@ class ChannelPipelineRule(Base):
         self.conditions = json.dumps(conditions) if conditions else "[]"
 
     def get_actions(self) -> list:
-        """Parse actions JSON into list."""
+        """Parse actions JSON into a list of FLAT action dicts.
+
+        A legacy nested ``{"type": ..., "params": {...}}`` action is flattened
+        on read (GH #1055) so the API, editor and engine all see the real
+        values even before the startup repair has rewritten the row.
+        """
         if not self.actions:
             return []
         try:
-            return json.loads(self.actions)
+            actions = json.loads(self.actions)
         except (ValueError, TypeError):
             return []
+        return flatten_actions_lenient(actions)
 
     def set_actions(self, actions: list) -> None:
         """Set actions from list."""
@@ -2160,6 +2515,52 @@ class ChannelPipelineRule(Base):
         """Set normalization_group_ids from list of ints."""
         self.normalization_group_ids = json.dumps(sorted(set(ids))) if ids else None
 
+    def get_required_provider_ids(self) -> list[int]:
+        """Return valid required M3U account IDs without breaking rule reads."""
+        provider_ids, _error = self._parse_required_provider_ids()
+        return provider_ids
+
+    def get_required_provider_ids_error(self) -> str | None:
+        """Return a persisted-value validation error, if any."""
+        _provider_ids, error = self._parse_required_provider_ids()
+        return error
+
+    def _parse_required_provider_ids(self) -> tuple[list[int], str | None]:
+        if self.required_provider_ids is None:
+            return [], None
+        try:
+            parsed = json.loads(self.required_provider_ids)
+        except (ValueError, TypeError):
+            return [], "required_provider_ids is malformed"
+        if parsed is None or parsed == []:
+            return [], None
+        if not isinstance(parsed, list) or any(
+            not isinstance(item, int) or isinstance(item, bool) or item <= 0
+            for item in parsed
+        ):
+            return [], "required_provider_ids is malformed"
+        provider_ids = sorted(set(parsed))
+        if len(provider_ids) < 2:
+            return [], "required_provider_ids must contain at least two distinct provider IDs"
+        return provider_ids, None
+
+    def set_required_provider_ids(self, ids: list[int] | None) -> None:
+        """Store stable, distinct M3U account IDs in deterministic order."""
+        if ids is None or ids == []:
+            self.required_provider_ids = None
+            return
+        if not isinstance(ids, list):
+            raise ValueError("required_provider_ids must be a list")
+        if any(
+            not isinstance(item, int) or isinstance(item, bool) or item <= 0
+            for item in ids
+        ):
+            raise ValueError("required_provider_ids must contain positive provider IDs")
+        provider_ids = sorted(set(ids))
+        if len(provider_ids) < 2:
+            raise ValueError("required_provider_ids must contain at least two distinct provider IDs")
+        self.required_provider_ids = json.dumps(provider_ids)
+
     def get_event_sync_config(self) -> dict | None:
         """Parse event_sync_config JSON into a dict (None when unset/corrupt)."""
         if not self.event_sync_config:
@@ -2185,8 +2586,16 @@ class ChannelPipelineRule(Base):
         """
         return bool(self.event_sync_config)
 
-    def to_dict(self) -> dict:
+    def to_dict(
+        self, *, preserve_invalid_required_provider_ids: bool = False
+    ) -> dict:
         """Convert to dictionary for API responses."""
+        required_provider_ids = self.get_required_provider_ids()
+        if (
+            preserve_invalid_required_provider_ids
+            and self.get_required_provider_ids_error() is not None
+        ):
+            required_provider_ids = self.required_provider_ids
         return {
             "id": self.id,
             "name": self.name,
@@ -2210,6 +2619,7 @@ class ChannelPipelineRule(Base):
             "quality_tie_break_order": self.quality_tie_break_order or "desc",
             "quality_m3u_tie_break_enabled": bool(self.quality_m3u_tie_break_enabled),
             "normalization_group_ids": self.get_normalization_group_ids(),
+            "required_provider_ids": required_provider_ids,
             "skip_struck_streams": self.skip_struck_streams or False,
             "orphan_action": self.orphan_action or "delete",
             "match_scope_target_group": self.match_scope_target_group or False,
@@ -2226,6 +2636,353 @@ class ChannelPipelineRule(Base):
 
     def __repr__(self):
         return f"<ChannelPipelineRule(id={self.id}, name={self.name}, enabled={self.enabled}, priority={self.priority})>"
+
+
+_WITHHELD_ERROR_TEXT = "Error detail withheld."
+
+
+def scrub_execution_error_text(text):
+    """Scrub one stored pipeline error text for an API response.
+
+    Rows written before enhancedchannelmanager-bvv0m hold raw upstream text
+    (a Dispatcharr body, httpx text naming the internal URL). The stored row
+    is not rewritten; ``dispatcharr_client.scrub_upstream_error_text`` is
+    applied on the way out, and a scrub failure withholds the text.
+    """
+    if not isinstance(text, str) or not text:
+        return text
+    try:
+        from dispatcharr_client import scrub_upstream_error_text
+
+        return scrub_upstream_error_text(text)
+    except Exception:  # noqa: BLE001 - fail closed, never return the raw text
+        return _WITHHELD_ERROR_TEXT
+
+
+def _scrub_every_string(node, scrub=scrub_execution_error_text):
+    """Copy ``node`` with ``scrub`` applied to every string leaf (keys are
+    left alone)."""
+    if isinstance(node, str):
+        return scrub(node)
+    if isinstance(node, list):
+        return [_scrub_every_string(item, scrub) for item in node]
+    if isinstance(node, dict):
+        return {key: _scrub_every_string(value, scrub) for key, value in node.items()}
+    return node
+
+
+_STORED_ERROR_KEYS = ("error", "errors")
+
+
+def scrub_stored_error_values(node):
+    """Copy a stored JSON value with the failure text under every ``error`` or
+    ``errors`` key scrubbed by :func:`scrub_execution_error_text`.
+
+    Rows written before enhancedchannelmanager-f88y3.14 put ``str(e)`` there:
+    ``TaskExecution.details["errors"]`` (strings, or ``{"error": ...}``
+    records), the engine's journal ``after_value["error"]`` and a
+    notification's ``metadata["error"]``. Every other value is copied
+    unchanged (enhancedchannelmanager-f88y3.17).
+    """
+    if isinstance(node, list):
+        return [scrub_stored_error_values(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    return {
+        key: _scrub_every_string(value) if key in _STORED_ERROR_KEYS
+        else scrub_stored_error_values(value)
+        for key, value in node.items()
+    }
+
+
+# Journal snapshot keys whose value is a credential
+# (enhancedchannelmanager-f88y3.20, widened by SEC-10 S10-2). A key is first
+# normalized: camelCase split to snake_case, ``-`` to ``_``, lower-cased
+# (``webhookUrl`` -> ``webhook_url``, ``X-Api-Key`` -> ``x_api_key``). It is then
+# a credential when it is an exact name below, or ends in ``_<suffix>`` (or is
+# the suffix itself) for a suffix below, unless it is a known non-credential.
+# This is a trade-off.
+_JOURNAL_CREDENTIAL_EXACT_KEYS = frozenset(
+    {key.lower() for key in CREDENTIAL_SECRET_KEYS | PROVIDER_IDENTITY_KEYS}
+    | {
+        "pass", "pwd", "authorization", "jwt", "session", "user", "login", "pin",
+        "chat_id", "app_key", "access_key_id",
+        # A Google Drive service-account blob carries its private key
+        # (enhancedchannelmanager-f88y3.22). Masked whole, string or dict.
+        "service_account_json",
+    }
+)
+_JOURNAL_CREDENTIAL_KEY_SUFFIXES = (
+    "password", "passwd", "passphrase", "secret", "token", "api_key", "apikey",
+    "webhook_url", "access_key", "private_key", "secret_access_key", "cookie",
+    # An Xtream Codes or Schedules Direct login (``xc_username``) is half the pair.
+    "username",
+)
+# A key whose whole value is masked, whatever it holds (a dict or list of
+# credentials): ``{"credentials": {...}}``.
+_JOURNAL_CREDENTIAL_SUBTREE_KEYS = frozenset({"credentials", "secrets", "auth"})
+# Names ECM writes into journal snapshots that look credential-like but are
+# not: an actor's token-row id, counts and labels of what a sync transmitted,
+# and ``key`` as an identifier (``{"key": ..., "label": ...}`` in a rule's
+# matched_via provenance). Checked first.
+_JOURNAL_NON_CREDENTIAL_KEYS = frozenset({
+    "actor_token_id",
+    "provider_credentials_transmitted",
+    "provider_credential_records",
+    "key",
+})
+_CAMEL_BOUNDARY_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+
+
+def _normalize_journal_key(key: str) -> str:
+    return _CAMEL_BOUNDARY_RE.sub("_", key).replace("-", "_").lower()
+
+
+def journal_key_is_credential(key) -> bool:
+    """Whether a journal snapshot key names a credential (see
+    :data:`_JOURNAL_CREDENTIAL_KEY_SUFFIXES`)."""
+    if not isinstance(key, str):
+        return False
+    name = _normalize_journal_key(key)
+    if name in _JOURNAL_NON_CREDENTIAL_KEYS:
+        return False
+    if name in _JOURNAL_CREDENTIAL_EXACT_KEYS or name in _JOURNAL_CREDENTIAL_SUBTREE_KEYS:
+        return True
+    return any(
+        name == suffix or name.endswith("_" + suffix)
+        for suffix in _JOURNAL_CREDENTIAL_KEY_SUFFIXES
+    )
+
+
+def _is_journal_credential_entry(key, value) -> bool:
+    return (
+        journal_key_is_credential(key)
+        and value is not None
+        and value != ""
+        and not isinstance(value, bool)
+    )
+
+
+def _mask_journal_credentials(node):
+    if isinstance(node, str):
+        from log_utils import redact_stored_credentials
+
+        return redact_stored_credentials(node)
+    if isinstance(node, list):
+        return [_mask_journal_credentials(item) for item in node]
+    if isinstance(node, dict):
+        return {
+            key: REDACTION_SENTINEL if _is_journal_credential_entry(key, value)
+            else _mask_journal_credentials(value)
+            for key, value in node.items()
+        }
+    return node
+
+
+def scrub_journal_value(node):
+    """The journal ``before_value`` / ``after_value`` policy, one place for
+    every path: the write (``journal._build_journal_entry``), the one-time
+    rewrites and the API response (enhancedchannelmanager-f88y3.20).
+
+    The ``error`` / ``errors`` values take the full scrub
+    (:func:`scrub_stored_error_values`); then a credential-named key
+    (:data:`_JOURNAL_CREDENTIAL_KEYS`) has a non-empty value replaced by the
+    sentinel, and every other string goes through
+    ``log_utils.redact_stored_credentials``. ``None``, ``""`` and booleans
+    under a credential key are kept: they say a field is unset, not what it
+    holds. Keys, numbers and structure are copied unchanged, so a snapshot
+    with nothing sensitive comes back equal. Idempotent.
+    """
+    return _mask_journal_credentials(scrub_stored_error_values(node))
+
+
+# Journal categories whose snapshot ``server_url`` / ``url`` is a provider
+# source URL (an M3U account, an EPG source), reduced to its origin
+# (SEC-10 S10-1).
+_SOURCE_URL_CATEGORIES = frozenset({"m3u", "epg"})
+_SOURCE_URL_KEYS = ("server_url", "url")
+
+
+def scrub_journal_row_value(node, category):
+    """:func:`scrub_journal_value`, plus, on an ``m3u`` or ``epg`` row, a
+    top-level ``server_url`` / ``url`` string reduced to
+    ``log_utils.journal_url_origin`` (a provider can put its credentials
+    anywhere after the host). Other rows keep their URLs (a logo URL is where
+    the logo is). The one policy for the write, the rewrite and the response.
+    Idempotent."""
+    if category in _SOURCE_URL_CATEGORIES and isinstance(node, dict):
+        from log_utils import journal_url_origin
+
+        node = {
+            key: journal_url_origin(value)
+            if key in _SOURCE_URL_KEYS and isinstance(value, str) else value
+            for key, value in node.items()
+        }
+    return scrub_journal_value(node)
+
+
+# ``TaskExecution.details`` subtrees whose free text quotes failures under
+# other keys: the DBAS restore report's ``failure_details[i]["message"]``
+# (tasks/dbas_restore.py) and the DBAS backup upload ``results[i]["reason"]``
+# (tasks/dbas_backup.py). Every string under them is scrubbed (SEC-9 S9-2).
+_EXCEPTION_DETAIL_SUBTREES = ("restore_report", "upload")
+
+
+def scrub_task_details(details):
+    """Copy ``TaskExecution.details`` with its failure text scrubbed: the
+    ``error`` / ``errors`` values anywhere (:func:`scrub_stored_error_values`)
+    and every string under ``restore_report`` and ``upload``."""
+    scrubbed = scrub_stored_error_values(details)
+    if isinstance(details, dict):
+        for key in _EXCEPTION_DETAIL_SUBTREES:
+            if key in details:
+                scrubbed[key] = _scrub_every_string(details[key])
+    return scrubbed
+
+
+def journal_entry_is_exception_derived(category, action_type) -> bool:
+    """Whether a journal row's description can quote exception text.
+
+    The task engine's rows (``category="task"``), any ``error`` row, and any
+    ``*_failed`` row (``cloud_upload_failed`` quotes the adapter's error).
+    Those take the full scrub; every other row takes the credential-only
+    scrub, which keeps clean URLs and IPs (SEC-9 S9-3).
+    """
+    return (
+        category == "task"
+        or action_type == "error"
+        or (isinstance(action_type, str) and action_type.endswith("_failed"))
+    )
+
+
+def notification_is_exception_derived(notification_type, source) -> bool:
+    """Whether a notification's message can quote exception text: a task
+    notification (``task``, or a ``task_*`` source such as the legacy
+    ``task_dbas_backup`` / ``task_dbas_sync`` warnings) or any ``error``
+    notification (SEC-9 S9-3, S9-10)."""
+    return (
+        (isinstance(source, str) and source.startswith("task"))
+        or notification_type == "error"
+    )
+
+
+def _scrub_operator_text(text, exception_derived: bool):
+    if exception_derived:
+        return scrub_execution_error_text(text)
+    from log_utils import redact_stored_credentials
+
+    return redact_stored_credentials(text)
+
+
+def scrub_journal_description(description, category, action_type):
+    """The journal description policy, one place for every path: the write
+    (``journal._build_journal_entry``), the one-time legacy rewrite and the
+    API response. Full scrub for a row that can quote exception text
+    (:func:`journal_entry_is_exception_derived`), credential-only otherwise.
+    Idempotent, so the response scrub of an already-scrubbed row is a no-op
+    (SEC-9 S9-8)."""
+    return _scrub_operator_text(
+        description, journal_entry_is_exception_derived(category, action_type)
+    )
+
+
+def _scrub_warning_strings(node, scrub=scrub_execution_error_text):
+    """Copy run ``warnings`` with ``scrub`` applied to every string leaf
+    except a ``type`` value, which is an ECM warning kind the UI branches on."""
+    if isinstance(node, list):
+        return [_scrub_warning_strings(item, scrub) for item in node]
+    if isinstance(node, dict):
+        return {
+            key: value if key == "type" and isinstance(value, str)
+            else _scrub_warning_strings(value, scrub)
+            for key, value in node.items()
+        }
+    if isinstance(node, str):
+        return scrub(node)
+    return node
+
+
+def scrub_execution_log_errors(node, scrub=scrub_execution_error_text):
+    """Return a copy of a stored execution log (or any part of one) with its
+    failure text scrubbed by :func:`scrub_execution_error_text`.
+
+    Scrubbed: every ``error`` value (a string, or every string leaf of a dict
+    or list), every string in a ``details`` list on any entry (older rows put
+    exception text there even on successful entries, e.g. a failed rename),
+    the ``description`` of an entry whose ``success`` is present and falsy,
+    and every string under a ``warnings`` value except a warning's ``type``
+    (Event Sync run warnings written before enhancedchannelmanager-xaydx
+    quote exception text in their ``message``). Everything else is copied
+    unchanged. ``scrub`` exists so :func:`execution_scrub_workload` can visit
+    exactly the same strings.
+    """
+    if isinstance(node, list):
+        return [scrub_execution_log_errors(item, scrub) for item in node]
+    if not isinstance(node, dict):
+        return node
+    failed = "success" in node and not node.get("success")
+    scrubbed = {}
+    for key, value in node.items():
+        if key == "warnings":
+            scrubbed[key] = _scrub_warning_strings(value, scrub)
+        elif key in ("error", "details") or (failed and key == "description"):
+            scrubbed[key] = _scrub_every_string(value, scrub)
+        else:
+            scrubbed[key] = scrub_execution_log_errors(value, scrub)
+    return scrubbed
+
+
+_SCRUBBED_EXECUTION_KEYS = (
+    "event_sync_summary", "dry_run_results", "execution_log", "rollback_not_reverted",
+)
+
+
+def scrub_execution_payloads(payloads: list, scrub=scrub_execution_error_text) -> list:
+    """Scrub ``ChannelPipelineExecution.to_dict(scrub=False)`` payloads in
+    place for an API response, and return them.
+
+    CPU-bound on large legacy rows (each scrub is a regex pass over up to
+    16,000 characters). Async handlers measure the work with
+    :func:`execution_scrub_workload` and run only a large one through
+    ``concurrency.run_cpu_bound``.
+    """
+    for payload in payloads:
+        if "error_message" in payload and isinstance(payload["error_message"], str):
+            payload["error_message"] = scrub(payload["error_message"])
+        for key in _SCRUBBED_EXECUTION_KEYS:
+            if key in payload:
+                payload[key] = scrub_execution_log_errors(payload[key], scrub)
+        if "warnings" in payload:
+            payload["warnings"] = scrub_execution_log_errors(
+                {"warnings": payload["warnings"]}, scrub
+            )["warnings"]
+    return payloads
+
+
+def execution_scrub_workload(payloads: list) -> tuple[int, int]:
+    """Return ``(strings, characters)`` that :func:`scrub_execution_payloads`
+    would scrub, without scrubbing or changing anything.
+
+    Runs the same traversal with a counting function in place of the scrub,
+    so the measure cannot drift from what is scrubbed. No regex work; one
+    pass over the payload structure.
+    """
+    counts = [0, 0]
+
+    def count(text):
+        if isinstance(text, str) and text:
+            counts[0] += 1
+            counts[1] += len(text)
+        return text
+
+    for payload in payloads:
+        shadow = {
+            key: payload[key]
+            for key in ("error_message", "warnings", *_SCRUBBED_EXECUTION_KEYS)
+            if key in payload
+        }
+        scrub_execution_payloads([shadow], count)
+    return counts[0], counts[1]
 
 
 class ChannelPipelineExecution(Base):
@@ -2256,11 +3013,15 @@ class ChannelPipelineExecution(Base):
     # Allowed lifecycle values:
     #   Transient: pending, running
     #   Terminal:  completed, failed, rolled_back, capped,
-    #              completed_with_errors, abandoned
+    #              completed_with_errors, abandoned, interrupted
     # 'abandoned' is set by task_engine's startup crash-reconciliation
-    # (_abandon_orphaned_auto_creation_executions, GH #473 / bd-exo4j) on rows
+    # (_reconcile_orphaned_auto_creation_executions, GH #473 / bd-exo4j) on rows
     # left at 'running' by a hard restart/OOM kill; it also carries an
     # error_message and trips the run-on-refresh circuit breaker.
+    # 'interrupted' (GH #1206) is set when ECM shuts down gracefully with the
+    # run unfinished (task_engine._interrupt_unfinished_pipeline_runs, or the
+    # startup reconciliation when a clean-shutdown marker vouches for the row).
+    # It carries an error_message and does NOT trip the breaker.
     # 'completed_with_errors' (build 0.17.6-0152, y3m6o.1 / GH #720) marks a run
     # in which at least one executed action failed.
     # Widened to String(32) in Alembic 0039 (y3m6o.1 / GH #720):
@@ -2318,6 +3079,10 @@ class ChannelPipelineExecution(Base):
     # returns [] for NULL.
     event_sync_summary = Column(Text, nullable=True)
 
+    # Canonical scope and per-rule results for selected-rule runs. NULL keeps
+    # legacy, run-all, and single-rule execution records unchanged.
+    selected_rule_outcomes = Column(Text, nullable=True)
+
     # True only for a PURE event_sync run — event_sync rule(s) ran and NO
     # standard rules were in scope. Lets the executions UI swap the standard
     # counter block for the event_sync block reliably even after the source
@@ -2333,6 +3098,19 @@ class ChannelPipelineExecution(Base):
     # Rollback tracking
     rolled_back_at = Column(DateTime, nullable=True)
     rolled_back_by = Column(String(100), nullable=True)  # username or "system"
+
+    # Incomplete rollback (bead hjtln.19, Alembic 0065). True while the last
+    # rollback or snapshot restore of this run left a change a retry can still
+    # revert, so the run was NOT marked rolled_back (no separate status: the
+    # run stays completed / completed_with_errors). rollback_not_reverted is
+    # the JSON object of what that attempt left: its streams_not_restored,
+    # entities_not_reverted and failed_channels lists. A retry replaces it; a
+    # finished rollback clears both. While set, CleanupTask keeps this run's
+    # saved entities and pre-run snapshot, which the retry needs.
+    rollback_incomplete = Column(
+        Boolean, nullable=False, server_default=sa_text("0"), default=False
+    )
+    rollback_not_reverted = Column(Text, nullable=True)
 
     # Timestamps
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
@@ -2394,6 +3172,50 @@ class ChannelPipelineExecution(Base):
         entities.append(entity)
         self.modified_entities = json.dumps(entities)
 
+    #: The lists an incomplete rollback records, as its response names them.
+    _ROLLBACK_LEFTOVER_KEYS = (
+        "streams_not_restored", "entities_not_reverted", "failed_channels",
+    )
+
+    def get_rollback_not_reverted(self) -> dict | None:
+        """What the last incomplete rollback left, or None when none is open.
+
+        Always the three lists of :attr:`_ROLLBACK_LEFTOVER_KEYS` (empty when
+        the attempt reported none of that kind).
+        """
+        if not self.rollback_incomplete:
+            return None
+        try:
+            stored = json.loads(self.rollback_not_reverted or "{}")
+        except (ValueError, TypeError):
+            stored = {}
+        if not isinstance(stored, dict):
+            stored = {}
+        return {
+            key: stored.get(key) if isinstance(stored.get(key), list) else []
+            for key in self._ROLLBACK_LEFTOVER_KEYS
+        }
+
+    def mark_rollback_incomplete(
+        self,
+        streams_not_restored: list | None = None,
+        entities_not_reverted: list | None = None,
+        failed_channels: list | None = None,
+    ) -> None:
+        """Record that a rollback left changes a retry can still revert
+        (bead hjtln.19). Replaces whatever an earlier attempt recorded."""
+        self.rollback_incomplete = True
+        self.rollback_not_reverted = json.dumps({
+            "streams_not_restored": list(streams_not_restored or []),
+            "entities_not_reverted": list(entities_not_reverted or []),
+            "failed_channels": list(failed_channels or []),
+        })
+
+    def clear_rollback_incomplete(self) -> None:
+        """Forget an incomplete rollback: the run was rolled back."""
+        self.rollback_incomplete = False
+        self.rollback_not_reverted = None
+
     def get_dry_run_results(self) -> list:
         """Parse dry_run_results JSON into list."""
         if not self.dry_run_results:
@@ -2446,15 +3268,155 @@ class ChannelPipelineExecution(Base):
         """Set event_sync_summary from list (JSON), NULL when empty."""
         self.event_sync_summary = json.dumps(summaries) if summaries else None
 
-    def to_dict(self, include_entities: bool = False, include_log: bool = False) -> dict:
-        """Convert to dictionary for API responses."""
+    _SELECTED_RULE_STATUSES = frozenset({
+        "pending", "running", "completed", "completed_with_errors",
+        "skipped", "capped", "failed", "interrupted", "not_run",
+        "abandoned",
+    })
+    _SELECTED_RULE_KINDS = frozenset({"standard", "event_sync"})
+    _SELECTED_RULE_COUNT_FIELDS = frozenset({
+        "match_count", "attach_count", "error_count",
+    })
+    _SELECTED_RULE_REQUIRED_FIELDS = frozenset({
+        "rule_id", "rule_name", "rule_kind", "status",
+    })
+    _SELECTED_RULE_OPTIONAL_FIELDS = _SELECTED_RULE_COUNT_FIELDS | frozenset({
+        "skip_reason", "cap_reason",
+    })
+    _SELECTED_RULE_MAX_ENTRIES = 500
+    _SELECTED_RULE_NAME_MAX_CHARS = 100
+    _SELECTED_RULE_REASON_MAX_CHARS = 1024
+    _SELECTED_RULE_MAX_COUNT = 2_147_483_647
+    # Derived from the 500-entry request cap and bounded fields, not an
+    # independent operator policy. json.dumps may use two six-byte surrogate
+    # escapes per Unicode character; 512 bytes per item covers keys, punctuation,
+    # integer text, status, and kind around the bounded name and two reasons.
+    _SELECTED_RULE_MAX_SERIALIZED_BYTES = _SELECTED_RULE_MAX_ENTRIES * (
+        12 * (
+            _SELECTED_RULE_NAME_MAX_CHARS
+            + 2 * _SELECTED_RULE_REASON_MAX_CHARS
+        ) + 512
+    )
+
+    def get_selected_rule_outcome_state(self) -> dict:
+        """Strictly parse selected-run audit data without losing its scope."""
+        if self.selected_rule_outcomes is None:
+            return {"integrity": "not_selected", "outcomes": []}
+        if (
+            not isinstance(self.selected_rule_outcomes, str)
+            or len(self.selected_rule_outcomes)
+            > self._SELECTED_RULE_MAX_SERIALIZED_BYTES
+            or len(self.selected_rule_outcomes.encode("utf-8"))
+            > self._SELECTED_RULE_MAX_SERIALIZED_BYTES
+        ):
+            return {"integrity": "corrupt", "outcomes": []}
+        try:
+            value = json.loads(self.selected_rule_outcomes)
+        except (ValueError, TypeError):
+            return {"integrity": "corrupt", "outcomes": []}
+        if (
+            not isinstance(value, list)
+            or not value
+            or len(value) > self._SELECTED_RULE_MAX_ENTRIES
+        ):
+            return {"integrity": "corrupt", "outcomes": []}
+
+        ids = set()
+        for item in value:
+            if not isinstance(item, dict):
+                return {"integrity": "corrupt", "outcomes": []}
+            keys = frozenset(item)
+            if (
+                not self._SELECTED_RULE_REQUIRED_FIELDS.issubset(keys)
+                or not keys.issubset(
+                    self._SELECTED_RULE_REQUIRED_FIELDS
+                    | self._SELECTED_RULE_OPTIONAL_FIELDS
+                )
+            ):
+                return {"integrity": "corrupt", "outcomes": []}
+            rule_id = item.get("rule_id")
+            if (
+                not isinstance(rule_id, int)
+                or isinstance(rule_id, bool)
+                or rule_id <= 0
+                or rule_id in ids
+            ):
+                return {"integrity": "corrupt", "outcomes": []}
+            ids.add(rule_id)
+            if (
+                not isinstance(item.get("rule_name"), str)
+                or not item["rule_name"].strip()
+                or len(item["rule_name"]) > self._SELECTED_RULE_NAME_MAX_CHARS
+            ):
+                return {"integrity": "corrupt", "outcomes": []}
+            if item.get("rule_kind") not in self._SELECTED_RULE_KINDS:
+                return {"integrity": "corrupt", "outcomes": []}
+            if item.get("status") not in self._SELECTED_RULE_STATUSES:
+                return {"integrity": "corrupt", "outcomes": []}
+            for field in self._SELECTED_RULE_COUNT_FIELDS:
+                if field not in item:
+                    continue
+                count = item[field]
+                if (
+                    not isinstance(count, int)
+                    or isinstance(count, bool)
+                    or count < 0
+                    or count > self._SELECTED_RULE_MAX_COUNT
+                ):
+                    return {"integrity": "corrupt", "outcomes": []}
+            for field in ("skip_reason", "cap_reason"):
+                if field in item and (
+                    not isinstance(item[field], str)
+                    or not item[field].strip()
+                    or len(item[field]) > self._SELECTED_RULE_REASON_MAX_CHARS
+                ):
+                    return {"integrity": "corrupt", "outcomes": []}
+        return {"integrity": "valid", "outcomes": value}
+
+    def get_selected_rule_outcomes(self) -> list:
+        """Return validated selected outcomes, or an empty list when unavailable."""
+        return self.get_selected_rule_outcome_state()["outcomes"]
+
+    def set_selected_rule_outcomes(self, outcomes: list) -> None:
+        """Persist selected-rule outcomes in canonical execution order."""
+        self.selected_rule_outcomes = json.dumps(outcomes) if outcomes else None
+
+    def to_dict(
+        self, include_entities: bool = False, include_log: bool = False, scrub: bool = True,
+    ) -> dict:
+        """Convert to dictionary for API responses.
+
+        ``scrub`` (default) applies :func:`scrub_execution_payloads`, because
+        older rows hold raw upstream text (bvv0m). An async handler passes
+        ``scrub=False`` and runs that scrub through ``run_cpu_bound`` itself.
+        """
         _warnings = self.get_warnings()
+        _selected_rule_state = self.get_selected_rule_outcome_state()
+        _selected_rule_outcomes = _selected_rule_state["outcomes"]
+        _origin = next(
+            (
+                entry for entry in self.get_execution_log()
+                if isinstance(entry, dict)
+                and entry.get("type") == "scheduled_task_origin"
+            ),
+            {},
+        )
+        _selected_scope = next(
+            (
+                entry for entry in self.get_execution_log()
+                if isinstance(entry, dict)
+                and entry.get("type") == "selected_rule_scope"
+            ),
+            {},
+        )
         result = {
             "id": self.id,
             "rule_id": self.rule_id,
             "rule_name": self.rule_name or (self.rule.name if self.rule else None),
             "mode": self.mode,
             "triggered_by": self.triggered_by,
+            "scheduled_task_id": _origin.get("scheduled_task_id"),
+            "schedule_id": _origin.get("schedule_id"),
             "started_at": self.started_at.isoformat() + "Z" if self.started_at else None,
             "completed_at": self.completed_at.isoformat() + "Z" if self.completed_at else None,
             "duration_seconds": self.duration_seconds,
@@ -2471,6 +3433,10 @@ class ChannelPipelineExecution(Base):
             "streams_excluded": self.streams_excluded,
             "rolled_back_at": self.rolled_back_at.isoformat() + "Z" if self.rolled_back_at else None,
             "rolled_back_by": self.rolled_back_by,
+            # Bead hjtln.19: the last rollback left changes a retry can still
+            # revert. bool() coerces the pre-flush None.
+            "rollback_incomplete": bool(self.rollback_incomplete),
+            "rollback_not_reverted": self.get_rollback_not_reverted(),
             "created_at": self.created_at.isoformat() + "Z" if self.created_at else None,
             # Advisory, non-fatal run warnings (e.g. disabled normalization
             # groups). Always present so the UI can render unconditionally.
@@ -2484,6 +3450,18 @@ class ChannelPipelineExecution(Base):
             # and any legacy NULL row to a real boolean.
             "is_event_sync": bool(self.is_event_sync),
             "event_sync_summary": self.get_event_sync_summary(),
+            "run_scope": (
+                "selected" if self.selected_rule_outcomes is not None or _selected_scope else
+                "single" if self.rule_id is not None or self.rule_name else "all"
+            ),
+            "selected_rule_integrity": _selected_rule_state["integrity"],
+            "selected_rule_ids": [
+                item["rule_id"] for item in _selected_rule_outcomes
+                if isinstance(item, dict) and isinstance(item.get("rule_id"), int)
+            ] or _selected_scope.get("selected_rule_ids", []),
+            "selected_rule_outcomes": _selected_rule_outcomes,
+            "selection_issues": _selected_scope.get("selection_issues", []),
+            "missing_rule_ids": _selected_scope.get("missing_rule_ids", []),
             # y3m6o.1 review (Finding 3): True when this run mutated
             # channel-profile membership non-reversibly. Derived from the
             # persisted ``non_reversible_profile_changes`` warning (no schema
@@ -2502,6 +3480,8 @@ class ChannelPipelineExecution(Base):
             result["dry_run_results"] = self.get_dry_run_results()
         if include_log:
             result["execution_log"] = self.get_execution_log()
+        if scrub:
+            scrub_execution_payloads([result])
         return result
 
     def __repr__(self):
@@ -3004,7 +3984,7 @@ class PendingMerge(Base):
     An accept ECM could NOT apply upstream does not transition at all: the row
     stays ``pending`` and carries ``unapplied_reason``, so it remains in front
     of the operator and remains retryable (bead
-    ``enhancedchannelmanager-i5ic0``, PO decision 2026-08-16 — ADR-008 §D1/§D6
+    ``enhancedchannelmanager-i5ic0``, policy decision of 2026-08-16 — ADR-008 §D1/§D6
     amendment pending).
 
     Idempotency invariant (§D5): the partial unique index
@@ -3046,7 +4026,7 @@ class PendingMerge(Base):
     resolution_source = Column(Text, nullable=True)
     # Why the LAST accept could not be applied to Dispatcharr, in
     # operator-actionable prose; NULL when no accept has failed to apply
-    # (bead enhancedchannelmanager-i5ic0, PO decision 2026-08-16).
+    # (bead enhancedchannelmanager-i5ic0, policy decision of 2026-08-16).
     #
     # Orthogonal to ``status``, deliberately (migration 0043 carries the
     # rationale). ``status`` answers "has this left the queue"; this answers
@@ -3325,6 +4305,13 @@ class EventSyncReview(Base):
         ),
         # Queue list + badge count read path.
         Index("idx_event_sync_reviews_status_created", "status", "created_at"),
+        # Bounded retention purge ordered by oldest observation, then row id.
+        Index(
+            "idx_event_sync_reviews_status_seen_id",
+            "status",
+            "last_seen_at",
+            "id",
+        ),
         # Per-rule decision load (every run) + per-rule queue filters.
         Index("idx_event_sync_reviews_rule_status", "rule_id", "status"),
     )

@@ -695,7 +695,9 @@ async def test_failure_message_masks_echoed_secret():
     assert cat.failed == 1
     message = cat.failure_details[0].message
     assert secret not in message
-    assert "REDACTED" in message
+    # f88y3.14: an error with no upstream status stores fixed text, so there
+    # is nothing left to mask.
+    assert message == "Upstream rejected the user creation request."
 
 
 @pytest.mark.asyncio

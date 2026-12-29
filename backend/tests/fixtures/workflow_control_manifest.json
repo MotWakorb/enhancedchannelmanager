@@ -1,6 +1,81 @@
 {
   "if": [
     {
+      "file": "alpine-native.yml",
+      "path": [
+        "jobs",
+        "native-components",
+        "steps",
+        11,
+        "if"
+      ],
+      "value": "always() && steps.application-candidate.outcome == 'success'"
+    },
+    {
+      "file": "alpine-native.yml",
+      "path": [
+        "jobs",
+        "native-components",
+        "steps",
+        12,
+        "if"
+      ],
+      "value": "always()"
+    },
+    {
+      "file": "alpine-native.yml",
+      "path": [
+        "jobs",
+        "native-components",
+        "steps",
+        13,
+        "if"
+      ],
+      "value": "always()"
+    },
+    {
+      "file": "alpine-python.yml",
+      "path": [
+        "jobs",
+        "application",
+        "steps",
+        5,
+        "if"
+      ],
+      "value": "always()"
+    },
+    {
+      "file": "alpine-python.yml",
+      "path": [
+        "jobs",
+        "application",
+        "steps",
+        6,
+        "if"
+      ],
+      "value": "always()"
+    },
+    {
+      "file": "alpine-python.yml",
+      "path": [
+        "jobs",
+        "application",
+        "steps",
+        7,
+        "if"
+      ],
+      "value": "always()"
+    },
+    {
+      "file": "alpine-python.yml",
+      "path": [
+        "jobs",
+        "request-transient-rerun",
+        "if"
+      ],
+      "value": "${{ !cancelled() && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && contains(needs.*.result, 'failure') && github.run_attempt == 1 }}"
+    },
+    {
       "file": "build.yml",
       "path": [
         "jobs",
@@ -126,10 +201,32 @@
       "file": "build.yml",
       "path": [
         "jobs",
+        "build-amd64",
+        "steps",
+        6,
+        "if"
+      ],
+      "value": "steps.source-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/dev'"
+    },
+    {
+      "file": "build.yml",
+      "path": [
+        "jobs",
         "build-arm64",
         "if"
       ],
       "value": "needs.detect.outputs.code_paths_changed != 'false'"
+    },
+    {
+      "file": "build.yml",
+      "path": [
+        "jobs",
+        "build-arm64",
+        "steps",
+        6,
+        "if"
+      ],
+      "value": "steps.source-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/dev'"
     },
     {
       "file": "build.yml",
@@ -153,10 +250,85 @@
       "file": "build.yml",
       "path": [
         "jobs",
+        "native-runtime-amd64",
+        "steps",
+        3,
+        "if"
+      ],
+      "value": "always()"
+    },
+    {
+      "file": "build.yml",
+      "path": [
+        "jobs",
+        "native-runtime-arm64",
+        "steps",
+        3,
+        "if"
+      ],
+      "value": "always()"
+    },
+    {
+      "file": "build.yml",
+      "path": [
+        "jobs",
+        "trivy-scan",
+        "steps",
+        6,
+        "if"
+      ],
+      "value": "always()"
+    },
+    {
+      "file": "build.yml",
+      "path": [
+        "jobs",
+        "trivy-scan-arm64",
+        "steps",
+        6,
+        "if"
+      ],
+      "value": "always()"
+    },
+    {
+      "file": "build.yml",
+      "path": [
+        "jobs",
+        "trivy-scan-mcp-amd64",
+        "steps",
+        4,
+        "if"
+      ],
+      "value": "always()"
+    },
+    {
+      "file": "build.yml",
+      "path": [
+        "jobs",
+        "trivy-scan-mcp-arm64",
+        "steps",
+        4,
+        "if"
+      ],
+      "value": "always()"
+    },
+    {
+      "file": "build.yml",
+      "path": [
+        "jobs",
         "attest-image-candidates",
         "if"
       ],
-      "value": "always() && github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && needs.build-amd64.result == 'success' && needs.build-arm64.result == 'success' && needs.build-mcp-amd64.result == 'success' && needs.build-mcp-arm64.result == 'success' && needs.trivy-scan.result == 'success' && needs.trivy-scan-arm64.result == 'success' && needs.trivy-scan-mcp-amd64.result == 'success' && needs.trivy-scan-mcp-arm64.result == 'success' && needs.security-scan-mcp.result == 'success'"
+      "value": "always() && github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && needs.build-amd64.result == 'success' && needs.build-arm64.result == 'success' && needs.build-mcp-amd64.result == 'success' && needs.build-mcp-arm64.result == 'success' && needs.trivy-scan.result == 'success' && needs.trivy-scan-arm64.result == 'success' && needs.trivy-scan-mcp-amd64.result == 'success' && needs.trivy-scan-mcp-arm64.result == 'success' && needs.native-runtime-amd64.result == 'success' && needs.native-runtime-arm64.result == 'success' && needs.mcp-isolation-amd64.result == 'success' && needs.security-scan-mcp.result == 'success'"
+    },
+    {
+      "file": "build.yml",
+      "path": [
+        "jobs",
+        "request-transient-rerun",
+        "if"
+      ],
+      "value": "${{ !cancelled() && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}"
     },
     {
       "file": "docs-pages.yml",
@@ -298,6 +470,33 @@
       "value": "(inputs.tests_attested && inputs.candidate_branch == 'dev') || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')"
     },
     {
+      "file": "publish-images.yml",
+      "path": [
+        "jobs",
+        "publish-amd64",
+        "if"
+      ],
+      "value": "needs.authorize.outputs.publishable == 'true'"
+    },
+    {
+      "file": "publish-images.yml",
+      "path": [
+        "jobs",
+        "publish-arm64",
+        "if"
+      ],
+      "value": "needs.authorize.outputs.publishable == 'true'"
+    },
+    {
+      "file": "publish-images.yml",
+      "path": [
+        "jobs",
+        "publish-manifests",
+        "if"
+      ],
+      "value": "needs.authorize.outputs.publishable == 'true'"
+    },
+    {
       "file": "release-cut-gate.yml",
       "path": [
         "jobs",
@@ -400,7 +599,7 @@
         "jobs",
         "backend",
         "steps",
-        0,
+        1,
         "if"
       ],
       "value": "needs.detect.outputs.code_paths_changed == 'false'"
@@ -411,21 +610,10 @@
         "jobs",
         "backend",
         "steps",
-        1,
-        "if"
-      ],
-      "value": "needs.detect.outputs.code_paths_changed != 'false'"
-    },
-    {
-      "file": "test.yml",
-      "path": [
-        "jobs",
-        "backend",
-        "steps",
         2,
         "if"
       ],
-      "value": "needs.detect.outputs.code_paths_changed != 'false'"
+      "value": "needs.detect.outputs.code_paths_changed != 'false' || needs.detect.outputs.docs_paths_changed != 'false'"
     },
     {
       "file": "test.yml",
@@ -436,7 +624,7 @@
         3,
         "if"
       ],
-      "value": "needs.detect.outputs.code_paths_changed != 'false'"
+      "value": "needs.detect.outputs.code_paths_changed != 'false' || needs.detect.outputs.docs_paths_changed != 'false'"
     },
     {
       "file": "test.yml",
@@ -447,7 +635,7 @@
         4,
         "if"
       ],
-      "value": "needs.detect.outputs.code_paths_changed != 'false'"
+      "value": "needs.detect.outputs.code_paths_changed != 'false' || needs.detect.outputs.docs_paths_changed != 'false'"
     },
     {
       "file": "test.yml",
@@ -458,7 +646,7 @@
         5,
         "if"
       ],
-      "value": "needs.detect.outputs.code_paths_changed != 'false'"
+      "value": "needs.detect.outputs.code_paths_changed != 'false' || needs.detect.outputs.docs_paths_changed != 'false'"
     },
     {
       "file": "test.yml",
@@ -469,7 +657,7 @@
         6,
         "if"
       ],
-      "value": "needs.detect.outputs.code_paths_changed != 'false'"
+      "value": "needs.detect.outputs.code_paths_changed != 'false' || needs.detect.outputs.docs_paths_changed != 'false'"
     },
     {
       "file": "test.yml",
@@ -480,7 +668,7 @@
         7,
         "if"
       ],
-      "value": "always() && needs.detect.outputs.code_paths_changed != 'false'"
+      "value": "needs.detect.outputs.code_paths_changed != 'false'"
     },
     {
       "file": "test.yml",
@@ -491,7 +679,7 @@
         8,
         "if"
       ],
-      "value": "always() && needs.detect.outputs.code_paths_changed != 'false'"
+      "value": "needs.detect.outputs.code_paths_changed == 'false' && needs.detect.outputs.docs_paths_changed != 'false'"
     },
     {
       "file": "test.yml",
@@ -500,6 +688,39 @@
         "backend",
         "steps",
         9,
+        "if"
+      ],
+      "value": "always() && needs.detect.outputs.code_paths_changed != 'false'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "backend",
+        "steps",
+        10,
+        "if"
+      ],
+      "value": "always() && needs.detect.outputs.code_paths_changed == 'false' && needs.detect.outputs.docs_paths_changed != 'false'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "backend",
+        "steps",
+        11,
+        "if"
+      ],
+      "value": "always() && needs.detect.outputs.code_paths_changed != 'false'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "backend",
+        "steps",
+        12,
         "if"
       ],
       "value": "always() && needs.detect.outputs.code_paths_changed != 'false'"
@@ -577,7 +798,7 @@
         5,
         "if"
       ],
-      "value": "needs.detect.outputs.code_paths_changed != 'false'"
+      "value": "always() && needs.detect.outputs.code_paths_changed != 'false'"
     },
     {
       "file": "test.yml",
@@ -588,7 +809,7 @@
         6,
         "if"
       ],
-      "value": "needs.detect.outputs.code_paths_changed != 'false'"
+      "value": "always() && needs.detect.outputs.code_paths_changed != 'false'"
     },
     {
       "file": "test.yml",
@@ -597,28 +818,6 @@
         "mcp-server",
         "steps",
         7,
-        "if"
-      ],
-      "value": "always() && needs.detect.outputs.code_paths_changed != 'false'"
-    },
-    {
-      "file": "test.yml",
-      "path": [
-        "jobs",
-        "mcp-server",
-        "steps",
-        8,
-        "if"
-      ],
-      "value": "always() && needs.detect.outputs.code_paths_changed != 'false'"
-    },
-    {
-      "file": "test.yml",
-      "path": [
-        "jobs",
-        "mcp-server",
-        "steps",
-        9,
         "if"
       ],
       "value": "always() && needs.detect.outputs.code_paths_changed != 'false'"
@@ -746,6 +945,158 @@
       "file": "test.yml",
       "path": [
         "jobs",
+        "browser-specs",
+        "if"
+      ],
+      "value": "${{ !cancelled() }}"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "browser-specs",
+        "steps",
+        0,
+        "if"
+      ],
+      "value": "needs.detect.outputs.code_paths_changed == 'false' || needs.detect.outputs.browser_specs_affected == 'false'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "browser-specs",
+        "steps",
+        1,
+        "if"
+      ],
+      "value": "needs.detect.outputs.code_paths_changed != 'false' && needs.detect.outputs.browser_specs_affected != 'false'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "browser-specs",
+        "steps",
+        2,
+        "if"
+      ],
+      "value": "needs.detect.outputs.code_paths_changed != 'false' && needs.detect.outputs.browser_specs_affected != 'false'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "browser-specs",
+        "steps",
+        3,
+        "if"
+      ],
+      "value": "needs.detect.outputs.code_paths_changed != 'false' && needs.detect.outputs.browser_specs_affected != 'false'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "browser-specs",
+        "steps",
+        4,
+        "if"
+      ],
+      "value": "needs.detect.outputs.code_paths_changed != 'false' && needs.detect.outputs.browser_specs_affected != 'false'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "browser-specs",
+        "steps",
+        5,
+        "if"
+      ],
+      "value": "steps.playwright.outcome == 'success'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "browser-specs",
+        "steps",
+        6,
+        "if"
+      ],
+      "value": "steps.playwright.outcome == 'success'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "browser-specs",
+        "steps",
+        7,
+        "if"
+      ],
+      "value": "steps.browsers.outcome == 'success' && steps.browser-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/dev'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "browser-specs",
+        "steps",
+        8,
+        "if"
+      ],
+      "value": "${{ !cancelled() && steps.browsers.outcome == 'success' }}"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "browser-specs",
+        "steps",
+        9,
+        "if"
+      ],
+      "value": "${{ !cancelled() && steps.browsers.outcome == 'success' }}"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "browser-specs",
+        "steps",
+        10,
+        "if"
+      ],
+      "value": "${{ !cancelled() && steps.browsers.outcome == 'success' }}"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "browser-specs",
+        "steps",
+        11,
+        "if"
+      ],
+      "value": "always() && needs.detect.outputs.code_paths_changed != 'false' && needs.detect.outputs.browser_specs_affected != 'false'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "browser-specs",
+        "steps",
+        12,
+        "if"
+      ],
+      "value": "failure() && needs.detect.outputs.code_paths_changed != 'false' && needs.detect.outputs.browser_specs_affected != 'false'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
         "docs-link-check",
         "if"
       ],
@@ -760,7 +1111,7 @@
         0,
         "if"
       ],
-      "value": "needs.detect.outputs.docs_site_affected == 'false'"
+      "value": "needs.detect.outputs.docs_site_affected == 'false' && (needs.detect.outputs.code_paths_changed != 'false' || needs.detect.outputs.docs_paths_changed == 'false')"
     },
     {
       "file": "test.yml",
@@ -771,7 +1122,7 @@
         1,
         "if"
       ],
-      "value": "needs.detect.outputs.docs_site_affected != 'false'"
+      "value": "needs.detect.outputs.docs_site_affected != 'false' || (needs.detect.outputs.code_paths_changed == 'false' && needs.detect.outputs.docs_paths_changed != 'false')"
     },
     {
       "file": "test.yml",
@@ -782,7 +1133,7 @@
         2,
         "if"
       ],
-      "value": "needs.detect.outputs.docs_site_affected != 'false'"
+      "value": "needs.detect.outputs.docs_site_affected != 'false' || (needs.detect.outputs.code_paths_changed == 'false' && needs.detect.outputs.docs_paths_changed != 'false')"
     },
     {
       "file": "test.yml",
@@ -793,7 +1144,7 @@
         3,
         "if"
       ],
-      "value": "needs.detect.outputs.docs_site_affected != 'false'"
+      "value": "needs.detect.outputs.docs_site_affected != 'false' || (needs.detect.outputs.code_paths_changed == 'false' && needs.detect.outputs.docs_paths_changed != 'false')"
     },
     {
       "file": "test.yml",
@@ -804,7 +1155,7 @@
         4,
         "if"
       ],
-      "value": "needs.detect.outputs.docs_site_affected != 'false'"
+      "value": "needs.detect.outputs.docs_site_affected != 'false' || (needs.detect.outputs.code_paths_changed == 'false' && needs.detect.outputs.docs_paths_changed != 'false')"
     },
     {
       "file": "test.yml",
@@ -815,7 +1166,7 @@
         5,
         "if"
       ],
-      "value": "always() && needs.detect.outputs.docs_site_affected != 'false'"
+      "value": "always() && (needs.detect.outputs.docs_site_affected != 'false' || (needs.detect.outputs.code_paths_changed == 'false' && needs.detect.outputs.docs_paths_changed != 'false'))"
     },
     {
       "file": "test.yml",
@@ -824,10 +1175,28 @@
         "publish-verified-dev-images",
         "if"
       ],
-      "value": "always() && github.event_name == 'push' && github.ref == 'refs/heads/dev' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped')"
+      "value": "always() && github.event_name == 'push' && github.ref == 'refs/heads/dev' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') && needs.detect.outputs.code_paths_changed != 'false'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "request-transient-rerun",
+        "if"
+      ],
+      "value": "${{ !cancelled() && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && contains(needs.*.result, 'failure') && github.run_attempt == 1 }}"
     }
   ],
   "continue-on-error": [
+    {
+      "file": "alpine-python.yml",
+      "path": [
+        "jobs",
+        "request-transient-rerun",
+        "continue-on-error"
+      ],
+      "value": true
+    },
     {
       "file": "build.yml",
       "path": [
@@ -840,12 +1209,32 @@
       "value": true
     },
     {
+      "file": "build.yml",
+      "path": [
+        "jobs",
+        "request-transient-rerun",
+        "continue-on-error"
+      ],
+      "value": true
+    },
+    {
       "file": "test.yml",
       "path": [
         "jobs",
         "backend",
         "steps",
-        7,
+        9,
+        "continue-on-error"
+      ],
+      "value": true
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "backend",
+        "steps",
+        10,
         "continue-on-error"
       ],
       "value": true
@@ -856,7 +1245,7 @@
         "jobs",
         "mcp-server",
         "steps",
-        7,
+        5,
         "continue-on-error"
       ],
       "value": true
@@ -876,9 +1265,29 @@
       "file": "test.yml",
       "path": [
         "jobs",
+        "browser-specs",
+        "steps",
+        11,
+        "continue-on-error"
+      ],
+      "value": true
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
         "docs-link-check",
         "steps",
         5,
+        "continue-on-error"
+      ],
+      "value": true
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "request-transient-rerun",
         "continue-on-error"
       ],
       "value": true

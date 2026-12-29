@@ -217,6 +217,10 @@ async def test_complete_startup_preserves_non_object_settings(
             )
             stack.enter_context(patch("main.sweep_orphaned_settings_temporaries"))
             stack.enter_context(patch("main.install_persistent_json_logging"))
+            # set_log_level re-levels every logger in the process; left
+            # unpatched it pins e.g. routers.backup at INFO for every later
+            # test (bead enhancedchannelmanager-q0xgi).
+            stack.enter_context(patch("main.set_log_level"))
             stack.enter_context(
                 patch("main.load_mcp_service_credentials", return_value=MagicMock())
             )

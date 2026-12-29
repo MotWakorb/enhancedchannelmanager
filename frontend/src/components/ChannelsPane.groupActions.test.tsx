@@ -15,10 +15,11 @@
  * minimal prop set. ChannelsPane has no general-purpose test suite.
  */
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ChannelsPane } from './ChannelsPane';
 import { NotificationProvider } from '../contexts/NotificationContext';
+import * as api from '../services/api';
 import type {
   Channel,
   ChannelGroup,
@@ -75,11 +76,8 @@ function renderPane(
         providers={[]}
         selectedChannelId={null}
         onChannelSelect={vi.fn()}
-        onChannelUpdate={vi.fn()}
         onChannelDrop={vi.fn()}
         onBulkStreamDrop={vi.fn()}
-        onChannelReorder={vi.fn()}
-        onCreateChannel={vi.fn()}
         onDeleteChannel={vi.fn()}
         searchTerm=""
         onSearchChange={vi.fn()}
@@ -169,6 +167,75 @@ describe('ChannelsPane group actions menu', () => {
     expect(labels.some((l) => l.includes('Delete Group'))).toBe(true);
   });
 
+  it.each([
+    ['already_running', 'A probe is already in progress; wait for it to finish.'],
+    ['cancelled', 'Stream prober has been stopped'],
+  ])('reports %s without claiming this group is being probed', async (status, message) => {
+    const user = userEvent.setup();
+    const start = vi.spyOn(api, 'probeAllStreams').mockResolvedValue({
+      status, message,
+    });
+    const interval = vi.spyOn(globalThis, 'setInterval').mockReturnValue(
+      123 as unknown as ReturnType<typeof setInterval>,
+    );
+    const { container } = renderPane({
+      channels: [makeChannel(1, 'Alpha', MANUAL_GROUP_ID)],
+      channelGroups: [{ id: MANUAL_GROUP_ID, name: 'Drill Locals', channel_count: 1 }],
+    });
+
+    await openGroupMenu(container, 'Drill Locals');
+    await user.click(screen.getByRole('button', { name: /Probe Group/ }));
+    expect(start).toHaveBeenCalledWith(['Drill Locals'], true);
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(interval).not.toHaveBeenCalledWith(expect.any(Function), 2000);
+    await openGroupMenu(container, 'Drill Locals');
+    expect(screen.getByRole('button', { name: /Probe Group/ })).toBeEnabled();
+    expect(screen.queryByText('Probing...')).not.toBeInTheDocument();
+  });
+
+  it('keeps the probing indicator and polling when this group probe starts', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'probeAllStreams').mockResolvedValue({
+      status: 'started', message: 'Background probe started',
+    });
+    const interval = vi.spyOn(globalThis, 'setInterval').mockReturnValue(
+      123 as unknown as ReturnType<typeof setInterval>,
+    );
+    const { container } = renderPane({
+      channels: [makeChannel(1, 'Alpha', MANUAL_GROUP_ID)],
+      channelGroups: [{ id: MANUAL_GROUP_ID, name: 'Drill Locals', channel_count: 1 }],
+    });
+
+    await openGroupMenu(container, 'Drill Locals');
+    await user.click(screen.getByRole('button', { name: /Probe Group/ }));
+    expect(interval).toHaveBeenCalledWith(expect.any(Function), 2000);
+    await openGroupMenu(container, 'Drill Locals');
+    expect(screen.getByRole('button', { name: /Probing\.\.\./ })).toBeDisabled();
+  });
+
+  it('surfaces a terminal deferred reason and clears the group spinner', async () => {
+    const user = userEvent.setup();
+    const reason = 'Probe deferred: provider capacity is limited or unverified; shared viewer coordination is unavailable';
+    vi.spyOn(api, 'probeAllStreams').mockResolvedValue({ status: 'started', message: 'Background probe started' });
+    vi.spyOn(api, 'getProbeProgress').mockResolvedValue({
+      in_progress: false, status: 'deferred', deferred_reason: reason, total: 1, current: 1,
+      current_stream: '', success_count: 0, failed_count: 0, skipped_count: 1,
+      black_screen_count: 0, low_fps_count: 0, percentage: 100,
+    });
+    const interval = vi.spyOn(globalThis, 'setInterval').mockReturnValue(123 as unknown as ReturnType<typeof setInterval>);
+    const { container } = renderPane({
+      channels: [makeChannel(1, 'Alpha', MANUAL_GROUP_ID)],
+      channelGroups: [{ id: MANUAL_GROUP_ID, name: 'Drill Locals', channel_count: 1 }],
+    });
+    await openGroupMenu(container, 'Drill Locals');
+    await user.click(screen.getByRole('button', { name: /Probe Group/ }));
+    const poll = interval.mock.calls.find(([, delay]) => delay === 2000)![0] as () => Promise<void>;
+    await act(async () => { await poll(); });
+    expect(await screen.findByText(reason)).toBeVisible();
+    await openGroupMenu(container, 'Drill Locals');
+    expect(screen.getByRole('button', { name: /Probe Group/ })).toBeEnabled();
+  });
+
   it('never offers Delete Group on a provider-backed group, empty or not', async () => {
     const providerGroupSettings = {
       [PROVIDER_GROUP_ID]: {
@@ -249,5 +316,55 @@ describe('ChannelsPane Delete Group dialog — destination copy', () => {
     expect(message.textContent).toContain('ECM cannot move them');
     expect(message.textContent).toContain('cannot be left without a group');
     expect(message.textContent).not.toContain('will be moved to');
+  });
+});
+
+/**
+ * "Also delete the N channels" stages each channel delete tied to the group
+ * delete it rides on (bead enhancedchannelmanager-hjtln.14), so Apply All can
+ * refuse the channel deletes when the group would only be hidden. It never
+ * deletes anything immediately.
+ */
+describe('ChannelsPane Delete Group dialog — also delete the channels', () => {
+  const POPULATED = { id: MANUAL_GROUP_ID, name: 'Drill17 PBS West', channel_count: 2 };
+
+  it('stages the channel deletes tagged with the group, then the group delete', async () => {
+    const user = userEvent.setup();
+    const onStageDeleteChannel = vi.fn();
+    const onStageDeleteChannelGroup = vi.fn();
+    const onStartBatch = vi.fn();
+    const onEndBatch = vi.fn();
+    const onDeleteChannel = vi.fn();
+    const onDeleteChannelGroup = vi.fn();
+    const { container } = renderPane({
+      channelGroups: [POPULATED],
+      channels: [
+        makeChannel(1, 'Alpha', MANUAL_GROUP_ID),
+        makeChannel(2, 'Beta', MANUAL_GROUP_ID),
+        makeChannel(3, 'Elsewhere', PROVIDER_GROUP_ID),
+      ],
+      onStageDeleteChannel,
+      onStageDeleteChannelGroup,
+      onStartBatch,
+      onEndBatch,
+      onDeleteChannel,
+      onDeleteChannelGroup,
+    });
+    await openGroupMenu(container, POPULATED.name);
+    await user.click(screen.getByText('Delete Group'));
+    await user.click(screen.getByLabelText(/Also delete the 2 channels/));
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+
+    expect(onStartBatch).toHaveBeenCalledTimes(1);
+    expect(onStageDeleteChannel.mock.calls).toEqual([
+      [1, 'Delete channel "Alpha"', { withGroupId: MANUAL_GROUP_ID }],
+      [2, 'Delete channel "Beta"', { withGroupId: MANUAL_GROUP_ID }],
+    ]);
+    expect(onStageDeleteChannelGroup).toHaveBeenCalledWith(
+      MANUAL_GROUP_ID, `Delete group "${POPULATED.name}"`,
+    );
+    expect(onEndBatch).toHaveBeenCalledTimes(1);
+    expect(onDeleteChannel).not.toHaveBeenCalled();
+    expect(onDeleteChannelGroup).not.toHaveBeenCalled();
   });
 });

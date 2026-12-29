@@ -20,18 +20,21 @@ import re
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from datetime import datetime, date, timedelta, timezone
+from datetime import datetime, date, timedelta
 from typing import Any, Callable, ClassVar, NamedTuple, Optional
 from urllib.parse import urlparse
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import distinct, func
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from database import get_session, maybe_periodic_wal_checkpoint
+from dispatcharr_client import LiveStatusBlocked, classify_live_status_failure
+import operator_time
+from log_utils import redact_exception, redact_exception_text
 from models import (
     BandwidthDaily,
     ChannelBandwidth,
+    Notification,
     SessionTelemetry,
     UniqueClientConnection,
 )
@@ -251,7 +254,9 @@ def _build_persisted_trusted_networks(configured_cidrs: list[str]):
                 getattr(settings, "jellyfin_base_url", "") or ""
             )
     except Exception as exc:  # noqa: BLE001 — ranking hint, must never raise
-        logger.debug("[BANDWIDTH] server-IP rank-hint resolution failed: %s", exc)
+        logger.debug(
+            "[BANDWIDTH] server-IP rank-hint resolution failed: %s", redact_exception_text(exc)
+        )
 
     try:
         detected = detect_local_bridge_gateways()
@@ -868,7 +873,7 @@ async def resolve_active_channel_streams(
             logger.debug(
                 "[STATS_V2] m3u_accounts_fetch_failed error=%s — degrading to "
                 "bare-hostname provider_name (bd-gy5nd)",
-                e,
+                redact_exception_text(e),
             )
     m3u_accounts = resolved_accounts
     # Build {account_id: account_name} once for ``provider_name``
@@ -964,7 +969,7 @@ async def resolve_active_channel_streams(
         except Exception as e:
             logger.warning(
                 "[STATS_V2] provider_resolution_failed reason=lookup_raised error=%s",
-                e,
+                redact_exception_text(e),
             )
             # Stream-id lookup failed — try URL-hostname match for every
             # affected channel that the cache did NOT already resolve so the
@@ -1203,7 +1208,7 @@ async def _resolve_via_channel_streams(
                 logger.warning(
                     "[STATS_V2] provider_resolution_failed channel=%s reason=channel_streams_lookup_raised error=%s",
                     channel_uuid,
-                    e,
+                    redact_exception_text(e),
                 )
                 per_call_cache[channel_uuid] = None
                 return None
@@ -1315,10 +1320,10 @@ def _log_provider_resolution_sli(
             counter.labels(result="resolved").inc(int(resolved_count))
         if unresolved_count:
             counter.labels(result="unresolved").inc(int(unresolved_count))
-    except Exception:  # pragma: no cover — never break the resolver
+    except Exception as metric_err:  # pragma: no cover — never break the resolver
         logger.debug(
-            "[STATS_V2] failed to emit provider_resolution_total metric",
-            exc_info=True,
+            "[STATS_V2] failed to emit provider_resolution_total metric: %s",
+            redact_exception(metric_err),
         )
 
 
@@ -1553,7 +1558,7 @@ def _log_emby_resolver_failure(exc: BaseException) -> None:
         "[BANDWIDTH] [EMBY] resolver failed; telemetry will be written "
         "without Emby attribution this poll cycle (rate-limited to one "
         "warning per %.0fs): %s",
-        _EMBY_WARN_WINDOW_SECONDS, exc,
+        _EMBY_WARN_WINDOW_SECONDS, redact_exception_text(exc),
     )
 
 
@@ -1586,7 +1591,7 @@ def _log_plex_resolver_failure(exc: BaseException) -> None:
         "[BANDWIDTH] [PLEX] resolver failed; telemetry will be written "
         "without Plex attribution this poll cycle (rate-limited to one "
         "warning per %.0fs): %s",
-        _PLEX_WARN_WINDOW_SECONDS, exc,
+        _PLEX_WARN_WINDOW_SECONDS, redact_exception_text(exc),
     )
 
 
@@ -1607,7 +1612,7 @@ def _log_jellyfin_resolver_failure(exc: BaseException) -> None:
         "[BANDWIDTH] [JELLYFIN] resolver failed; telemetry will be written "
         "without Jellyfin attribution this poll cycle (rate-limited to one "
         "warning per %.0fs): %s",
-        _JELLYFIN_WARN_WINDOW_SECONDS, exc,
+        _JELLYFIN_WARN_WINDOW_SECONDS, redact_exception_text(exc),
     )
 
 
@@ -1635,25 +1640,73 @@ def _reset_attribution_warn_state_for_tests() -> None:
     _reset_jellyfin_warn_state_for_tests()
 
 
-def get_user_timezone() -> timezone:
-    """Get the user's configured timezone, or UTC if not set/invalid."""
-    try:
-        from config import get_settings
-        settings = get_settings()
-        if settings.user_timezone:
-            return ZoneInfo(settings.user_timezone)
-    except Exception as e:
-        logger.debug("[BANDWIDTH] Could not get user timezone: %s", e)
-    return timezone.utc
-
-
-def get_current_date() -> date:
-    """Get current date in user's timezone."""
-    tz = get_user_timezone()
-    return datetime.now(tz).date()
+# The operator's Settings timezone and "today" in it live in operator_time,
+# shared with the Channel Pipeline rule active windows (bead oo2mx). The names
+# stay importable from here: popularity_calculator and the stats tests use
+# ``bandwidth_tracker.get_current_date``.
+get_user_timezone = operator_time.get_user_timezone
+get_current_date = operator_time.operator_today
 
 # Default polling interval in seconds (used if not configured)
 DEFAULT_POLL_INTERVAL = 10
+
+# Polling backs off while Dispatcharr's live status page is blocked (a login
+# redirect, 401, 403 or 404 that only a settings change clears), doubling from
+# the poll interval up to this ceiling, and keeps trying so it recovers on its
+# own once the page is reachable (enhancedchannelmanager-nz3y8).
+LIVE_STATUS_BACKOFF_MAX_SECONDS = 300
+
+# Notification source for the one "live status blocked" notice. Its source_id
+# is the LiveStatusBlocked.kind, so a different cause replaces the notice.
+LIVE_STATUS_NOTICE_SOURCE = "dispatcharr_live_status"
+
+_LIVE_STATUS_NOTICE_LEAD = (
+    "ECM cannot read Dispatcharr's live status, so live stats, bandwidth, watch "
+    "history and stream probing are paused. "
+)
+
+
+def _live_status_notice_kinds() -> list[str]:
+    """The ``source_id`` of every live status notice currently stored."""
+    session = get_session()
+    try:
+        rows = session.query(Notification.source_id).filter(
+            Notification.source == LIVE_STATUS_NOTICE_SOURCE
+        ).all()
+        return [row[0] for row in rows]
+    finally:
+        session.close()
+
+
+async def _raise_live_status_notice(blocked: LiveStatusBlocked) -> None:
+    """Keep exactly one notice for ``blocked``, replacing one for another cause."""
+    from services.notification_service import (
+        create_notification_internal,
+        delete_notifications_by_source_internal,
+    )
+
+    existing = _live_status_notice_kinds()
+    if existing == [blocked.kind]:
+        return
+    if existing:
+        await delete_notifications_by_source_internal(LIVE_STATUS_NOTICE_SOURCE)
+    await create_notification_internal(
+        notification_type="error",
+        title="Dispatcharr live status blocked",
+        message=_LIVE_STATUS_NOTICE_LEAD + blocked.detail,
+        source=LIVE_STATUS_NOTICE_SOURCE,
+        source_id=blocked.kind,
+        metadata={"status_code": blocked.status_code, "kind": blocked.kind},
+        alert_category="other",
+    )
+
+
+async def _clear_live_status_notice() -> None:
+    """Remove the live status notice, if one is stored."""
+    from services.notification_service import delete_notifications_by_source_internal
+
+    if _live_status_notice_kinds():
+        await delete_notifications_by_source_internal(LIVE_STATUS_NOTICE_SOURCE)
 
 
 class BandwidthTracker:
@@ -1850,6 +1903,73 @@ class BandwidthTracker:
         # to suppress / cross-validate (§D5).
         self._ws_subscriber = None
         self._ws_task: Optional[asyncio.Task] = None
+        # Live status read state (enhancedchannelmanager-nz3y8): None until the
+        # first read, then "ok", "transient" or "blocked". Logged and notified
+        # on change only, never per poll.
+        self._live_status_state: Optional[str] = None
+        self._live_status_blocked: Optional[LiveStatusBlocked] = None
+        self._live_status_blocked_polls = 0
+
+    def _next_poll_delay(self) -> float:
+        """Seconds until the next poll: the interval, or a bounded backoff while blocked."""
+        if self._live_status_state != "blocked" or not self._live_status_blocked_polls:
+            return self.poll_interval
+        return min(
+            self.poll_interval * 2 ** min(self._live_status_blocked_polls, 16),
+            LIVE_STATUS_BACKOFF_MAX_SECONDS,
+        )
+
+    async def _on_live_status_blocked(self, blocked: LiveStatusBlocked) -> None:
+        changed = (self._live_status_state != "blocked" or self._live_status_blocked is None
+                   or self._live_status_blocked.kind != blocked.kind)
+        if changed:
+            # Fixed text only: the exception would echo the redirect target.
+            logger.warning(
+                "[BANDWIDTH] Live stats paused: %s Retrying with a backoff of up to %ss.",
+                blocked.detail, LIVE_STATUS_BACKOFF_MAX_SECONDS,
+            )
+            self._live_status_blocked_polls = 0
+            try:
+                await _raise_live_status_notice(blocked)
+            except Exception as exc:  # noqa: BLE001 - a notice failure must not stop polling
+                logger.error("[BANDWIDTH] Could not raise the live status notice: %s",
+                             redact_exception_text(exc))
+        else:
+            logger.debug("[BANDWIDTH] Live status still blocked (HTTP %s)", blocked.status_code)
+        self._live_status_state = "blocked"
+        self._live_status_blocked = blocked
+        self._live_status_blocked_polls += 1
+
+    def _on_live_status_transient(self, exc: Exception) -> None:
+        # Already reported: a blocked page keeps its notice and backoff until a
+        # read succeeds, and a run of transient failures was logged once.
+        if self._live_status_state in ("transient", "blocked"):
+            logger.debug("[BANDWIDTH] Failed to fetch stats from Dispatcharr again: %s",
+                         type(exc).__name__)
+            return
+        logger.warning(
+            "[BANDWIDTH] Failed to fetch stats from Dispatcharr: %s "
+            "(repeats are logged at debug level until a read succeeds)",
+            redact_exception_text(exc),
+        )
+        self._live_status_state = "transient"
+
+    async def _on_live_status_ok(self) -> None:
+        previous = self._live_status_state
+        self._live_status_state = "ok"
+        self._live_status_blocked = None
+        self._live_status_blocked_polls = 0
+        if previous == "ok":
+            return
+        if previous in ("blocked", "transient"):
+            logger.info("[BANDWIDTH] Dispatcharr's live status is readable again; live stats resumed")
+        # Also on the first read after a restart: a notice left from before
+        # the restart is stale once the page answers.
+        try:
+            await _clear_live_status_notice()
+        except Exception as exc:  # noqa: BLE001 - a notice failure must not stop polling
+            logger.error("[BANDWIDTH] Could not clear the live status notice: %s",
+                         redact_exception_text(exc))
 
     async def start(self):
         """Start the background polling task."""
@@ -1899,7 +2019,7 @@ class BandwidthTracker:
 
     def _ws_suppress_poll_when_healthy(self) -> bool:
         """Read the poll-suppression toggle off the live client settings
-        (ADR-013 §D5 / PO decision #3)."""
+        (ADR-013 §D5 / policy decision #3)."""
         settings = getattr(self.client, "settings", None)
         return bool(getattr(settings, "ws_suppress_poll_when_healthy", False))
 
@@ -1984,7 +2104,7 @@ class BandwidthTracker:
                 )
             except Exception as e:
                 logger.warning(
-                    "[BANDWIDTH] Failed to refresh username cache: %s", e
+                    "[BANDWIDTH] Failed to refresh username cache: %s", redact_exception_text(e)
                 )
         return self._user_username_cache.snapshot()
 
@@ -2047,7 +2167,7 @@ class BandwidthTracker:
             logger.info("[BANDWIDTH] Loaded channel maps: %s by UUID, %s by channel number", len(uuid_map), len(number_map))
 
         except Exception as e:
-            logger.exception("[BANDWIDTH] Failed to initialize channel maps: %s", e)
+            logger.error("[BANDWIDTH] Failed to initialize channel maps: %s", redact_exception(e))
 
     def _cleanup_stale_connections(self):
         """
@@ -2122,7 +2242,9 @@ class BandwidthTracker:
             if stale_count > 0 or name_updates > 0:
                 logger.info("[BANDWIDTH] Cleaned up %s stale connections, updated %s channel names", stale_count, name_updates)
         except Exception as e:
-            logger.error("[BANDWIDTH] Failed to cleanup stale connections: %s", e)
+            logger.error(
+                "[BANDWIDTH] Failed to cleanup stale connections: %s", redact_exception_text(e)
+            )
             session.rollback()
         finally:
             session.close()
@@ -2151,11 +2273,11 @@ class BandwidthTracker:
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                logger.exception("[BANDWIDTH] BandwidthTracker error: %s", e)
+                logger.error("[BANDWIDTH] BandwidthTracker error: %s", redact_exception(e))
 
-            # Wait for next poll interval
+            # Wait for next poll interval (longer while live status is blocked)
             try:
-                await asyncio.sleep(self.poll_interval)
+                await asyncio.sleep(self._next_poll_delay())
             except asyncio.CancelledError:
                 break
 
@@ -2197,7 +2319,7 @@ class BandwidthTracker:
             self._last_channel_map_refresh = now
             logger.debug("[BANDWIDTH] Refreshed channel maps: %s by UUID, %s by number", len(uuid_map), len(number_map))
         except Exception as e:
-            logger.debug("[BANDWIDTH] Failed to refresh channel map: %s", e)
+            logger.debug("[BANDWIDTH] Failed to refresh channel map: %s", redact_exception_text(e))
 
     async def _maybe_refresh_m3u_accounts(self):
         """Refresh the cached M3U accounts snapshot on a 300s TTL.
@@ -2230,7 +2352,9 @@ class BandwidthTracker:
                     len(raw_accounts),
                 )
         except Exception as e:
-            logger.debug("[BANDWIDTH] Failed to refresh M3U accounts snapshot: %s", e)
+            logger.debug(
+                "[BANDWIDTH] Failed to refresh M3U accounts snapshot: %s", redact_exception_text(e)
+            )
 
     async def _collect_stats(self):
         """Fetch stats from Dispatcharr and update daily totals."""
@@ -2242,7 +2366,7 @@ class BandwidthTracker:
         # int, far longer on 64-bit Python ints).
         self._poll_count += 1
 
-        # ADR-013 §D5 / PO decision #3 — poll behavior when the WS driver is
+        # ADR-013 §D5 / policy decision #3 — poll behavior when the WS driver is
         # enabled and healthy. When the WS is NOT healthy (or the feature is
         # OFF), the poll behaves EXACTLY as it did before this bead: fetch +
         # process. ``_ws_healthy`` short-circuits both branches below to that
@@ -2263,8 +2387,13 @@ class BandwidthTracker:
         try:
             stats = await self.client.get_channel_stats()
         except Exception as e:
-            logger.warning("[BANDWIDTH] Failed to fetch stats from Dispatcharr: %s", e)
+            blocked = classify_live_status_failure(e)
+            if blocked is not None:
+                await self._on_live_status_blocked(blocked)
+            else:
+                self._on_live_status_transient(e)
             return
+        await self._on_live_status_ok()
 
         # Stamp the moment we observed this poll. Used by the Stats v2
         # session_telemetry write (skqln.3 step (a)). Held outside the
@@ -2654,7 +2783,10 @@ class BandwidthTracker:
                             for ip, uid in client_user_map.items()
                         }
                 except Exception as e:
-                    logger.warning("[BANDWIDTH] Failed to resolve usernames for watch history: %s", e)
+                    logger.warning(
+                        "[BANDWIDTH] Failed to resolve usernames for watch history: %s",
+                        redact_exception_text(e),
+                    )
 
             # Update watch counts for newly active channels (and log start events)
             if newly_active_channels:
@@ -2828,7 +2960,9 @@ class BandwidthTracker:
 
             session.commit()
         except Exception as e:
-            logger.error("[BANDWIDTH] Failed to update bandwidth record: %s", e)
+            logger.error(
+                "[BANDWIDTH] Failed to update bandwidth record: %s", redact_exception_text(e)
+            )
             session.rollback()
         finally:
             session.close()
@@ -2884,7 +3018,9 @@ class BandwidthTracker:
             session.commit()
             logger.debug("[BANDWIDTH] Updated channel bandwidth for %s channels", len(updates))
         except Exception as e:
-            logger.error("[BANDWIDTH] Failed to update channel bandwidth: %s", e)
+            logger.error(
+                "[BANDWIDTH] Failed to update channel bandwidth: %s", redact_exception_text(e)
+            )
             session.rollback()
         finally:
             session.close()
@@ -2956,7 +3092,7 @@ class BandwidthTracker:
             session.commit()
             logger.debug("[BANDWIDTH] Updated watch counts for %s channels", len(channels))
         except Exception as e:
-            logger.error("[BANDWIDTH] Failed to update watch counts: %s", e)
+            logger.error("[BANDWIDTH] Failed to update watch counts: %s", redact_exception_text(e))
             session.rollback()
         finally:
             session.close()
@@ -3046,7 +3182,7 @@ class BandwidthTracker:
 
             session.commit()
         except Exception as e:
-            logger.error("[BANDWIDTH] Failed to update watch time: %s", e)
+            logger.error("[BANDWIDTH] Failed to update watch time: %s", redact_exception_text(e))
             session.rollback()
         finally:
             session.close()
@@ -3110,7 +3246,9 @@ class BandwidthTracker:
 
             logger.debug("[BANDWIDTH] Logged watch stop events for %s channels", len(channel_ids))
         except Exception as e:
-            logger.error("[BANDWIDTH] Failed to log watch stop events: %s", e)
+            logger.error(
+                "[BANDWIDTH] Failed to log watch stop events: %s", redact_exception_text(e)
+            )
         finally:
             session.close()
 
@@ -3141,7 +3279,9 @@ class BandwidthTracker:
             if closed_count > 0:
                 logger.debug("[BANDWIDTH] Closed %s client connections for stopped channels", closed_count)
         except Exception as e:
-            logger.error("[BANDWIDTH] Failed to close client connections: %s", e)
+            logger.error(
+                "[BANDWIDTH] Failed to close client connections: %s", redact_exception_text(e)
+            )
             session.rollback()
         finally:
             session.close()
@@ -3357,7 +3497,7 @@ class BandwidthTracker:
         except Exception as e:
             logger.warning(
                 "[STATS_V2] channel_event_fetch_failed reason=request_raised error=%s",
-                e,
+                redact_exception_text(e),
             )
             self._log_channel_event_ingest_sli(
                 fetched=0,
@@ -4143,10 +4283,10 @@ class BandwidthTracker:
                 get_metric("session_telemetry_rows_excluded_total").labels(
                     reason="excluded_user"
                 ).inc(int(rows_excluded))
-        except Exception:  # pragma: no cover — never break the writer
+        except Exception as metric_err:  # pragma: no cover — never break the writer
             logger.debug(
-                "[STATS_V2] failed to emit session_telemetry write metrics",
-                exc_info=True,
+                "[STATS_V2] failed to emit session_telemetry write metrics: %s",
+                redact_exception(metric_err),
             )
 
     def _write_session_telemetry(
@@ -4632,7 +4772,7 @@ class BandwidthTracker:
                             "observed_at=%s rows_attempted=%s error=%s",
                             observed_at_ms,
                             rows_written,
-                            e,
+                            redact_exception_text(e),
                         )
                         # The batch did not land — reflect that in the
                         # row count the metric block reports, and let
@@ -4717,16 +4857,14 @@ class BandwidthTracker:
                     "of this error in the current process will log at WARN.",
                     observed_at_ms,
                     len(channel_snapshot),
-                    e,
-                    exc_info=True,
+                    redact_exception(e),
                 )
             else:
                 logger.warning(
                     "[STATS_V2] session_telemetry write failed observed_at=%s channels_attempted=%s error=%s",
                     observed_at_ms,
                     len(channel_snapshot),
-                    e,
-                    exc_info=True,
+                    redact_exception(e),
                 )
         finally:
             # Always emit the write-health metrics — success or failure
@@ -4976,7 +5114,7 @@ class BandwidthTracker:
             if deleted > 0:
                 logger.info("[BANDWIDTH] Purged %s old bandwidth records", deleted)
         except Exception as e:
-            logger.error("[BANDWIDTH] Failed to purge old records: %s", e)
+            logger.error("[BANDWIDTH] Failed to purge old records: %s", redact_exception_text(e))
             session.rollback()
         finally:
             session.close()
@@ -4996,7 +5134,7 @@ class BandwidthTracker:
                 ``"ip"`` (default) groups by client IP; ``"user"`` groups by
                 ``COALESCE(username, ip_address)`` so resolved viewers collapse
                 across their IPs and unresolved viewers fall back to their IP
-                (PO decision, enhancedchannelmanager-2sfpt). Any other value is
+                (policy decision, enhancedchannelmanager-2sfpt). Any other value is
                 treated as ``"ip"``.
 
         Returns:
@@ -5184,7 +5322,7 @@ class BandwidthTracker:
             group_by: Distinct-viewer key — ``"ip"`` (default) counts distinct
                 client IPs; ``"user"`` counts ``distinct(COALESCE(username,
                 ip_address))`` so resolved viewers count once across their IPs
-                and unresolved viewers fall back to their IP (PO decision,
+                and unresolved viewers fall back to their IP (policy decision,
                 enhancedchannelmanager-2sfpt). Any other value is treated as
                 ``"ip"``.
 

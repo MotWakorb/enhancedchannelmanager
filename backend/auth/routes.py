@@ -7,6 +7,7 @@ import ipaddress
 import logging
 import os
 import fcntl
+import html
 import re
 import secrets
 import smtplib
@@ -17,6 +18,7 @@ from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from pathlib import Path
 from typing import NamedTuple, Optional
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr
@@ -27,6 +29,17 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from config import get_public_base_url, get_settings
+from obfuscate import redact_text_url_credentials, scrub_credential_values
+from security.smtp_outbound import (
+    SMTPCancelScope,
+    SMTPSendCancelled,
+    close_smtp,
+    current_smtp_scope,
+    open_smtp,
+    run_smtp_in_thread,
+    smtp_failure_log_text,
+)
+from security.ssrf import SSRFError
 from tls.settings import (
     TLS_DIR,
     break_glass_environment_override,
@@ -36,11 +49,12 @@ from tls.settings import (
 from tls.storage import CertificateStorage
 from tls.https_server import https_server_manager
 from database import get_session
-from models import User, UserSession, PasswordResetToken
+from models import User, UserIdentity, UserSession, PasswordResetToken
 from .password import verify_password, hash_password, validate_password
 from .tokens import (
     create_access_token,
     create_refresh_token,
+    decode_access_token,
     decode_token,
     rotate_refresh_token,
     hash_token,
@@ -49,12 +63,14 @@ from .tokens import (
     TokenRevokedError,
 )
 from .settings import get_auth_settings, save_auth_settings
+from .confirmations import DISABLE_AUTH_CONFIRMATION, require_typed_confirmation
 from .dependencies import (
     AuthenticationError,
     get_current_user,
     get_refresh_token_from_request,
     get_token_from_request,
     reject_mcp_service_principal_mutation,
+    token_matches_user_auth_epoch,
 )
 
 
@@ -138,7 +154,18 @@ def _cleanup_expired_sessions(session: Session, user_id: int) -> int:
     return count
 
 
-def send_password_reset_email(to_email: str, reset_token: str, base_url: str) -> bool:
+def is_sendable_reset_url(url: str) -> bool:
+    """True iff ``url`` has an http or https scheme and a host (bead aveo9)."""
+    parsed = urlsplit(url)
+    return parsed.scheme.lower() in ("http", "https") and bool(parsed.netloc)
+
+
+def send_password_reset_email(
+    to_email: str,
+    reset_token: str,
+    base_url: str,
+    scope: Optional[SMTPCancelScope] = None,
+) -> bool:
     """
     Send a password reset email using the shared SMTP settings.
 
@@ -146,6 +173,10 @@ def send_password_reset_email(to_email: str, reset_token: str, base_url: str) ->
         to_email: Recipient email address.
         reset_token: The raw reset token to include in the link.
         base_url: The base URL of the application (e.g., http://localhost:6100 by default).
+        scope: the awaiting request's cancel scope, which stops this send
+            before its next SMTP step when the request is cancelled (bead
+            t68y7). ``None`` uses the scope of the ``run_smtp_in_thread``
+            worker running it, if any.
 
     Returns:
         True if email was sent successfully, False otherwise.
@@ -167,6 +198,25 @@ def send_password_reset_email(to_email: str, reset_token: str, base_url: str) ->
 
     # Build the reset URL
     reset_url = f"{base_url}/reset-password?token={reset_token}"
+
+    # bead aveo9: with public_base_url unset, base_url comes from the
+    # caller-supplied X-Forwarded-Proto / X-Forwarded-Host (accepted posture,
+    # bead qsqfv). Send only an http(s) link with a host: a javascript:, data:
+    # or other scheme would turn a genuine ECM email into a script link.
+    # Refused rather than rewritten, because a rewritten link would still carry
+    # a live token to an origin nobody chose. The URL is not logged (it carries
+    # the token).
+    # forgot_password checks the base before issuing a token; this repeat is
+    # defence in depth for any other caller.
+    if not is_sendable_reset_url(reset_url):
+        logger.warning(
+            "[AUTH] Password reset email not sent: the reset link is not an "
+            "http(s) URL with a host; set public_base_url"
+        )
+        return False
+    # The HTML alternative carries the URL in an attribute and a text node;
+    # quote=True escapes both quote characters as well as & < >.
+    reset_url_html = html.escape(reset_url, quote=True)
 
     # Build the email
     msg = MIMEMultipart("alternative")
@@ -217,14 +267,14 @@ Enhanced Channel Manager
                     <p>You requested to reset your password for Enhanced Channel Manager.</p>
                     <p>Click the button below to set a new password:</p>
                     <p style="text-align: center;">
-                        <a href="{reset_url}" style="display: inline-block; background-color: #4F46E5; color: #ffffff !important; padding: 12px 24px; text-decoration: none; border-radius: 6px; margin: 20px 0; font-weight: 600;">Reset Password</a>
+                        <a href="{reset_url_html}" style="display: inline-block; background-color: #4F46E5; color: #ffffff !important; padding: 12px 24px; text-decoration: none; border-radius: 6px; margin: 20px 0; font-weight: 600;">Reset Password</a>
                     </p>
                     <p class="warning">This link will expire in 1 hour.</p>
                     <p class="warning">If you didn't request this password reset, you can safely ignore this email.</p>
                 </div>
                 <div class="footer">
                     <p>If the button doesn't work, copy and paste this link into your browser:</p>
-                    <p style="word-break: break-all;">{reset_url}</p>
+                    <p style="word-break: break-all;">{reset_url_html}</p>
                 </div>
             </div>
         </div>
@@ -235,21 +285,24 @@ Enhanced Channel Manager
     msg.attach(MIMEText(plain_text, "plain"))
     msg.attach(MIMEText(html_text, "html"))
 
+    if scope is None:
+        scope = current_smtp_scope() or SMTPCancelScope()
+
     try:
         # Connect to SMTP server
-        if use_ssl:
-            context = ssl.create_default_context()
-            server = smtplib.SMTP_SSL(smtp_host, smtp_port, context=context, timeout=10)
-        else:
-            server = smtplib.SMTP(smtp_host, smtp_port, timeout=10)
+        # Bead nnqqz: refused hosts raise SSRFError before any socket.
+        server = scope.attach(open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=10))
 
         try:
             if use_tls and not use_ssl:
+                scope.checkpoint()
                 server.starttls(context=ssl.create_default_context())
 
             if smtp_user and smtp_password:
+                scope.checkpoint()
                 server.login(smtp_user, smtp_password)
 
+            scope.checkpoint()
             server.sendmail(from_email, [to_email], msg.as_string())
             # Deliberately silent on success (bead
             # enhancedchannelmanager-5u5h9). This helper only ever receives an
@@ -264,17 +317,64 @@ Enhanced Channel Manager
             return True
 
         finally:
-            server.quit()
+            close_smtp(server)
 
+    except SMTPSendCancelled:
+        logger.info("[AUTH] Password reset email not sent: the request was cancelled")
+        return False
+    except SSRFError:
+        logger.error(
+            "[AUTH] Password reset email not sent: SMTP host refused by the outbound address policy"
+        )
+        return False
+    # A server reply can quote the login it rejected, the recipient, a relay
+    # password or a URL with credentials, so a refusal is logged by its type
+    # and reply code only, as the other SMTP paths do (beads v6i92, uue87).
+    # An error without a reply keeps its scrubbed message (bead nv4c0).
     except smtplib.SMTPAuthenticationError as e:
-        logger.error("[AUTH] SMTP authentication failed: %s", e)
+        logger.error(
+            "[AUTH] SMTP authentication failed: %s",
+            smtp_failure_log_text(e)
+            or _smtp_failure_text(e, smtp_password, (smtp_user, to_email)),
+        )
+        return False
+    except smtplib.SMTPRecipientsRefused as e:
+        # Keyed by the subscriber's address, which this helper never logs.
+        logger.error(
+            "[AUTH] Password reset email not sent: %s", smtp_failure_log_text(e),
+        )
         return False
     except smtplib.SMTPException as e:
-        logger.error("[AUTH] SMTP error sending password reset email: %s", e)
+        logger.error(
+            "[AUTH] SMTP error sending password reset email: %s",
+            smtp_failure_log_text(e)
+            or _smtp_failure_text(e, smtp_password, (smtp_user, to_email)),
+        )
         return False
     except Exception as e:
-        logger.exception("[AUTH] Failed to send password reset email: %s", e)
+        logger.error(
+            "[AUTH] Failed to send password reset email: %s: %s",
+            type(e).__name__, _smtp_failure_text(e, smtp_password, (smtp_user, to_email)),
+        )
         return False
+
+
+def _smtp_failure_text(error: BaseException, secret: Optional[str], identities: tuple) -> str:
+    """One SMTP failure's message for the log, scrubbed, never raising.
+
+    The relay password, the login, the recipient and any URL credentials are
+    removed. ``log_utils.redact_exception_text`` is not used here: importing
+    ``log_utils`` from this module would close an import cycle, and the values
+    this message can quote are the ones the caller holds. Every log sink still
+    sweeps the registered values as well.
+    """
+    try:
+        text = str(error)
+    except Exception:  # noqa: BLE001 - an unprintable exception must not abort the log line
+        return "%s (message unavailable)" % type(error).__name__
+    secrets_ = frozenset({secret}) if isinstance(secret, str) and secret else frozenset()
+    named = frozenset(value for value in identities if isinstance(value, str) and value)
+    return redact_text_url_credentials(scrub_credential_values(text, secrets_, named))
 
 
 # Create router with auth tag
@@ -413,7 +513,7 @@ def _access_token_seconds_remaining(request: Request) -> Optional[int]:
         token = get_token_from_request(request)
         if not token:
             return None
-        claims = decode_token(token)
+        claims = decode_access_token(token)
         exp = claims.get("exp")
         if exp is None:
             return None
@@ -863,8 +963,6 @@ async def initial_setup(
             detail=password_result.error,
         )
 
-    from models import UserIdentity
-
     # Create the first admin user
     user = User(
         username=setup_request.username,
@@ -970,8 +1068,6 @@ async def login(
     # has no legitimate plaintext client (bead 04c0u.9 remediation).
     _require_secure_session_transport(request)
 
-    from models import UserIdentity
-
     # First, try to find user via identity table
     identity = session.query(UserIdentity).filter(
         UserIdentity.provider == "local",
@@ -988,7 +1084,7 @@ async def login(
     client_ip = _client_address(request)
 
     if user is None:
-        logger.warning("[AUTH] Login attempt for nonexistent user: %s from %s", login_request.username, client_ip)
+        logger.warning("[AUTH] Login attempt for nonexistent user: %s from %s", _log_safe_agent(login_request.username), client_ip)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid username or password",
@@ -1002,7 +1098,7 @@ async def login(
 
     # If no local identity, check if user was created with local auth_provider (legacy)
     if not has_local_identity and user.auth_provider != "local":
-        logger.warning("[AUTH] Non-local user attempted local login: %s from %s", login_request.username, client_ip)
+        logger.warning("[AUTH] Non-local user attempted local login: %s from %s", _log_safe_agent(login_request.username), client_ip)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Please use your configured authentication provider to log in",
@@ -1010,7 +1106,7 @@ async def login(
 
     # Verify password
     if not user.password_hash or not verify_password(login_request.password, user.password_hash):
-        logger.warning("[AUTH] Failed login attempt for user: %s from %s", login_request.username, client_ip)
+        logger.warning("[AUTH] Failed login attempt for user: %s from %s", _log_safe_agent(login_request.username), client_ip)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid username or password",
@@ -1022,7 +1118,7 @@ async def login(
 
     # Check if user is active
     if not user.is_active:
-        logger.warning("[AUTH] Login attempt for disabled user: %s from %s", login_request.username, client_ip)
+        logger.warning("[AUTH] Login attempt for disabled user: %s from %s", _log_safe_agent(login_request.username), client_ip)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User account is disabled",
@@ -1032,7 +1128,7 @@ async def login(
     access_token = create_access_token(
         user_id=user.id, username=user.username, auth_epoch=user.auth_epoch
     )
-    refresh_token = create_refresh_token(user_id=user.id)
+    refresh_token = create_refresh_token(user_id=user.id, auth_epoch=user.auth_epoch)
 
     # Create session record
     settings = get_auth_settings()
@@ -1284,7 +1380,7 @@ _LOGGED_AGENT_CHARS = 80
 
 
 def _log_safe_agent(value: Optional[str]) -> str:
-    """Render a caller-supplied User-Agent as a single safe log field.
+    """Render a caller-supplied User-Agent or username as a safe log field.
 
     Unlike an address, a User-Agent is free-form, so there is no shape to
     validate it against and the defence has to be applied to the value
@@ -1415,7 +1511,7 @@ def _refresh_via_predecessor(
     disagree with the hashes, and it would cost a migration to say nothing
     new.
 
-    Acceptance conditions, in the order enforced below. All five must hold;
+    Acceptance conditions, in the order enforced below. All six must hold;
     this list is the authority on how many there are, because a pre-merge
     review of an earlier draft found a normative "four conditions and nothing
     else" phrasing that omitted the last one while a required test demanded
@@ -1425,7 +1521,13 @@ def _refresh_via_predecessor(
     2. the row belongs to the ``sub`` in the verified claims,
     3. the row is not revoked,
     4. the row's ``expires_at`` is still in the future,
-    5. the user the row belongs to still exists and is still active.
+    5. the user the row belongs to still exists and is still active,
+    6. the token's ``auth_epoch`` (0 when absent) is the user's current one.
+
+    (6) is defence in depth (bead uwwtp): every epoch bump shipped today also
+    revokes the rows, which (3) already refuses, so it only bites if a future
+    bump forgets the rows. Pinned on this path by
+    ``tests/integration/test_uwwtp_refresh_token_not_access.py``.
 
     (5) is not redundant with the others. Deactivating an account has to take
     effect on this path too, or a stranded client would keep collecting
@@ -1485,6 +1587,14 @@ def _refresh_via_predecessor(
             request,
             "predecessor_user_inactive",
             "User not found or disabled",
+            claims=claims,
+        )
+
+    if not token_matches_user_auth_epoch(claims, user):
+        raise _deny_refresh(
+            request,
+            "predecessor_epoch_superseded",
+            "Session has been invalidated",
             claims=claims,
         )
 
@@ -1602,6 +1712,13 @@ async def refresh_tokens(
         if not user or not user.is_active:
             raise _deny_refresh(
                 request, "user_inactive", "User not found or disabled", claims=claims
+            )
+
+        # Defence in depth (bead uwwtp): refuse a refresh token minted before
+        # the account's epoch last moved, whatever the session row says.
+        if not token_matches_user_auth_epoch(claims, user):
+            raise _deny_refresh(
+                request, "epoch_superseded", "Session has been invalidated", claims=claims
             )
 
         # Rotate tokens. Pass the real username so the refreshed access
@@ -1776,6 +1893,39 @@ async def forgot_password(
     user = session.query(User).filter(User.email == forgot_request.email).first()
 
     if user and user.is_active and user.auth_provider == "local":
+        # Build the origin the emailed reset link points at.
+        #
+        # Bead ...-qsqfv (P1). When the operator has configured a public base
+        # URL it is used VERBATIM and the request is not consulted at all: the
+        # link goes into an email ECM sends to a third party, so nothing the
+        # caller supplies may influence where that link points. X-Forwarded-Host
+        # is caller-supplied, X-Forwarded-Proto is caller-supplied, and the old
+        # request.url.netloc fallback is just the Host header, so all three let
+        # an unauthenticated caller who knows a victim's email address have a
+        # genuine ECM email deliver a live reset token to a host they control.
+        #
+        # The unconfigured fallback below is that same unsafe construction,
+        # kept deliberately (policy decision of 2026-08-15) so upgrading does not
+        # break the reset email on installs that never set the value.
+        # get_public_base_url() warns once per process while it is unset.
+        base_url = get_public_base_url()
+        if not base_url:
+            forwarded_proto = request.headers.get("X-Forwarded-Proto", request.url.scheme)
+            forwarded_host = request.headers.get("X-Forwarded-Host", request.url.netloc)
+            base_url = f"{forwarded_proto}://{forwarded_host}"
+
+        # Bead aveo9: refuse a non-http(s) or hostless link BEFORE touching
+        # tokens. A refusal issues no token, supersedes none and starts no
+        # account cooldown, so it cannot suppress the user's own real request
+        # moments later. The response stays the generic one.
+        if not is_sendable_reset_url(base_url):
+            logger.warning(
+                "[AUTH] Password reset refused for user_id=%s: the reset link "
+                "is not an http(s) URL with a host; set public_base_url",
+                user.id,
+            )
+            return ForgotPasswordResponse()
+
         now = datetime.utcnow()
         session.query(PasswordResetToken).filter(
             PasswordResetToken.user_id == user.id,
@@ -1838,29 +1988,15 @@ async def forgot_password(
         ).delete(synchronize_session=False)
         session.commit()
 
-        # Build the origin the emailed reset link points at.
-        #
-        # Bead ...-qsqfv (P1). When the operator has configured a public base
-        # URL it is used VERBATIM and the request is not consulted at all: the
-        # link goes into an email ECM sends to a third party, so nothing the
-        # caller supplies may influence where that link points. X-Forwarded-Host
-        # is caller-supplied, X-Forwarded-Proto is caller-supplied, and the old
-        # request.url.netloc fallback is just the Host header, so all three let
-        # an unauthenticated caller who knows a victim's email address have a
-        # genuine ECM email deliver a live reset token to a host they control.
-        #
-        # The unconfigured fallback below is that same unsafe construction,
-        # kept deliberately (PO decision 2026-08-15) so upgrading does not
-        # break the reset email on installs that never set the value.
-        # get_public_base_url() warns once per process while it is unset.
-        base_url = get_public_base_url()
-        if not base_url:
-            forwarded_proto = request.headers.get("X-Forwarded-Proto", request.url.scheme)
-            forwarded_host = request.headers.get("X-Forwarded-Host", request.url.netloc)
-            base_url = f"{forwarded_proto}://{forwarded_host}"
+        # Send the password reset email. smtplib blocks for up to the connect
+        # timeout on a slow server, so it runs in a worker thread and the event
+        # loop keeps serving requests (bead iuq84). If the request is
+        # cancelled, the send stops before its next step (bead t68y7).
+        def send(_scope: SMTPCancelScope) -> bool:
+            # The sender reads the worker's scope itself (current_smtp_scope).
+            return send_password_reset_email(user.email, raw_token, base_url)
 
-        # Send the password reset email
-        email_sent = send_password_reset_email(user.email, raw_token, base_url)
+        email_sent = await run_smtp_in_thread(send)
         if email_sent:
             # NEVER log user.email here. This is the same log operators paste
             # into GitHub issues, and a subscriber's address is PII that the
@@ -2032,6 +2168,245 @@ async def get_auth_providers():
 # Dispatcharr Authentication
 # =============================================================================
 
+# Bead c6e0u: ECM accounts saved with the legacy Dispatcharr id
+# "dispatcharr:<username>". Until v0.16.0-0037 every Dispatcharr login stored
+# that on the ``users`` row and its ``user_identities`` row: the user lookup
+# asked a route Dispatcharr does not serve, and the fallback used the typed
+# name (bead mzsi9). Logins now carry the numeric Dispatcharr user id, which a
+# legacy account does not hold. Its owner's next login then failed (the new
+# identity row collided with the legacy row's identifier under
+# uq_identity_provider_identifier) or, for a legacy account without an
+# identity row, created a new non-admin duplicate.
+#
+# Only Dispatcharr knows a user's numeric id, and it says so at login, so the
+# move happens there (adopt_legacy_dispatcharr_account). A startup audit
+# (audit_legacy_dispatcharr_accounts) changes nothing and logs what is left.
+_LEGACY_DISPATCHARR_PREFIX = "dispatcharr:"
+
+
+def _quoted_account_names(names) -> str:
+    return ", ".join(f"'{_log_safe_agent(name)}'" for name in sorted(names))
+
+
+def _legacy_dispatcharr_holders(session: Session, username: str) -> dict[int, str]:
+    """ECM user id -> account name, for every account holding the legacy id
+    of ``username`` on its ``users`` row or a Dispatcharr identity row."""
+    legacy_id = f"{_LEGACY_DISPATCHARR_PREFIX}{username}"
+    holders = {
+        user.id: user.username
+        for user in session.query(User).filter(
+            User.auth_provider == "dispatcharr", User.external_id == legacy_id,
+        )
+    }
+    for identity in session.query(UserIdentity).filter(
+        UserIdentity.provider == "dispatcharr", UserIdentity.external_id == legacy_id,
+    ):
+        holders.setdefault(identity.user_id, identity.user.username)
+    return holders
+
+
+def adopt_legacy_dispatcharr_account(
+    session: Session, user_id: str, username: str,
+) -> Optional[User]:
+    """Move the ECM account holding ``dispatcharr:<username>`` to ``user_id``
+    (bead c6e0u).
+
+    Call only after Dispatcharr accepted the login for ``username`` and named
+    its user ``user_id``, and when no ECM account holds ``user_id``.
+    Dispatcharr has just accepted the password for that username, which is
+    what the legacy id recorded. Returns the moved account, whose roles are
+    unchanged, or None when no account holds the legacy id or more than one
+    does (logged by name, nothing moved). Flushes; the caller commits.
+    """
+    if not username or not user_id or user_id.startswith(_LEGACY_DISPATCHARR_PREFIX):
+        return None
+    holders = _legacy_dispatcharr_holders(session, username)
+    if not holders:
+        return None
+    if len(holders) > 1:
+        logger.warning(
+            "[AUTH] Dispatcharr user '%s' signed in, and ECM accounts %s all "
+            "hold the legacy Dispatcharr id for that name; none was moved to "
+            "Dispatcharr user id %s. An admin should keep one and delete the others",
+            _log_safe_agent(username), _quoted_account_names(holders.values()), user_id,
+        )
+        return None
+    legacy_id = f"{_LEGACY_DISPATCHARR_PREFIX}{username}"
+    [owner_id] = holders
+    user = session.get(User, owner_id)
+    if user.auth_provider == "dispatcharr" and user.external_id == legacy_id:
+        user.external_id = user_id
+    for identity in session.query(UserIdentity).filter(
+        UserIdentity.provider == "dispatcharr", UserIdentity.external_id == legacy_id,
+    ):
+        identity.external_id = user_id
+    session.flush()
+    logger.info(
+        "[AUTH] moved ECM account '%s' from the legacy Dispatcharr id to "
+        "Dispatcharr user id %s",
+        _log_safe_agent(user.username), user_id,
+    )
+    return user
+
+
+def warn_about_legacy_duplicate(session: Session, username: str, signed_in: User) -> None:
+    """Log when another ECM account still holds the legacy id of the
+    Dispatcharr user who just signed in to ``signed_in`` (bead c6e0u).
+    Changes nothing."""
+    if not username:
+        return
+    others = {
+        account_id: name
+        for account_id, name in _legacy_dispatcharr_holders(session, username).items()
+        if account_id != signed_in.id
+    }
+    if others:
+        logger.warning(
+            "[AUTH] ECM account '%s' signed in as Dispatcharr user '%s', and ECM "
+            "account(s) %s still hold the legacy Dispatcharr id for that name. "
+            "They are left as they are: an admin should decide which account to "
+            "keep, and with which roles, and delete the other",
+            _log_safe_agent(signed_in.username), _log_safe_agent(username),
+            _quoted_account_names(others.values()),
+        )
+
+
+def audit_legacy_dispatcharr_accounts(session: Session) -> dict:
+    """Log the ECM accounts that still hold a legacy Dispatcharr id (bead
+    c6e0u). Read-only, so running it again reports the same.
+
+    An account whose Dispatcharr user has no current-form account is waiting:
+    its owner's next login moves it. One whose Dispatcharr user also has a
+    current-form account (an identity whose identifier is that username, or a
+    Dispatcharr account named it or ``disp_<it>``, the name a login gives a
+    new account when the plain one is taken) is a duplicate pair, left alone.
+
+    Returns ``{"waiting": [names], "duplicates": [(legacy name, current name)]}``.
+    """
+    legacy_like = f"{_LEGACY_DISPATCHARR_PREFIX}%"
+    prefix_len = len(_LEGACY_DISPATCHARR_PREFIX)
+    by_username: dict[str, dict[int, str]] = {}
+    for user in session.query(User).filter(
+        User.auth_provider == "dispatcharr", User.external_id.like(legacy_like),
+    ):
+        by_username.setdefault(user.external_id[prefix_len:], {})[user.id] = user.username
+    for identity in session.query(UserIdentity).filter(
+        UserIdentity.provider == "dispatcharr", UserIdentity.external_id.like(legacy_like),
+    ):
+        by_username.setdefault(identity.external_id[prefix_len:], {}).setdefault(
+            identity.user_id, identity.user.username,
+        )
+
+    waiting: list[str] = []
+    duplicates: list[tuple[str, str]] = []
+    for username, legacy in sorted(by_username.items()):
+        current = {
+            identity.user_id: identity.user.username
+            for identity in session.query(UserIdentity).filter(
+                UserIdentity.provider == "dispatcharr",
+                UserIdentity.identifier == username,
+                ~UserIdentity.external_id.like(legacy_like),
+            )
+        }
+        for user in session.query(User).filter(
+            User.auth_provider == "dispatcharr",
+            # The two names a login gives first, cut as it cuts them (bc8fz).
+            User.username.in_(_dispatcharr_account_names(username)[:2]),
+            ~User.external_id.like(legacy_like),
+        ):
+            current.setdefault(user.id, user.username)
+        for account_id in legacy:
+            current.pop(account_id, None)
+        if not current:
+            waiting.extend(sorted(legacy.values()))
+            logger.info(
+                "[AUTH] ECM account(s) %s hold the legacy Dispatcharr id of "
+                "Dispatcharr user '%s'; the next Dispatcharr login of that user "
+                "moves it to the real id",
+                _quoted_account_names(legacy.values()), _log_safe_agent(username),
+            )
+            continue
+        for legacy_name in sorted(legacy.values()):
+            for current_name in sorted(current.values()):
+                duplicates.append((legacy_name, current_name))
+        logger.warning(
+            "[AUTH] Dispatcharr user '%s' has two ECM accounts: %s with the "
+            "legacy Dispatcharr id and %s with the real one. Neither is changed: "
+            "an admin should decide which account to keep, and with which roles, "
+            "and delete the other",
+            _log_safe_agent(username), _quoted_account_names(legacy.values()),
+            _quoted_account_names(current.values()),
+        )
+    return {"waiting": waiting, "duplicates": duplicates}
+
+
+# Bead umbcx: how many numbered names (disp_<name>_2 .. disp_<name>_N) a
+# first Dispatcharr login tries after <name> and disp_<name>. Past it the
+# login answers 409 instead of guessing further.
+_DISPATCHARR_ACCOUNT_NAME_LIMIT = 50
+
+# Bead bc8fz: users.username's length. Dispatcharr allows longer user names,
+# so each candidate account name cuts the Dispatcharr name to fit.
+_USERNAME_MAX_LENGTH = User.__table__.c.username.type.length
+
+
+def _fitted_account_name(prefix: str, username: str, suffix: str = "") -> str:
+    """``prefix + username + suffix``, the user name cut to fit ``users.username``.
+
+    The cut keeps the start of the name and always falls in the same place
+    for the same name and suffix, so every login computes the same chain.
+    """
+    room = _USERNAME_MAX_LENGTH - len(prefix) - len(suffix)
+    return prefix + username[:room] + suffix
+
+
+def _dispatcharr_account_names(username: str) -> list[str]:
+    """The account names a Dispatcharr user's first login tries, in order.
+
+    ``username``, ``disp_<username>``, then ``disp_<username>_2`` up to
+    ``_DISPATCHARR_ACCOUNT_NAME_LIMIT`` (bead umbcx), each with the name cut
+    before the suffix to fit ``users.username`` (bead bc8fz). A repeat is
+    dropped, so the list holds at most ``_DISPATCHARR_ACCOUNT_NAME_LIMIT + 1``.
+    """
+    candidates = [_fitted_account_name("", username), _fitted_account_name("disp_", username)]
+    candidates += [
+        _fitted_account_name("disp_", username, f"_{n}")
+        for n in range(2, _DISPATCHARR_ACCOUNT_NAME_LIMIT + 1)
+    ]
+    return list(dict.fromkeys(candidates))
+
+
+def _free_dispatcharr_account_name(session: Session, username: str) -> Optional[str]:
+    """The ECM account name for a Dispatcharr user's first login (bead umbcx).
+
+    The first free one of :func:`_dispatcharr_account_names`; None when all
+    are taken. The name is a label only: later logins find the account by
+    its Dispatcharr user id, so a numbered name cannot take over another
+    Dispatcharr user's login, and that user walks the same chain from its own
+    name.
+    """
+    candidates = _dispatcharr_account_names(username)
+    taken = {
+        name for (name,) in session.query(User.username).filter(User.username.in_(candidates))
+    }
+    return next((name for name in candidates if name not in taken), None)
+
+
+def _no_free_dispatcharr_account_name(username: str) -> HTTPException:
+    names = _dispatcharr_account_names(username)
+    tried = ", ".join(f"'{name}'" for name in names[:2])
+    if len(names) > 2:
+        tried += f" and the numbered names '{names[2]}' to '{names[-1]}'"
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=(
+            f"ECM could not create an account for Dispatcharr user '{username}': "
+            f"the account names {tried} are all taken. Ask an ECM admin to "
+            "rename or delete one of those accounts."
+        ),
+    )
+
+
 class DispatcharrLoginRequest(BaseModel):
     """Dispatcharr login request body."""
     username: str
@@ -2079,7 +2454,7 @@ async def dispatcharr_login(
             )
     except DispatcharrRateLimitError as e:
         client_ip = _client_address(request)
-        logger.warning("[AUTH] Dispatcharr rate-limited login for user: %s from %s", login_request.username, client_ip)
+        logger.warning("[AUTH] Dispatcharr rate-limited login for user: %s from %s", _log_safe_agent(login_request.username), client_ip)
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=str(e),
@@ -2087,14 +2462,14 @@ async def dispatcharr_login(
         )
     except DispatcharrNetworkPolicyError as e:
         client_ip = _client_address(request)
-        logger.error("[AUTH] Dispatcharr network policy rejected login for user: %s from %s", login_request.username, client_ip)
+        logger.error("[AUTH] Dispatcharr network policy rejected login for user: %s from %s", _log_safe_agent(login_request.username), client_ip)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=str(e),
         )
     except DispatcharrAuthenticationError as e:
         client_ip = _client_address(request)
-        logger.warning("[AUTH] Dispatcharr auth failed for user: %s from %s", login_request.username, client_ip)
+        logger.warning("[AUTH] Dispatcharr auth failed for user: %s from %s", _log_safe_agent(login_request.username), client_ip)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=str(e),
@@ -2118,8 +2493,6 @@ async def dispatcharr_login(
             detail="Authentication error",
         )
 
-    from models import UserIdentity
-
     # First, try to find user via identity table
     identity = session.query(UserIdentity).filter(
         UserIdentity.provider == "dispatcharr",
@@ -2135,12 +2508,21 @@ async def dispatcharr_login(
         user.email = auth_result.email or user.email
         user.display_name = auth_result.display_name or user.display_name
         logger.info("[AUTH] Dispatcharr user found via identity: %s", user.username)
+        warn_about_legacy_duplicate(session, auth_result.username, user)
     else:
         # Fallback to direct user lookup for backwards compatibility
         user = session.query(User).filter(
             User.auth_provider == "dispatcharr",
             User.external_id == auth_result.user_id,
         ).first()
+        if user is not None:
+            warn_about_legacy_duplicate(session, auth_result.username, user)
+        else:
+            # An account from before v0.16.0-0037 holds "dispatcharr:<name>"
+            # instead of the id (bead c6e0u): move it rather than create one.
+            user = adopt_legacy_dispatcharr_account(
+                session, auth_result.user_id, auth_result.username,
+            )
 
         if user is not None:
             # Update existing user info from Dispatcharr
@@ -2148,15 +2530,22 @@ async def dispatcharr_login(
             user.display_name = auth_result.display_name or user.display_name
             logger.info("[AUTH] Updated user info from Dispatcharr: %s", user.username)
         else:
-            # Create new user from Dispatcharr
-            # Check if username exists with different provider
-            existing = session.query(User).filter(User.username == auth_result.username).first()
-            if existing:
-                # Username taken by local user - create with modified username
-                username = f"disp_{auth_result.username}"
-                logger.info("[AUTH] Username '%s' taken, using '%s'", auth_result.username, username)
-            else:
-                username = auth_result.username
+            # Create new user from Dispatcharr, under the first free name
+            # (bead umbcx: two taken names used to break users.username).
+            username = _free_dispatcharr_account_name(session, auth_result.username)
+            if username is None:
+                logger.warning(
+                    "[AUTH] Dispatcharr user %s has no ECM account, and every account "
+                    "name a login may give it is taken; refused the login without "
+                    "creating an account",
+                    _log_safe_agent(auth_result.username),
+                )
+                raise _no_free_dispatcharr_account_name(auth_result.username)
+            if username != auth_result.username:
+                logger.info(
+                    "[AUTH] Username '%s' taken, using '%s'",
+                    _log_safe_agent(auth_result.username), _log_safe_agent(username),
+                )
 
             user = User(
                 username=username,
@@ -2168,7 +2557,27 @@ async def dispatcharr_login(
                 is_active=True,
             )
             session.add(user)
-            session.flush()  # Flush to get the user ID
+            try:
+                session.flush()  # Flush to get the user ID
+            except IntegrityError:
+                # users.username or users.email is unique: another account took
+                # the name since it was chosen, or already has this email.
+                session.rollback()
+                logger.warning(
+                    "[AUTH] Dispatcharr user %s has no ECM account, and creating "
+                    "account '%s' collided with another account's name or email; "
+                    "refused the login without creating an account",
+                    _log_safe_agent(auth_result.username), _log_safe_agent(username),
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        f"ECM could not create an account for Dispatcharr user "
+                        f"'{auth_result.username}': another ECM account already uses "
+                        f"the name '{username}' or the same email address. Ask an ECM "
+                        "admin to resolve it."
+                    ),
+                )
 
             # Create identity for the new user
             new_identity = UserIdentity(
@@ -2178,6 +2587,26 @@ async def dispatcharr_login(
                 identifier=auth_result.username,
             )
             session.add(new_identity)
+            try:
+                session.flush()
+            except IntegrityError:
+                # Another account's Dispatcharr identity already uses this
+                # name (uq_identity_provider_identifier), e.g. a legacy one
+                # that could not be moved (bead c6e0u). Sign in to nothing.
+                session.rollback()
+                logger.warning(
+                    "[AUTH] Dispatcharr user %s has no ECM account, and another "
+                    "ECM account's Dispatcharr identity already uses that name; "
+                    "refused the login without creating an account",
+                    _log_safe_agent(auth_result.username),
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        "Another ECM account is already linked to this Dispatcharr "
+                        "user name. Ask an ECM admin to resolve it."
+                    ),
+                )
             logger.info("[AUTH] Created new user from Dispatcharr: %s (id=%s)", user.username, user.id)
 
     # Check if user is active
@@ -2191,7 +2620,7 @@ async def dispatcharr_login(
     access_token = create_access_token(
         user_id=user.id, username=user.username, auth_epoch=user.auth_epoch
     )
-    refresh_token = create_refresh_token(user_id=user.id)
+    refresh_token = create_refresh_token(user_id=user.id, auth_epoch=user.auth_epoch)
 
     # Create session record
     user_session = UserSession(
@@ -2258,6 +2687,10 @@ class AuthSettingsUpdateRequest(BaseModel):
     # Dispatcharr settings
     dispatcharr_enabled: Optional[bool] = None
     dispatcharr_auto_create_users: Optional[bool] = None
+    # Typed confirmation (bead 04c0u.12.1). Required, equal to
+    # ``DISABLE_AUTH_CONFIRMATION``, only when this request turns
+    # ``require_auth`` from true to false. Ignored otherwise; never persisted.
+    confirm: Optional[str] = None
 
 
 @router.get("/admin/settings", response_model=AuthSettingsPublicResponse)
@@ -2294,8 +2727,28 @@ async def update_admin_auth_settings(
     Update authentication settings (admin only).
 
     Only provided fields are updated. Secrets are stored securely.
+
+    Turning ``require_auth`` off is the one change here that opens the whole
+    instance to anyone who can reach it, so it needs ``confirm`` equal to
+    ``DISABLE AUTHENTICATION`` (bead 04c0u.12.1). The check keys on the
+    transition from the persisted value, matching the UI dialog: a save while
+    auth is already off, and every other field, need no confirmation. It runs
+    before any field is assigned, because ``get_auth_settings`` returns the
+    shared cached object and a refused request must not leave siblings
+    half-applied in memory.
+
+    This is the only API path that can set ``require_auth`` to false: the
+    initial-setup and status routes only touch ``setup_complete``, and backup
+    restore never carries ``auth_settings.json``.
     """
     settings = get_auth_settings()
+
+    if settings.require_auth and update_request.require_auth is False:
+        require_typed_confirmation(
+            update_request.confirm,
+            DISABLE_AUTH_CONFIRMATION,
+            "disable authentication",
+        )
 
     # Update top-level settings
     if update_request.require_auth is not None:
@@ -2543,13 +2996,11 @@ class UnlinkIdentityResponse(BaseModel):
 # Helper functions for identity management
 def get_user_identities(db: Session, user_id: int) -> list:
     """Get all identities linked to a user."""
-    from models import UserIdentity
     return db.query(UserIdentity).filter(UserIdentity.user_id == user_id).all()
 
 
 def find_user_by_identity(db: Session, provider: str, external_id: str) -> Optional[User]:
     """Find a user by their identity (provider + external_id)."""
-    from models import UserIdentity
     identity = db.query(UserIdentity).filter(
         UserIdentity.provider == provider,
         UserIdentity.external_id == external_id,
@@ -2559,7 +3010,6 @@ def find_user_by_identity(db: Session, provider: str, external_id: str) -> Optio
 
 def find_user_by_identifier(db: Session, provider: str, identifier: str) -> Optional[User]:
     """Find a user by their identifier (provider + username/email)."""
-    from models import UserIdentity
     identity = db.query(UserIdentity).filter(
         UserIdentity.provider == provider,
         UserIdentity.identifier == identifier,
@@ -2575,8 +3025,6 @@ def add_user_identity(
     external_id: Optional[str] = None,
 ) -> "UserIdentity":
     """Add a new identity to a user account."""
-    from models import UserIdentity
-
     identity = UserIdentity(
         user_id=user_id,
         provider=provider,
@@ -2590,7 +3038,6 @@ def add_user_identity(
 
 def update_identity_last_used(db: Session, identity_id: int) -> None:
     """Update the last_used_at timestamp for an identity."""
-    from models import UserIdentity
     identity = db.query(UserIdentity).filter(UserIdentity.id == identity_id).first()
     if identity:
         identity.last_used_at = datetime.utcnow()
@@ -2601,8 +3048,6 @@ def remove_user_identity(db: Session, identity_id: int, user_id: int) -> bool:
     Remove an identity from a user account.
     Returns False if this is the user's only identity (safety check).
     """
-    from models import UserIdentity
-
     # Check how many identities the user has
     identity_count = db.query(UserIdentity).filter(
         UserIdentity.user_id == user_id
@@ -2646,8 +3091,6 @@ async def link_identity(
 
     Requires valid credentials for the target provider.
     """
-    from models import UserIdentity
-
     provider = link_request.provider.lower()
 
     # Check if this provider is already linked
@@ -2788,8 +3231,6 @@ async def unlink_identity(
 
     Cannot unlink the last remaining identity (would lock out user).
     """
-    from models import UserIdentity
-
     # Get the identity
     identity = session.query(UserIdentity).filter(
         UserIdentity.id == identity_id,

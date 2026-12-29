@@ -539,3 +539,7 @@ def test_restore_disk_full_or_interruption_compensates_live_state(tmp_path, fail
 
     assert failed
     _assert_prior_live_state(live, settings, journal, old, prior_journal)
+
+
+# Bead 1pqgo: a restore looks up an archived outbound host; never on the network.
+pytestmark = pytest.mark.usefixtures("no_real_dns")

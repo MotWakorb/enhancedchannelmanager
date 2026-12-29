@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from models import StreamStats
+from stream_prober import StreamProber
 from tests.conftest import closing_create_task_mock
 
 
@@ -349,6 +350,43 @@ class TestGetStaleStreams:
         assert stream_20["reasons"] == ["provider_stale"]
 
     @pytest.mark.asyncio
+    async def test_provider_stream_pages_are_fetched_concurrently(self, async_client, test_session):
+        """Bead 3s8xh.1: the provider-stream walk was one request at a time,
+        the shape that ran /api/streams/stale-ids past the request budget. It
+        now uses the shared bounded scan: requests overlap, every page is
+        still read, and provider-stale streams from any page are reported."""
+        import asyncio
+
+        _create_stream_stats(test_session, 10, last_probed=None)
+        state = {"in_flight": 0, "max": 0, "pages": []}
+
+        async def _get_streams(page=1, page_size=1000, **_kw):
+            state["pages"].append(page)
+            state["in_flight"] += 1
+            state["max"] = max(state["max"], state["in_flight"])
+            await asyncio.sleep(0.02)
+            state["in_flight"] -= 1
+            start = (page - 1) * 1000
+            results = [
+                {"id": i, "name": f"S{i}", "is_stale": i == 5500, "last_seen": None}
+                for i in range(start, min(start + 1000, 6000))
+            ]
+            return {"results": results, "count": 6000}
+
+        mock_client = AsyncMock()
+        mock_client.get_streams.side_effect = _get_streams
+        mock_client.get_channels.return_value = {"results": [], "count": 0}
+
+        with patch("routers.stream_stats.get_client", return_value=mock_client):
+            response = await async_client.get("/api/stream-stats/stale")
+
+        assert response.status_code == 200
+        assert sorted(state["pages"]) == [1, 2, 3, 4, 5, 6]
+        assert state["max"] > 1
+        stream_ids = {s["stream_id"] for s in response.json()["streams"]}
+        assert stream_ids == {10, 5500}
+
+    @pytest.mark.asyncio
     async def test_paginates_across_multiple_channel_pages(self, async_client, test_session):
         """The channels pagination loop accumulates across 2+ pages.
 
@@ -422,6 +460,9 @@ class TestComputeSort:
         mock_settings = MagicMock()
         mock_settings.stream_sort_priority = ["resolution"]
         mock_settings.stream_sort_enabled = {"resolution": True}
+        mock_settings.stream_sort_strategy = "priority"
+        mock_settings.stream_sort_point_rules = []
+        mock_settings.stream_sort_tie_order = "current_order"
         mock_settings.m3u_account_priorities = {}
         mock_settings.deprioritize_failed_streams = False
 
@@ -447,6 +488,7 @@ class TestComputeSort:
         mock_settings = MagicMock()
         mock_settings.m3u_account_priorities = {}
         mock_settings.deprioritize_failed_streams = True
+        mock_settings.stream_sort_tie_order = "current_order"
         mock_client = AsyncMock()
         mock_client.get_streams_by_ids.return_value = [
             {"id": 10, "is_catchup": False},
@@ -523,7 +565,8 @@ class TestProbeBulkStreams:
         it only schedules a background task. We assert the response comes back
         before any probing happens (asyncio.create_task is patched out).
         """
-        mock_prober = MagicMock()
+        mock_prober = StreamProber(client=AsyncMock())
+        mock_prober.probe_streams_by_ids = AsyncMock()
         mock_prober._probing_in_progress = False
 
         with patch("routers.stream_stats.ensure_prober", return_value=mock_prober), \
@@ -545,7 +588,7 @@ class TestProbeBulkStreams:
     @pytest.mark.asyncio
     async def test_rejects_concurrent_start_when_probe_running(self, async_client):
         """Honors single-probe-at-a-time: refuses to start over a running probe."""
-        mock_prober = MagicMock()
+        mock_prober = StreamProber(client=AsyncMock())
         mock_prober._probing_in_progress = True
 
         with patch("routers.stream_stats.ensure_prober", return_value=mock_prober), \
@@ -567,7 +610,7 @@ class TestProbeBulkStreams:
         We capture the coroutine handed to create_task and await it to confirm it
         delegates to the shared prober method (which owns the results envelope).
         """
-        mock_prober = MagicMock()
+        mock_prober = StreamProber(client=AsyncMock())
         mock_prober._probing_in_progress = False
         mock_prober.probe_streams_by_ids = AsyncMock(
             return_value={"status": "completed", "probed": 2, "total": 2, "success": 2, "failed": 0}
@@ -613,7 +656,7 @@ class TestProbeAllStreams:
     @pytest.mark.asyncio
     async def test_starts_background_probe(self, async_client):
         """Starts a background probe task."""
-        mock_prober = MagicMock()
+        mock_prober = StreamProber(client=AsyncMock())
         mock_prober._probing_in_progress = False
 
         with patch("routers.stream_stats.ensure_prober", return_value=mock_prober), \
@@ -624,9 +667,10 @@ class TestProbeAllStreams:
         assert response.json()["status"] == "started"
 
     @pytest.mark.asyncio
-    async def test_resets_stuck_probe(self, async_client):
-        """Resets stuck probe state before starting new one."""
-        mock_prober = MagicMock()
+    async def test_rejects_existing_probe_without_reset(self, async_client):
+        """A start request never force-resets or cancels the existing probe."""
+        mock_prober = StreamProber(client=AsyncMock())
+        mock_prober.force_reset_probe_state = MagicMock(wraps=mock_prober.force_reset_probe_state)
         mock_prober._probing_in_progress = True
 
         with patch("routers.stream_stats.ensure_prober", return_value=mock_prober), \
@@ -634,7 +678,8 @@ class TestProbeAllStreams:
             response = await async_client.post("/api/stream-stats/probe/all")
 
         assert response.status_code == 200
-        mock_prober.force_reset_probe_state.assert_called_once()
+        assert response.json()["status"] == "already_running"
+        mock_prober.force_reset_probe_state.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_returns_503_when_prober_unavailable(self, async_client):
@@ -910,7 +955,10 @@ class TestProbeSingleStream:
             response = await async_client.post("/api/stream-stats/probe/42")
 
         assert response.status_code == 200
-        mock_prober.probe_stream.assert_called_once_with(42, "http://example.com/42", "ESPN")
+        mock_prober.probe_stream.assert_called_once_with(
+            42, "http://example.com/42", "ESPN",
+            stream=mock_prober._fetch_all_streams.return_value[0],
+        )
 
     @pytest.mark.asyncio
     async def test_returns_404_when_stream_not_found(self, async_client):

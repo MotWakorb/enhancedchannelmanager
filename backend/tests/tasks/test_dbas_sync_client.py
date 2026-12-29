@@ -12,7 +12,8 @@ Covered:
   client pointed at ``base_url`` (D5 — never log plaintext).
 * a ``base_url`` resolving to a denied IP (169.254.169.254 / loopback in
   public-only) is REJECTED by the factory's SSRF gate at construct time, and —
-  the load-bearing part — on EVERY outbound request via the pinned transport (D1).
+  the load-bearing part — on EVERY outbound request via the shared
+  ``SSRFPinnedTransport`` (D1; bead xgp4y, whose own tests cover the rest).
 * the credential-freshness helper aborts on version-mismatch / token_revoked_at /
   disabled / missing, and proceeds otherwise (D5, mirrors dbas_backup
   ``_check_credential_freshness``).
@@ -24,6 +25,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import ssl
 from unittest.mock import patch
 
 import httpx
@@ -32,6 +34,7 @@ import pytest
 from cloud_storage.crypto import encrypt_credentials, reset_key_cache
 from config import DispatcharrSettings
 from export_models import SyncTarget
+from security import stream_outbound
 from security.ssrf import ResolvedTarget, SSRFError, SSRFMode
 
 import tasks.dbas_sync_client as sync_client
@@ -82,47 +85,53 @@ def _resolved(ip="93.184.216.34", host="dispatcharr-b.example", scheme="https", 
 # make_remote_client — Fernet decrypt + build
 # ---------------------------------------------------------------------------
 class TestMakeRemoteClient:
-    def test_decrypts_credentials_and_points_at_base_url(self, test_session):
+    # The construct-time check is security.stream_outbound.validate_outbound_target
+    # (bead wepg0); patch.object makes an AsyncMock for the coroutine function.
+    @pytest.mark.asyncio
+    async def test_decrypts_credentials_and_points_at_base_url(self, test_session):
         target = _make_target(
             test_session,
             base_url="https://dispatcharr-b.example",
             creds={"auth_method": "api_key", "api_key": "SECRET-KEY-1234"},
         )
-        with patch.object(sync_client, "validate_outbound_url", return_value=_resolved()):
-            client = make_remote_client(target)
+        with patch.object(sync_client, "validate_outbound_target", return_value=_resolved()):
+            client = await make_remote_client(target)
         assert client.base_url == "https://dispatcharr-b.example"
         assert isinstance(client.settings, DispatcharrSettings)
         assert client.settings.auth_method == "api_key"
         # The decrypted key reached the settings (canonical field).
         assert client.settings.dispatcharr_api_key == "SECRET-KEY-1234"
 
-    def test_password_auth_credentials_map_to_settings(self, test_session):
+    @pytest.mark.asyncio
+    async def test_password_auth_credentials_map_to_settings(self, test_session):
         target = _make_target(
             test_session,
             creds={"auth_method": "password", "username": "admin", "password": "pw-secret"},
         )
-        with patch.object(sync_client, "validate_outbound_url", return_value=_resolved()):
-            client = make_remote_client(target)
+        with patch.object(sync_client, "validate_outbound_target", return_value=_resolved()):
+            client = await make_remote_client(target)
         assert client.settings.auth_method == "password"
         assert client.settings.username == "admin"
         assert client.settings.password == "pw-secret"
 
-    def test_undecryptable_credentials_fail_closed(self, test_session):
+    @pytest.mark.asyncio
+    async def test_undecryptable_credentials_fail_closed(self, test_session):
         target = _make_target(test_session)
         target.credentials = "not-a-valid-fernet-token"
         test_session.commit()
-        with patch.object(sync_client, "validate_outbound_url", return_value=_resolved()):
+        with patch.object(sync_client, "validate_outbound_target", return_value=_resolved()):
             with pytest.raises(SyncCredentialError):
-                make_remote_client(target)
+                await make_remote_client(target)
 
-    def test_credentials_never_logged(self, test_session, caplog):
+    @pytest.mark.asyncio
+    async def test_credentials_never_logged(self, test_session, caplog):
         secret = "SUPER-SECRET-TOKEN-XYZ"
         target = _make_target(
             test_session, creds={"auth_method": "api_key", "api_key": secret}
         )
         with caplog.at_level(logging.DEBUG):
-            with patch.object(sync_client, "validate_outbound_url", return_value=_resolved()):
-                make_remote_client(target)
+            with patch.object(sync_client, "validate_outbound_target", return_value=_resolved()):
+                await make_remote_client(target)
         assert secret not in caplog.text
 
 
@@ -130,11 +139,12 @@ class TestMakeRemoteClient:
 # SSRF gate — at construct time AND on every request (the load-bearing AC)
 # ---------------------------------------------------------------------------
 class TestSSRFGate:
-    def test_construct_time_rejects_denied_base_url(self, test_session):
+    @pytest.mark.asyncio
+    async def test_construct_time_rejects_denied_base_url(self, test_session):
         target = _make_target(test_session, base_url="http://169.254.169.254/latest")
         # The real validator denies IMDS in both modes; do not patch it here.
         with pytest.raises(SSRFError):
-            make_remote_client(target)
+            await make_remote_client(target)
 
     @pytest.mark.asyncio
     async def test_every_request_routes_through_chokepoint(self, test_session):
@@ -153,8 +163,11 @@ class TestSSRFGate:
             captured["connect_host"] = request.url.host
             return httpx.Response(200, json={"ok": True})
 
-        with patch.object(sync_client, "validate_outbound_url", side_effect=_fake_validate):
-            client = make_remote_client(target)
+        # The construct-time check is this module's; the per-request one is the
+        # shared SSRFPinnedTransport's (bead xgp4y).
+        with patch.object(sync_client, "validate_outbound_target", return_value=_resolved()), \
+                patch.object(stream_outbound, "validate_outbound_url", side_effect=_fake_validate):
+            client = await make_remote_client(target)
             # Patch the transport's *inner* real network handler so we never
             # open a socket but still exercise the pinning wrapper.
             with patch.object(
@@ -163,8 +176,8 @@ class TestSSRFGate:
             ):
                 resp = await client._client.get("https://dispatcharr-b.example/api/x/")
         assert resp.status_code == 200
-        # validate ran at request time (>=1; construct-time validate may add one).
-        assert captured["validate_calls"] >= 1
+        # validate ran at request time.
+        assert captured["validate_calls"] == 1
         # The connection was rewritten to the validated IP, not the hostname.
         assert captured["connect_host"] == "93.184.216.34"
 
@@ -174,16 +187,12 @@ class TestSSRFGate:
         the pinned transport raises SSRFError — even if construct-time passed."""
         target = _make_target(test_session, base_url="https://dispatcharr-b.example")
 
-        calls = {"n": 0}
-
-        def _validate(url, mode):
-            calls["n"] += 1
-            if calls["n"] == 1:
-                return _resolved(ip="93.184.216.34")  # construct-time OK
+        def _denied(url, mode):
             raise SSRFError("rebound to denied address")  # request-time denied
 
-        with patch.object(sync_client, "validate_outbound_url", side_effect=_validate):
-            client = make_remote_client(target)
+        with patch.object(sync_client, "validate_outbound_target", return_value=_resolved()), \
+                patch.object(stream_outbound, "validate_outbound_url", side_effect=_denied):
+            client = await make_remote_client(target)  # construct-time OK
             with pytest.raises(SSRFError):
                 await client._client.get("https://dispatcharr-b.example/api/x/")
 
@@ -241,18 +250,20 @@ class TestFreshness:
 # insecure=true — verify-skip wiring + per-cycle audit row (D6)
 # ---------------------------------------------------------------------------
 class TestInsecure:
-    def test_insecure_target_skips_tls_verify(self, test_session):
+    @pytest.mark.asyncio
+    async def test_insecure_target_skips_tls_verify(self, test_session):
         target = _make_target(test_session, insecure=True)
-        with patch.object(sync_client, "validate_outbound_url", return_value=_resolved()):
-            client = make_remote_client(target)
-        # The pinned transport carries verify=False for an insecure target.
-        assert client._client._transport._verify is False
+        with patch.object(sync_client, "validate_outbound_target", return_value=_resolved()):
+            client = await make_remote_client(target)
+        # The socket layer behind the pinned transport skips certificate checks.
+        assert client._client._transport._inner._pool._ssl_context.verify_mode == ssl.CERT_NONE
 
-    def test_secure_target_keeps_tls_verify(self, test_session):
+    @pytest.mark.asyncio
+    async def test_secure_target_keeps_tls_verify(self, test_session):
         target = _make_target(test_session, insecure=False)
-        with patch.object(sync_client, "validate_outbound_url", return_value=_resolved()):
-            client = make_remote_client(target)
-        assert client._client._transport._verify is True
+        with patch.object(sync_client, "validate_outbound_target", return_value=_resolved()):
+            client = await make_remote_client(target)
+        assert client._client._transport._inner._pool._ssl_context.verify_mode == ssl.CERT_REQUIRED
 
     def test_audit_insecure_cycle_writes_sync_outbound_row(self, test_session):
         target = _make_target(test_session, insecure=True)

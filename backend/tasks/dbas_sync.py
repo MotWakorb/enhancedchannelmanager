@@ -96,9 +96,12 @@ import logging
 import os
 from datetime import datetime, timezone
 from typing import NamedTuple, Optional, Type
+from urllib.parse import urlsplit
 
 import journal
+import journal_residue
 import observability
+from log_utils import redact_exception, redact_exception_text, stored_exception_text
 from services.notification_service import create_notification_internal
 from task_scheduler import ScheduleConfig, ScheduleType, TaskResult, TaskScheduler
 
@@ -120,6 +123,25 @@ SYNC_TASK_ID_PREFIX = "dbas_sync_"
 
 class _ScheduleApplyNotConfirmedError(ValueError):
     error_code = "SCHEDULE_APPLY_NOT_CONFIRMED"
+
+
+def _destination_host(base_url) -> str:
+    """``host[:port]`` of a base URL, for operator text (bead lpx5d).
+
+    Never the userinfo, path or query: the operator needs to know WHERE, and a
+    stored URL may still carry a ``user:pass@`` from before ev1y8 refused it.
+    """
+    try:
+        parts = urlsplit(base_url or "")
+        host = parts.hostname or ""
+        port = parts.port
+    except ValueError:
+        return "the new address"
+    if not host:
+        return "the new address"
+    if ":" in host:
+        host = "[%s]" % host
+    return "%s:%d" % (host, port) if port else host
 
 
 def sync_task_id_for(target_id: int) -> str:
@@ -223,7 +245,9 @@ def _bump_sync_metric(result: str, sync_target_id: Optional[int]) -> None:
             else "unknown",
         ).inc()
     except Exception as e:  # pragma: no cover — metrics best-effort
-        logger.warning("[DBAS_SYNC] Failed to increment sync_runs_total: %s", e)
+        logger.warning(
+            "[DBAS_SYNC] Failed to increment sync_runs_total: %s", redact_exception_text(e)
+        )
 
 
 class SyncCounts(NamedTuple):
@@ -281,6 +305,12 @@ class DbasSyncTask(TaskScheduler):
     - ``cloud_credential_version``: Optional[int] — the target's
       ``credential_version`` captured when the schedule was configured. Re-checked
       FRESH against the DB at fire time; a mismatch aborts the run.
+    - ``confirm_destination_version``: Optional[int] — bead lpx5d. A target whose
+      base URL moved (``destination_unconfirmed``) refuses every apply until a
+      MANUAL apply carries the target's current ``credential_version`` here,
+      which the Settings card sends from its typed Apply confirmation. A
+      schedule cannot carry it, and a later move bumps the version, so one
+      confirmation never covers another host.
     """
 
     task_id = LEGACY_SYNC_TASK_ID
@@ -341,6 +371,12 @@ class DbasSyncTask(TaskScheduler):
         # configured (task-config JSON, NO new DB column — mirrors
         # DbasBackupTask.cloud_credential_version). Re-checked FRESH at fire time.
         self.cloud_credential_version: Optional[int] = None
+        # The credential_version a manual Apply confirmed for a moved target
+        # (bead lpx5d). One-shot, like confirm_apply.
+        self.confirm_destination_version: Optional[int] = None
+        # Names of the schedules this run's confirmed Apply re-authorized for a
+        # moved target (bead veo8w), for the result. Per run.
+        self._rebound_schedules: list[str] = []
         # A sync_target_id parameter that CONFLICTED with the bound target.
         # Recorded (not applied) by update_config; execute() fails fast on it.
         self._bound_target_conflict: Optional[int] = None
@@ -350,12 +386,15 @@ class DbasSyncTask(TaskScheduler):
             "sync_target_id": self.sync_target_id,
             "confirm_apply": self.confirm_apply,
             "cloud_credential_version": self.cloud_credential_version,
+            "confirm_destination_version": self.confirm_destination_version,
         }
 
     def prepare_invocation(self, triggered_by: str) -> None:
         """Disarm inherited singleton state before this run's explicit overlay."""
         self.confirm_apply = False
         self.cloud_credential_version = None
+        self.confirm_destination_version = None
+        self._rebound_schedules = []
 
     def prepare_invocation_parameters(
         self, triggered_by: str, schedule_id: Optional[int], parameters: Optional[dict]
@@ -392,6 +431,9 @@ class DbasSyncTask(TaskScheduler):
         if "cloud_credential_version" in config:
             val = config["cloud_credential_version"]
             self.cloud_credential_version = int(val) if val is not None else None
+        if "confirm_destination_version" in config:
+            val = config["confirm_destination_version"]
+            self.confirm_destination_version = int(val) if val is not None else None
 
     async def execute(self) -> TaskResult:
         # Bounded sync-wide concurrency (see module docstring): queue politely
@@ -448,6 +490,8 @@ class DbasSyncTask(TaskScheduler):
                 self.sync_target_id = self.bound_sync_target_id
                 self.confirm_apply = False
                 self.cloud_credential_version = None
+                self.confirm_destination_version = None
+                self._rebound_schedules = []
                 self._bound_target_conflict = None
 
     async def _execute_once(self) -> TaskResult:
@@ -466,7 +510,17 @@ class DbasSyncTask(TaskScheduler):
         from database import get_session
 
         session = get_session()
+        pending = None
         try:
+            # --- Moved-destination gate (bead lpx5d). Before the freshness
+            #     gate: after a move the schedule's captured version is stale
+            #     too, and "not confirmed for this host" is the reason the
+            #     operator can act on. ---
+            pending, refusal = self._destination_move_gate(session, started_at)
+            if refusal is not None:
+                await self._emit_abort(refusal.message)
+                return refusal
+
             # --- Fire-time credential-freshness gate (ADR-013 S7, mirror
             #     DbasBackupTask). A stale/revoked/disabled target ABORTS the run
             #     WITHOUT building a remote client or calling run_sync. ----------
@@ -489,12 +543,218 @@ class DbasSyncTask(TaskScheduler):
                 captured_version=self.cloud_credential_version,
             )
         except Exception as e:  # noqa: BLE001 - any sync error is a sanitized failure
-            logger.exception("[DBAS_SYNC] Sync run failed: %s", e)
-            return self._fail(started_at, "Sync failed during execution", error=str(e))
+            logger.error("[DBAS_SYNC] Sync run failed: %s", redact_exception(e))
+            failed = self._fail(
+                started_at, "Sync failed during execution", error=stored_exception_text(e)
+            )
+            if self._rebound_schedules:
+                self._describe_rebound_schedules(failed, self._rebound_schedules)
+            return failed
         finally:
             session.close()
 
-        return self._result_from_report(started_at, report)
+        result = self._result_from_report(started_at, report)
+        if pending is not None and report.is_dry_run and result.success:
+            self._describe_pending_destination(result, report, pending)
+        if self._rebound_schedules:
+            self._describe_rebound_schedules(result, self._rebound_schedules)
+        return result
+
+    # ------------------------------------------------------------------
+    # Moved-destination gate (bead lpx5d).
+    # ------------------------------------------------------------------
+    def _destination_move_gate(
+        self, session, started_at: datetime
+    ) -> tuple[Optional[dict], Optional[TaskResult]]:
+        """Refuse an apply to a moved target that no manual Apply confirmed.
+
+        Every apply pushes this instance's harvested provider credentials, and
+        a moved target's next apply would push them to a host nobody has
+        confirmed. Creating a target pushes nothing until an admin confirms an
+        Apply; a move puts the target back in that state
+        (``destination_unconfirmed``, set by the router).
+
+        Returns ``(pending, None)`` to proceed, where ``pending`` describes the
+        unconfirmed destination for a preview (``None`` when the target is not
+        flagged, or this run confirmed it), or ``(pending, refusal)``.
+
+        The confirmation is a MANUAL apply carrying the target's current
+        ``credential_version``. It is cleared in one conditional UPDATE, so a
+        move committed after the operator's confirmation (which bumps the
+        version) leaves the flag set and this run refused.
+        """
+        from sqlalchemy import update
+
+        from export_models import SyncTarget
+
+        target = (
+            session.query(SyncTarget)
+            .filter(SyncTarget.id == self.sync_target_id)
+            .first()
+        )
+        if target is None or not target.destination_unconfirmed:
+            return None, None
+        pending = {
+            "host": _destination_host(target.base_url),
+            "credential_version": target.credential_version,
+            # Bead uue87: the schedules confirming this version would rebind,
+            # by name, so the Apply confirmation can list them beforehand.
+            "schedules": [
+                name for _schedule, _parameters, name in self._apply_schedules_to_rebind(
+                    session, target.id, target.credential_version,
+                )
+            ],
+        }
+        if not self.confirm_apply:
+            return pending, None
+        if (
+            self._run_trigger == "manual"
+            and self.confirm_destination_version is not None
+            and self.confirm_destination_version == target.credential_version
+        ):
+            table = SyncTarget.__table__
+            cleared = session.execute(
+                update(table)
+                .where(table.c.id == target.id)
+                .where(table.c.credential_version == self.confirm_destination_version)
+                .where(table.c.destination_unconfirmed.is_(True))
+                .values(destination_unconfirmed=False)
+            )
+            if cleared.rowcount == 1:
+                # Bead veo8w: the same confirmation re-authorizes the target's
+                # apply schedules, in the same commit as the flag.
+                self._rebound_schedules = self._rebind_apply_schedules(
+                    session, target.id, self.confirm_destination_version,
+                )
+            session.commit()
+            if cleared.rowcount == 1:
+                session.expire(target)
+                logger.info(
+                    "[DBAS_SYNC] Apply to the new destination of sync target %s "
+                    "confirmed; %d schedule(s) re-authorized",
+                    target.id, len(self._rebound_schedules),
+                )
+                return None, None
+        message = (
+            "Sync to '%s' refused: its base URL moved to %s, and no Apply has been "
+            "confirmed for that host yet. Nothing was sent. Run a preview in Settings > "
+            "Backup & Restore > Cross-Instance Sync, then confirm Apply."
+            % (target.name, pending["host"])
+        )
+        _bump_sync_metric("failed", self.sync_target_id)
+        self._set_progress(current=0, total=1, status="failed", skipped_count=1)
+        return pending, TaskResult(
+            success=False,
+            message=message,
+            error="SYNC_DESTINATION_NOT_CONFIRMED",
+            started_at=started_at,
+            completed_at=datetime.now(timezone.utc),
+            total_items=1,
+            skipped_count=1,
+            details={"skipped": True, "reason": message, "pending_destination": pending},
+        )
+
+    @staticmethod
+    def _rebind_apply_schedules(session, target_id: int, confirmed_version: int) -> list[str]:
+        """Re-authorize a moved target's apply schedules for the confirmed host (bead veo8w).
+
+        A schedule runs an apply only while the ``cloud_credential_version`` it
+        captured when saved matches the target's; the move bumped the version,
+        so after the confirmation the schedules would stay refused until each
+        was re-saved. The admin's confirmed manual Apply names the host and the
+        providers whose credentials an apply sends there, and confirms exactly
+        ``confirmed_version`` (the conditional UPDATE above checked it), so it
+        covers the scheduled applies to that host too.
+
+        Only a schedule an admin saved with ``confirm_apply: true`` and a
+        captured version is rebound; one with no captured version still has to
+        be re-saved, as before. This runs only inside the confirmed manual
+        Apply (``_destination_move_gate`` checks the trigger), in the caller's
+        transaction, so a schedule can never rebind itself. Returns the
+        rebound schedules' names (or descriptions, for an unnamed one).
+        """
+        rebound: list[str] = []
+        for schedule, parameters, name in DbasSyncTask._apply_schedules_to_rebind(
+            session, target_id, confirmed_version,
+        ):
+            parameters["cloud_credential_version"] = int(confirmed_version)
+            schedule.set_parameters(parameters)
+            rebound.append(name)
+        return rebound
+
+    @staticmethod
+    def _apply_schedules_to_rebind(session, target_id: int, confirmed_version: int) -> list:
+        """The apply schedules a confirmation of ``confirmed_version`` would
+        rebind, as ``(schedule, parameters, name)``; changes nothing.
+
+        Shared by the rebind itself (bead veo8w) and the preview, which names
+        them in ``pending_destination`` so the Apply confirmation can list them
+        before the admin confirms (bead uue87). ``name`` is the schedule's name,
+        or its description when it has none.
+        """
+        from models import TaskSchedule
+        from schedule_calculator import describe_schedule
+
+        selected = []
+        rows = (
+            session.query(TaskSchedule)
+            .filter(TaskSchedule.task_id == sync_task_id_for(target_id))
+            .order_by(TaskSchedule.id)
+            .all()
+        )
+        for schedule in rows:
+            parameters = schedule.get_parameters()
+            captured = parameters.get("cloud_credential_version")
+            if (
+                parameters.get("confirm_apply") is not True
+                or not isinstance(captured, int)
+                or isinstance(captured, bool)
+                or captured == confirmed_version
+            ):
+                continue
+            selected.append((schedule, parameters, schedule.name or describe_schedule(
+                schedule_type=schedule.schedule_type,
+                interval_seconds=schedule.interval_seconds,
+                schedule_time=schedule.schedule_time,
+                timezone=schedule.timezone,
+                days_of_week=schedule.get_days_of_week_list(),
+                day_of_month=schedule.day_of_month,
+            )))
+        return selected
+
+    @staticmethod
+    def _describe_rebound_schedules(result: TaskResult, names: list[str]) -> None:
+        """Name the schedules the confirmed Apply re-authorized (bead veo8w)."""
+        result.details["rebound_schedules"] = list(names)
+        shown = ", ".join("'%s'" % name for name in names)
+        result.message += (
+            ". Scheduled syncs apply to the new address again: %s" % shown
+            if len(names) > 1
+            else ". The scheduled sync %s applies to the new address again" % shown
+        )
+
+    @staticmethod
+    def _describe_pending_destination(result: TaskResult, report, pending: dict) -> None:
+        """Say where a moved target's Apply would send credentials, and whose.
+
+        Provider NAMES only: each transmission detail is ``"<name> (<fields>)"``
+        and the field list stays in the audit report. The Settings card shows
+        the same list in its Apply confirmation.
+        """
+        providers = []
+        for detail in getattr(report, "provider_credential_transmission_details", None) or []:
+            name = detail.rsplit(" (", 1)[0] if detail.endswith(")") else detail
+            if name and name not in providers:
+                providers.append(name)
+        result.details["pending_destination"] = {**pending, "providers": providers}
+        sent = (
+            "the provider credentials for %s" % ", ".join(providers)
+            if providers else "no provider credentials"
+        )
+        result.message += (
+            ". This target moved to %s: nothing is sent there until you confirm "
+            "Apply, which sends %s to %s" % (pending["host"], sent, pending["host"])
+        )
 
     # ------------------------------------------------------------------
     # Fire-time credential-freshness gate (mirror DbasBackupTask).
@@ -561,27 +821,37 @@ class DbasSyncTask(TaskScheduler):
         WARN log + journal (``sync_outbound``) + NotificationCenter (best-effort)."""
         logger.warning("[DBAS_SYNC] %s", message)
         try:
-            journal.log_entry(
-                category="sync_outbound",
-                action_type="scheduled_sync_skipped",
-                entity_name="Cross-Instance Sync",
-                entity_id=self.sync_target_id,
-                description=message,
-                user_initiated=False,
+            # ECM's own execution, carried by the run's notification and
+            # TaskExecution row (bead ftidn, rule 1).
+            journal_residue.note(
+                journal.log_entry(
+                    category="sync_outbound",
+                    action_type="scheduled_sync_skipped",
+                    entity_name="Cross-Instance Sync",
+                    entity_id=self.sync_target_id,
+                    description=message,
+                    user_initiated=False,
+                ),
+                kind=journal_residue.LIFECYCLE,
+                context="scheduled_sync_skipped target %s" % self.sync_target_id,
+                log_tag="DBAS_SYNC",
             )
         except Exception as e:  # pragma: no cover — journal best-effort
-            logger.warning("[DBAS_SYNC] Failed to journal skip: %s", e)
+            logger.warning("[DBAS_SYNC] Failed to journal skip: %s", redact_exception_text(e))
         try:
             await create_notification_internal(
                 notification_type="warning",
                 title="Cross-Instance Sync: Skipped",
                 message=message,
                 source="task_dbas_sync",
+                alert_category="dbas_sync",
                 source_id="credential_freshness",
                 send_alerts=True,
             )
         except Exception as e:  # pragma: no cover — notification best-effort
-            logger.warning("[DBAS_SYNC] Failed to emit skip notification: %s", e)
+            logger.warning(
+                "[DBAS_SYNC] Failed to emit skip notification: %s", redact_exception_text(e)
+            )
 
     # ------------------------------------------------------------------
     # Report -> tri-state TaskResult (mirror DbasRestoreTask result shaping).
@@ -621,15 +891,35 @@ class DbasSyncTask(TaskScheduler):
         ``success=False`` is not one severity. A run that FINISHED and left real,
         kept state is DEGRADED, and is declared as such through
         ``completed_degraded`` so the task engine alerts it as a ``warning``
-        rather than the red "Task Failed" (bead ``…-daziw``, PO decision
+        rather than the red "Task Failed" (bead ``…-daziw``, policy decision
         2026-08-19). See :meth:`_degraded_not_failed`.
         """
         from dbas.restore_contracts import RestoreOutcome
 
         is_dry_run = bool(report.is_dry_run)
-        outcome = report.outcome.value if report.outcome else "dry_run"
+        # No realized outcome is not evidence of preview mode. An apply with no
+        # outcome either stopped at a destination-read gate, which the journal
+        # records as aborted, or never computed one, which it records as
+        # unknown. The report's own outcome stays null.
         unreadable = getattr(report, "destination_unreadable", None)
-        succeeded = unreadable is None and (
+        # A preview pre-flight refused never ran an importer, so its empty
+        # counts are not a prediction (bead lfv4g). An apply it refused already
+        # fails below, because it has no SUCCESS outcome.
+        preflight_refused = bool(getattr(report, "preflight_refused", False))
+        # A cycle a run_sync gate stopped is journalled as aborted in either
+        # mode, so its outcome says so too; checked before the dry-run branch
+        # because an aborted preview otherwise has a finished preview's shape
+        # (bead xyfdv).
+        aborted_by_gate = getattr(report, "aborted_by_gate", None)
+        if report.outcome:
+            outcome = report.outcome.value
+        elif aborted_by_gate is not None:
+            outcome = "aborted"
+        elif is_dry_run:
+            outcome = "dry_run"
+        else:
+            outcome = "aborted" if unreadable is not None else "unknown"
+        succeeded = unreadable is None and not preflight_refused and (
             is_dry_run or report.outcome == RestoreOutcome.SUCCESS
         )
 
@@ -640,12 +930,19 @@ class DbasSyncTask(TaskScheduler):
 
         # Tri-state metric (mirror ecm_backup_runs_total): a clean
         # success/dry-run is 'success'; a mixed/rolled-back apply is 'partial'
-        # (target B drifting — never reported as a clean success). Only the
+        # (target B drifting — never reported as a clean success). A PREVIEW
+        # that failed (pre-flight refused, destination unreadable) wrote and
+        # rolled back nothing, so it is 'failed', like the freshness abort —
+        # 'partial' stays an apply-only label (bead szwux). Only the
         # 'success' increment coincides with the task_engine stamping
         # ecm_task_schedule_last_success_timestamp.
-        _bump_sync_metric(
-            "success" if succeeded else "partial", self.sync_target_id
-        )
+        if succeeded:
+            sync_result = "success"
+        elif is_dry_run:
+            sync_result = "failed"
+        else:
+            sync_result = "partial"
+        _bump_sync_metric(sync_result, self.sync_target_id)
 
         # FULL-APPLY freshness (PR #752 review, Block 2). The task engine
         # stamps the GENERIC per-task success gauge on any success — and a
@@ -670,6 +967,13 @@ class DbasSyncTask(TaskScheduler):
                     "preview" if is_dry_run else "run", unreadable,
                 )
             )
+        elif preflight_refused:
+            from tasks.dbas_restore import DbasRestoreTask
+
+            message = DbasRestoreTask.preflight_refusal_message(
+                report,
+                "Cross-instance sync preview" if is_dry_run else "Cross-instance sync",
+            )
         logger.info(
             "[DBAS_SYNC] Sync task complete (mode=%s, outcome=%s, %d categories)",
             "dry-run" if is_dry_run else "apply", outcome, len(report.categories),
@@ -689,6 +993,7 @@ class DbasSyncTask(TaskScheduler):
             error=(
                 None if succeeded
                 else "SYNC_DESTINATION_UNREADABLE" if unreadable is not None
+                else "SYNC_PREFLIGHT_REFUSED" if preflight_refused
                 else "SYNC_%s" % outcome.upper()
             ),
             started_at=started_at,
@@ -736,8 +1041,11 @@ class DbasSyncTask(TaskScheduler):
         if is_dry_run:
             success_count = sum(
                 c.would_create + c.would_update for c in report.categories
+                if c.predicted is not False
             )
-            skipped_count = sum(c.would_skip for c in report.categories)
+            skipped_count = sum(
+                c.would_skip for c in report.categories if c.predicted is not False
+            )
         else:
             success_count = sum(c.created + c.updated for c in report.categories)
             skipped_count = sum(c.skipped for c in report.categories)
@@ -753,7 +1061,7 @@ class DbasSyncTask(TaskScheduler):
     def _degraded_not_failed(report, is_dry_run: bool) -> bool:
         """True when the sync RAN TO COMPLETION and rolled nothing back.
 
-        Bead ``…-daziw``, PO decision 2026-08-19. Such a run is a WARNING, not a
+        Bead ``…-daziw``, policy decision of 2026-08-19. Such a run is a WARNING, not a
         red "Task Failed": target B carries the applied state, and the summary
         names the shortfall. The task declares the state here; ``task_engine``
         maps state to alert severity
@@ -827,9 +1135,13 @@ class DbasSyncTask(TaskScheduler):
     @staticmethod
     def _summary_message(report, is_dry_run: bool, outcome: str) -> str:
         if is_dry_run:
-            total_create = sum(c.would_create for c in report.categories)
-            total_update = sum(c.would_update for c in report.categories)
-            total_skip = sum(c.would_skip for c in report.categories)
+            from dbas.restore_contracts import EntityType
+
+            predicted = [c for c in report.categories if c.predicted is not False]
+            unpredicted = [c for c in report.categories if c.predicted is False]
+            total_create = sum(c.would_create for c in predicted)
+            total_update = sum(c.would_update for c in predicted)
+            total_skip = sum(c.would_skip for c in predicted)
             # `failed` is populated on a dry-run preview by the per-item
             # conflict paths (source-side duplicate name, ambiguous
             # null-channel-number collision) — surface it here too so this
@@ -837,13 +1149,38 @@ class DbasSyncTask(TaskScheduler):
             total_conflict = sum(c.failed for c in report.categories)
             from tasks.dbas_restore import DbasRestoreTask
 
-            return (
-                "Sync dry-run complete: would create %d, update %d, skip %d, "
-                "%d conflict(s) across %d categories" % (
-                    total_create, total_update, total_skip, total_conflict,
-                    len(report.categories),
+            caveats = ""
+            if unpredicted:
+                caveats = "; counts cover predicted categories only; " + "; ".join(
+                    f"{c.entity_type.value}: not predicted"
+                    + ((" — " + c.caveat) if c.caveat else "")
+                    for c in unpredicted
                 )
-            ) + DbasRestoreTask._credential_reentry_suffix(
+            # A predicted category's caveat qualifies its counts. Only CHANNEL's
+            # is shown: its wording is set for the sync target, while the
+            # channel-group caveat still describes an archive restore.
+            caveats += "".join(
+                "; %s: %s" % (c.entity_type.value, c.caveat)
+                for c in predicted
+                if c.caveat and c.entity_type == EntityType.CHANNEL
+            )
+            if unpredicted and not predicted:
+                summary = (
+                    "Sync dry-run complete: no category counts predicted; "
+                    f"{total_conflict} conflict(s)"
+                )
+            else:
+                scope = (
+                    "%d predicted of %d categories" % (len(predicted), len(report.categories))
+                    if unpredicted else "%d categories" % len(report.categories)
+                )
+                summary = (
+                    "Sync dry-run complete: would create %d, update %d, skip %d, "
+                    "%d conflict(s) across %s" % (
+                        total_create, total_update, total_skip, total_conflict, scope,
+                    )
+                )
+            return summary + caveats + DbasRestoreTask._credential_reentry_suffix(
                 report, is_preview=True
             ) + DbasSyncTask._account_field_convergence_suffix(
                 report, is_preview=True
@@ -1047,7 +1384,9 @@ def remove_sync_target_task(target_id: int) -> None:
         logger.info("[DBAS_SYNC] Removed sync task %s (target deleted)", task_id)
     except Exception as e:
         session.rollback()
-        logger.warning("[DBAS_SYNC] Failed to prune rows for %s: %s", task_id, e)
+        logger.warning(
+            "[DBAS_SYNC] Failed to prune rows for %s: %s", task_id, redact_exception_text(e)
+        )
     finally:
         session.close()
 
@@ -1203,4 +1542,6 @@ def register_sync_target_tasks() -> None:
                     task_id,
                 )
     except Exception as e:  # pragma: no cover — must never break startup
-        logger.exception("[DBAS_SYNC] Failed to register sync target tasks: %s", e)
+        logger.error(
+            "[DBAS_SYNC] Failed to register sync target tasks: %s", redact_exception(e)
+        )

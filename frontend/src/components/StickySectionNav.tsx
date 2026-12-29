@@ -22,6 +22,9 @@ function dropSectionFromHash() {
   window.dispatchEvent(new CustomEvent('ecm:route-replaced', { detail: { hash: window.location.hash } }));
 }
 
+/** Disarms the re-alignment a container's in-flight smooth scroll has armed. */
+const pendingRealign = new WeakMap<HTMLElement, () => void>();
+
 /**
  * Scrolls `target` into view within `container` and nothing else.
  *
@@ -34,12 +37,43 @@ function dropSectionFromHash() {
  *
  * `scroll-margin-top` is read off the target so the offset that `scrollIntoView`
  * used to honour still applies.
+ *
+ * A smooth scroll heads for the absolute destination computed here. If the
+ * layout above the target changes while it runs (Settings' gated load
+ * removing its "Settings loading" banner, measured at 62px), scroll anchoring
+ * corrects scrollTop and the remaining frames undo the correction, leaving the
+ * target off its place (bead enhancedchannelmanager-70yrj). So a smooth scroll
+ * arms one re-alignment for its `scrollend`: instant, and only when the
+ * target's position in the scrolled content moved in the meantime. Reader
+ * input cancels it, so it never fights someone who has taken over the scroll.
  */
 function scrollWithinContainer(container: HTMLElement, target: HTMLElement, behavior: ScrollBehavior) {
   if (typeof container.scrollTo !== 'function') return;
-  const margin = Number.parseFloat(getComputedStyle(target).scrollMarginTop) || 0;
-  const delta = target.getBoundingClientRect().top - container.getBoundingClientRect().top - margin;
-  container.scrollTo({ top: container.scrollTop + delta, behavior });
+  pendingRealign.get(container)?.();
+  const contentOffset = () => {
+    const margin = Number.parseFloat(getComputedStyle(target).scrollMarginTop) || 0;
+    return container.scrollTop + target.getBoundingClientRect().top - container.getBoundingClientRect().top - margin;
+  };
+  const destination = contentOffset();
+  container.scrollTo({ top: destination, behavior });
+  const reachable = Math.max(0, Math.min(container.scrollHeight - container.clientHeight, destination));
+  // An instant scroll is already done, and a no-op scroll fires no scrollend:
+  // a later one would be the reader's.
+  if (behavior !== 'smooth' || Math.abs(container.scrollTop - reachable) < 1) return;
+  const readerInput = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+  const disarm = () => {
+    container.removeEventListener('scrollend', realign);
+    readerInput.forEach((type) => container.removeEventListener(type, disarm));
+    if (pendingRealign.get(container) === disarm) pendingRealign.delete(container);
+  };
+  const realign = () => {
+    disarm();
+    const now = contentOffset();
+    if (Math.abs(now - destination) > 1) container.scrollTo({ top: now, behavior: 'auto' });
+  };
+  container.addEventListener('scrollend', realign);
+  readerInput.forEach((type) => container.addEventListener(type, disarm, { passive: true }));
+  pendingRealign.set(container, disarm);
 }
 
 export function StickySectionNav({
@@ -68,10 +102,32 @@ export function StickySectionNav({
    * A ref, not state: it must survive every re-render without causing one.
    */
   const honouredSection = useRef<string | null>(null);
+  /** What the last discover() published, so an unchanged scan publishes nothing. */
+  const discovered = useRef<{ elements: HTMLElement[]; items: SectionItem[] } | null>(null);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container || placement !== 'rail') return;
+    // The scroll pane, rather than viewport/chrome constants, owns the rail's
+    // available height. Keep this current when the shell or viewport resizes.
+    const measure = () => {
+      const style = getComputedStyle(container);
+      const height = container.clientHeight - parseFloat(style.paddingTop || '0') - parseFloat(style.paddingBottom || '0');
+      container.style.setProperty('--section-nav-available-height', `${Math.max(0, height)}px`);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(container);
+    return () => {
+      observer.disconnect();
+      container.style.removeProperty('--section-nav-available-height');
+    };
+  }, [containerRef, placement]);
 
   const discover = useCallback(() => {
     const container = containerRef.current;
     if (!container) return;
+    const elements: HTMLElement[] = [];
     const next = [...container.querySelectorAll<HTMLElement>(selector)].flatMap((section, index) => {
       const heading = section.querySelector<HTMLElement>('h2, h3');
       const label = section.dataset.sectionLabel || heading?.textContent?.trim();
@@ -81,30 +137,91 @@ export function StickySectionNav({
         || (section.id && !section.id.startsWith('settings-') ? section.id : generatedId);
       section.id = id;
       section.classList.add('sticky-section-target');
+      elements.push(section);
       return [{ id, label }];
     });
+    // The observer below also watches text and attributes (bead 0y596), so it
+    // fires for every text change anywhere in the container, a live counter
+    // included. Publishing a fresh `items` array each time would re-run every
+    // effect keyed on it (scroll listener, ResizeObserver, deep-link logic).
+    // Publish only when what the rail shows, or which elements it tracks,
+    // actually changed.
+    const previous = discovered.current;
+    if (previous
+      && previous.elements.length === elements.length
+      && previous.elements.every((el, i) => el === elements[i]
+        && previous.items[i].id === next[i].id
+        && previous.items[i].label === next[i].label)) {
+      return;
+    }
+    discovered.current = { elements, items: next };
     setItems(next);
-    setActiveId((current) => current || next[0]?.id || '');
+    // A renamed section can carry a new id; keep the highlight on a real entry.
+    setActiveId((current) => (current && next.some((item) => item.id === current)
+      ? current
+      : next[0]?.id || ''));
   }, [containerRef, routeKey, selector]);
 
   useEffect(() => {
+    discovered.current = null;
     discover();
     const observer = new MutationObserver(discover);
-    if (containerRef.current) observer.observe(containerRef.current, { childList: true, subtree: true });
+    if (containerRef.current) {
+      // Text and attribute changes are how a rename reaches the DOM: React
+      // updates a lone text child through nodeValue, and `data-section-*` are
+      // attributes. The filter is deliberately narrow. discover() itself writes
+      // `id` and `class`, which are NOT in it, so its own writes cannot
+      // re-trigger the observer.
+      observer.observe(containerRef.current, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ['data-section-label', 'data-section-id'],
+      });
+    }
     return () => observer.disconnect();
   }, [containerRef, discover]);
 
   useEffect(() => {
     if (items.length === 0) return;
     const root = containerRef.current;
-    const observer = new IntersectionObserver((entries) => {
-      const visible = entries.filter((entry) => entry.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-      if (visible[0]) setActiveId(visible[0].target.id);
-    }, { root, rootMargin: '-72px 0px -65% 0px', threshold: 0 });
-    items.forEach(({ id }) => {
+    if (!root) return;
+    const sections = items.flatMap(({ id }) => {
       const element = document.getElementById(id);
-      if (element) observer.observe(element);
+      return element && root.contains(element) ? [element] : [];
     });
+    let frame = 0;
+    const updateCurrentSection = () => {
+      frame = 0;
+      const top = root.getBoundingClientRect().top;
+      const requested = sections.find(section => section.id === honouredSection.current);
+      if (requested) {
+        const margin = Number.parseFloat(getComputedStyle(requested).scrollMarginTop) || 0;
+        const destination = Math.max(0, Math.min(root.scrollHeight - root.clientHeight,
+          root.scrollTop + requested.getBoundingClientRect().top - top - margin));
+        // Several bottom cards can share a clamped destination. Keep the one
+        // actually chosen there, including after reload or a task-data refresh.
+        if (Math.abs(root.scrollTop - destination) < 1) {
+          setActiveId(requested.id);
+          return;
+        }
+      }
+      // IntersectionObserver entries are only CHANGES, not the visible set.
+      // Read the full current geometry once per scroll frame so direction and
+      // callback history cannot select a newly entering neighbour (.19).
+      // Retain the existing 72px reading boundary below the container top.
+      const current = sections.find(section => section.getBoundingClientRect().bottom > top + 72);
+      if (current) setActiveId(current.id);
+    };
+    const scheduleUpdate = () => {
+      if (!frame) frame = requestAnimationFrame(updateCurrentSection);
+    };
+    root.addEventListener('scroll', scheduleUpdate, { passive: true });
+    const observer = new ResizeObserver(scheduleUpdate);
+    observer.observe(root);
+    sections.forEach(section => observer.observe(section));
+    scheduleUpdate();
     // ONE SHOT PER NAVIGATION, not a standing order.
     //
     // `discover()` returns a FRESH array on every DOM mutation in the
@@ -148,7 +265,11 @@ export function StickySectionNav({
         dropSectionFromHash();
       }
     }
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      root.removeEventListener('scroll', scheduleUpdate);
+      cancelAnimationFrame(frame);
+    };
   }, [containerRef, items]);
 
   useEffect(() => {
@@ -158,12 +279,24 @@ export function StickySectionNav({
     const keepFocusedControlVisible = (event: FocusEvent) => {
       const focused = event.target as HTMLElement | null;
       if (!focused || !container.contains(focused)
-        || focused.closest('.sticky-section-nav, .settings-pending-actions')) return;
+        || focused.closest('.settings-pending-actions')) return;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const nav = container.querySelector<HTMLElement>('.sticky-section-nav');
         const pending = container.querySelector<HTMLElement>('.settings-pending-actions');
         const focusedRect = focused.getBoundingClientRect();
+        if (focused.closest('.sticky-section-nav')) {
+          // Native Tab may reveal only part of a button. Scroll just its list,
+          // including the 2px outline + 2px offset, in either rendered layout.
+          const list = focused.parentElement!;
+          const bounds = list.getBoundingClientRect();
+          // Scroll offsets can be rounded to whole pixels by the browser.
+          if (focusedRect.top < bounds.top + 4) list.scrollTop -= Math.ceil(bounds.top + 4 - focusedRect.top);
+          else if (focusedRect.bottom > bounds.bottom - 4) list.scrollTop += Math.ceil(focusedRect.bottom - bounds.bottom + 4);
+          if (focusedRect.left < bounds.left + 4) list.scrollLeft -= Math.ceil(bounds.left + 4 - focusedRect.left);
+          else if (focusedRect.right > bounds.right - 4) list.scrollLeft += Math.ceil(focusedRect.right - bounds.right + 4);
+          return;
+        }
         // Decide from geometry, not the `placement` prop: the rail reverts to a
         // top bar below a CSS breakpoint, so the prop alone would misdescribe
         // the rendered layout. A nav only bounds the control from above when it

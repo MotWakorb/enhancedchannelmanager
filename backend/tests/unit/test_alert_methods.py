@@ -18,6 +18,23 @@ from alert_methods import (
     _method_registry,
 )
 
+@pytest.fixture(autouse=True)
+def _restore_method_registry():
+    """Put the global method registry back after each test.
+
+    Several tests here call ``_method_registry.clear()``. A method module
+    registers its class once, at first import, so a cleared registry stayed
+    empty for every later test file in the same process: with the shipped
+    method modules already imported (GH #1026 tests import all four at
+    collection), a router suite run after this one found no ``smtp`` or
+    ``ntfy`` type.
+    """
+    saved = dict(_method_registry)
+    yield
+    _method_registry.clear()
+    _method_registry.update(saved)
+
+
 # Type used by probe_failures threshold tests. Other tests call ``_method_registry.clear()``;
 # importing SMTP does not repopulate the registry, so these tests register their own stub.
 _PROBE_FAILURES_THRESHOLD_TEST_TYPE = "probe_failures_threshold_test"
@@ -464,6 +481,37 @@ class TestAlertMethodManager:
         """_should_alert_for_source handles invalid JSON gracefully."""
         result = manager._should_alert_for_source("not valid json", "epg_refresh", 1)
         assert result is True  # Defaults to True
+
+    @pytest.mark.asyncio
+    async def test_channel_selection_keeps_smtp_and_ntfy_independent(self, manager):
+        smtp = MagicMock(method_id=1, name="Email")
+        ntfy = MagicMock(method_id=2, name="ntfy")
+        manager._methods = {1: smtp, 2: ntfy}
+
+        smtp_model = MagicMock(
+            id=1, method_type="smtp", notify_info=True, alert_sources=None
+        )
+        ntfy_model = MagicMock(
+            id=2, method_type="ntfy", notify_info=True, alert_sources=None
+        )
+        session = MagicMock()
+        query = session.query.return_value
+        query.filter.return_value.first.side_effect = [smtp_model, ntfy_model]
+
+        with patch("database.get_session", return_value=session):
+            result = await manager.send_alert(
+                title="Scheduled task",
+                message="Complete",
+                channel_settings={
+                    "send_to_email": True,
+                    "send_to_discord": False,
+                    "send_to_telegram": False,
+                    "send_to_ntfy": False,
+                },
+            )
+
+        assert result == {1: True}
+        assert list(manager._alert_buffer) == [1]
 
     @pytest.mark.asyncio
     async def test_send_alert_probe_failures_threshold_uses_streams_failed_metadata(self):

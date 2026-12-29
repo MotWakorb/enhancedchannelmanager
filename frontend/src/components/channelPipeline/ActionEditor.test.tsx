@@ -129,6 +129,107 @@ describe('ActionEditor', () => {
       expect(screen.getByRole('option', { name: /^update$/i })).toBeInTheDocument();
       expect(screen.getByRole('option', { name: /use existing/i })).toBeInTheDocument();
     });
+
+    // GH #1005: per-rule choice of what to do with the stream's tvg_id.
+    describe('tvg_id_mode selector', () => {
+      const openTvgIdMode = async (user: ReturnType<typeof userEvent.setup>) => {
+        const label = screen.getByText(/tvg-id for new channels/i);
+        const field = label.closest('.action-field')!;
+        const trigger = field.querySelector('.custom-select-trigger') as HTMLElement;
+        await user.click(trigger);
+        return field;
+      };
+
+      it('defaults to inherit and offers both modes', async () => {
+        const user = userEvent.setup();
+        render(
+          <ActionEditor
+            action={{ type: 'create_channel' }}
+            onChange={vi.fn()}
+            onRemove={vi.fn()}
+          />
+        );
+
+        const field = await openTvgIdMode(user);
+        expect(field.textContent).toMatch(/inherit from stream/i);
+        expect(screen.getByRole('option', { name: /inherit from stream/i })).toBeInTheDocument();
+        expect(screen.getByRole('option', { name: /leave empty/i })).toBeInTheDocument();
+      });
+
+      it('sets tvg_id_mode to none when Leave empty is chosen', async () => {
+        const user = userEvent.setup();
+        const onChange = vi.fn();
+        render(
+          <ActionEditor
+            action={{ type: 'create_channel', if_exists: 'skip' }}
+            onChange={onChange}
+            onRemove={vi.fn()}
+          />
+        );
+
+        await openTvgIdMode(user);
+        await user.click(screen.getByRole('option', { name: /leave empty/i }));
+
+        expect(onChange).toHaveBeenCalledWith(
+          expect.objectContaining({ type: 'create_channel', if_exists: 'skip', tvg_id_mode: 'none' })
+        );
+      });
+
+      it('drops tvg_id_mode from the action when Inherit is chosen again', async () => {
+        const user = userEvent.setup();
+        const onChange = vi.fn();
+        render(
+          <ActionEditor
+            action={{ type: 'create_channel', tvg_id_mode: 'none' }}
+            onChange={onChange}
+            onRemove={vi.fn()}
+          />
+        );
+
+        await openTvgIdMode(user);
+        await user.click(screen.getByRole('option', { name: /inherit from stream/i }));
+
+        expect(onChange).toHaveBeenCalledTimes(1);
+        expect(onChange.mock.calls[0][0]).toEqual({ type: 'create_channel' });
+      });
+
+      // PR #1006 review item 1: the trigger must be discoverable by the
+      // visible field name (label htmlFor -> CustomSelect id), in both modes.
+      it('exposes the accessible field name in both modes', async () => {
+        const { rerender } = render(
+          <ActionEditor
+            action={{ type: 'create_channel' }}
+            onChange={vi.fn()}
+            onRemove={vi.fn()}
+          />
+        );
+        const inherit = screen.getByRole('button', { name: /tvg-id for new channels/i });
+        expect(inherit).toHaveTextContent(/inherit from stream/i);
+
+        rerender(
+          <ActionEditor
+            action={{ type: 'create_channel', tvg_id_mode: 'none' }}
+            onChange={vi.fn()}
+            onRemove={vi.fn()}
+          />
+        );
+        const none = screen.getByRole('button', { name: /tvg-id for new channels/i });
+        expect(none).toHaveTextContent(/leave empty/i);
+        expect(screen.getByText(/may still match by channel name/i)).toBeInTheDocument();
+      });
+
+      it('is not rendered for non-create_channel actions', () => {
+        render(
+          <ActionEditor
+            action={{ type: 'create_group' }}
+            onChange={vi.fn()}
+            onRemove={vi.fn()}
+          />
+        );
+
+        expect(screen.queryByText(/tvg-id for new channels/i)).not.toBeInTheDocument();
+      });
+    });
   });
 
   describe('create_group action', () => {
@@ -459,6 +560,58 @@ describe('ActionEditor', () => {
     });
   });
 
+  describe('profile unassignment actions', () => {
+    it('defaults stream-profile removal to selected and exposes an explicit all choice', async () => {
+      const user = userEvent.setup();
+      const onChange = vi.fn();
+      render(
+        <ActionEditor action={{ type: 'skip' }} onChange={onChange} onRemove={vi.fn()} />
+      );
+
+      await user.click(screen.getByRole('combobox', { name: /action type/i }));
+      await user.click(screen.getByRole('option', { name: /remove stream profile/i }));
+
+      expect(onChange).toHaveBeenCalledWith({ type: 'unassign_profile', target: 'selected' });
+    });
+
+    it('renders selected/all semantics for stream-profile removal', () => {
+      render(
+        <ActionEditor
+          action={{ type: 'unassign_profile', target: 'all' }}
+          onChange={vi.fn()}
+          onRemove={vi.fn()}
+        />
+      );
+
+      expect(screen.getByLabelText(/removal target/i)).toBeInTheDocument();
+      expect(screen.getByText(/clear any assigned stream profile/i)).toBeInTheDocument();
+      expect(screen.queryByLabelText(/^stream profile$/i)).not.toBeInTheDocument();
+    });
+
+    it('renders a multi-select only for selected channel-profile removal', () => {
+      const { rerender } = render(
+        <ActionEditor
+          action={{ type: 'unassign_channel_profile', target: 'selected', channel_profile_ids: [1] }}
+          onChange={vi.fn()}
+          onRemove={vi.fn()}
+        />
+      );
+
+      expect(screen.getByText('Channel Profiles')).toBeInTheDocument();
+      expect(screen.getByTestId('channel-profile-removal-hint')).toHaveTextContent(/only the selected/i);
+
+      rerender(
+        <ActionEditor
+          action={{ type: 'unassign_channel_profile', target: 'all' }}
+          onChange={vi.fn()}
+          onRemove={vi.fn()}
+        />
+      );
+      expect(screen.queryByText('Channel Profiles')).not.toBeInTheDocument();
+      expect(screen.getByTestId('channel-profile-removal-hint')).toHaveTextContent(/every channel profile/i);
+    });
+  });
+
   describe('set_channel_number action', () => {
     it('renders channel number input', () => {
       render(
@@ -490,6 +643,27 @@ describe('ActionEditor', () => {
 
       await waitFor(() => {
         expect(onChange).toHaveBeenCalled();
+      });
+    });
+
+    it('offers the provider channel number template variable', async () => {
+      const user = userEvent.setup();
+      const onChange = vi.fn();
+
+      render(
+        <ActionEditor
+          action={{ type: 'set_channel_number' }}
+          onChange={onChange}
+          onRemove={vi.fn()}
+        />
+      );
+
+      await user.click(screen.getByRole('button', { name: 'Show variables' }));
+      await user.click(screen.getByRole('button', { name: /provider_channel_number/i }));
+
+      expect(onChange).toHaveBeenCalledWith({
+        type: 'set_channel_number',
+        value: '{provider_channel_number}',
       });
     });
   });

@@ -1,7 +1,7 @@
 """y3m6o.1 (0152): the UNATTENDED auto-fire path (ChannelPipelineTask) must
 surface a failed-action run as "Completed with Warnings" — a single WARNING,
 never a green "success" toast (the GH #720 hidden-failure class on the 3 AM
-M3U-refresh path) and never a red "Task Failed" error (PO decision: a partial
+M3U-refresh path) and never a red "Task Failed" error (policy decision: a partial
 failure is warnings, not a hard failure).
 
 The engine finalizes a run in which any executed action failed as

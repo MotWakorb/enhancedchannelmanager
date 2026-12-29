@@ -30,7 +30,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 def _run_entrypoint_launch_logic(loop_env_value, extra_env=None):
     """Execute the real launch tail of entrypoint.sh (defaults + whitelist
-    case-block + exec line) in a POSIX shell, with the final ``exec gosu
+    case-block + exec line) in a POSIX shell, with the final ``exec su-exec
     appuser uvicorn`` swapped for an argv dumper.
 
     ``extra_env`` overlays additional environment variables (e.g. the
@@ -48,7 +48,7 @@ def _run_entrypoint_launch_logic(loop_env_value, extra_env=None):
     # ``$ECM_UVICORN`` is resolved at the top of the script (bead
     # enhancedchannelmanager-0oi96) and so is supplied via the harness env
     # below; leaving the expansion in place keeps its quoting under test.
-    exec_prefix = 'exec gosu appuser "$ECM_UVICORN"'
+    exec_prefix = 'exec su-exec appuser "$ECM_UVICORN"'
     assert exec_prefix in tail, "entrypoint.sh launch line moved — update test"
     tail = tail.replace(exec_prefix, 'dump_argv "$ECM_UVICORN"')
     harness = (
@@ -122,6 +122,15 @@ class TestHTTPSSubprocessCommand:
         idx = cmd.index("--loop")
         assert cmd[idx + 1] == "uvloop"
 
+    def test_command_pins_one_worker_even_with_web_concurrency_set(self):
+        # Bead hjtln.20 (review DI20-6): the subprocess inherits os.environ,
+        # and uvicorn takes --workers from $WEB_CONCURRENCY when the flag is
+        # absent. Its per-process state must stay in one process.
+        with patch.dict("os.environ", {"WEB_CONCURRENCY": "4"}):
+            cmd = self._command()
+        assert cmd.count("--workers") == 1
+        assert cmd[cmd.index("--workers") + 1] == "1"
+
 
 class TestEntrypointScript:
     """Behavioral guard: run the real launch logic from entrypoint.sh and
@@ -132,6 +141,15 @@ class TestEntrypointScript:
         assert argv[0] == "uvicorn"
         assert _loop_value(argv) == "asyncio"
         assert warnings == []
+
+    def test_one_worker_is_pinned_even_with_web_concurrency_set(self):
+        # Bead hjtln.20 (review DI20-2): ECM keeps per-process state, such as
+        # the rollback claim and the planned-run lock, that is only correct
+        # in one process. uvicorn takes --workers from $WEB_CONCURRENCY when
+        # the flag is absent, so the exec line pins it.
+        argv, _ = _run_entrypoint_launch_logic(None, {"WEB_CONCURRENCY": "4"})
+        assert argv.count("--workers") == 1
+        assert _arg_value(argv, "--workers") == "1"
 
     def test_env_override_uvloop(self):
         argv, warnings = _run_entrypoint_launch_logic("uvloop")
@@ -177,6 +195,9 @@ _NUMERIC_ARGS = [
     ("ECM_PORT", "--port", "6100"),
     ("ECM_LIMIT_CONCURRENCY", "--limit-concurrency", "100"),
     ("ECM_TIMEOUT_KEEP_ALIVE", "--timeout-keep-alive", "30"),
+    # GH #1206: bounds uvicorn's connection drain so the shutdown hook runs
+    # inside Docker's 10 s stop window (clean_shutdown budget).
+    ("ECM_TIMEOUT_GRACEFUL_SHUTDOWN", "--timeout-graceful-shutdown", "3"),
 ]
 
 
@@ -192,6 +213,7 @@ class TestEntrypointNumericArgs:
         assert _arg_value(argv, "--port") == "6100"
         assert _arg_value(argv, "--limit-concurrency") == "100"
         assert _arg_value(argv, "--timeout-keep-alive") == "30"
+        assert _arg_value(argv, "--timeout-graceful-shutdown") == "3"
         assert warnings == []
 
     @pytest.mark.parametrize("var,flag,_default", _NUMERIC_ARGS)
@@ -256,6 +278,56 @@ class TestEntrypointNumericArgs:
         assert f'{flag} "${{{var}}}"' in script, (
             f"entrypoint.sh {flag} expansion must be double-quoted"
         )
+
+
+class TestGracefulShutdownTimeout:
+    """GH #1206: every ECM uvicorn launch bounds its connection drain, so the
+    lifespan shutdown hook (which records in-flight Channel Pipeline runs and
+    writes the clean-shutdown marker) starts well inside Docker's default
+    10 s stop timeout. All launch points share one value."""
+
+    def test_entrypoint_default_matches_budget(self):
+        from clean_shutdown import UVICORN_GRACEFUL_SHUTDOWN_SECONDS
+
+        argv, _ = _run_entrypoint_launch_logic(None)
+        assert _arg_value(argv, "--timeout-graceful-shutdown") == str(
+            UVICORN_GRACEFUL_SHUTDOWN_SECONDS
+        )
+
+    def test_dev_dockerfile_bounds_drain(self):
+        from clean_shutdown import UVICORN_GRACEFUL_SHUTDOWN_SECONDS
+
+        dockerfile = (BACKEND_DIR.parent / "Dockerfile.dev").read_text()
+        cmd = next(line for line in dockerfile.splitlines() if line.startswith("CMD"))
+        assert f'"--timeout-graceful-shutdown", "{UVICORN_GRACEFUL_SHUTDOWN_SECONDS}"' in cmd
+
+    def test_dev_main_bounds_drain(self):
+        source = (BACKEND_DIR / "main.py").read_text()
+        main_block = source.split('if __name__ == "__main__":', 1)[1]
+        assert "timeout_graceful_shutdown=UVICORN_GRACEFUL_SHUTDOWN_SECONDS" in main_block
+
+    def test_https_child_drains_inside_its_stop_wait(self):
+        from clean_shutdown import (
+            HTTPS_CHILD_GRACEFUL_SHUTDOWN_SECONDS,
+            HTTPS_STOP_WAIT_SECONDS,
+        )
+
+        cmd = HTTPSServerManager()._get_uvicorn_command(
+            6143, TLS_DIR / "cert.pem", TLS_DIR / "key.pem",
+        )
+        value = int(cmd[cmd.index("--timeout-graceful-shutdown") + 1])
+        assert value == HTTPS_CHILD_GRACEFUL_SHUTDOWN_SECONDS
+        assert value < HTTPS_STOP_WAIT_SECONDS
+
+    def test_worst_case_budget_fits_docker_stop_window(self):
+        import clean_shutdown as cs
+
+        worst = (
+            cs.UVICORN_GRACEFUL_SHUTDOWN_SECONDS
+            + cs.HTTPS_STOP_WAIT_SECONDS + cs.HTTPS_KILL_WAIT_SECONDS
+            + cs.ACTIVE_TASK_GRACE_SECONDS
+        )
+        assert worst < cs.DOCKER_DEFAULT_STOP_TIMEOUT_SECONDS
 
 
 class TestDevMainInvocation:

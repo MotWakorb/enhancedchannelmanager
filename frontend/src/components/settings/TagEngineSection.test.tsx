@@ -34,6 +34,7 @@ vi.mock('../../services/api', () => ({
 }));
 
 import * as api from '../../services/api';
+import { HttpError } from '../../services/httpClient';
 
 const group = {
   id: 1,
@@ -166,6 +167,55 @@ describe('TagEngineSection — test panel (bead hq3de.f)', () => {
     expect(within(dialog).getByRole('button', { name: 'Close' })).toBeDisabled();
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(dialog).toBeInTheDocument();
+  });
+
+  // Bead f88y3.8: tag writes are admin-only when auth is enabled, and the
+  // buttons still render for a non-admin. The refusal must say why.
+  it('names the missing role when creating a group is refused with 403', async () => {
+    vi.mocked(api.createTagGroup).mockRejectedValue(
+      new HttpError('Admin access required', 403, 'Admin access required'),
+    );
+    render(<TagEngineSection />);
+    await waitFor(() => screen.getByText('US Networks'));
+    fireEvent.click(screen.getByRole('button', { name: /New Group/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Create Tag Group' });
+    fireEvent.change(within(dialog).getByPlaceholderText('e.g., Custom Tags'), { target: { value: 'Synthetic group' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create Group' }));
+
+    await waitFor(() => {
+      expect(mockError).toHaveBeenCalledWith(
+        'Failed to create tag group: administrator access is required', 'Tags',
+      );
+    });
+  });
+
+  it('names the missing role inline when toggling a tag is refused with 403', async () => {
+    vi.mocked(api.updateTag).mockRejectedValue(
+      new HttpError('Admin access required', 403, 'Admin access required'),
+    );
+    render(<TagEngineSection />);
+    await waitFor(() => screen.getByText('US Networks'));
+    fireEvent.click(screen.getByText('US Networks'));
+    await waitFor(() => screen.getByText('ESPN'));
+    fireEvent.click(screen.getByText('ESPN'));
+
+    expect(
+      await screen.findByText('Failed to update tag: administrator access is required'),
+    ).toBeInTheDocument();
+  });
+
+  it('keeps the generic message for a non-403 failure', async () => {
+    vi.mocked(api.createTagGroup).mockRejectedValue(new HttpError('Internal server error', 500));
+    render(<TagEngineSection />);
+    await waitFor(() => screen.getByText('US Networks'));
+    fireEvent.click(screen.getByRole('button', { name: /New Group/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Create Tag Group' });
+    fireEvent.change(within(dialog).getByPlaceholderText('e.g., Custom Tags'), { target: { value: 'Synthetic group' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create Group' }));
+
+    await waitFor(() => {
+      expect(mockError).toHaveBeenCalledWith('Failed to create tag group', 'Tags');
+    });
   });
 
   it('names import and blocks every dismissal while import is pending', async () => {

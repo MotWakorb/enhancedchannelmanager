@@ -4,17 +4,32 @@ SMTP Email Alert Method.
 Sends notifications via email using the shared SMTP settings from Email Settings.
 This alert method only configures recipients and alert filters - SMTP server
 configuration is centralized in Settings > Email Settings.
+
+Every connection goes through :func:`security.smtp_outbound.open_smtp`, which
+holds the SMTP host to the outbound address policy and connects to the address
+it checked (bead nnqqz).
 """
 import logging
 import smtplib
 import ssl
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
+from html import escape as _escape_html
 from typing import Any, Dict, List, Tuple
 
 import safe_regex  # bd-eio04.x: ReDoS-guarded wrapper for stdlib re
 from alert_methods import AlertMethod, AlertMessage, register_method
 from config import get_settings
+from log_utils import redact_exception, redact_exception_text
+from security import ssrf
+from security.smtp_outbound import (
+    SMTP_HOST_SUBJECT,
+    SMTPCancelScope,
+    close_smtp,
+    open_smtp,
+    run_smtp_in_thread,
+    smtp_failure_log_text,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -152,22 +167,24 @@ class SMTPMethod(AlertMethod):
         <body>
             <div class="container">
                 <div class="header">
-                    <h2>{self.get_emoji(message.notification_type)} {message.title or 'Notification'}</h2>
+                    <h2>{self.get_emoji(message.notification_type)} {_escape_html(message.title or 'Notification')}</h2>
                 </div>
                 <div class="body">
-                    <div class="message">{message.message.replace(chr(10), '<br>')}</div>
+                    <div class="message">{_escape_html(message.message).replace(chr(10), '<br>')}</div>
         """
 
         if message.metadata:
             html += '<div class="metadata">'
             for key, value in message.metadata.items():
                 if isinstance(value, (str, int, float, bool)):
-                    html += f'<div class="metadata-item"><strong>{key.replace("_", " ").title()}:</strong> {value}</div>'
+                    # Title-case before escaping: title() would corrupt entities such as &amp;.
+                    label = _escape_html(key.replace("_", " ").title())
+                    html += f'<div class="metadata-item"><strong>{label}:</strong> {_escape_html(str(value))}</div>'
             html += '</div>'
 
         html += f"""
                     <div class="footer">
-                        Sent from Enhanced Channel Manager{' - ' + message.source if message.source else ''}<br>
+                        Sent from Enhanced Channel Manager{' - ' + _escape_html(message.source) if message.source else ''}<br>
                         {message.timestamp.strftime('%Y-%m-%d %H:%M:%S UTC')}
                     </div>
                 </div>
@@ -239,41 +256,59 @@ class SMTPMethod(AlertMethod):
         use_tls = smtp_config["use_tls"]
         use_ssl = smtp_config["use_ssl"]
 
-        try:
-            # Connect to SMTP server
-            if use_ssl:
-                context = ssl.create_default_context()
-                server = smtplib.SMTP_SSL(smtp_host, smtp_port, context=context, timeout=10)
-            else:
-                server = smtplib.SMTP(smtp_host, smtp_port, timeout=10)
+        def deliver(scope: SMTPCancelScope) -> None:
+            # Bead nnqqz: refused hosts raise SSRFError before any socket.
+            server = scope.attach(open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=10))
 
             try:
                 if use_tls and not use_ssl:
+                    scope.checkpoint()
                     server.starttls(context=ssl.create_default_context())
 
                 # Read credentials just before login to keep them out of log scope
                 _user = smtp_config.get("smtp_user") or None
                 _pass = smtp_config.get("smtp_password") or None
                 if _user and _pass:
+                    scope.checkpoint()
                     server.login(_user, _pass)
                 del _user, _pass
 
                 logger.debug("[ALERTS-SMTP] SMTP method %s: Sending to %s recipient(s)", self.name, len(to_emails))
+                scope.checkpoint()
                 server.sendmail(from_email, to_emails, msg.as_string())
-                logger.info("[ALERTS-SMTP] SMTP method %s: Email sent to %s recipient(s)", self.name, len(to_emails))
-                return True
-
             finally:
-                server.quit()
+                close_smtp(server)
 
+        try:
+            # smtplib blocks for up to the timeout on a slow server; a worker
+            # thread keeps the event loop serving requests (bead iuq84), and
+            # stops if this send is cancelled (bead t68y7).
+            await run_smtp_in_thread(deliver)
+            logger.info("[ALERTS-SMTP] SMTP method %s: Email sent to %s recipient(s)", self.name, len(to_emails))
+            return True
+
+        except ssrf.SSRFError:
+            logger.error(
+                "[ALERTS-SMTP] SMTP method %s: SMTP host refused by the outbound address policy",
+                self.name,
+            )
+            return False
+        # Bead v6i92: a server refusal is logged by its reply code only; its
+        # reply text and the recipient addresses stay out of the log.
         except smtplib.SMTPAuthenticationError as e:
-            logger.error("[ALERTS-SMTP] SMTP method %s: Authentication failed: %s", self.name, e)
+            logger.error(
+                "[ALERTS-SMTP] SMTP method %s: Authentication failed: %s",
+                self.name, smtp_failure_log_text(e),
+            )
             return False
         except smtplib.SMTPException as e:
-            logger.error("[ALERTS-SMTP] SMTP method %s: SMTP error: %s", self.name, e)
+            logger.error(
+                "[ALERTS-SMTP] SMTP method %s: SMTP error: %s",
+                self.name, smtp_failure_log_text(e) or redact_exception_text(e),
+            )
             return False
         except Exception as e:
-            logger.exception("[ALERTS-SMTP] SMTP method %s: Unexpected error: %s", self.name, e)
+            logger.error("[ALERTS-SMTP] SMTP method %s: Unexpected error: %s", self.name, redact_exception(e))
             return False
 
     async def test_connection(self) -> tuple[bool, str]:
@@ -295,38 +330,42 @@ class SMTPMethod(AlertMethod):
         smtp_user = smtp_config["smtp_user"]
         smtp_password = smtp_config["smtp_password"]
 
-        try:
-            if use_ssl:
-                context = ssl.create_default_context()
-                server = smtplib.SMTP_SSL(smtp_host, smtp_port, context=context, timeout=10)
-            else:
-                server = smtplib.SMTP(smtp_host, smtp_port, timeout=10)
+        def probe(scope: SMTPCancelScope) -> None:
+            # Bead nnqqz: refused hosts raise SSRFError before any socket.
+            server = scope.attach(open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=10))
 
             try:
                 if use_tls and not use_ssl:
+                    scope.checkpoint()
                     server.starttls(context=ssl.create_default_context())
 
                 if smtp_user and smtp_password:
+                    scope.checkpoint()
                     server.login(smtp_user, smtp_password)
-
-                # Send test message
-                test_message = AlertMessage(
-                    title="Connection Test",
-                    message="This is a test message from Enhanced Channel Manager. "
-                            "If you see this, your email alert is configured correctly!",
-                    notification_type="info",
-                    source="ECM Alert Test",
-                )
-
-                success = await self.send(test_message)
-                if success:
-                    return True, f"Test email sent to {', '.join(to_emails)}"
-                else:
-                    return False, "Connected but failed to send test email"
-
             finally:
-                server.quit()
+                close_smtp(server)
 
+        try:
+            # Connect and log in off the event loop (bead iuq84), then send
+            # the test message through send(), which opens its own connection.
+            await run_smtp_in_thread(probe)
+
+            test_message = AlertMessage(
+                title="Connection Test",
+                message="This is a test message from Enhanced Channel Manager. "
+                        "If you see this, your email alert is configured correctly!",
+                notification_type="info",
+                source="ECM Alert Test",
+            )
+
+            success = await self.send(test_message)
+            if success:
+                return True, f"Test email sent to {', '.join(to_emails)}"
+            else:
+                return False, "Connected but failed to send test email"
+
+        except ssrf.SSRFError as exc:
+            return False, f"{ssrf.refusal_operator_text(SMTP_HOST_SUBJECT, exc)}."
         except smtplib.SMTPAuthenticationError:
             return False, "SMTP authentication failed - check Email Settings"
         except smtplib.SMTPConnectError:
@@ -334,7 +373,17 @@ class SMTPMethod(AlertMethod):
         except TimeoutError:
             return False, f"Connection timed out - check Email Settings"
         except Exception as e:
-            return False, f"Error: {str(e)}"
+            # An SMTP server's reply can echo the account or more (security
+            # review F3): fixed message out, scrubbed detail to the log.
+            reply = smtp_failure_log_text(e)
+            if reply is not None:
+                logger.warning("[ALERTS-SMTP] Connection test for %s failed: %s", self.name, reply)
+            else:
+                logger.warning(
+                    "[ALERTS-SMTP] Connection test for %s failed: %s: %s",
+                    self.name, type(e).__name__, redact_exception_text(e),
+                )
+            return False, "SMTP test failed - check Email Settings; see the backend log"
 
     async def send_digest(self, messages: List[AlertMessage]) -> bool:
         """Send a digest of multiple messages as a nicely formatted email."""
@@ -396,30 +445,44 @@ class SMTPMethod(AlertMethod):
         smtp_user = smtp_config["smtp_user"] or None
         smtp_password = smtp_config["smtp_password"] or None
 
-        try:
-            if use_ssl:
-                context = ssl.create_default_context()
-                server = smtplib.SMTP_SSL(smtp_host, smtp_port, context=context, timeout=10)
-            else:
-                server = smtplib.SMTP(smtp_host, smtp_port, timeout=10)
+        def deliver(scope: SMTPCancelScope) -> None:
+            # Bead nnqqz: refused hosts raise SSRFError before any socket.
+            server = scope.attach(open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=10))
 
             try:
                 if use_tls and not use_ssl:
+                    scope.checkpoint()
                     server.starttls(context=ssl.create_default_context())
 
                 if smtp_user and smtp_password:
+                    scope.checkpoint()
                     server.login(smtp_user, smtp_password)
 
                 logger.debug("[ALERTS-SMTP] SMTP method %s: Sending digest with %s alerts", self.name, len(messages))
+                scope.checkpoint()
                 server.sendmail(from_email, to_emails, msg.as_string())
-                logger.info("[ALERTS-SMTP] SMTP method %s: Digest sent with %s alerts", self.name, len(messages))
-                return True
-
             finally:
-                server.quit()
+                close_smtp(server)
 
+        try:
+            # Off the event loop, as in send() (beads iuq84, t68y7).
+            await run_smtp_in_thread(deliver)
+            logger.info("[ALERTS-SMTP] SMTP method %s: Digest sent with %s alerts", self.name, len(messages))
+            return True
+
+        except ssrf.SSRFError:
+            logger.error(
+                "[ALERTS-SMTP] SMTP method %s: digest not sent, SMTP host refused by the "
+                "outbound address policy",
+                self.name,
+            )
+            return False
         except Exception as e:
-            logger.exception("[ALERTS-SMTP] SMTP method %s: Failed to send digest: %s", self.name, e)
+            # Bead v6i92: a server refusal by its reply code only, as in send().
+            logger.error(
+                "[ALERTS-SMTP] SMTP method %s: Failed to send digest: %s",
+                self.name, smtp_failure_log_text(e) or redact_exception(e),
+            )
             return False
 
     def _build_html_digest(self, messages: List[AlertMessage], counts: dict) -> str:
@@ -481,11 +544,11 @@ class SMTPMethod(AlertMethod):
 
         for message in messages:
             emoji = self.get_emoji(message.notification_type)
-            alert_class = f"alert-{message.notification_type}"
+            alert_class = _escape_html(f"alert-{message.notification_type}")
             html += f"""
                     <div class="alert-item {alert_class}">
-                        <div class="alert-title">{emoji} {message.title or 'Notification'}</div>
-                        <div class="alert-message">{message.message}</div>
+                        <div class="alert-title">{emoji} {_escape_html(message.title or 'Notification')}</div>
+                        <div class="alert-message">{_escape_html(message.message)}</div>
                     </div>
             """
 

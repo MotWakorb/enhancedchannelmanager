@@ -93,15 +93,88 @@ function makeCleanupTask(configOverrides: Record<string, unknown> = {}): TaskSta
       auto_creation_blob_days: 30,
       health_checks_days: 7,
       notifications_days: 30,
+      event_sync_review_retention_days: 0,
       vacuum_db: true,
       ...configOverrides,
     },
   };
 }
 
+function makeStreamProbeTask(): TaskStatus {
+  return {
+    ...makeCleanupTask(),
+    task_id: 'stream_probe',
+    task_name: 'Stream Probe',
+    task_description: 'Probe streams',
+    config: {},
+  };
+}
+
+function makeEpgEventProbeTask(): TaskStatus {
+  return {
+    ...makeCleanupTask(),
+    task_id: 'epg_event_probe',
+    task_name: 'EPG Event Probe',
+    task_description: 'Probe streams when matching EPG events start',
+    enabled: false,
+    config: {},
+  };
+}
+
 describe('TaskEditorModal — bd-ia28g retention fields', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('renders and persists the EPG event probe title expression and reorder choice', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getTaskParameterSchema).mockResolvedValue({
+      task_id: 'epg_event_probe',
+      description: 'EPG event probe parameters',
+      parameters: [
+        { name: 'title_pattern', type: 'string', label: 'Title match expression', description: 'Regular expression matched against active EPG titles', required: true },
+        { name: 'allow_reorder_after_probe', type: 'boolean', label: 'Allow stream reordering', description: 'Reorder after probing', default: true },
+      ],
+    });
+    const createSchedule = vi.spyOn(api, 'createTaskSchedule').mockResolvedValue(undefined as never);
+
+    render(<TaskEditorModal task={makeEpgEventProbeTask()} onClose={vi.fn()} onSaved={vi.fn()} openAddSchedule />);
+    const dialog = await screen.findByRole('dialog', { name: 'Add Schedule' });
+    const expression = within(dialog).getByRole('textbox', { name: 'Title match expression' });
+    const save = within(dialog).getByRole('button', { name: /add schedule/i });
+    expect(save).toBeDisabled();
+
+    await user.type(expression, 'Premier League');
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Allow stream reordering' }));
+    await user.click(save);
+
+    await waitFor(() => expect(createSchedule).toHaveBeenCalledWith(
+      'epg_event_probe',
+      expect.objectContaining({
+        parameters: {
+          title_pattern: 'Premier League',
+          allow_reorder_after_probe: false,
+        },
+      }),
+    ));
+  });
+
+  it('does not echo untouched invocation config into the parent task PATCH', async () => {
+    const user = userEvent.setup();
+    const updateTask = vi.mocked(api.updateTask);
+    const task = makeEpgEventProbeTask();
+    task.config = {
+      title_pattern: null,
+      allow_reorder_after_probe: true,
+    };
+
+    render(<TaskEditorModal task={task} onClose={vi.fn()} onSaved={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: 'Save Changes' }));
+
+    await waitFor(() => expect(updateTask).toHaveBeenCalledWith(
+      'epg_event_probe',
+      expect.not.objectContaining({ config: expect.anything() }),
+    ));
   });
 
   it('blocks every parent dismissal affordance while the task save is unresolved', async () => {
@@ -160,6 +233,53 @@ describe('TaskEditorModal — bd-ia28g retention fields', () => {
     await user.click(cancel);
     await user.keyboard('{Escape}');
     expect(screen.getByRole('dialog', { name: 'Edit Schedule' })).toBe(dialog);
+  });
+
+  it('merges task defaults into a partial Stream Probe schedule while stored values win', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getTaskParameterSchema).mockResolvedValue({
+      task_id: 'stream_probe',
+      description: 'Stream Probe parameters',
+      parameters: [
+        { name: 'channel_groups', type: 'number_array', label: 'Channel Groups', description: 'Groups', default: [], source: 'channel_groups' },
+        { name: 'allow_reorder_after_probe', type: 'boolean', label: 'Allow stream reordering', description: 'Reorder', default: true },
+        { name: 'timeout', type: 'number', label: 'Timeout', description: 'Timeout', default: 30 },
+        { name: 'max_concurrent', type: 'number', label: 'Max Concurrent', description: 'Concurrency', default: 3 },
+      ],
+    });
+    vi.mocked(api.getChannelGroups).mockResolvedValue([
+      { id: 7, name: 'Sports', channel_count: 4, is_auto_sync: false },
+    ] as Awaited<ReturnType<typeof api.getChannelGroups>>);
+    vi.mocked(api.getSettings).mockResolvedValue({
+      stream_probe_timeout: 45,
+      max_concurrent_probes: 9,
+    } as Awaited<ReturnType<typeof api.getSettings>>);
+    vi.mocked(api.getTaskSchedules).mockResolvedValue({ schedules: [{
+      id: 8, task_id: 'stream_probe', name: 'Partial', enabled: true, schedule_type: 'daily',
+      schedule_time: '03:00', timezone: 'UTC', interval_seconds: null, days_of_week: null,
+      day_of_month: null, week_parity: null, parameters: { timeout: 77 }, next_run_at: null,
+      last_run_at: null, description: '', created_at: '', updated_at: null,
+    }] });
+    const updateSchedule = vi.spyOn(api, 'updateTaskSchedule').mockResolvedValue(undefined as never);
+
+    render(<TaskEditorModal task={makeStreamProbeTask()} onClose={vi.fn()} onSaved={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: 'Edit schedule' }));
+    await user.click(within(screen.getByRole('dialog', { name: 'Edit Schedule' })).getByRole(
+      'button', { name: /update schedule/i },
+    ));
+
+    await waitFor(() => expect(updateSchedule).toHaveBeenCalledWith(
+      'stream_probe',
+      8,
+      expect.objectContaining({
+        parameters: {
+          channel_groups: [7],
+          allow_reorder_after_probe: true,
+          timeout: 77,
+          max_concurrent: 9,
+        },
+      }),
+    ));
   });
 
   it('renders the channel pipeline BLOB retention input with the config value', async () => {
@@ -239,6 +359,33 @@ describe('TaskEditorModal — bd-ia28g retention fields', () => {
           auto_creation_blob_days: 90,
         }),
       })
+    );
+  });
+
+  it('renders Event Sync review retention disabled by default and saves days', async () => {
+    const user = userEvent.setup();
+    render(
+      <TaskEditorModal
+        task={makeCleanupTask()}
+        onClose={() => {}}
+        onSaved={() => {}}
+      />
+    );
+
+    const input = await screen.findByRole('spinbutton', {
+      name: /event sync pending review retention/i,
+    });
+    expect(input).toHaveValue(0);
+    expect(input).toHaveAttribute('min', '0');
+    expect(input).toHaveAttribute('max', '3650');
+    fireEvent.change(input, { target: { value: '45' } });
+    await user.click(screen.getByRole('button', { name: /save changes/i }));
+
+    expect(api.updateTask).toHaveBeenCalledWith(
+      'cleanup',
+      expect.objectContaining({
+        config: expect.objectContaining({ event_sync_review_retention_days: 45 }),
+      }),
     );
   });
 });

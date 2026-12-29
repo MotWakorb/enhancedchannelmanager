@@ -2,7 +2,7 @@ import type { Channel, ChannelSnapshot } from '../types';
 
 /**
  * Helper to create a snapshot from a channel.
- * Used by edit mode and change history to capture channel state.
+ * Used by Edit Mode to capture channel state.
  */
 export function createSnapshot(channel: Channel): ChannelSnapshot {
   return {
@@ -13,3 +13,4 @@ export function createSnapshot(channel: Channel): ChannelSnapshot {
     streams: [...channel.streams],
   };
 }
+

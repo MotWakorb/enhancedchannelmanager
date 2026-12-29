@@ -75,6 +75,7 @@ import {
   selectionIsBuiltinDefaults,
 } from './eventSyncDefaults';
 import { stableStringify } from '../../utils/configDirty';
+import { activeWindowZoneHint, operatorZoneLabel } from '../../utils/operatorTime';
 import './EventSyncRuleEditor.css';
 
 /** The four wizard steps. */
@@ -110,6 +111,11 @@ export interface EventSyncRuleEditorProps {
    * discarding a half-configured rule. Called with null on unmount.
    */
   onRegisterClose?: (attemptClose: (() => void) | null) => void;
+  /**
+   * Settings `user_timezone` (IANA name; empty means UTC). The active date
+   * window is read as calendar days in this zone (bead oo2mx).
+   */
+  userTimezone?: string;
 }
 
 interface GroupPatternDraft {
@@ -279,7 +285,9 @@ export function EventSyncRuleEditor({
   onCancel,
   isLoading = false,
   onRegisterClose,
+  userTimezone = '',
 }: EventSyncRuleEditorProps) {
+  const windowZone = operatorZoneLabel(userTimezone);
   const id = useId();
   const config = rule?.event_sync_config ?? null;
 
@@ -343,6 +351,7 @@ export function EventSyncRuleEditor({
   // Phase 2 opt-in (ti939.3.1): unattended auto-run on the refresh
   // watermark. Default OFF — the backend treats an absent key as false.
   const [autoRun, setAutoRun] = useState(config?.auto_run ?? false);
+  const [detachStaleStreams, setDetachStaleStreams] = useState(config?.detach_stale_streams ?? false);
   // bead y8yby: refresh the rule's M3U providers before a MANUAL run (live Run
   // AND dry-run Test). Default OFF — the backend treats an absent key as false.
   // With it on, Test is no longer zero-write (it triggers a real refresh).
@@ -394,6 +403,14 @@ export function EventSyncRuleEditor({
   const [streamSortOrder, setStreamSortOrder] = useState<'asc' | 'desc'>(
     rule?.stream_sort_order === 'asc' ? 'asc' : 'desc'
   );
+  // bead g73sm: keep the auto-sync master stream first during the sort.
+  // null = no explicit value: the backend then follows parse_master_from_stream,
+  // so the checkbox shows that derived value and the key stays omitted.
+  const [pinMasterStreamFirst, setPinMasterStreamFirst] = useState<boolean | null>(
+    typeof config?.pin_master_stream_first === 'boolean' ? config.pin_master_stream_first : null
+  );
+  const effectivePinMasterStreamFirst = pinMasterStreamFirst ?? parseMasterFromStream;
+  const pinMasterCheckboxRef = useRef<HTMLInputElement>(null);
 
   // Reference data
   const [channelGroups, setChannelGroups] = useState<{ id: number; name: string }[]>([]);
@@ -588,10 +605,16 @@ export function EventSyncRuleEditor({
     return [...ids].map(groupId => ({ id: groupId, name: groupName(groupId) }));
   }, [masterScope, secondaryScopes, groupName]);
 
+  // bead e0mbg: the one validation owned by Step 1's date fields. Derived so
+  // the inputs' aria-invalid, the inline message, the Review row and the
+  // Save-time focus routing all read the same fact.
+  const dateWindowError: string | null =
+    activeFrom && activeUntil && activeUntil < activeFrom
+      ? 'End date must be on or after start date'
+      : null;
+
   const validationError: string | null = (() => {
-    if (activeFrom && activeUntil && activeUntil < activeFrom) {
-      return 'End date must be on or after start date';
-    }
+    if (dateWindowError) return dateWindowError;
     if (masterScope == null) return 'Pick a master group first';
     // bead 3ux85: no separate secondary is required when the master group is
     // itself the stream source (include_master_group_streams) — the
@@ -664,6 +687,9 @@ export function EventSyncRuleEditor({
     if (autoRun || config?.auto_run != null) {
       built.auto_run = autoRun;
     }
+    if (detachStaleStreams || config?.detach_stale_streams != null) {
+      built.detach_stale_streams = detachStaleStreams;
+    }
     // bead y8yby: emit refresh_providers_before_run when checked, and preserve
     // an explicit stored value (the backend validator fills the key on save).
     // A legacy config without the key stays without it while the box is
@@ -703,6 +729,12 @@ export function EventSyncRuleEditor({
     // value (absent means false on the backend).
     if (parseMasterFromStream || config?.parse_master_from_stream != null) {
       built.parse_master_from_stream = parseMasterFromStream;
+    }
+    // bead g73sm: emit only an explicit operator choice. Absent means "follow
+    // parse_master_from_stream" on the backend, so the default is never
+    // written (writing it would freeze the derived value).
+    if (pinMasterStreamFirst !== null) {
+      built.pin_master_stream_first = pinMasterStreamFirst;
     }
     // bead ti939.4.1: emit promotion keys when enabled; preserve explicit
     // stored values (an untouched legacy config stays without the keys —
@@ -814,7 +846,9 @@ export function EventSyncRuleEditor({
     setPreviewLoading(true);
     setPreviewError(null);
     try {
-      const response = await previewEventSync({ event_sync_config: builtConfig });
+      const response = await previewEventSync({ event_sync_config: builtConfig,
+        ...(builtConfig.detach_stale_streams && rule?.id ? { cleanup_rule_id: rule.id } : {}),
+      });
       setPreview(response);
     } catch (err) {
       setPreviewError(err instanceof Error ? err.message : 'Preview failed');
@@ -832,6 +866,12 @@ export function EventSyncRuleEditor({
     }
     if (validationError) {
       setSaveError(validationError);
+      // bead e0mbg: a date-window error belongs to Step 1's End date field;
+      // it must not fall through to the Matching step below.
+      if (dateWindowError) {
+        navigateToField(1, `${id}-active-until`);
+        return;
+      }
       // Save-from-Review (and edit-mode Save on any step): jump to the step
       // that owns the offending field and focus its heading.
       const targetsScope =
@@ -946,6 +986,7 @@ export function EventSyncRuleEditor({
       thresholdText !== (config?.attach_threshold ?? EVENT_ATTACH_FLOOR).toFixed(2) ||
       enforceTimeWindow !== (config?.enforce_time_window ?? true) ||
       autoRun !== (config?.auto_run ?? false) ||
+      detachStaleStreams !== (config?.detach_stale_streams ?? false) ||
       refreshProvidersBeforeRun !== (config?.refresh_providers_before_run ?? false) ||
       includeMasterGroupStreams !== (config?.include_master_group_streams ?? false) ||
       assumeCurrentDate !== (config?.assume_current_date ?? false) ||
@@ -955,15 +996,18 @@ export function EventSyncRuleEditor({
       promoteTargetGroupId !== (config?.promote_target_group_id ?? null) ||
       dummyEpgProfileId !== (config?.dummy_epg_profile_id ?? null) ||
       streamSortField !== (rule?.stream_sort_field ?? '') ||
-      streamSortOrder !== (rule?.stream_sort_order === 'asc' ? 'asc' : 'desc')
+      streamSortOrder !== (rule?.stream_sort_order === 'asc' ? 'asc' : 'desc') ||
+      pinMasterStreamFirst !== (
+        typeof config?.pin_master_stream_first === 'boolean' ? config.pin_master_stream_first : null
+      )
     );
   }, [
     name, description, enabled, activeFrom, activeUntil, masterScope, secondaryScopes, selectedPatternIds,
     customShared, groupOverrides, timeWindowText, thresholdText, enforceTimeWindow,
-    autoRun, refreshProvidersBeforeRun, includeMasterGroupStreams, assumeCurrentDate,
+    autoRun, detachStaleStreams, refreshProvidersBeforeRun, includeMasterGroupStreams, assumeCurrentDate,
     demoteStaleDateless, parseMasterFromStream, promoteUnmatched,
     promoteTargetGroupId, dummyEpgProfileId, config, rule,
-    initial, customSharedMeta, streamSortField, streamSortOrder,
+    initial, customSharedMeta, streamSortField, streamSortOrder, pinMasterStreamFirst,
   ]);
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
@@ -1059,6 +1103,7 @@ export function EventSyncRuleEditor({
           <> <strong>Refreshes this rule&apos;s M3U providers before each
           manual Run/Test</strong> (so Test is no longer zero-write).</>
         )}
+        {detachStaleStreams && <> <strong>Detaches proven stale cross-account attachments made by this rule.</strong></>}
         {includeMasterGroupStreams && secCount > 0 && (
           <> Also matches the master group&apos;s own streams.</>
         )}
@@ -1073,7 +1118,8 @@ export function EventSyncRuleEditor({
         {streamSortField && (
           <>
             {' '}Orders each master channel&apos;s streams by{' '}
-            {STREAM_SORT_LABELS[streamSortField] || streamSortField} on every run.
+            {STREAM_SORT_LABELS[streamSortField] || streamSortField}
+            {effectivePinMasterStreamFirst ? ', keeping the auto-sync stream first,' : ''} on every run.
           </>
         )}
       </>
@@ -1086,11 +1132,13 @@ export function EventSyncRuleEditor({
     currentTimeWindow,
     currentThreshold,
     autoRun,
+    detachStaleStreams,
     refreshProvidersBeforeRun,
     assumeCurrentDate,
     demoteStaleDateless,
     dummyEpgProfileId,
     streamSortField,
+    effectivePinMasterStreamFirst,
     groupName,
   ]);
 
@@ -1171,6 +1219,10 @@ export function EventSyncRuleEditor({
   // Persistent, step-reactive impact block (bead m1s38.1). All client-side and
   // instant — no server round-trips (the Preview panel below is the only
   // server dry-run).
+  const windowDescribedBy = dateWindowError
+    ? `${id}-active-window-error ${id}-active-window-hint`
+    : `${id}-active-window-hint`;
+
   const impactBlock: ReactNode = (() => {
     if (currentStep === 1) {
       if (masterScope == null) {
@@ -1235,6 +1287,8 @@ export function EventSyncRuleEditor({
       const chips: ReactNode[] = [];
       if (autoRun)
         chips.push(<span key="ar" className="badge badge-sm badge-warning">Auto-run</span>);
+      if (detachStaleStreams)
+        chips.push(<span key="cleanup" className="badge badge-sm badge-warning">Stale attachment cleanup</span>);
       if (refreshProvidersBeforeRun)
         chips.push(<span key="rp" className="badge badge-sm badge-warning">Refresh before run</span>);
       if (!enforceTimeWindow)
@@ -1351,7 +1405,7 @@ export function EventSyncRuleEditor({
                   <span>Enabled</span>
                 </label>
                 <fieldset className="rule-active-window">
-                  <legend>Active date window (optional, UTC)</legend>
+                  <legend>Active date window (optional), in {windowZone}</legend>
                   <div className="rule-active-window-fields">
                     <div className="form-group">
                       <label htmlFor={`${id}-active-from`}>Start date</label>
@@ -1361,6 +1415,8 @@ export function EventSyncRuleEditor({
                         value={activeFrom}
                         onChange={e => setActiveFrom(e.target.value)}
                         disabled={isLoading}
+                        aria-invalid={dateWindowError ? true : undefined}
+                        aria-describedby={windowDescribedBy}
                       />
                     </div>
                     <div className="form-group">
@@ -1372,10 +1428,17 @@ export function EventSyncRuleEditor({
                         min={activeFrom || undefined}
                         onChange={e => setActiveUntil(e.target.value)}
                         disabled={isLoading}
+                        aria-invalid={dateWindowError ? true : undefined}
+                        aria-describedby={windowDescribedBy}
                       />
                     </div>
                   </div>
-                  <span className="form-hint">Dates are inclusive UTC calendar days. Blank dates are open-ended; expiry stops future runs but does not undo prior changes.</span>
+                  {dateWindowError && (
+                    <span className="field-error" id={`${id}-active-window-error`}>
+                      {dateWindowError}
+                    </span>
+                  )}
+                  <span className="form-hint" id={`${id}-active-window-hint`}>{activeWindowZoneHint(userTimezone)} Blank dates are open-ended; expiry stops future runs but does not undo prior changes.</span>
                 </fieldset>
               </div>
 
@@ -1863,6 +1926,21 @@ export function EventSyncRuleEditor({
                 <span className="event-sync-phase-num">3</span> Behavior
               </h2>
 
+              <div className="form-group">
+                <label className="checkbox-option">
+                  <input type="checkbox" checked={detachStaleStreams}
+                    onChange={e => setDetachStaleStreams(e.target.checked)} disabled={isLoading}
+                    data-testid="event-sync-detach-stale-streams" />
+                  <span>Detach stale streams attached by this rule</span>
+                </label>
+                <span className="form-hint">
+                  Off by default. Removes only proven rule-owned stale attachments from a different
+                  provider account than the native channel owner, even with no replacement.
+                  Same-account, manual, preexisting and uncertain attachments are preserved with reasons.
+                  Preview first; removals are journaled for surgical rollback. Avoid concurrent edits
+                  in Dispatcharr while running: its stream-list API has no compare-and-swap.
+                </span>
+              </div>
               {/* Automation subgroup (S2). */}
               <details className="modal-subgroup">
                 <summary>
@@ -2243,6 +2321,85 @@ export function EventSyncRuleEditor({
                         (highest-priority) provider&apos;s stream plays first.
                       </span>
                     )}
+                    {/* Shown with or without a stream order: the probe's
+                        automatic reorder honours the pin either way. */}
+                    <div className="form-group">
+                      <label className="checkbox-option">
+                        <input
+                          ref={pinMasterCheckboxRef}
+                          type="checkbox"
+                          checked={effectivePinMasterStreamFirst}
+                          onChange={e => setPinMasterStreamFirst(e.target.checked)}
+                          disabled={isLoading}
+                          aria-describedby={`${id}-pin-master-hint ${id}-pin-master-status`}
+                          data-testid="event-sync-pin-master-stream-first"
+                        />
+                        <span>Keep auto-sync master stream at position 1</span>
+                      </label>
+                      <span className="form-hint" id={`${id}-pin-master-hint`}>
+                        Leaves each master channel&apos;s auto-sync master
+                        stream (the one Dispatcharr&apos;s auto-sync added)
+                        first; only the streams ECM attached are sorted
+                        below it. Applies to the stream order above and to
+                        the automatic reorder after a stream probe, even with
+                        no stream order set. Turn this on if
+                        Dispatcharr&apos;s dummy EPG reads the first
+                        stream&apos;s name.
+                      </span>
+                      <div
+                        className="form-hint"
+                        id={`${id}-pin-master-status`}
+                        aria-live="polite"
+                        data-testid="event-sync-pin-master-stream-status"
+                      >
+                        {pinMasterStreamFirst === null ? (
+                          <span data-testid="event-sync-pin-master-stream-default">
+                            Using the default ({parseMasterFromStream ? 'on' : 'off'})
+                            because &ldquo;Read master event time from the
+                            attached stream&rdquo; is {parseMasterFromStream ? 'on' : 'off'}.
+                          </span>
+                        ) : (
+                          <span>
+                            You chose this. The default would be{' '}
+                            {parseMasterFromStream ? 'on' : 'off'}.{' '}
+                            <button
+                              type="button"
+                              className="btn-secondary btn-small"
+                              onClick={() => {
+                                setPinMasterStreamFirst(null);
+                                // The button unmounts with the explicit
+                                // state; keep focus on the option itself.
+                                pinMasterCheckboxRef.current?.focus();
+                              }}
+                              disabled={isLoading}
+                              aria-label="Use default for Keep auto-sync master stream at position 1"
+                              data-testid="event-sync-pin-master-stream-reset"
+                            >
+                              Use default
+                            </button>
+                          </span>
+                        )}
+                      </div>
+                      <details className="modal-why">
+                        <summary>Why keep the master stream first?</summary>
+                        <div className="event-sync-details-body">
+                          <span className="form-hint">
+                            Dispatcharr&apos;s dummy EPG and{' '}
+                            <em>Read master event time from the attached
+                            stream</em> both read the first stream on a
+                            master channel. Without this, an attached stream
+                            that probes slightly better can move to the top
+                            and both stop matching. The option covers this
+                            rule&apos;s stream order (when one is set) and the
+                            automatic reorder after a stream probe (always).
+                            A manual sort can still move the master; the
+                            next automatic reorder puts it back. If ECM cannot
+                            tell which stream is the auto-sync master stream,
+                            that channel&apos;s order is left unchanged.
+                          </span>
+                        </div>
+                      </details>
+                    </div>
                     <details className="modal-why">
                       <summary>Why / when to use</summary>
                       <div className="event-sync-details-body">
@@ -2310,6 +2467,34 @@ export function EventSyncRuleEditor({
                     )}
                   </dd>
                 </div>
+                {/* bead e0mbg: the active date window lives on Step 1 but
+                    changes WHEN the rule runs, so Review states it. */}
+                <div className="event-sync-review-row">
+                  <dt>
+                    <button
+                      type="button"
+                      className="event-sync-review-jump"
+                      onClick={() => navigateToField(1, `${id}-active-from`)}
+                      aria-label="Edit Active window"
+                    >
+                      <span className="material-icons" aria-hidden="true">arrow_back</span>
+                    </button>
+                    Active window
+                  </dt>
+                  <dd>
+                    {dateWindowError ? (
+                      <span className="event-sync-review-warn">{dateWindowError}</span>
+                    ) : activeFrom && activeUntil ? (
+                      `${activeFrom} to ${activeUntil}, in ${windowZone}`
+                    ) : activeFrom ? (
+                      `From ${activeFrom} in ${windowZone}, no end date`
+                    ) : activeUntil ? (
+                      `Until ${activeUntil} in ${windowZone}, no start date`
+                    ) : (
+                      'Always active (no date limits)'
+                    )}
+                  </dd>
+                </div>
                 <div className="event-sync-review-row">
                   <dt>
                     <button
@@ -2357,6 +2542,7 @@ export function EventSyncRuleEditor({
                     {streamSortField
                       ? ` · streams ordered by ${STREAM_SORT_LABELS[streamSortField] || streamSortField}`
                       : ''}
+                    {effectivePinMasterStreamFirst ? ' · master stream kept first' : ''}
                   </dd>
                 </div>
               </dl>
@@ -2475,7 +2661,7 @@ export function EventSyncRuleEditor({
               <h3 id={`${id}-discard-title`} className="modal-title">Discard this rule?</h3>
             </div>
             <div className="modal-body">
-              <p>Your patterns and scope selections will be lost.</p>
+              <p className="pipeline-confirm-prose">Your patterns and scope selections will be lost.</p>
             </div>
             <div className="modal-footer">
               <button

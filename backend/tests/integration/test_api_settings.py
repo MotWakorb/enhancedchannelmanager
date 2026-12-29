@@ -65,20 +65,22 @@ class TestUpdateSettings:
         assert "scheme" in response.json()["detail"].lower()
 
     @pytest.mark.asyncio
-    async def test_update_settings_requires_url(self, async_client):
-        """POST /api/settings requires the url field — missing it returns 422.
+    async def test_update_settings_refuses_a_null_url(self, async_client):
+        """``url`` may be omitted (bead xb9i7: an omitted field keeps its stored
+        value, covered in tests/routers/test_xb9i7_settings_partial_save.py),
+        but an explicit null is still a 422, not a way to clear it.
 
         Mutation check: if SettingsRequest.url were made Optional, Pydantic would
-        accept the request and the status would change to 200, failing this test.
+        accept the null and the status would change, failing this test.
         """
         response = await async_client.post(
             "/api/settings",
             json={
+                "url": None,
                 "username": "admin",
                 "password": "password",
             },
         )
-        # SettingsRequest.url has no default — Pydantic rejects the missing field
         assert response.status_code == 422
 
 

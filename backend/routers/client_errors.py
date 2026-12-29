@@ -44,6 +44,7 @@ from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator
 
+from log_utils import redact_exception_text
 from obfuscate import obfuscate_text
 from observability import get_metric
 
@@ -418,7 +419,7 @@ async def post_client_error(request: Request) -> Response:
         payload = ClientErrorPayload.model_validate(parsed)
     except Exception as exc:
         _bump_drop("invalid_schema")
-        logger.info("[CLIENT-ERROR] Dropped invalid payload: %s", exc)
+        logger.info("[CLIENT-ERROR] Dropped invalid payload: %s", redact_exception_text(exc))
         # Re-raise as 422 (HTTPException so FastAPI formats the response).
         # Pydantic's ValidationError already produces a 422-shaped response
         # via the global handler; normalize here so the test surface is

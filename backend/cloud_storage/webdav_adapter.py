@@ -14,17 +14,27 @@ Security posture (HARD ACs, grooming SRE + Security):
   metadata endpoint. The httpx client then CONNECTS by the validated IP
   (resolve-then-connect-by-IP), preserving the hostname for TLS SNI + ``Host:``.
 
-* **Stream from disk.** The upload sends the artifact via httpx's file-object
-  streaming (``content=<open file handle>``) — httpx reads the body in chunks,
-  so the whole artifact is NEVER buffered into RAM (HARD AC #2).
+* **Stream from the open file.** The upload sends the artifact from the file
+  the caller opened (bead dn77m), as an async body of bounded pieces
+  (:func:`cloud_storage.types.iter_file_chunks`) with a
+  ``Content-Length``, so the whole artifact is NEVER buffered into RAM
+  (HARD AC #2) and the file is never re-opened by path.
+
+* **Missing folders are created (bead 45996).** Before the PUT, each folder
+  of the remote path is created with MKCOL through the same pinned client.
+  An existing folder's 405 (or a 3xx, never followed, or a 409) lets the PUT
+  go ahead; a refused MKCOL (401, 403, 507) is fixed text. The remote path is
+  checked by :func:`cloud_storage.remote_path.split_remote_path` first.
 
 * **Executor safety.** Reads/writes are async httpx calls on the event loop;
-  the only blocking primitive is opening the local file handle, which is
-  negligible. No blocking SDK call runs on the loop (HARD AC #1).
+  each file read runs in a worker thread. No blocking SDK call runs on the
+  loop (HARD AC #1).
 
 * **Credential masking.** Any logged/surfaced string is passed through
   :func:`cloud_storage.upload_security.redact_secrets` so Authorization headers
-  and tokens never reach the logs (HARD AC #5).
+  and tokens never reach the logs (HARD AC #5). A failed upload or test
+  returns fixed category text (:func:`cloud_storage.upload_security.provider_failure_text`,
+  bead 313r6), never the exception's own text, which can name the host or path.
 
 * **TLS.** ``verify=True`` by default; the per-target ``insecure`` flag wires
   ``verify=False`` (the caller — :mod:`tasks.dbas_backup` — writes the
@@ -35,22 +45,57 @@ from __future__ import annotations
 import base64
 import logging
 import time
-from pathlib import Path
+from pathlib import PurePosixPath
+from typing import BinaryIO
 from urllib.parse import quote, urlsplit
 
+from cloud_storage.remote_path import RemotePathError, split_remote_path
 from cloud_storage.types import (
     CloudStorageAdapter,
     ConnectionTestResult,
     UploadResult,
+    iter_file_chunks,
 )
 from cloud_storage.upload_security import (
     SSRFError,
     UPLOAD_TIMEOUT_SECONDS,
-    redact_secrets,
+    exception_log_text,
+    failure_log_text,
     pinned_async_client,
     pinned_request_url,
     preresolve_endpoint,
+    provider_failure_text,
+    refused_destination_text,
 )
+
+# What a refusal names (bead 54kos).
+_REFUSAL_SUBJECT = "The WebDAV server URL"
+# What a not-found failure names (bead 313r6).
+_MISSING = "folder or file"
+
+# A refused MKCOL (bead 45996): fixed text, never the server's body or the URL.
+_FOLDER_REFUSED = "The upload folder could not be created on the WebDAV server"
+_FOLDER_REFUSED_TEXT = {
+    401: _FOLDER_REFUSED + ": it did not accept the credentials; check them on the cloud target",
+    403: _FOLDER_REFUSED + ": it refused access; check the account's permissions and the Upload Path",
+    507: _FOLDER_REFUSED + ": it has no space left",
+}
+# MKCOL answers that mean the folder is usable, or may be, so the PUT goes
+# ahead and its own answer decides. 405 is RFC 4918's "already exists"
+# (9.3.1). Some servers answer an existing folder with a redirect to its
+# canonical URL (never followed: the client refuses redirects) or with 409.
+_MKCOL_EXISTS = frozenset({405, 409, 301, 302, 303, 307, 308})
+# A remote path that is not plain (a ".." segment, a backslash, a drive
+# prefix, a control character): refused before any request.
+_PATH_REFUSED_TEXT = "The WebDAV upload path is not a plain folder path inside the target"
+
+
+class _FolderRefused(Exception):
+    """MKCOL was refused with one of the :data:`_FOLDER_REFUSED_TEXT` statuses."""
+
+    def __init__(self, status: int) -> None:
+        super().__init__(f"MKCOL refused with HTTP {status}")
+        self.status = status
 
 logger = logging.getLogger(__name__)
 
@@ -117,21 +162,79 @@ class WebDAVAdapter(CloudStorageAdapter):
             "extensions": {"sni_hostname": target.hostname},
         }
 
-    # -- ABC surface -------------------------------------------------------
-    async def upload(self, local_path: Path, remote_path: str) -> UploadResult:
-        start = time.time()
-        try:
-            target, display_url, connect_url = self._validate(remote_path)
-            file_size = local_path.stat().st_size
+    async def _ensure_folders(self, client, target, folders: list[str]) -> None:
+        """Create each folder of ``folders`` with MKCOL, from the top down (bead 45996).
+
+        A PUT into a folder the server does not have is 409 Conflict (RFC
+        4918 9.7.1), so the folders are made first. Each MKCOL goes through
+        the caller's pinned client, to the validated address, with the same
+        ``Host``, SNI and TLS posture as the PUT; no name is resolved again.
+
+        Args:
+            client: the pinned client the PUT will use.
+            target: the validated target the client connects to.
+            folders: the checked segments of the folder part, in order.
+
+        Raises:
+            _FolderRefused: an MKCOL was answered 401, 403 or 507.
+            httpx.HTTPStatusError: an MKCOL got another answer that is not a
+                success and not one of :data:`_MKCOL_EXISTS`.
+        """
+        path = self._base_path
+        for segment in folders:
+            # Each segment is encoded whole, so "/", "?", "#" and "%" in a
+            # name stay part of it; the trailing "/" names a collection.
+            path = f"{path}/{quote(segment, safe='')}"
             req = self._request_kwargs(target)
+            resp = await client.request(
+                "MKCOL", pinned_request_url(target, path + "/"), **req,
+            )
+            status = resp.status_code
+            if status in _FOLDER_REFUSED_TEXT:
+                raise _FolderRefused(status)
+            if status in _MKCOL_EXISTS or 200 <= status < 300:
+                continue
+            resp.raise_for_status()
+
+    # -- ABC surface -------------------------------------------------------
+    async def _upload_open(self, handle: BinaryIO, size: int, remote_path: str) -> UploadResult:
+        start = time.time()
+        name = PurePosixPath(remote_path).name
+        try:
+            # The adapter's own path check (cloud_storage.remote_path): no
+            # "..", backslash, drive prefix or control character reaches the
+            # server, and "a//b" or "./a" is sent as "a/b" and "a".
+            segments = split_remote_path(remote_path)
+        except RemotePathError as e:
+            logger.warning("[WEBDAV] Upload of %s refused: %s", name, e)
+            return UploadResult(
+                success=False, error=_PATH_REFUSED_TEXT,
+                duration_ms=int((time.time() - start) * 1000),
+            )
+        try:
+            target, display_url, connect_url = self._validate("/".join(segments))
+            file_size = size
+            req = self._request_kwargs(target)
+            # A streamed body has no length of its own; without this httpx
+            # sends it chunked, which some WebDAV servers refuse for PUT.
+            req["headers"]["Content-Length"] = str(size)
 
             async with pinned_async_client(
                 target, verify=not self.insecure, timeout=UPLOAD_TIMEOUT_SECONDS
             ) as client:
-                # Stream the artifact from the on-disk file — httpx reads the
-                # body in chunks, never buffering the whole file into RAM.
-                with open(local_path, "rb") as fh:
-                    resp = await client.put(connect_url, content=fh, **req)
+                # Folders first, then one PUT. Trying the PUT first and
+                # creating folders on 409 would save the MKCOLs when the
+                # folder exists, but a server that refuses the PUT can close
+                # the connection before reading the body, so the client sees
+                # a dropped connection rather than the 409, and the artifact
+                # would be sent twice on the first run into a new folder.
+                await self._ensure_folders(client, target, segments[:-1])
+                # Stream the artifact from the open file in bounded pieces,
+                # never buffering it whole (bead dn77m). An AsyncClient needs
+                # an async body: a sync file object raises before sending.
+                resp = await client.put(
+                    connect_url, content=iter_file_chunks(handle, size), **req,
+                )
                 resp.raise_for_status()
 
             duration_ms = int((time.time() - start) * 1000)
@@ -140,7 +243,7 @@ class WebDAVAdapter(CloudStorageAdapter):
             # material — is returned via UploadResult.remote_url, never logged.
             logger.info(
                 "[WEBDAV] Uploaded %s to host %s (%s bytes, %sms)",
-                local_path.name, target.hostname, file_size, duration_ms,
+                name, target.hostname, file_size, duration_ms,
             )
             return UploadResult(
                 success=True, remote_url=display_url, file_size=file_size,
@@ -148,14 +251,35 @@ class WebDAVAdapter(CloudStorageAdapter):
             )
         except SSRFError as e:
             duration_ms = int((time.time() - start) * 1000)
-            # Masked detail goes only to UploadResult.error (non-logging sink);
-            # the logger gets generic safe text so no sensitive source reaches it.
-            logger.warning("[WEBDAV] Upload of %s refused by SSRF policy", local_path.name)
-            return UploadResult(success=False, error=redact_secrets(str(e)), duration_ms=duration_ms)
+            # Fixed text in the result; the refusal's host and address only in
+            # the log (bead 54kos).
+            logger.warning("[WEBDAV] Upload of %s refused by SSRF policy", name)
+            return UploadResult(
+                success=False, error=refused_destination_text(_REFUSAL_SUBJECT, e),
+                duration_ms=duration_ms,
+            )
+        except _FolderRefused as e:
+            # Fixed text for the status; never the server's body or the URL.
+            logger.warning(
+                "[WEBDAV] Upload of %s failed: the server refused to create a "
+                "folder of the Upload Path (HTTP %s)", name, e.status,
+            )
+            return UploadResult(
+                success=False, error=_FOLDER_REFUSED_TEXT[e.status],
+                duration_ms=int((time.time() - start) * 1000),
+            )
         except Exception as e:
             duration_ms = int((time.time() - start) * 1000)
-            logger.warning("[WEBDAV] Upload of %s failed", local_path.name)
-            return UploadResult(success=False, error=redact_secrets(str(e)), duration_ms=duration_ms)
+            # Fixed category text in the result; the detail only in the log
+            # (bead 313r6).
+            logger.warning(
+                "[WEBDAV] Upload of %s failed: %s: %s",
+                name, type(e).__name__, exception_log_text(e),
+            )
+            return UploadResult(
+                success=False, error=provider_failure_text("WebDAV", e, _MISSING),
+                duration_ms=duration_ms,
+            )
 
     async def test_connection(self) -> ConnectionTestResult:
         try:
@@ -176,10 +300,17 @@ class WebDAVAdapter(CloudStorageAdapter):
             )
         except SSRFError as e:
             logger.warning("[WEBDAV] Connection refused by SSRF policy")
-            return ConnectionTestResult(success=False, message=redact_secrets(str(e)))
+            return ConnectionTestResult(
+                success=False, message=refused_destination_text(_REFUSAL_SUBJECT, e),
+            )
         except Exception as e:
-            logger.warning("[WEBDAV] Connection test failed")
-            return ConnectionTestResult(success=False, message=redact_secrets(str(e)))
+            logger.warning(
+                "[WEBDAV] Connection test failed: %s: %s",
+                type(e).__name__, exception_log_text(e),
+            )
+            return ConnectionTestResult(
+                success=False, message=provider_failure_text("WebDAV", e, _MISSING),
+            )
 
     async def delete(self, remote_path: str) -> bool:
         try:
@@ -192,8 +323,16 @@ class WebDAVAdapter(CloudStorageAdapter):
                 resp.raise_for_status()
             logger.info("[WEBDAV] Deleted %s", remote_path)
             return True
-        except Exception:
-            logger.warning("[WEBDAV] Delete of %s failed", remote_path)
+        except SSRFError as e:
+            # Logs the reason; delete reports only a bool.
+            refused_destination_text(_REFUSAL_SUBJECT, e)
+            return False
+        except Exception as e:
+            # The category and the scrubbed detail, in the log (bead uhk8o).
+            logger.warning(
+                "[WEBDAV] Delete of %s failed: %s", remote_path,
+                failure_log_text("WebDAV", e, _MISSING),
+            )
             return False
 
     async def list_files(self, remote_path: str = "") -> list[str]:
@@ -208,8 +347,15 @@ class WebDAVAdapter(CloudStorageAdapter):
                 resp.raise_for_status()
                 body = resp.text
             return _parse_propfind_names(body)
-        except Exception:
-            logger.warning("[WEBDAV] List files under %s failed", remote_path)
+        except SSRFError as e:
+            # Logs the reason; a listing reports only names.
+            refused_destination_text(_REFUSAL_SUBJECT, e)
+            return []
+        except Exception as e:
+            logger.warning(
+                "[WEBDAV] List files under %s failed: %s", remote_path,
+                failure_log_text("WebDAV", e, _MISSING),
+            )
             return []
 
 

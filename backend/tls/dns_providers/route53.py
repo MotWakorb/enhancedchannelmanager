@@ -69,8 +69,9 @@ class Route53DNS(DNSProvider):
         """
         if not _boto3_available:
             raise DNSProviderError(
-                "boto3 is required for Route53 support. "
-                "Install with: pip install boto3"
+                "boto3 is required for Route53 support and is missing from "
+                "this ECM image. The image pins boto3, so this indicates a "
+                "broken or modified image; rebuild or re-pull it."
             )
 
         self.zone_id = zone_id

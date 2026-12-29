@@ -580,6 +580,13 @@
 }
 
 /* Micro role — the tracked uppercase label idiom. 10.4px -> 10px/700, tracking 0.08em. text-transform stays at the call site. */
+/* Stream-call-sign lead marker (bead h2noa): shared `.badge .badge-warning
+   .badge-sm` supplies colour and type; only the spacing beside the name is
+   local, matching `.recommended-tag`. */
+.stream-lead-badge {
+  margin-left: 0.5rem;
+}
+
 .recommended-tag {
   display: inline-block;
   margin-left: 0.5rem;
@@ -1063,4 +1070,52 @@
   border-radius: var(--radius-md);
   background: var(--bg-secondary);
   overflow: hidden;
+}
+
+/* =============================================================================
+   Shared EPG link warning (beads k9e4y / 0r0w7)
+   Rides on `.modal-warning-banner`. That banner inks its text with
+   `--warning`, a fill token that measures below AA as text in the light
+   theme, so this multi-line body takes the primary ink and only the glyph
+   keeps the warning tone, via `--warning-text`.
+   ============================================================================= */
+
+/* Compound selector: ModalBase.css can load after this file, and a bare
+   `.bulk-epg-shared-links` (same specificity as `.modal-warning-banner`)
+   then loses the colour back to `--warning`. Seen in a browser render. */
+.modal-warning-banner.bulk-epg-shared-links {
+  align-items: flex-start;
+  color: var(--text-primary);
+}
+
+.bulk-epg-shared-links .material-icons {
+  color: var(--warning-text);
+}
+
+.bulk-epg-shared-links-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  min-width: 0;
+}
+
+/* Item-title role. */
+.bulk-epg-modal .bulk-epg-shared-links-title {
+  font-size: var(--type-item-title-size);
+  line-height: var(--type-item-title-line-height);
+  font-weight: var(--type-item-title-weight);
+}
+
+/* Body role. */
+.bulk-epg-shared-links-list {
+  margin: 0;
+  padding-left: 1.25rem;
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line-height);
+  font-weight: var(--type-body-weight);
+  overflow-wrap: anywhere;
+}
+
+.bulk-epg-shared-links-entry {
+  font-weight: var(--type-label-weight);
 }

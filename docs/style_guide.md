@@ -67,7 +67,7 @@ container names) in nature.
 
 - **Components**: `PascalCase` for both the symbol and the file
   (`ChannelsPane`, `ChannelsPane.tsx`).
-- **Hooks**: `camelCase` with `use` prefix (`useEditMode`, `useChangeHistory`,
+- **Hooks**: `camelCase` with `use` prefix (`useEditMode`, `useSelection`,
   `useAsyncOperation`).
 - **Utilities, services, helpers**: `camelCase` for functions, `PascalCase`
   for types/interfaces/classes.
@@ -202,7 +202,7 @@ Conventions:
 - **State management.** No Redux. State is centralized in `App.tsx` via
   `useState`, lifted into Context for cross-cutting concerns
   (`AuthContext`, `NotificationContext`), and decomposed into custom hooks
-  for complex per-feature logic (`useEditMode`, `useChangeHistory`).
+  for complex per-feature logic (`useEditMode`, `useSelection`).
 - **Dropdowns use `CustomSelect`.** Never use the native `<select>`
   element. It doesn't theme correctly under the dark/light token system.
 - **Icons use Material Icons spans.**
@@ -221,6 +221,16 @@ Conventions:
   this**: `StickySectionNav.test.tsx` asserts `ecmRouteIndex` survives a section
   click, which pins that one call site and nothing else. Passing `{}` drops the
   keys just as effectively as `null`. Check new call sites by hand.
+- **Reset or prefill a dialog during render, not in a `useEffect`.** An
+  effect runs after the dialog is on screen. When a click opens the dialog,
+  React runs the effect before it handles the next input. When the dialog
+  opens from an async update (an Edit button that fetches the record first, a
+  list that loads, a timer), the effect runs later, and a click or keystroke
+  in between is wiped by the late reset. Use `useResetWhenChanged([isOpen,
+  record], reset)` from `hooks/useResetWhenChanged.ts`, or remount with a
+  `key`. Keep side effects (fetches, focus) in effects. Test the gap with
+  `actAsItAppears` and `OpensAsync` from `test/utils/dialogOpenRace.ts`
+  (beads `enhancedchannelmanager-h2b95`, `enhancedchannelmanager-e5inp`).
 
 ---
 
@@ -542,13 +552,13 @@ with something containing spaces, globs, or extra words.
 
 ```sh
 # Good — quoted, cannot be word-split or glob-expanded by the shell
-exec gosu appuser uvicorn main:app \
+exec su-exec appuser uvicorn main:app \
     --port "${ECM_PORT}" \
     --limit-concurrency "${ECM_LIMIT_CONCURRENCY}"
 
 # Bad — unquoted expansion on an exec argv is subject to word-splitting
 # and pathname expansion before uvicorn ever sees it
-exec gosu appuser uvicorn main:app \
+exec su-exec appuser uvicorn main:app \
     --port ${ECM_PORT}
 ```
 

@@ -44,6 +44,11 @@ MCP_KEY = "mcp-secret-key-9kwzp8"
 
 MCP_API_KEY_PATH = "/api/settings/mcp-api-key"
 
+# bead 04c0u.12.1: DELETE now also needs the typed confirmation in its body.
+# Sent on every lifecycle call (POST ignores it) so these tests keep proving
+# the admin gate alone — a refused caller is refused even when confirmed.
+REVOKE_CONFIRMATION_BODY = {"confirm": "REVOKE MCP KEY"}
+
 
 @pytest.fixture(autouse=True)
 def _isolate_private_sidecar_rotation():
@@ -132,7 +137,7 @@ async def test_non_admin_refused_on_mcp_api_key(async_client, method):
          get_mock, rotate_mock as rotate_key, revoke_mock as revoke_key:
         auth_mock.return_value.require_auth = True
         auth_mock.return_value.setup_complete = True
-        response = await async_client.request(method, MCP_API_KEY_PATH)
+        response = await async_client.request(method, MCP_API_KEY_PATH, json=REVOKE_CONFIRMATION_BODY)
 
     assert response.status_code == 403, response.json()
     rotate_key.assert_not_called()
@@ -158,7 +163,7 @@ async def test_mcp_principal_refused_on_mcp_api_key(async_client, method):
         auth_mock.return_value.require_auth = True
         auth_mock.return_value.setup_complete = True
         response = await async_client.request(
-            method, MCP_API_KEY_PATH, headers={"Authorization": f"Bearer {MCP_KEY}"},
+            method, MCP_API_KEY_PATH, json=REVOKE_CONFIRMATION_BODY, headers={"Authorization": f"Bearer {MCP_KEY}"},
         )
 
     assert response.status_code == 403, response.json()
@@ -200,7 +205,9 @@ async def test_admin_reaches_mcp_api_key_revoke_handler(async_client):
          get_mock, rotate_mock as rotate_key, revoke_mock as revoke_key:
         auth_mock.return_value.require_auth = True
         auth_mock.return_value.setup_complete = True
-        response = await async_client.delete(MCP_API_KEY_PATH)
+        response = await async_client.request(
+            "DELETE", MCP_API_KEY_PATH, json=REVOKE_CONFIRMATION_BODY,
+        )
 
     assert response.status_code == 200, response.json()
     assert response.json()["status"] == "revoked"
@@ -248,7 +255,7 @@ class TestSetupModeStillAllowed:
              get_mock, rotate_mock as rotate_key, revoke_mock as revoke_key:
             auth_mock.return_value.require_auth = require_auth
             auth_mock.return_value.setup_complete = setup_complete
-            response = await async_client.request(method, MCP_API_KEY_PATH)
+            response = await async_client.request(method, MCP_API_KEY_PATH, json=REVOKE_CONFIRMATION_BODY)
 
         assert response.status_code == 200, response.json()
         if method == "POST":

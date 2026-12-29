@@ -7,26 +7,31 @@ YAML export: settings + DB tables + Dispatcharr state in a single file.
 """
 import asyncio
 import contextvars
+import errno
+import fcntl
 import hashlib
 import io
 import json
 import logging
 import os
 import re
+import secrets
 import shutil
 import sqlite3
 import stat
 import string
 import tempfile
+import threading
 import time
+import weakref
 import zipfile
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import BinaryIO, Optional
-from urllib.parse import parse_qsl, unquote, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlsplit
 
 import yaml
-from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile
 from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import text
@@ -48,10 +53,12 @@ from config import (
     CONFIG_FILE,
     DispatcharrSettings,
     MCPApiKeyStorageError,
+    SettingsWriteTimeout,
     get_settings,
     prepare_settings_data,
     save_settings,
     clear_settings_cache,
+    url_scheme_refusal,
 )
 from credential_sentinel import (
     ALERT_METHOD_CREDENTIAL_KEYS,
@@ -59,21 +66,70 @@ from credential_sentinel import (
     PROVIDER_IDENTITY_KEYS,
     REDACTION_SENTINEL,
     SETTINGS_CREDENTIAL_FIELDS,
+    URL_CREDENTIAL_QUERY_KEYS as _URL_CREDENTIAL_QUERY_KEYS,
     collect_credential_values,
+    credential_is_present,
+    merge_redacted_webhook_config,
+    rewrite_known_credential_segments as _rewrite_known_credential_segments,
     strip_redaction_sentinels,
 )
 from dbas import artifact_crypto
 from dbas.archive_keys import (
+    ARCHIVE_EPG_SOURCE_NAME_KEY,
+    ARCHIVE_EPG_SOURCE_TYPE_KEY,
     ARCHIVE_EPG_TVG_ID_KEY,
     EPG_INDEX_MAX_ROWS,
     as_instant,
     as_int,
 )
-from dbas.importers.logos import MAX_LOGO_BYTES, remote_logo_url, safe_logo_basename
+from dbas.importers.logos import (
+    LOGO_SOURCE_HOSTED,
+    LOGO_SOURCE_UNSERVEABLE,
+    MAX_LOGO_BYTES,
+    logo_file_key,
+    logo_source_kind,
+    safe_logo_basename,
+)
 from dbas.restore_contracts import ChannelReattachMode
 from dbas.importers.settings_agents import is_safe_setting_key
-from database import close_db, get_engine, get_session, init_db, JOURNAL_DB_FILE
-from dispatcharr_client import get_client, reset_client
+from dbas.m3u_account_profiles import (
+    GENERIC_PROFILE_FAILURE,
+    restore_profiles_for_legacy_account,
+)
+from database import (
+    close_db,
+    get_engine,
+    get_session,
+    init_db,
+    JOURNAL_DB_FILE,
+    PRE_BASELINE_UPGRADE_THROUGH_RELEASE,
+    sqlite_temp_dir,
+    UnsupportedUpgradePath,
+    volume_free_bytes,
+)
+from dispatcharr_client import get_client, reset_client, upstream_error_detail
+from log_utils import (
+    redact_exception,
+    redact_exception_text,
+    register_sensitive_values_from_object,
+    stored_exception_text,
+)
+from m3u_locked_account import provider_m3u_accounts
+from m3u_pattern_credentials import (
+    redact_account_profile_patterns,
+    resolve_profile_pattern_placeholders,
+)
+import upload_intake
+from operator_time import restored_timezone_note
+from yaml_safety import (
+    BACKUP_MAX_NODES,
+    LEGACY_MAX_NODES,
+    YamlSafetyError,
+    limit_message,
+    measure_object,
+    safe_load_bounded,
+    yaml_error_detail,
+)
 from models import (
     ChannelPipelineRule,
     DummyEPGProfile,
@@ -102,7 +158,7 @@ def _resolve_backup_normalization_group_ids(item: dict, session) -> str | None:
     if item.get("normalize_names"):
         from models import NormalizationRuleGroup
         groups = session.query(NormalizationRuleGroup.id).filter(
-            NormalizationRuleGroup.enabled == True
+            NormalizationRuleGroup.enabled == True  # noqa: E712 - SQL equality expression, not a Python truth test
         ).order_by(NormalizationRuleGroup.priority).all()
         return json.dumps([g.id for g in groups]) if groups else None
     return None
@@ -131,7 +187,7 @@ LEGACY_RESTORE_DIRS = ["uploads/logos", "tls", "m3u_uploads"]
 # scripts/check_version_consistency.py that used to fail the PR on divergence
 # were removed. Do NOT rename it, change its shape, or repurpose it. It is an INFORMATIONAL human-readable string ("which
 # ECM build produced this artifact") — it is NOT a compatibility gate.
-APP_VERSION = "0.18.1"
+APP_VERSION = "0.18.2"
 
 # DBAS backup-artifact schema version (ADR-008 D1 / ADR-012 D1). This is a
 # DEDICATED, MONOTONIC INTEGER that is DISTINCT from the human-readable
@@ -246,6 +302,7 @@ _ALERT_METHOD_IDENTITY_KEYS = ("username", "chat_id")
 _ALERT_METHOD_PROTECTED_KEYS = tuple(
     dict.fromkeys(_ALERT_METHOD_CREDENTIAL_KEYS + _ALERT_METHOD_IDENTITY_KEYS)
 )
+_NTFY_DESTINATION_HMAC_KEY = "_ecm_ntfy_destination_hmac_v1"
 
 # journal.db tables holding ECM's OWN authentication and identity state, emptied
 # out of the standard artifact (bead …-gi4zn, external security review findings
@@ -367,6 +424,8 @@ _STANDARD_ARTIFACT_TABLES: dict[str, str] = {
     ),
     "normalization_rule_groups": "Normalization rule groups — operator-authored configuration.",
     "normalization_rules": "Normalization rules — operator-authored configuration.",
+    "channel_name_mappings": "Preferred channel names - operator-authored normalization configuration.",
+    "channel_name_aliases": "Literal aliases and comparison keys required to restore preferred-name mappings.",
     "tag_groups": "Tag groups — the normalization vocabulary, operator-authored configuration.",
     "tags": "Tags — the normalization vocabulary, operator-authored configuration.",
     "ffmpeg_profiles": "FFmpeg profiles — operator-authored configuration (name + config).",
@@ -392,6 +451,22 @@ _STANDARD_ARTIFACT_TABLES: dict[str, str] = {
     "hidden_channel_groups": (
         "A small operator display preference (group id, group name, hidden_at). "
         "No identity, no credential, and it is annoying to re-establish by hand."
+    ),
+    "m3u_change_exclusions": (
+        "Account/group display preferences for Insights / M3U Changes; no "
+        "credentials. Uses the standard free-text credential scrub."
+    ),
+    # Trade-off: restored against a different Dispatcharr whose account ids
+    # collide with these, a colliding provider's first listing is stored
+    # quietly instead of being logged as added. Accepted: without the rows,
+    # every provider's next capture after any restore floods M3U Changes.
+    "m3u_account_baselines": (
+        "Which M3U accounts ECM has captured a change baseline for (account "
+        "id, first capture time, last known name). The artifact drops "
+        "m3u_snapshots, so a restored install has no previous listing; these "
+        "rows tell the change detector the baseline was lost rather than never "
+        "taken, and the next capture is stored quietly instead of logging every "
+        "group and stream as added."
     ),
 }
 
@@ -445,7 +520,7 @@ _STANDARD_ARTIFACT_EXCLUDED: dict[str, str] = {
     # (d) Personal data of people who are not the operator.
     "m3u_digest_settings": (
         "email_recipients is a JSON list of personal email addresses. The rest of "
-        "the table is a handful of toggles and two pattern lists, which is a "
+        "the table is a handful of toggles and four pattern lists, which is a "
         "cheaper thing to re-enter than a leak is to undo. Whole-table decisions "
         "only — a per-column carve-out here would rebuild the denylist this "
         "allowlist replaced."
@@ -509,6 +584,10 @@ _STANDARD_ARTIFACT_EXCLUDED: dict[str, str] = {
     "pending_merges": "The merge review queue — transient, regenerates on the next run.",
     "pending_merge_journal": "Merge review action history, keyed by actor_token_id.",
     "event_sync_reviews": "The event-sync review queue — transient, regenerates.",
+    "epg_event_probe_claims": (
+        "Probe-trigger idempotency history tied to live EPG events and channel ids; "
+        "a restored instance evaluates its current guide state independently."
+    ),
     "profile_conflict_reviews": (
         "The channel-profile conflict review queue — transient workflow state; "
         "conflicts are detected again from live M3U group settings."
@@ -538,6 +617,26 @@ class BackupScrubError(RuntimeError):
     response; a loud failure is recoverable and cannot leak.
     ``build_backup_artifact`` already unlinks its partial ZIP and sidecar on any
     exception, and :func:`_create_backup_zip`'s caller turns this into a 500.
+
+    The message is fixed text: the step, plus a table name or row id read from
+    the copy's own schema. The sqlite error rides only on ``__cause__`` for the
+    server-side log (bead enhancedchannelmanager-f88y3.11), because this text
+    is what a failed backup reports.
+    """
+
+
+class BackupInsufficientSpaceError(RuntimeError):
+    """A volume the backup writes to lacks the room for it (bead nh5gb, GH #1254).
+
+    Raised before anything is written when a preflight finds a volume short,
+    and in place of the write error when a write runs out of space anyway
+    (after the partial files are removed). A backup that fills ``/config``
+    wedges the live database the way GH #1254 did, and a full temp volume (a
+    small Kubernetes ``emptyDir``) breaks whatever else shares it.
+
+    The message is fixed text: the volume's path, what the backup puts there,
+    and megabyte figures. The task result and the HTTP routes report it as is,
+    because it is what the operator acts on.
     """
 
 
@@ -618,17 +717,6 @@ _PROVIDER_IDENTITY_KEYS = PROVIDER_IDENTITY_KEYS
 # test_identity_exemption_is_exactly_one_named_category`` so it cannot quietly
 # grow into a general escape hatch.
 _IDENTITY_EXEMPT_CATEGORIES: frozenset[str] = frozenset({"dispatcharr_users"})
-
-# Query-parameter names that make a URL credential-bearing. Providers routinely
-# put the whole credential in the query string (``get.php?username=…&password=…``
-# for a plain-M3U account, ``xmltv.php?username=…&password=…`` for an XC-derived
-# EPG source), where NO credential-named dict key carries it and a key denylist
-# is therefore blind. Short aliases are included because provider URLs use them.
-_URL_CREDENTIAL_QUERY_KEYS = frozenset(
-    _REDACT_KEYS
-    | _PROVIDER_IDENTITY_KEYS
-    | {"user", "pass", "pwd", "token", "apikey", "auth", "key", "sig", "signature"}
-)
 
 # Finds the ``://`` separator and the URL body after it. Needed because a
 # credential-bearing URL is not always the WHOLE value: Dispatcharr echoes
@@ -809,93 +897,6 @@ def _url_carries_credentials(
     )
 
 
-def _rewrite_known_credential_segments(
-    candidate: str, secrets: frozenset, identities: frozenset
-) -> Optional[str]:
-    """Replace path segments that LITERALLY carry a known credential.
-
-    THE SHAPE THIS EXISTS FOR (bead …-msqf7, measured against a real Xtream Codes
-    provider on 2026-08-20). Every one of the 1,409,363 stream URLs in that
-    provider's playlist put the account's username and password in path
-    segments — ``/live/<user>/<pass>/<id>.ts`` and the ``movie`` / ``series``
-    variants — while the SAME provider authenticated its guide endpoint by query
-    string. Neither the key-name denylist (a stream's key is ``url``) nor
-    :func:`_url_carries_credentials` could see it, so the pair crossed to a sync
-    destination intact, on every scheduled cycle, while the run reported that
-    credentials had been stripped.
-
-    WHY THIS IS NOT THE GUESSING THE OLD DOCSTRING REFUSED. It is still true that
-    no GENERAL rule separates ``/live/u/p/1.ts`` from an ordinary path. This rule
-    is not general: it compares each segment against the values the source
-    instance ACTUALLY holds, raw and percent-decoded. A path is rewritten because
-    it contains this operator's password, not because it looks like it might
-    contain someone's.
-
-    THE PASSWORD IS THE GATE, and that is the whole of the false-positive
-    defence. A URL is only rewritten once one of its segments carries a known
-    SECRET; only then is the IDENTITY half redacted alongside it. Without that
-    gate an operator whose XC username happened to be a structural path word
-    (``live``, ``movie``, ``news``) would have every URL on the instance mangled,
-    including credential-free ones belonging to other providers. With it, a
-    username collision can only occur inside a URL already proven to carry the
-    password — where the address needs the operator's attention regardless, so
-    the extra sentinel costs nothing.
-
-    WHAT THE REPLICA GETS. The scheme, host, port, kind marker and stream id all
-    survive; only the credential segments become the sentinel. Blanking the value
-    instead would reproduce bead …-v7d37's outcome one layer down — a replica
-    holding streams with nowhere to point and no record of where they pointed.
-    The destination reports the rewrite as a post-restore action item
-    (``RestoreReport.stream_urls_redacted``) rather than absorbing it silently.
-
-    Args:
-        candidate: A single URL-shaped string.
-        secrets: Known credential values (the authenticating half).
-        identities: Known identity values (the identifying half).
-
-    Returns:
-        The rewritten URL, or ``None`` when no segment matched and the value must
-        be left byte-identical.
-    """
-    if not secrets:
-        return None
-    try:
-        parts = urlsplit(candidate)
-    except ValueError:
-        return None
-    if not parts.scheme or not parts.netloc or "/" not in parts.path:
-        return None
-
-    def carries(segment: str, values: frozenset) -> bool:
-        # CONTAINMENT, not equality, and the whole segment then goes. A provider
-        # that decorates the credential segment (``/<pass>-hd/``) is still
-        # handing over the password, so equality would let it through; and a
-        # segment that carries the password is not an address component worth
-        # preserving byte-for-byte, so there is nothing to gain from splicing
-        # only the matched run out of it. Whole-segment replacement is also the
-        # only well-defined answer for a percent-encoded match, where the
-        # matched span exists in the DECODED string and has no single
-        # corresponding span in the encoded one.
-        #
-        # ``unquote`` never raises. A credential holding URL-reserved characters
-        # arrives percent-encoded, and ``p%40ss`` is the same secret as ``p@ss``,
-        # so an escape must not be a way through.
-        return any(v in segment or v in unquote(segment) for v in values)
-
-    segments = parts.path.split("/")
-    if not any(carries(seg, secrets) for seg in segments):
-        return None
-    rewritten = [
-        REDACTED if carries(seg, secrets) or carries(seg, identities) else seg
-        for seg in segments
-    ]
-    if rewritten == segments:
-        return None
-    return urlunsplit(
-        (parts.scheme, parts.netloc, "/".join(rewritten), parts.query, parts.fragment)
-    )
-
-
 def _scrub_credential_urls(
     value: str,
     secrets: frozenset = frozenset(),
@@ -1070,7 +1071,7 @@ def _get_backup_filename() -> str:
     return f"ecm-backup-{now}.zip"
 
 
-def _open_private_binary(path: Path):
+def _open_private_binary(path: Path, *, exclusive: bool = False):
     """Open a local backup artifact for write and enforce owner-only access.
 
     ``O_NOFOLLOW`` is part of the guarantee, not decoration: without it a symlink
@@ -1080,13 +1081,98 @@ def _open_private_binary(path: Path):
     hardening rather than a live path, but the flag is free and the failure it
     prevents is silent.
     """
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    flags = os.O_EXCL if exclusive else os.O_TRUNC
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | flags | os.O_NOFOLLOW, 0o600)
     try:
         os.fchmod(fd, 0o600)
         return os.fdopen(fd, "wb")
     except BaseException:
-        os.close(fd)
+        # O_EXCL transfers ownership at os.open, before either operation above
+        # can fail. The caller has not received the path/handle yet (0m06f.3.1).
+        # Cleanup errors must not replace the original exception.
+        try:
+            os.close(fd)
+        except OSError as exc:
+            logger.warning("[BACKUP] Failed to close partial artifact: %s", type(exc).__name__)
+        if exclusive:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning("[BACKUP] Failed to remove partial artifact: %s", type(exc).__name__)
         raise
+
+
+def _allocate_partial_backup_file(path: Path) -> tuple[Path, BinaryIO]:
+    """Create ``<path>.partial`` for a backup producer to write, mode 0600, locked.
+
+    Both producers use it: ``POST /save`` and, since bead nk7se,
+    :func:`build_backup_artifact` (the DBAS backup). This allocates generated
+    names, not user paths; endpoint validation remains inline at its sinks.
+
+    The final name appears only when :func:`_publish_partial_backup` links the
+    finished file to it, so a write killed partway leaves a ``.partial`` that
+    ``GET /saved`` and retention never match and the startup sweep removes,
+    not a truncated backup (bead ju784 review F5). The handle holds an
+    exclusive flock for as long as it is open, so the sweep in another process
+    never takes a file being written.
+    """
+    canonical = path
+    for _ in range(100):
+        partial = path.with_name(path.name + _SAVE_PARTIAL_SUFFIX)
+        try:
+            handle = _open_private_binary(partial, exclusive=True)
+        except FileExistsError:
+            path = canonical.with_name(canonical.stem + "-" + secrets.token_hex(4) + ".zip")
+            continue
+        try:
+            if _lock_new_temp(handle.fileno(), partial):
+                return partial, handle
+        except BaseException:
+            handle.close()
+            partial.unlink(missing_ok=True)
+            raise
+        handle.close()
+    raise FileExistsError("Could not allocate a unique backup filename")
+
+
+# Filesystems that cannot hard-link (some FUSE and SMB mounts).
+_NO_HARDLINK_ERRNOS = frozenset({errno.EPERM, errno.EXDEV, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EMLINK})
+
+
+def _publish_partial_backup(partial: Path, path: Path) -> Path:
+    """Give a finished ``.partial`` its final name without clobbering any file.
+
+    ``os.link`` fails if the name exists, so a backup another producer took in
+    the meantime (the DBAS task, a second ``/save``) is never replaced; the
+    name then gains the usual eight-hex suffix. An existing ``.sha256`` or
+    ``.enc`` sibling also reserves its basename. Where hard links are not
+    supported, the final name is reserved with ``O_EXCL`` and the partial
+    renamed over that empty reservation. Returns the final path.
+    """
+    canonical = path
+    for attempt in range(100):
+        if attempt:
+            path = canonical.with_name(canonical.stem + "-" + secrets.token_hex(4) + ".zip")
+        if any(os.path.lexists(str(path) + suffix) for suffix in (".sha256", ".enc")):
+            continue
+        try:
+            os.link(partial, path)
+        except FileExistsError:
+            continue
+        except OSError as exc:
+            if exc.errno not in _NO_HARDLINK_ERRNOS:
+                raise
+            try:
+                _open_private_binary(path, exclusive=True).close()
+            except FileExistsError:
+                continue
+            os.replace(partial, path)
+            _fsync_directory_best_effort(path.parent)
+            return path
+        partial.unlink()
+        _fsync_directory_best_effort(path.parent)
+        return path
+    raise FileExistsError("Could not allocate a unique backup filename")
 
 
 def _write_private_bytes(path: Path, data: bytes) -> None:
@@ -1102,25 +1188,44 @@ def _write_private_text(path: Path, data: str) -> None:
 
 
 def _build_manifest(files: list[str]) -> dict:
-    """Build backup manifest with version and file list."""
+    """Build backup manifest with version and file list.
+
+    ``LEGACY_NOTIFICATIONS_MIGRATED_MARKER`` records that this archive was
+    produced after GH #1026, when Discord and Telegram destinations are
+    ``alert_methods`` rows in journal.db rather than settings.json fields. A
+    restore reads its ABSENCE as "pre-change archive" (see
+    :func:`_carry_over_redacted_legacy_destinations`); ``version`` cannot do
+    that job, because it is informational and must not gate a restore.
+    """
     return {
         "version": APP_VERSION,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "files": files,
+        LEGACY_NOTIFICATIONS_MIGRATED_MARKER: True,
     }
 
 
 def _scrub_journal_db_to_temp(src: Path, include_credentials: bool = False) -> Path:
-    """Copy journal.db to a temp file and scrub it. Caller must unlink the path.
+    """Copy journal.db to a temp file and scrub it, and return the copy's path.
+
+    The copy is returned with its lock held (bead 4khr9). The caller must
+    remove it with :func:`_unlink_sqlite_files`, which deletes the copy and its
+    ``-wal``/``-shm``/``-journal`` files and releases the lock, normally in a
+    ``finally``. Never a plain ``Path.unlink()``: that deletes the file but
+    leaves its descriptor open and its entry in ``_HELD_TEMP_LOCKS``, which
+    leaks the descriptor for the life of the process (twelve tests that did
+    so leaked twelve, and broke a later test on the same worker).
 
     Three things happen, and ALL of them happen or the copy is destroyed and the
     backup fails (:class:`BackupScrubError` — no fail-open path survives):
 
-    1. Every table that is not a key of :data:`_STANDARD_ARTIFACT_TABLES` is
-       DROPPED. That allowlist, not a list of tables to remove, is what decides
-       what ships: ECM's own account tables, third-party and viewer identity,
-       credential stores, history and telemetry are all absent by construction
-       rather than by having been enumerated. See that dict's comment.
+    1. Only the tables that are keys of :data:`_STANDARD_ARTIFACT_TABLES` are
+       COPIED (:func:`_copy_permitted_tables`, bead fa44h); every other table
+       is never written to the copy at all. That allowlist, not a list of
+       tables to remove, is what decides what ships: ECM's own account
+       tables, third-party and viewer identity, credential stores, history
+       and telemetry are all absent by construction rather than by having
+       been enumerated. See that dict's comment.
     2. Every string cell of every PERMITTED table goes through the JSON
        deep-redaction and URL-credential rules
        (:func:`_scrub_permitted_table_cells`), because the property applies to
@@ -1142,32 +1247,618 @@ def _scrub_journal_db_to_temp(src: Path, include_credentials: bool = False) -> P
     usable on the target only with the same export key, else treated as absent on
     restore (checklist 19).
     """
-    fd, tmp_name = tempfile.mkstemp(prefix="ecm-backup-journal-", suffix=".db")
-    os.close(fd)
-    tmp_path = Path(tmp_name)
-    shutil.copyfile(src, tmp_path)
-    if include_credentials:
-        # Approved cred-carrying migration path: do NOT scrub.
-        return tmp_path
-
+    # Bead nh5gb: refuse before writing a byte when the temp volume cannot
+    # hold the copy and what the scrub writes beside it.
+    _require_free_space(_journal_copy_needs(src, include_credentials))
+    # The descriptor stays open, holding the copy's lock, until
+    # _unlink_sqlite_files removes the copy, so the startup sweep in another
+    # process never takes a copy this backup still uses (bead 4khr9).
+    fd, tmp_path = _create_locked_temp(_JOURNAL_COPY_PREFIX, ".db", None)
+    _hold_temp_lock(tmp_path, fd)
     try:
-        _scrub_journal_db_in_place(tmp_path)
-    except BaseException:
-        # This temp is an UNSCRUBBED copy of the live database sitting in the
-        # system temp dir. A failed scrub must not leave it there — the caller
-        # only unlinks paths this function RETURNED, and it is about to receive
-        # an exception instead. BaseException, not Exception: a cancellation or
-        # a KeyboardInterrupt mid-scrub leaves exactly the same file behind.
-        try:
-            tmp_path.unlink()
-        except OSError as e:
+        if include_credentials:
+            # The approved cred-carrying migration path is NOT scrubbed, and
+            # stays a byte-for-byte copy.
+            shutil.copyfile(src, tmp_path)
+        else:
+            # Bead fa44h: only the permitted tables are ever written to the
+            # copy, so a non-permitted table's rows never reach the temp
+            # volume and the copy needs only the kept data.
+            excluded = _copy_permitted_tables(src, tmp_path)
+            _scrub_journal_db_in_place(tmp_path, excluded_rows=excluded)
+    except BaseException as exc:
+        # This temp is an UNSCRUBBED (or partial) copy of the live database
+        # sitting in the system temp dir. A failed copy or scrub must not leave
+        # it there — the caller only removes paths this function RETURNED, and
+        # it is about to receive an exception instead. BaseException, not
+        # Exception: a cancellation or a KeyboardInterrupt mid-scrub leaves
+        # exactly the same file behind. The copy's WAL and shared-memory files
+        # go too: a scrub that died mid-write leaves them (bead nh5gb).
+        for path, e in _unlink_sqlite_files(tmp_path):
             logger.warning(
                 "[BACKUP] Could not remove the unscrubbed journal.db temp copy "
                 "%s after a failed scrub: %s",
-                tmp_path, e,
+                path, redact_exception_text(e),
             )
+        if _is_disk_full(exc):
+            raise _out_of_space_error([tmp_path.parent]) from exc
         raise
     return tmp_path
+
+
+def _quote_identifier(name: str) -> str:
+    """``name`` as a double-quoted SQLite identifier."""
+    return '"%s"' % name.replace('"', '""')
+
+
+def _copy_permitted_tables(src: Path, dst: Path) -> dict[str, int]:
+    """Build the empty SQLite file ``dst`` from ``src``'s permitted tables only.
+
+    Bead fa44h. The scrub used to copy the whole live file and then drop what
+    may not ship, so the temp volume first had to hold the full file
+    (freelist included), and the dropped rows sat in the copy until the DROP
+    and VACUUM removed them. Here ``src`` is attached read-only and, inside
+    one read transaction (so the copy is a consistent snapshot that includes
+    the live WAL, which a file copy of the main database did not), each table
+    of :data:`_STANDARD_ARTIFACT_TABLES` is created from its own ``CREATE``
+    statement and filled with ``INSERT ... SELECT``. Then the indexes and
+    triggers of those tables, every view (kept as the scrub always kept them;
+    see :func:`_scrub_journal_db_in_place`), the AUTOINCREMENT counters of the
+    kept tables, the page size, ``auto_vacuum``, ``user_version`` and
+    ``application_id``. A WAL-mode source gives a WAL-mode copy. No other
+    table's rows are ever read except to count them.
+
+    No schema change: the copy's tables, indexes, triggers and views are the
+    source's own statements.
+
+    Returns:
+        ``{table: row count}`` for every non-permitted table in ``src``, for
+        the scrub's security log line.
+
+    Raises:
+        BackupScrubError: on any SQLite failure, with fixed text; the error
+            rides on ``__cause__``. The caller removes ``dst``.
+    """
+    try:
+        conn = sqlite3.connect(str(dst), uri=True, isolation_level=None)
+    except sqlite3.Error as e:
+        raise BackupScrubError("could not open the journal.db copy to build it") from e
+    excluded: dict[str, int] = {}
+    try:
+        try:
+            conn.execute("ATTACH DATABASE ? AS src", (src.resolve().as_uri() + "?mode=ro",))
+            page_size = int(conn.execute("PRAGMA src.page_size").fetchone()[0])
+            auto_vacuum = int(conn.execute("PRAGMA src.auto_vacuum").fetchone()[0])
+            source_mode = str(conn.execute("PRAGMA src.journal_mode").fetchone()[0]).lower()
+            # Before the first table exists, so they take effect.
+            conn.execute("PRAGMA main.page_size = %d" % page_size)
+            conn.execute("PRAGMA main.auto_vacuum = %d" % auto_vacuum)
+            # A private throwaway: no journal while it is built (as bead
+            # 5wbii does for the scrub); any failure raises and the caller
+            # deletes it.
+            conn.execute("PRAGMA main.journal_mode = OFF")
+            conn.execute("BEGIN")
+            schema = conn.execute(
+                "SELECT type, name, tbl_name, sql FROM src.sqlite_master "
+                "WHERE sql IS NOT NULL ORDER BY rowid"
+            ).fetchall()
+            user_version = int(conn.execute("PRAGMA src.user_version").fetchone()[0])
+            application_id = int(conn.execute("PRAGMA src.application_id").fetchone()[0])
+        except sqlite3.DatabaseError as e:
+            raise BackupScrubError("could not read the live journal.db to copy it") from e
+
+        kept: list[str] = []
+        for kind, name, _table, sql in schema:
+            if kind != "table" or name.startswith("sqlite_"):
+                continue
+            quoted = _quote_identifier(name)
+            if name not in _STANDARD_ARTIFACT_TABLES:
+                try:
+                    # COUNT, never copy: the one record that says what left.
+                    excluded[name] = conn.execute(
+                        "SELECT COUNT(*) FROM src.%s" % quoted  # noqa: S608 — name read from sqlite_master
+                    ).fetchone()[0]
+                except sqlite3.DatabaseError as e:
+                    raise BackupScrubError(
+                        "could not count the rows of the non-permitted table %s "
+                        "in the live journal.db" % name
+                    ) from e
+                continue
+            try:
+                columns = ", ".join(
+                    _quote_identifier(row[1])
+                    for row in conn.execute("PRAGMA src.table_xinfo(%s)" % quoted)
+                    if row[6] == 0  # stored columns; generated ones recompute
+                )
+                conn.execute(sql)
+                conn.execute(
+                    "INSERT INTO main.%s (%s) SELECT %s FROM src.%s"  # noqa: S608 — names read from sqlite_master
+                    % (quoted, columns, columns, quoted)
+                )
+            except sqlite3.DatabaseError as e:
+                raise BackupScrubError(
+                    "could not copy the permitted table %s from the live journal.db" % name
+                ) from e
+            kept.append(name)
+
+        kept_set = set(kept)
+        try:
+            for kind, name, table, sql in schema:
+                if (kind in ("index", "trigger") and table in kept_set) or kind == "view":
+                    conn.execute(sql)
+            if kept and conn.execute(
+                "SELECT 1 FROM main.sqlite_master WHERE name = 'sqlite_sequence'"
+            ).fetchone():
+                placeholders = ", ".join("?" * len(kept))
+                conn.execute("DELETE FROM main.sqlite_sequence")
+                conn.execute(
+                    "INSERT INTO main.sqlite_sequence (name, seq) "
+                    "SELECT name, seq FROM src.sqlite_sequence WHERE name IN (%s)" % placeholders,
+                    kept,
+                )
+            conn.execute("PRAGMA main.user_version = %d" % user_version)
+            conn.execute("PRAGMA main.application_id = %d" % application_id)
+            conn.execute("COMMIT")
+            conn.execute("DETACH DATABASE src")
+            if source_mode == "wal":
+                conn.execute("PRAGMA main.journal_mode = WAL")
+        except sqlite3.DatabaseError as e:
+            raise BackupScrubError(
+                "could not finish building the journal.db copy"
+            ) from e
+    finally:
+        conn.close()
+    return excluded
+
+
+def _unlink_sqlite_files(path: Path) -> list[tuple[Path, OSError]]:
+    """Remove a SQLite file and its WAL, shared-memory and rollback journal.
+
+    Returns the ``(path, error)`` pairs that could not be removed, for the
+    caller to log in its own words. Files that are already gone are not errors.
+    Then releases the lock a backup copy holds (bead 4khr9), so a file that
+    could not be removed is left for the next startup sweep.
+    """
+    failures: list[tuple[Path, OSError]] = []
+    try:
+        for candidate in (
+            path,
+            Path(str(path) + "-wal"),
+            Path(str(path) + "-shm"),
+            Path(str(path) + "-journal"),
+        ):
+            try:
+                candidate.unlink(missing_ok=True)
+            except OSError as e:
+                failures.append((candidate, e))
+    finally:
+        _release_temp_lock(path)
+    return failures
+
+
+# ---------------------------------------------------------------------------
+# Backup and restore temp files, and the startup sweep (bead 4khr9)
+#
+# A backup or restore the process survives removes its temp files itself. One
+# killed outright (SIGKILL, the OOM killer, a lost container) runs no cleanup,
+# and its files stay in the temp directory: the journal.db copy is mode 0600
+# but holds the database before or partway through its scrub, and the space
+# it holds can make the next backup's free-space check refuse.
+#
+# Every such file is created through :func:`_create_locked_temp` or
+# :func:`_create_locked_temp_dir`, which hold an exclusive ``flock`` on it for
+# as long as it exists; :func:`sweep_stale_backup_temps` removes only files it
+# can lock itself. Startup ordering is not enough on its own: the HTTPS
+# subprocess (``tls.https_server``) is a second ``main:app`` process sharing
+# ``/tmp``, serves the backup routes, and runs the startup sweep whenever it
+# (re)starts, which can be while the main process is mid-backup.
+# ---------------------------------------------------------------------------
+
+_JOURNAL_COPY_PREFIX = "ecm-backup-journal-"
+_LEGACY_ZIP_TEMP_PREFIX = "ecm-backup-download-"
+_LEGACY_RESTORE_WORKSPACE_PREFIX = "ecm-legacy-restore-"
+_SQLITE_SIDE_SUFFIXES = ("-wal", "-shm", "-journal")
+# mkstemp/mkdtemp names are the prefix plus eight characters from tempfile's
+# alphabet (lower-case letters, digits, underscore), then the suffix.
+_STALE_COPY_RE = re.compile(r"ecm-backup-journal-[a-z0-9_]{8}\.db")
+_STALE_COPY_SIDE_RE = re.compile(r"(ecm-backup-journal-[a-z0-9_]{8}\.db)(?:-wal|-shm|-journal)")
+_STALE_ZIP_RE = re.compile(r"ecm-backup-download-[a-z0-9_]{8}\.zip")
+_STALE_WORKSPACE_RE = re.compile(r"ecm-legacy-restore-[a-z0-9_]{8}")
+# Errors meaning the filesystem cannot flock at all (as opposed to "held").
+_FLOCK_UNSUPPORTED_ERRNOS = frozenset(
+    {errno.ENOLCK, errno.EOPNOTSUPP, errno.ENOTSUP, errno.EINVAL, errno.ENOSYS}
+)
+
+# path -> the descriptor holding that temp file's lock. Released (closed) by
+# :func:`_unlink_sqlite_files` once the copy is removed.
+_HELD_TEMP_LOCKS: dict[str, int] = {}
+_HELD_TEMP_LOCKS_GUARD = threading.Lock()
+
+
+def _same_inode(fd: int, path: Path) -> bool:
+    """Whether ``path`` (not followed) still names the file open on ``fd``."""
+    try:
+        named = os.stat(path, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    held = os.fstat(fd)
+    return (named.st_dev, named.st_ino) == (held.st_dev, held.st_ino)
+
+
+def _lock_new_temp(fd: int, path: Path) -> bool:
+    """Take the owner's lock on a temp ECM just created. False: it was swept first.
+
+    mkstemp and flock are two steps, so a sweep in another process can remove
+    the fresh name between them; the name is checked again under the lock.
+    A filesystem without flock leaves the file unlocked: the sweep cannot
+    lock it either, so it never removes it.
+    """
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    except OSError as exc:
+        if exc.errno not in _FLOCK_UNSUPPORTED_ERRNOS:
+            raise
+        logger.debug("[BACKUP] Temp directory does not support flock; temp file not locked")
+        return True
+    return _same_inode(fd, path)
+
+
+def _create_locked_temp(prefix: str, suffix: str, directory: Optional[Path]) -> tuple[int, Path]:
+    """``mkstemp`` in ``directory`` (the system temp dir if None), with its lock held.
+
+    Returns ``(fd, path)``; the lock lasts as long as ``fd`` is open.
+    """
+    for _ in range(10):
+        kwargs = {} if directory is None else {"dir": str(directory)}
+        fd, name = tempfile.mkstemp(prefix=prefix, suffix=suffix, **kwargs)
+        path = Path(name)
+        try:
+            if _lock_new_temp(fd, path):
+                return fd, path
+        except BaseException:
+            os.close(fd)
+            path.unlink(missing_ok=True)
+            raise
+        os.close(fd)
+    raise OSError(errno.EAGAIN, "Could not create a locked backup temp file")
+
+
+def _create_locked_temp_dir(prefix: str) -> tuple[int, Path]:
+    """``mkdtemp`` in the system temp dir, with a lock held on the directory."""
+    for _ in range(10):
+        path = Path(tempfile.mkdtemp(prefix=prefix))
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except BaseException:
+            shutil.rmtree(path, ignore_errors=True)
+            raise
+        try:
+            if _lock_new_temp(fd, path):
+                return fd, path
+        except BaseException:
+            os.close(fd)
+            shutil.rmtree(path, ignore_errors=True)
+            raise
+        os.close(fd)
+    raise OSError(errno.EAGAIN, "Could not create a locked restore workspace")
+
+
+def _hold_temp_lock(path: Path, fd: int) -> None:
+    """Keep ``fd`` (and so the lock on ``path``) open until :func:`_release_temp_lock`.
+
+    Whoever calls this owns the release, on every path out: removing the file
+    alone does not close ``fd``.
+    """
+    with _HELD_TEMP_LOCKS_GUARD:
+        _HELD_TEMP_LOCKS[str(path)] = fd
+
+
+def _release_temp_lock(path: Path) -> None:
+    """Close the descriptor :func:`_hold_temp_lock` kept for ``path``, if any."""
+    with _HELD_TEMP_LOCKS_GUARD:
+        fd = _HELD_TEMP_LOCKS.pop(str(path), None)
+    if fd is not None:
+        try:
+            os.close(fd)
+        except OSError as exc:
+            logger.warning("[BACKUP] Could not release a backup temp lock: %s", type(exc).__name__)
+
+
+_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY
+# A killed restore's decrypted plaintext copy (bead 52tym review F3), in the
+# restore pool or one level down in a saved-restore snapshot directory.
+_STALE_DECRYPT_RE = re.compile(r"ecm-restore-dec-[a-z0-9_]{8}\.zip")
+# A restore upload's copy in the restore pool (bead uzoii), locked for its
+# whole life by :class:`_RestoreUploadLease`.
+_RESTORE_UPLOAD_PREFIX = "ecm-restore-up-"
+_STALE_UPLOAD_RE = re.compile(r"ecm-restore-up-[a-z0-9_]{8}\.zip")
+_SAVED_RESTORE_DIR_RE = re.compile(r"ecm-saved-restore-[a-z0-9_]{8}")
+# POST /save's in-progress file (review F5): the final name plus ".partial".
+_SAVE_PARTIAL_SUFFIX = ".partial"
+# The DBAS producer writes the same .partial, and an encrypted build also a
+# .zip.enc.partial beside it (bead nk7se).
+_STALE_SAVE_PARTIAL_RE = re.compile(
+    r"ecm-backup-[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{6}(?:-[0-9a-f]{8})?\.zip(?:\.enc)?\.partial"
+)
+
+
+def _identity(info) -> tuple[int, int]:
+    return info.st_dev, info.st_ino
+
+
+def _unlink_if_unchanged(dfd: int, name: str, expected: tuple[int, int]) -> bool:
+    """Unlink ``name`` in ``dfd`` only if it still names the inode ``expected``.
+
+    Checked immediately before the unlink, through the directory's descriptor,
+    so a name replaced after it was checked (or locked) is left alone.
+    """
+    try:
+        current = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    if _identity(current) != expected:
+        logger.warning(
+            "[BACKUP] Kept a backup temp file that was replaced while it was being swept"
+        )
+        return False
+    os.unlink(name, dir_fd=dfd)
+    return True
+
+
+def _sweep_plain_file(dfd: int, directory: Path, name: str, uid: int, summary: dict,
+                      expected: Optional[tuple[int, int]] = None) -> None:
+    """Unlink a regular file this user owns (and, if given, the inode ``expected``)."""
+    try:
+        st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+    except FileNotFoundError:
+        return
+    if st.st_uid != uid or not stat.S_ISREG(st.st_mode):
+        return
+    if expected is not None and _identity(st) != expected:
+        return
+    try:
+        removed = _unlink_if_unchanged(dfd, name, _identity(st))
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        logger.warning(
+            "[BACKUP] Could not remove a stale backup temp file %s: %s",
+            directory / name, type(exc).__name__,
+        )
+        return
+    if removed:
+        summary["removed_files"] += 1
+        summary["removed_bytes"] += st.st_size
+
+
+def _directory_contents_size(dfd: int, name: str) -> tuple[int, int]:
+    """(regular files, bytes) under ``name`` in ``dfd``, never following a symlink."""
+    files = size = 0
+    for _root, _dirs, entries, root_fd in os.fwalk(name, dir_fd=dfd, follow_symlinks=False):
+        for entry in entries:
+            try:
+                info = os.stat(entry, dir_fd=root_fd, follow_symlinks=False)
+            except OSError:
+                continue
+            if stat.S_ISREG(info.st_mode):
+                files += 1
+                size += info.st_size
+    return files, size
+
+
+def _sweep_one(dfd: int, directory: Path, name: str, *, is_dir: bool,
+               sidecars: tuple[str, ...], uid: int, summary: dict) -> None:
+    """Remove one stale ECM temp (and its side files) if this process can lock it."""
+    try:
+        st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+    except FileNotFoundError:
+        return
+    if st.st_uid != uid:
+        return
+    if not (stat.S_ISDIR(st.st_mode) if is_dir else stat.S_ISREG(st.st_mode)):
+        return
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | (os.O_DIRECTORY if is_dir else 0)
+    try:
+        fd = os.open(name, flags, dir_fd=dfd)
+    except OSError:
+        return  # changed or vanished since the listing
+    try:
+        locked = _identity(st)
+        if _identity(os.fstat(fd)) != locked:
+            return
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            summary["skipped_in_use"] += 1
+            return
+        except OSError as exc:
+            # Cannot prove nobody holds it, so it stays.
+            logger.warning(
+                "[BACKUP] Could not lock backup temp file %s to check it is unused: %s",
+                directory / name, type(exc).__name__,
+            )
+            return
+        # Under the lock, and only while the name is still the locked inode:
+        # side files first, so none outlives its copy; each is re-checked
+        # against its own inode just before its unlink.
+        try:
+            still = _identity(os.stat(name, dir_fd=dfd, follow_symlinks=False))
+        except FileNotFoundError:
+            return
+        if still != locked:
+            logger.warning(
+                "[BACKUP] Kept a backup temp file that was replaced while it was being swept"
+            )
+            return
+        for side in sidecars:
+            _sweep_plain_file(dfd, directory, side, uid, summary)
+        if is_dir:
+            files, size = _directory_contents_size(dfd, name)
+            try:
+                current = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+                if _identity(current) != locked:
+                    return
+                shutil.rmtree(name, dir_fd=dfd)
+            except OSError as exc:
+                logger.warning(
+                    "[BACKUP] Could not remove a stale backup temp file %s: %s",
+                    directory / name, type(exc).__name__,
+                )
+                return
+            summary["removed_files"] += files
+            summary["removed_bytes"] += size
+        else:
+            _sweep_plain_file(dfd, directory, name, uid, summary, expected=locked)
+    finally:
+        os.close(fd)
+
+
+# What each swept directory may hold: (pattern, is_dir, has SQLite side files).
+_TEMP_DIR_KINDS = (
+    (_STALE_COPY_RE, False, True),
+    (_STALE_ZIP_RE, False, False),
+    (_STALE_WORKSPACE_RE, True, False),
+)
+_RESTORE_POOL_KINDS = (
+    (_STALE_DECRYPT_RE, False, False),
+    (_STALE_UPLOAD_RE, False, False),
+)
+_BACKUPS_DIR_KINDS = ((_STALE_SAVE_PARTIAL_RE, False, False),)
+
+
+def _sweep_dir_fd(dfd: int, directory: Path, kinds, summary: dict) -> list[str]:
+    """Sweep one opened directory for ``kinds``; returns the names it listed."""
+    entries = os.listdir(dfd)
+    names = set(entries)
+    uid = os.geteuid()
+    for name in sorted(entries):
+        for pattern, is_dir, has_sides in kinds:
+            if pattern.fullmatch(name):
+                sidecars = tuple(name + s for s in _SQLITE_SIDE_SUFFIXES) if has_sides else ()
+                _sweep_one(dfd, directory, name, is_dir=is_dir, sidecars=sidecars,
+                           uid=uid, summary=summary)
+                break
+        else:
+            if kinds is _TEMP_DIR_KINDS:
+                side = _STALE_COPY_SIDE_RE.fullmatch(name)
+                # A side file whose copy is still there goes with the copy, under
+                # its lock; one whose copy is gone belongs to no running backup.
+                if side and side.group(1) not in names:
+                    try:
+                        os.stat(side.group(1), dir_fd=dfd, follow_symlinks=False)
+                    except FileNotFoundError:
+                        _sweep_plain_file(dfd, directory, name, uid, summary)
+    return entries
+
+
+def _sweep_temp_dir(directory: Path, summary: dict, kinds=_TEMP_DIR_KINDS) -> None:
+    try:
+        dfd = os.open(directory, _DIR_FLAGS)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        logger.warning(
+            "[BACKUP] Could not open %s to sweep stale backup temp files: %s",
+            directory, type(exc).__name__,
+        )
+        return
+    try:
+        entries = _sweep_dir_fd(dfd, directory, kinds, summary)
+        if kinds is _RESTORE_POOL_KINDS:
+            uid = os.geteuid()
+            for name in entries:
+                if not _SAVED_RESTORE_DIR_RE.fullmatch(name):
+                    continue
+                try:
+                    st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+                    if st.st_uid != uid or not stat.S_ISDIR(st.st_mode):
+                        continue
+                    sub = os.open(name, _DIR_FLAGS | os.O_NOFOLLOW, dir_fd=dfd)
+                except OSError:
+                    continue
+                try:
+                    if _identity(os.fstat(sub)) == _identity(st):
+                        _sweep_dir_fd(sub, directory / name, kinds, summary)
+                finally:
+                    os.close(sub)
+    finally:
+        os.close(dfd)
+
+
+def _sweep_and_log(directory: Path, kinds, total: dict) -> None:
+    summary = {"removed_files": 0, "removed_bytes": 0, "skipped_in_use": 0}
+    try:
+        _sweep_temp_dir(directory, summary, kinds)
+    except Exception as exc:  # noqa: BLE001 - a sweep must never block startup
+        logger.warning(
+            "[BACKUP] Sweeping stale backup temp files in %s failed: %s",
+            directory, type(exc).__name__,
+        )
+    if summary["removed_files"]:
+        logger.info(
+            "[BACKUP] Removed %d stale backup temp file(s) (%.1f MB) from %s, "
+            "left by a backup or restore that did not finish",
+            summary["removed_files"], summary["removed_bytes"] / _BYTES_PER_MB, directory,
+        )
+    if summary["skipped_in_use"]:
+        logger.info(
+            "[BACKUP] Kept %d backup temp file(s) in %s that a running backup "
+            "or restore still holds",
+            summary["skipped_in_use"], directory,
+        )
+    for k in total:
+        total[k] += summary[k]
+
+
+def sweep_stale_backup_temps() -> dict:
+    """Remove the temp files a killed backup or restore left behind. Never raises.
+
+    Swept, in the system temp directory and in SQLite's temp directory (the
+    two differ in the image: ``/tmp`` and ``/var/tmp``):
+    ``ecm-backup-journal-XXXXXXXX.db`` scrub copies with their
+    ``-wal``/``-shm``/``-journal`` files, ``ecm-backup-download-XXXXXXXX.zip``
+    legacy download ZIPs and ``ecm-legacy-restore-XXXXXXXX`` restore
+    workspaces. In the restore pool and its saved-restore snapshot
+    directories: ``ecm-restore-dec-XXXXXXXX.zip`` decrypted plaintext copies
+    and ``ecm-restore-up-XXXXXXXX.zip`` restore upload copies (bead uzoii),
+    with no age floor. In the backups directory: ``POST /save``'s
+    ``ecm-backup-<ts>.zip.partial``. Only exact name matches owned by this
+    user, of the right type, opened through the directory's descriptor and
+    never through a symlink; only files this process can lock, so a file a
+    running backup or restore in any process still holds is kept; and each
+    unlink only if the name still refers to the inode that was checked.
+    Called from ``main.startup_event``. Logs counts and sizes, never contents.
+
+    Returns ``{"removed_files", "removed_bytes", "skipped_in_use"}`` totals.
+    """
+    total = {"removed_files": 0, "removed_bytes": 0, "skipped_in_use": 0}
+    try:
+        import database as _database
+
+        candidates = [Path(tempfile.gettempdir()), Path(_database.sqlite_temp_dir())]
+    except Exception as exc:  # noqa: BLE001 - a sweep must never block startup
+        logger.warning("[BACKUP] Could not resolve temp directories to sweep: %s", type(exc).__name__)
+        return total
+    seen: set[str] = set()
+    for directory in candidates:
+        key = os.path.realpath(directory)
+        if key in seen:
+            continue
+        seen.add(key)
+        _sweep_and_log(directory, _TEMP_DIR_KINDS, total)
+    _sweep_and_log(_DBAS_RESTORE_TMP_DIR, _RESTORE_POOL_KINDS, total)
+    _sweep_and_log(BACKUPS_DIR, _BACKUPS_DIR_KINDS, total)
+    # The age-floored pool sweep (_sweep_stale_restore_temps) still covers
+    # upload copies an older build named ecm-restore-XXXXXXXX.zip and saved
+    # backup copies, which are not locked for life. It too removes only a copy
+    # it can lock, so on a filesystem without flock neither sweep removes
+    # anything (bead n8c5i). It otherwise runs only when the next DBAS restore
+    # starts (bead 52tym).
+    try:
+        _sweep_stale_restore_temps(_DBAS_RESTORE_TMP_DIR)
+    except Exception as exc:  # noqa: BLE001 - a sweep must never block startup
+        logger.warning("[BACKUP] Sweeping the restore pool failed: %s", type(exc).__name__)
+    return total
 
 
 def _scrub_cell_value(value: str) -> Optional[str]:
@@ -1230,7 +1921,7 @@ def _scrub_permitted_table_cells(cur, table: str) -> int:
         columns = [row[1] for row in cur.execute('PRAGMA table_info("%s")' % table)]
     except sqlite3.DatabaseError as e:
         raise BackupScrubError(
-            "could not inspect the permitted table %s: %s" % (table, e)
+            "could not inspect the permitted table %s" % table
         ) from e
     if not columns:
         return 0
@@ -1241,7 +1932,7 @@ def _scrub_permitted_table_cells(cur, table: str) -> int:
         ).fetchall()
     except sqlite3.DatabaseError as e:
         raise BackupScrubError(
-            "could not read the permitted table %s: %s" % (table, e)
+            "could not read the permitted table %s" % table
         ) from e
 
     changed_cells = 0
@@ -1264,15 +1955,54 @@ def _scrub_permitted_table_cells(cur, table: str) -> int:
             cur.execute(statement, (*updates.values(), rowid))
         except sqlite3.DatabaseError as e:
             raise BackupScrubError(
-                "could not rewrite a scrubbed cell in %s rowid=%s: %s"
-                % (table, rowid, e)
+                "could not rewrite a scrubbed cell in %s rowid=%s" % (table, rowid)
             ) from e
         changed_cells += len(updates)
     return changed_cells
 
 
-def _scrub_journal_db_in_place(tmp_path: Path) -> None:
+def _scrub_alert_method_config(method_type: Optional[str], cfg: dict) -> bool:
+    """Redact one alert method's parsed config IN PLACE; return whether it changed.
+
+    The single standard-artifact policy for ``alert_methods.config``, shared by
+    the journal.db scrub below and the DBAS ``alert_methods`` category
+    (#1027 review finding 3), so the two copies of the same rows cannot drift:
+    every :data:`_ALERT_METHOD_PROTECTED_KEYS` value (secrets and the
+    ``username`` / ``chat_id`` identities) becomes the sentinel, an ntfy topic
+    is redacted too, and the ntfy destination HMAC is dropped.
+    """
+    changed = False
+    if method_type == "ntfy":
+        if _NTFY_DESTINATION_HMAC_KEY in cfg:
+            cfg.pop(_NTFY_DESTINATION_HMAC_KEY)
+            changed = True
+        if cfg.get("topic"):
+            cfg["topic"] = REDACTED
+            changed = True
+    if method_type == "webhook" and isinstance(cfg.get("headers"), dict):
+        # Generic webhook (GH #1026 part 2): every header VALUE is a secret.
+        # The names stay so the restore can say which ones to re-enter.
+        for name, value in list(cfg["headers"].items()):
+            if value:
+                cfg["headers"][name] = REDACTED
+                changed = True
+    for key in _ALERT_METHOD_PROTECTED_KEYS:
+        if key in cfg and cfg[key]:
+            cfg[key] = REDACTED
+            changed = True
+    return changed
+
+
+def _scrub_journal_db_in_place(
+    tmp_path: Path, excluded_rows: Optional[dict[str, int]] = None
+) -> None:
     """Scrub a temp COPY of journal.db in place, or raise :class:`BackupScrubError`.
+
+    ``excluded_rows`` names the non-permitted tables (with their row counts)
+    that :func:`_copy_permitted_tables` left out of the copy, so the security
+    log line below reports them as dropped. The copy then holds no
+    non-permitted table and the drop pass finds nothing; it stays as the
+    second line of defence and for a whole-file copy (bead fa44h).
 
     FAILS CLOSED at every step (bead …-gi4zn, review finding A-3). Each of the
     three ``return tmp_path`` fallbacks this replaced shipped the raw database:
@@ -1332,21 +2062,51 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
     cells into the freelist and leaves their bytes in the page file, so a purged
     password hash is still recoverable with a substring scan of the shipped
     member. ``PRAGMA secure_delete`` zeroes freed content as it goes and the
-    VACUUM rebuilds the file from live rows only. Pinned by the whole-archive
-    decompressed byte scan in
+    VACUUM rebuilds the file from live rows only; either alone clears the
+    shipped bytes, so each has its own pin. The VACUUM is pinned by the
+    whole-archive decompressed byte scan in
     ``tests/routers/test_gi4zn_standard_artifact_full_redaction.py``, which reads
-    the archived bytes rather than the query results and so fails if either is
-    dropped.
+    the archived bytes rather than the query results. ``secure_delete`` is
+    pinned by the raw-byte scan of the copy just before its VACUUM in
+    ``tests/routers/test_5wbii_scrub_peak.py`` (the archive scan passes without
+    it, because the VACUUM alone drops the freed pages).
     """
     try:
         conn = sqlite3.connect(str(tmp_path))
     except sqlite3.Error as e:
         raise BackupScrubError(
-            "could not open the journal.db copy to scrub it: %s" % e
+            "could not open the journal.db copy to scrub it"
         ) from e
 
     try:
         cur = conn.cursor()
+        # Bead 5wbii: this copy is a private throwaway, so it is scrubbed with
+        # no journal at all. In the live database's WAL mode every DROP below
+        # rewrote the dropped table's freed pages into a WAL beside the copy and
+        # the VACUUM wrote the kept pages through it again, up to twice the
+        # live pages on the temp volume. With the journal off the drops zero
+        # pages in place and the VACUUM writes straight back into the file. A
+        # statement that fails part-way can then leave the file inconsistent,
+        # which is safe ONLY because every failure below raises and the caller
+        # deletes the copy; nothing here may catch a SQLite error and go on.
+        # The original mode is put back after the VACUUM and the result must
+        # pass integrity_check and hold only permitted tables before it is
+        # returned.
+        try:
+            original_journal_mode = str(
+                cur.execute("PRAGMA journal_mode").fetchone()[0]
+            ).lower()
+            switched = cur.execute("PRAGMA journal_mode = OFF").fetchone()
+        except sqlite3.DatabaseError as e:
+            raise BackupScrubError(
+                "could not turn journalling off on the journal.db copy"
+            ) from e
+        if original_journal_mode not in _RESTORABLE_JOURNAL_MODES or (
+            not switched or str(switched[0]).lower() != "off"
+        ):
+            raise BackupScrubError(
+                "could not turn journalling off on the journal.db copy"
+            )
         try:
             # secure_delete BEFORE any DELETE so freed pages are zeroed rather
             # than merely unlinked.
@@ -1355,12 +2115,12 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
             present = {row[0] for row in cur.fetchall()}
         except sqlite3.DatabaseError as e:
             raise BackupScrubError(
-                "could not list the tables in the journal.db copy: %s" % e
+                "could not list the tables in the journal.db copy"
             ) from e
 
         # Everything not explicitly permitted leaves the copy entirely. Sorted so
         # the security log line below is stable and diffable between runs.
-        dropped: dict[str, int] = {}
+        dropped: dict[str, int] = dict(excluded_rows or {})
         for table in sorted(present):
             if table in _STANDARD_ARTIFACT_TABLES or table.startswith("sqlite_"):
                 continue
@@ -1376,25 +2136,27 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
             except sqlite3.DatabaseError as e:
                 raise BackupScrubError(
                     "could not drop the non-permitted table %s from the "
-                    "journal.db copy: %s" % (table, e)
+                    "journal.db copy" % table
                 ) from e
             dropped[table] = before
-
-        scrubbed_cells = 0
-        for table in sorted(present & set(_STANDARD_ARTIFACT_TABLES)):
-            scrubbed_cells += _scrub_permitted_table_cells(cur, table)
 
         scrubbed_rows = 0
         if "alert_methods" in present:
             try:
-                cur.execute("SELECT id, config FROM alert_methods")
+                alert_columns = {
+                    row[1] for row in cur.execute("PRAGMA table_info(alert_methods)")
+                }
+                if "method_type" in alert_columns:
+                    cur.execute("SELECT id, method_type, config FROM alert_methods")
+                else:
+                    cur.execute("SELECT id, NULL, config FROM alert_methods")
                 rows = cur.fetchall()
             except sqlite3.DatabaseError as e:
                 raise BackupScrubError(
-                    "could not read alert_methods from the journal.db copy: %s" % e
+                    "could not read alert_methods from the journal.db copy"
                 ) from e
 
-            for row_id, raw_config in rows:
+            for row_id, method_type, raw_config in rows:
                 if not raw_config:
                     continue
                 try:
@@ -1412,11 +2174,7 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
                         row_id,
                     )
                 else:
-                    changed = False
-                    for key in _ALERT_METHOD_PROTECTED_KEYS:
-                        if key in cfg and cfg[key]:
-                            cfg[key] = REDACTED
-                            changed = True
+                    changed = _scrub_alert_method_config(method_type, cfg)
                     new_config = json.dumps(cfg) if changed else None
                 if new_config is None:
                     continue
@@ -1427,19 +2185,75 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
                     )
                 except sqlite3.DatabaseError as e:
                     raise BackupScrubError(
-                        "could not rewrite alert_methods row id=%s: %s" % (row_id, e)
+                        "could not rewrite alert_methods row id=%s" % row_id
                     ) from e
                 scrubbed_rows += 1
 
+        scrubbed_cells = 0
+        for table in sorted(present & set(_STANDARD_ARTIFACT_TABLES)):
+            scrubbed_cells += _scrub_permitted_table_cells(cur, table)
+
         try:
             conn.commit()
+        except sqlite3.DatabaseError as e:
+            raise BackupScrubError(
+                "could not commit and compact the scrubbed journal.db copy"
+            ) from e
+        # The VACUUM builds a temporary database of the pages the copy still
+        # holds in SQLite's temp directory, then writes it back over the copy,
+        # which never grows. Those pages are known exactly only now, after the
+        # drops, so this is where they are checked (bead 5wbii); the check
+        # before the copy covered the copy itself.
+        _require_free_space([(
+            sqlite_temp_dir(),
+            _sqlite_live_bytes(tmp_path),
+            "SQLite's temporary database for the VACUUM of the backup's "
+            "journal.db copy",
+        )])
+        try:
             # VACUUM cannot run inside a transaction; the commit above closes the
             # implicit one sqlite3 opened for the DML.
             cur.execute("VACUUM")
         except sqlite3.DatabaseError as e:
             raise BackupScrubError(
-                "could not commit and compact the scrubbed journal.db copy: %s" % e
+                "could not commit and compact the scrubbed journal.db copy"
             ) from e
+        try:
+            restored = cur.execute(
+                "PRAGMA journal_mode = %s" % original_journal_mode.upper()
+            ).fetchone()
+            check = cur.execute("PRAGMA integrity_check").fetchall()
+            remaining = {
+                row[0]
+                for row in cur.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            }
+        except sqlite3.DatabaseError as e:
+            raise BackupScrubError(
+                "could not verify the scrubbed journal.db copy"
+            ) from e
+        if not restored or str(restored[0]).lower() != original_journal_mode:
+            raise BackupScrubError(
+                "could not restore the journal mode of the scrubbed journal.db copy"
+            )
+        if check != [("ok",)]:
+            # Never zip a copy SQLite itself does not vouch for. The rows are
+            # SQLite's own text; they are not logged here.
+            raise BackupScrubError(
+                "the scrubbed journal.db copy failed its integrity check"
+            )
+        # The allowlist, checked on the result rather than trusted from the
+        # loop above: a DROP that ever stops raising on failure must not ship
+        # the table's rows (bead 5wbii). Names are not logged or returned.
+        if any(
+            t not in _STANDARD_ARTIFACT_TABLES and not t.startswith("sqlite_")
+            for t in remaining
+        ):
+            raise BackupScrubError(
+                "the scrubbed journal.db copy still holds a table a standard "
+                "artifact does not carry"
+            )
 
         # Only when rows actually left. A table that was already empty says
         # nothing, and a WARNING that fires on every backup regardless is a
@@ -1453,8 +2267,8 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
                 "_STANDARD_ARTIFACT_TABLES; account state, telemetry and history "
                 "do not travel in it. A restore onto an instance with no accounts "
                 "leaves first-run setup required; the operator re-creates their "
-                "ECM login. Use an encrypted backup with credentials included to "
-                "migrate accounts.",
+                "ECM login. No backup restore applies accounts; copy the whole "
+                "/config directory to move them.",
                 len(non_empty),
                 sum(non_empty.values()),
                 ", ".join("%s=%d rows" % (t, n) for t, n in sorted(non_empty.items())),
@@ -1472,7 +2286,28 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
 
 
 def _create_backup_zip() -> io.BytesIO:
-    """Create a zip file containing all ECM config data."""
+    """The legacy backup ZIP in memory. Tests and small fixtures only.
+
+    The HTTP routes never call this (bead ju784): ``GET /create`` streams
+    :func:`_build_legacy_backup_temp`'s temp file and ``POST /save`` writes
+    :func:`_write_backup_zip` straight into the backups directory, because a
+    multi-gigabyte database held in a ``BytesIO`` can take the single worker
+    down with it.
+    """
+    buf = io.BytesIO()
+    _write_backup_zip(buf)
+    buf.seek(0)
+    return buf
+
+
+def _write_backup_zip(out: BinaryIO) -> list[str]:
+    """Write the legacy backup ZIP of all ECM config data to ``out``.
+
+    ``out`` is an open binary file; the ZIP is written through it member by
+    member (``ZipFile.write`` copies a file in chunks), never assembled in
+    memory. Returns the archived names. The scrubbed journal.db copy is
+    removed on every path, success or failure, before this returns.
+    """
     # Flush SQLite WAL so journal.db is self-contained before we zip it.
     # WAL mode is enabled by the engine-connect PRAGMA listener in
     # database.py, so the checkpoint is meaningful: without it, recent
@@ -1495,14 +2330,13 @@ def _create_backup_zip() -> io.BytesIO:
         else:
             logger.info("[BACKUP] WAL checkpoint completed")
     except Exception as e:
-        logger.warning("[BACKUP] WAL checkpoint failed (non-fatal): %s", e)
+        logger.warning("[BACKUP] WAL checkpoint failed (non-fatal): %s", redact_exception_text(e))
 
-    buf = io.BytesIO()
     files_added = []
     scrubbed_db_path: Optional[Path] = None
 
     try:
-        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
             # Add settings.json — written from the redacted dict so every field
             # in _SETTINGS_CREDENTIAL_FIELDS (the credential-class fields plus
             # the GET /api/settings read-redaction partition derived from
@@ -1541,14 +2375,143 @@ def _create_backup_zip() -> io.BytesIO:
             zf.writestr("ecm_backup.json", json.dumps(manifest, indent=2))
     finally:
         if scrubbed_db_path is not None:
-            try:
-                scrubbed_db_path.unlink()
-            except OSError as e:
-                logger.warning("[BACKUP] Failed to unlink scrubbed journal temp %s: %s", scrubbed_db_path, e)
+            for path, e in _unlink_sqlite_files(scrubbed_db_path):
+                logger.warning(
+                    "[BACKUP] Failed to unlink scrubbed journal temp %s: %s",
+                    path, redact_exception_text(e),
+                )
 
-    buf.seek(0)
     logger.info("[BACKUP] Backup created with %d files", len(files_added))
-    return buf
+    return files_added
+
+
+# Per-member allowance in the legacy ZIP size estimate: local header, central
+# directory entry (both carry the name) and the data descriptor.
+_ZIP_ENTRY_OVERHEAD_BYTES = 512
+# settings.json is archived from the redacted dict, re-indented, and the
+# manifest lists every member; both are small, so a fixed allowance covers them.
+_LEGACY_ZIP_FIXED_ALLOWANCE_BYTES = 1024 * 1024
+_LEGACY_ZIP_STREAM_CHUNK = 1024 * 1024
+
+
+def _legacy_zip_bytes_estimate() -> int:
+    """An upper bound on the legacy backup ZIP's size, from what it archives.
+
+    The members' current sizes (settings.json, journal.db, the logo uploads),
+    whose DEFLATE output is at most the input plus about 0.1 percent, plus a
+    per-member allowance and a fixed one. The scrubbed journal.db copy is
+    never larger than the file it was copied from.
+    """
+    total = _LEGACY_ZIP_FIXED_ALLOWANCE_BYTES
+    entries = 2  # settings.json and the manifest
+    for path in (CONFIG_FILE, JOURNAL_DB_FILE):
+        try:
+            total += path.stat().st_size
+            entries += 1
+        except OSError:
+            # A missing file is not archived either (the build checks
+            # exists()). The estimate only sizes the free-space pre-check, so
+            # a file that cannot be stat'd counts as zero.
+            pass
+    for dir_rel in BACKUP_DIRS:
+        dir_path = CONFIG_DIR / dir_rel
+        if dir_path.is_dir():
+            for file_path in dir_path.rglob("*"):
+                try:
+                    if file_path.is_file():
+                        total += file_path.stat().st_size
+                        entries += 1
+                except OSError:
+                    continue
+    return total + total // 1000 + entries * _ZIP_ENTRY_OVERHEAD_BYTES
+
+
+def _legacy_zip_needs(zip_dir: Path, what: str) -> list[tuple[Path, int, str]]:
+    """Free-space needs of a legacy backup whose ZIP is written in ``zip_dir``.
+
+    The ZIP, plus the scrubbed journal.db copy that sits in the temp directory
+    while the ZIP is written (:func:`_journal_copy_needs`); when both are on
+    one volume they add up.
+    """
+    needs = [(zip_dir, _legacy_zip_bytes_estimate(), what)]
+    if JOURNAL_DB_FILE.exists():
+        needs.extend(_journal_copy_needs(JOURNAL_DB_FILE, include_credentials=False))
+    return needs
+
+
+def _build_legacy_backup_temp() -> BinaryIO:
+    """Write the legacy backup ZIP to a temp file; return it open at offset 0.
+
+    The file is created in the system temp directory, mode 0600, with its
+    sweep lock held (bead 4khr9), and is unlinked as soon as it is complete:
+    the returned handle is the only way to its bytes, so the space comes back
+    when the handle closes, whether the response finished, the client went
+    away, or the process died. On any failure the partial file is removed
+    before the exception propagates, and running out of space is
+    :class:`BackupInsufficientSpaceError`.
+    """
+    temp_dir = Path(tempfile.gettempdir())
+    _require_free_space(_legacy_zip_needs(temp_dir, "temporary backup ZIP"))
+    fd, path = _create_locked_temp(_LEGACY_ZIP_TEMP_PREFIX, ".zip", temp_dir)
+    try:
+        handle = os.fdopen(fd, "w+b")
+    except BaseException:
+        os.close(fd)
+        path.unlink(missing_ok=True)
+        raise
+    try:
+        _write_backup_zip(handle)
+        handle.flush()
+        handle.seek(0)
+    except BaseException as exc:
+        handle.close()
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as e:
+            logger.warning(
+                "[BACKUP] Failed to remove partial backup ZIP %s: %s",
+                path, redact_exception_text(e),
+            )
+        if _is_disk_full(exc) and not isinstance(exc, BackupInsufficientSpaceError):
+            raise _out_of_space_error([temp_dir]) from exc
+        raise
+    try:
+        path.unlink()
+    except OSError as e:
+        handle.close()
+        logger.warning(
+            "[BACKUP] Failed to remove backup ZIP temp %s: %s", path, redact_exception_text(e)
+        )
+        raise
+    return handle
+
+
+def _iter_open_file(handle: BinaryIO):
+    while chunk := handle.read(_LEGACY_ZIP_STREAM_CHUNK):
+        yield chunk
+
+
+class _TempFileStreamingResponse(StreamingResponse):
+    """A ``StreamingResponse`` of an open file it closes when done.
+
+    Used for a temp file already unlinked and for a saved backup opened with
+    ``O_NOFOLLOW`` (bead z3dju), so the bytes served are the opened file's.
+
+    Closing in ``__call__``'s ``finally`` covers a finished response, a client
+    that disconnects partway (Starlette raises out of ``__call__`` then, and a
+    background task would not run) and a cancelled request. Headers are
+    exactly a plain ``StreamingResponse``'s: no ``Content-Length``.
+    """
+
+    def __init__(self, handle: BinaryIO, **kwargs):
+        self._handle = handle
+        super().__init__(_iter_open_file(handle), **kwargs)
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._handle.close()
 
 
 # ---------------------------------------------------------------------------
@@ -1600,6 +2563,20 @@ _RESTORE_UPLOAD_CHUNK = 1024 * 1024  # 1 MiB
 # whole upload to discover the size. 2 GiB is generous headroom over a realistic
 # redacted artifact while still bounding the temp-file write.
 _RESTORE_MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB
+# The multipart body each restore upload route reads itself (bead 73cht).
+_RESTORE_UPLOAD_OPENAPI = upload_intake.multipart_openapi({"file": True}, title="RestoreUpload")
+_RESTORE_DBAS_OPENAPI = upload_intake.multipart_openapi(
+    {"file": True},
+    {"passphrase": (False, (
+        "Operator passphrase for an encrypted artifact (ADR-012 D12). Omit "
+        "for a plain artifact. Sent as a form field, never a query string, "
+        "so it does not land in access logs."
+    ))},
+    title="RestoreDbasUpload",
+)
+# Longest passphrase the DBAS restore form field accepts (bead 73cht): the
+# 1 MiB Starlette applied to the field when FastAPI parsed this form.
+_RESTORE_PASSPHRASE_MAX_BYTES = upload_intake.DEFAULT_TEXT_FIELD_BYTES
 
 # --- Decompression-bomb (D2) caps. -----------------------------------------
 # The 2 GiB upload cap above bounds only the COMPRESSED bytes. A small ZIP with a
@@ -1639,6 +2616,13 @@ _MAX_LEGACY_SETTINGS_BYTES = 8 * 1024 * 1024
 _LEGACY_COMPRESSIBLE_MEMBER_NAMES = ("journal.db",)
 _LEGACY_COMPRESSIBLE_MEMBER_PREFIXES = ("m3u_uploads/",)
 _LEGACY_MAX_ENTRY_RATIO = 1000
+
+# Upload cap for the legacy YAML /validate and /restore-yaml routes, applied in
+# chunks as ECM reads the upload. Measured exports run about 10 to 13 bytes per
+# YAML node, so 128 MiB stays far above LEGACY_MAX_NODES and the node ceiling
+# binds first.
+_LEGACY_YAML_MAX_UPLOAD_BYTES = 128 * 1024 * 1024
+_LEGACY_YAML_READ_CHUNK_BYTES = 1024 * 1024
 
 # Headroom multiplier for the pre-build free-disk check. The redacted source
 # (logos + journal.db) is read once into a compressed ZIP; we conservatively
@@ -1690,6 +2674,22 @@ class BackupArtifact:
             artifact WITHOUT their image bytes. Non-zero means a restore will
             report that many logo misses. Reported alongside
             ``degraded_categories`` so the count is visible, not just the fact.
+        logos_source_unavailable: How many source logos carry a url the SOURCE
+            Dispatcharr cannot serve — neither absolute ``http(s)`` nor
+            ``/data``-prefixed, typically a relative provider path copied from
+            an EPG ``icon_url`` (bead …-v4bh6, GH #1061). Inventoried, never
+            fetched, never in ``unarchived_logo_bytes`` and never a degraded
+            category: INFORMATIONAL, like ``unresolved_epg_links``, because the
+            source has no image to give. A restore of this artifact reports the
+            same number as "source unavailable", not as logo misses.
+        ambiguous_local_logo_files: How many files in ECM's own
+            ``/config/uploads/logos/`` had candidate source logos but no single
+            unambiguous one (bead …-v74pe): two provider logos sharing a
+            basename such as ``logo.png``, or two local files sharing one. Each
+            is archived WITHOUT a source logo id instead of being bound to a
+            guessed logo, and every candidate logo keeps its normal accounting.
+            INFORMATIONAL like ``logos_source_unavailable``: nothing was lost,
+            a wrong binding was refused.
         unresolved_epg_links: How many archived channels carry an ``epg_data_id``
             whose guide row the producer could not resolve to a ``tvg_id`` (bead
             …-dfkbn, PR review W2). Those links cannot be reattached on restore
@@ -1727,6 +2727,7 @@ class BackupArtifact:
         "unarchived_logo_bytes", "unresolved_epg_links", "epg_index_truncated",
         "recordings_excluded_already_started",
         "recordings_excluded_regenerated_by_a_rule",
+        "logos_source_unavailable", "ambiguous_local_logo_files",
     )
 
     def __init__(self, zip_path, sidecar_path, schema_version, sha256, file_count,
@@ -1734,7 +2735,8 @@ class BackupArtifact:
                  unarchived_logo_bytes=0, unresolved_epg_links=0,
                  epg_index_truncated=False, gathered_categories=0,
                  recordings_excluded_already_started=0,
-                 recordings_excluded_regenerated_by_a_rule=0):
+                 recordings_excluded_regenerated_by_a_rule=0,
+                 logos_source_unavailable=0, ambiguous_local_logo_files=0):
         self.zip_path = zip_path
         self.sidecar_path = sidecar_path
         self.schema_version = schema_version
@@ -1744,6 +2746,8 @@ class BackupArtifact:
         self.gathered_categories = int(gathered_categories or 0)
         self.degraded_categories = list(degraded_categories or [])
         self.unarchived_logo_bytes = int(unarchived_logo_bytes or 0)
+        self.logos_source_unavailable = int(logos_source_unavailable or 0)
+        self.ambiguous_local_logo_files = int(ambiguous_local_logo_files or 0)
         self.unresolved_epg_links = int(unresolved_epg_links or 0)
         self.epg_index_truncated = bool(epg_index_truncated)
         self.recordings_excluded_already_started = int(
@@ -1782,18 +2786,26 @@ def _compute_sha256_streaming(path: Path) -> str:
     return h.hexdigest()
 
 
-def _estimate_artifact_source_bytes() -> int:
+def _estimate_artifact_source_bytes(include_credentials: bool = True) -> int:
     """Estimate the on-disk byte cost of the artifact before building.
 
     Sums journal.db plus every file under ``BACKUP_DIRS``. DEFLATE rarely
     shrinks already-compressed logo images, so we treat the raw source size as
-    the floor for the free-disk pre-check.
+    the floor for the free-disk pre-check. A scrubbed journal.db is VACUUMed,
+    so it carries at most the source's live pages, not its freelist (bead
+    nh5gb); the unscrubbed migration copy is the whole file.
     """
     total = 0
     if JOURNAL_DB_FILE.exists():
         try:
-            total += JOURNAL_DB_FILE.stat().st_size
+            total += (
+                JOURNAL_DB_FILE.stat().st_size if include_credentials
+                else _sqlite_live_bytes(JOURNAL_DB_FILE)
+            )
         except OSError:
+            # The estimate only sizes the free-disk pre-check, so a journal.db
+            # that vanished or cannot be read here counts as zero. The build
+            # checks exists() again before it copies the file.
             pass
     for dir_rel in BACKUP_DIRS:
         dir_path = CONFIG_DIR / dir_rel
@@ -1809,27 +2821,166 @@ def _estimate_artifact_source_bytes() -> int:
 
 
 def _check_free_disk(target_dir: Path, required_bytes: int) -> None:
-    """Raise RuntimeError if ``target_dir``'s partition lacks ``required_bytes``
-    of free space (plus a fixed headroom floor).
+    """Raise :class:`BackupInsufficientSpaceError` if ``target_dir``'s partition
+    lacks ``required_bytes`` of free space (plus a fixed headroom floor).
 
     A giant artifact can fill the /config partition and break the live
     journal.db; failing loudly BEFORE we start writing is the safe behavior
     (grooming note / D8).
     """
-    needed = required_bytes + _DISK_HEADROOM_BYTES
+    _require_free_space([(target_dir, required_bytes, "the backup artifact")])
+
+
+_BYTES_PER_MB = 1024 * 1024
+
+# The journal modes a freshly opened SQLite file reports, and so the ones the
+# scrub can put back on its copy after running it with no journal (bead 5wbii).
+_RESTORABLE_JOURNAL_MODES = frozenset({"wal", "delete"})
+
+
+def _volume_id(path: Path):
+    """Identity of the filesystem holding ``path``; an unreadable path stands alone."""
     try:
-        usage = shutil.disk_usage(str(target_dir))
-    except OSError as e:
-        # If we cannot stat the partition, do not block the backup outright —
-        # log and proceed; the write itself will fail loudly if truly full.
-        logger.warning("[BACKUP] Could not check free disk on %s: %s", target_dir, e)
-        return
-    if usage.free < needed:
-        raise RuntimeError(
-            "Insufficient free disk to build backup artifact: need ~%d bytes "
-            "(estimate %d + headroom %d), have %d free on %s"
-            % (needed, required_bytes, _DISK_HEADROOM_BYTES, usage.free, target_dir)
-        )
+        return os.stat(path).st_dev
+    except OSError:
+        return ("unknown", str(path))
+
+
+def _sqlite_live_bytes(path: Path) -> int:
+    """Bytes in the live (non-freelist) pages of the SQLite file at ``path``.
+
+    Read from the file's 100-byte header rather than a connection: the backup
+    copies the main file only, so its header describes exactly that copy. A
+    file without a SQLite header counts whole.
+    """
+    size = path.stat().st_size
+    try:
+        with open(path, "rb") as fh:
+            header = fh.read(100)
+    except OSError:
+        return size
+    if len(header) < 100 or not header.startswith(b"SQLite format 3\x00"):
+        return size
+    page_size = int.from_bytes(header[16:18], "big")
+    if page_size == 1:
+        page_size = 65536
+    if page_size < 512:
+        return size
+    freelist_pages = int.from_bytes(header[36:40], "big")
+    return max(size // page_size - freelist_pages, 0) * page_size
+
+
+def _journal_copy_needs(src: Path, include_credentials: bool) -> list[tuple[Path, int, str]]:
+    """What the temp copy of ``src`` writes before it is scrubbed, as ``(directory, bytes, what)``.
+
+    The scrubbed copy holds only the permitted tables (bead fa44h,
+    :func:`_copy_permitted_tables`), which is usually a small part of the
+    database, but which part is not known until the copy is built. So the
+    up-front check takes the live pages of ``src`` (its size less the
+    freelist, read from the header) plus its WAL, which together hold every
+    row the copy could read: never the whole file's freelist, as the
+    copy-then-drop scrub (bead 5wbii) needed. A copy that still runs out of
+    space removes itself and reports it. The VACUUM's temporary database of
+    the kept pages, in SQLite's temp directory, is checked by
+    :func:`_scrub_journal_db_in_place` once those pages are known. The
+    credential-carrying migration copy is a byte-for-byte copy of the file
+    and needs the whole file.
+    """
+    temp_dir = Path(tempfile.gettempdir())
+    if include_credentials:
+        return [(temp_dir, src.stat().st_size, "temporary copy of the database")]
+    wal = Path(str(src) + "-wal")
+    try:
+        wal_bytes = wal.stat().st_size
+    except OSError:
+        wal_bytes = 0
+    return [(temp_dir, _sqlite_live_bytes(src) + wal_bytes, "temporary copy of the database")]
+
+
+def _require_free_space(
+    needs: list[tuple[Path, int, str]], *, operation: str = "backup"
+) -> None:
+    """Raise :class:`BackupInsufficientSpaceError` unless every volume has room.
+
+    ``needs`` is ``(path, bytes, what)``; needs on one volume add up, and each
+    volume also keeps :data:`_DISK_HEADROOM_BYTES` free so the live database
+    and the logs still have room after the backup. A volume whose free space
+    cannot be read does not block the backup: that is logged, and a write that
+    then runs out of space removes its partial files and reports it.
+
+    ``operation`` names what is refused in the message: ``"backup"`` or, for
+    the restore paths (bead 52tym), ``"restore"``.
+    """
+    volumes: dict = {}
+    for path, nbytes, what in needs:
+        entry = volumes.setdefault(_volume_id(path), [path, 0, []])
+        entry[1] += nbytes
+        entry[2].append(what)
+    for path, total, whats in volumes.values():
+        needed = total + _DISK_HEADROOM_BYTES
+        try:
+            free = volume_free_bytes(str(path))
+        except OSError as e:
+            logger.warning(
+                "[BACKUP] Could not check free disk on %s: %s",
+                path, redact_exception_text(e),
+            )
+            continue
+        if free < needed:
+            message = (
+                "Insufficient free disk for the %s: it needs about %.1f MB "
+                "free on the volume holding %s (%s) and %.1f MB is free. Free "
+                "space on that volume, then run the %s again."
+                % (
+                    operation, needed / _BYTES_PER_MB, path, "; ".join(whats),
+                    free / _BYTES_PER_MB, operation,
+                )
+            )
+            logger.warning("[BACKUP] %s", message)
+            raise BackupInsufficientSpaceError(message)
+
+
+def _is_disk_full(exc: BaseException) -> bool:
+    """Whether ``exc``, or any exception in its cause chain, is "out of space"."""
+    seen: set[int] = set()
+    current = exc
+    while isinstance(current, BaseException) and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, OSError) and current.errno in (errno.ENOSPC, errno.EDQUOT):
+            return True
+        if isinstance(current, sqlite3.Error):
+            code = getattr(current, "sqlite_errorcode", None)
+            if code is not None and code & 0xFF == sqlite3.SQLITE_FULL:
+                return True
+            try:
+                message = str(current)  # local-exception-text: only compared with SQLite's fixed disk-full text below; never logged, stored or returned
+            except Exception:  # noqa: BLE001 - an unprintable error is not evidence
+                message = ""
+            if "database or disk is full" in message:
+                return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
+def _out_of_space_error(paths: list[Path]) -> BackupInsufficientSpaceError:
+    """The error a backup raises when a write ran out of space anyway."""
+    return BackupInsufficientSpaceError(
+        "Insufficient free disk: the backup ran out of space while writing to "
+        "the volume holding %s. Its partial files were removed. Free space on "
+        "that volume, then run the backup again."
+        % " or ".join(str(p) for p in dict.fromkeys(paths))
+    )
+
+
+def _restore_out_of_space_detail(paths: list[Path]) -> str:
+    """Fixed text for a restore whose write ran out of space anyway (bead 52tym)."""
+    return (
+        "Insufficient free disk: the restore ran out of space while writing to "
+        "the volume holding %s. Its partial files were removed. Nothing was "
+        "changed: ECM is still running on your previous configuration. Free "
+        "space on that volume, then run the restore again."
+        % " or ".join(str(p) for p in dict.fromkeys(paths))
+    )
 
 
 def _build_artifact_manifest(
@@ -1879,6 +3030,120 @@ def _count_unresolved_epg_links(channels) -> int:
         and as_int(ch.get("epg_data_id")) is not None
         and not ch.get(ARCHIVE_EPG_TVG_ID_KEY)
     )
+
+
+class BackupNotRestorableError(Exception):
+    """ECM produced YAML that its own restore would refuse, so it is not written.
+
+    Two causes, told apart by ``reason``:
+
+    * ``"limit"``: the export exceeds a structure budget (a ``YamlSafetyError``).
+    * ``"unrepresentable"``: the export holds a value ``yaml.safe_dump`` cannot
+      write (a ``RepresenterError``), such as an Enum, Path, Decimal or UUID.
+      The full dumper would have written a ``!!python/...`` tag that the safe
+      loader every restore uses refuses (bead ``enhancedchannelmanager-zmcuc``).
+
+    The message is fixed text: the subject, the limit or the offending value's
+    TYPE name, never the value itself.
+
+    Attributes:
+        category: The DBAS category name, or ``None`` for a legacy YAML export.
+        reason: ``"limit"`` or ``"unrepresentable"``.
+    """
+
+    def __init__(
+        self,
+        subject: str,
+        exc: YamlSafetyError | yaml.representer.RepresenterError,
+        category: Optional[str] = None,
+    ):
+        self.category = category
+        if isinstance(exc, YamlSafetyError):
+            self.reason = "limit"
+            message = limit_message(subject, "backup", exc)
+        else:
+            self.reason = "unrepresentable"
+            message = "%s contains a %s value that YAML cannot write safely" % (
+                subject, _unrepresentable_type_name(exc),
+            )
+        super().__init__(message + "; ECM would refuse to restore it")
+
+
+def _unrepresentable_type_name(exc: yaml.representer.RepresenterError) -> str:
+    """The type name of the value a ``RepresenterError`` was raised for.
+
+    PyYAML raises ``RepresenterError("cannot represent an object", data)``.
+    """
+    if len(exc.args) > 1:
+        return type(exc.args[1]).__name__
+    return "unknown"
+
+
+def _unrepresentable_section(export_data) -> Optional[str]:
+    """Name the legacy export section holding a value SafeDumper cannot write.
+
+    Only called after a dump has already failed, so dumping each section again
+    costs nothing on the success path. Uses the dumper itself rather than a
+    copy of its type table, so the two cannot disagree.
+    """
+    if not isinstance(export_data, dict):
+        return None
+    candidates = []
+    if "settings" in export_data:
+        candidates.append(("settings", export_data["settings"]))
+    for container in ("database", "dispatcharr"):
+        block = export_data.get(container)
+        if isinstance(block, dict):
+            candidates.extend(block.items())
+    for name, value in candidates:
+        try:
+            yaml.safe_dump(value)
+        except yaml.representer.RepresenterError:
+            return str(name)
+    return None
+
+
+def _safe_dump_export(obj, subject: str, category: Optional[str] = None) -> str:
+    """Serialize an export with ``yaml.safe_dump``, refusing what restore cannot read.
+
+    Every reader of ECM's exports is a safe loader (``safe_load_bounded``), so
+    the full ``yaml.dump`` could only ever produce ``!!python/...`` tags that
+    restore refuses. ``safe_dump`` raises instead, and that becomes a loud
+    creation-time failure naming the category (DBAS) or section (legacy).
+
+    Raises:
+        BackupNotRestorableError: ``obj`` holds a value SafeDumper cannot write.
+    """
+    try:
+        return yaml.safe_dump(obj, default_flow_style=False, sort_keys=False, allow_unicode=True)
+    except yaml.representer.RepresenterError as exc:
+        if category is None:
+            section = _unrepresentable_section(obj)
+            if section is not None:
+                subject = "%s section '%s'" % (subject, section)
+        error = BackupNotRestorableError(subject, exc, category)  # exception-handoff: the class reads only the offending value's type name
+        logger.error("[BACKUP] %s", error)
+        raise error from exc
+
+
+def _verify_restorable_export(
+    obj, subject: str, category: Optional[str] = None, *, max_nodes: Optional[int] = None
+) -> None:
+    """Refuse an export restore would refuse, before it is dumped or written.
+
+    Walks the object about to be passed to ``yaml.dump`` with the restore
+    side's exact structure budgets (``measure_object``, whose count equals what
+    restore composes from the dump). ``max_nodes`` defaults to the legacy
+    export ceiling; DBAS categories pass ``BACKUP_MAX_NODES``.
+
+    Raises:
+        BackupNotRestorableError: The export exceeds a structure budget.
+    """
+    try:
+        measure_object(obj, max_nodes=LEGACY_MAX_NODES if max_nodes is None else max_nodes)
+    except YamlSafetyError as exc:
+        logger.error("[BACKUP] %s is not restorable: %s", subject, redact_exception_text(exc))
+        raise BackupNotRestorableError(subject, exc, category) from exc  # exception-handoff: the class renders a YamlSafetyError only through limit_message
 
 
 async def _gather_redacted_categories(
@@ -1971,9 +3236,33 @@ async def _gather_redacted_categories(
             {key},
             include_credentials=include_credentials,
             exempt_identity_keys=exempt,
+            verify_restorable=False,
+            category=key,
         )
-        parsed = yaml.safe_load(yaml_text)
-        redacted = _redact_credentials_deep(
+        subject = "Backup category '%s'" % key
+        # ECM's own output, parsed only to redact it. The credential path dumps
+        # producer objects unredacted, so a stream shared by many channels is
+        # aliased here; redaction then copies every container, and the final
+        # bytes carry no aliases. With the alias budget raised to the node
+        # ceiling, refusing this parse implies the expanded, alias-free final
+        # document is over the ceiling too, so no backup is refused for aliases
+        # its written bytes lack.
+        #
+        # The parse, the deep redaction and the measure-and-dump below each walk
+        # a whole category (up to BACKUP_MAX_NODES) in pure Python, so they run
+        # off the event loop (bead yx2pn).
+        try:
+            parsed = await asyncio.to_thread(
+                safe_load_bounded,
+                yaml_text,
+                max_nodes=BACKUP_MAX_NODES,
+                alias_expansion_budget=BACKUP_MAX_NODES,
+            )
+        except YamlSafetyError as exc:
+            logger.error("[BACKUP] %s is not restorable: %s", subject, redact_exception_text(exc))
+            raise BackupNotRestorableError(subject, exc, key) from exc  # exception-handoff: the class renders a YamlSafetyError only through limit_message
+        redacted = await asyncio.to_thread(
+            _redact_credentials_deep,
             parsed,
             preserve_keys,
             exempt_identity_keys=exempt,
@@ -2000,24 +3289,35 @@ async def _gather_redacted_categories(
                 degraded.append(key)
             if key == "channels":
                 unresolved_epg_links = _count_unresolved_epg_links(section_value)
-        out["%s.yaml" % key] = yaml.dump(
-            redacted, default_flow_style=False, sort_keys=False, allow_unicode=True
+        out["%s.yaml" % key] = await asyncio.to_thread(
+            _verified_category_dump, redacted, subject, key
         )
     return out, sorted(degraded), unresolved_epg_links
 
 
-def _logo_basename_key(value) -> str | None:
-    """Lowercased basename of a logo url/path, the producer↔importer join key.
+def _verified_category_dump(redacted, subject: str, key: str) -> str:
+    """Measure one DBAS category against the backup budget, then dump it.
 
-    Mirrors ``dbas.importers.logos._basename_key`` (the importer's tier-3 file
-    match) so the producer-side source-id correlation and the restore-side file
-    match agree on what "same file" means.
+    Synchronous on purpose: callers run it in a worker thread (bead yx2pn).
     """
-    if not isinstance(value, str) or not value:
-        return None
-    last = value.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
-    last = last.strip().lower()
-    return last or None
+    _verify_restorable_export(redacted, subject, key, max_nodes=BACKUP_MAX_NODES)
+    return _safe_dump_export(redacted, subject, key)
+
+
+def _logo_basename_key(value) -> str | None:
+    """Lowercased filename of an on-disk uploads-folder path, the join key.
+
+    A LITERAL filename (no trimming, no query stripping, no decoding), keyed
+    by the SAME function the restore importer's filename match uses,
+    :func:`dbas.importers.logos.logo_file_key` (bead …-8if3b L2): a source
+    logo url goes through it with ``is_url=True`` (trimmed, query and fragment
+    dropped, and percent-decoded only for an http(s) url or a relative provider
+    path, never a ``/data`` url), an on-disk path with ``is_url=False``. The
+    producer-side source-id correlation and the restore-side file match
+    therefore agree on what "same file" means by construction rather than by
+    two copies kept in step.
+    """
+    return logo_file_key(value, is_url=False)
 
 
 async def _fetch_source_logos(client=None) -> list[dict]:
@@ -2050,61 +3350,263 @@ async def _fetch_source_logos(client=None) -> list[dict]:
     return [logo for logo in (logos or []) if isinstance(logo, dict)]
 
 
-def _build_source_logo_index(logos: list[dict]) -> dict[str, dict]:
-    """Index SOURCE Dispatcharr logo rows by URL basename.
+# How a SOURCE logo's url can name a file in ECM's ``/config/uploads/logos/`` by
+# path rather than by basename (bead …-v74pe). Two shapes, of different weight:
+#
+# * STRONG — ECM's own legacy Logo Manager (v0.12.2, commit e69d262a0, until
+#   275c9b34b), the only writer that ever put files in that folder. It saved
+#   ``uuid.uuid4().hex + ext`` at the folder root and registered the Dispatcharr
+#   logo as ``<ecm base url>/uploads/logos/<that name>``. Only that exact name
+#   shape counts: ``/uploads/logos/`` on any other host with any other name is
+#   some provider's path, not ECM's (review M1). The marker is matched anywhere
+#   in the path, because ECM may since have moved host, port or root path.
+# * WEAK — Dispatcharr's own ``/data/logos/<rel>``. Nothing ever copied /data
+#   into ECM's folder, so a same-path file is only probably that logo's copy:
+#   it binds only when no other source logo shares the basename (review M2).
+_LEGACY_UPLOAD_URL_MARKER = "/uploads/logos/"
+_LEGACY_UPLOAD_NAME_RE = re.compile(r"[0-9a-f]{32}\.[a-z0-9]+")
+_HOSTED_LOGO_URL_PREFIX = "/data/logos/"
+
+
+def _logo_url_path(value) -> str | None:
+    """The path part of a logo url/filename, without query or fragment."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip().replace("\\", "/")
+    if "://" in text:
+        try:
+            text = urlsplit(text).path
+        except ValueError:
+            return None
+    else:
+        text = text.split("?", 1)[0].split("#", 1)[0]
+    return text or None
+
+
+def _legacy_upload_rel_key(value) -> str | None:
+    """The uploads-folder name a legacy ECM Logo Manager url names, lowercased.
+
+    ``None`` unless the path holds ``/uploads/logos/`` followed by exactly the
+    ``<32 hex>.<ext>`` name that writer produced (case-insensitive).
+    """
+    path = _logo_url_path(value)
+    if path is None or _LEGACY_UPLOAD_URL_MARKER not in path:
+        return None
+    rel = path.split(_LEGACY_UPLOAD_URL_MARKER, 1)[1].lower()
+    return rel if _LEGACY_UPLOAD_NAME_RE.fullmatch(rel) else None
+
+
+def _logo_rel_key(rel: str) -> str | None:
+    """A relative logo path as a comparison key: its RAW segments, lowercased.
+
+    Never percent-decoded (bead …-8if3b review M1): Dispatcharr opens a
+    ``/data`` url as a literal filesystem path, so ``/data/logos/My%20Logo.png``
+    is a file literally named ``My%20Logo.png`` and must not be linked to a
+    local ``My Logo.png``. Not trimmed either: a local file and a url segment
+    are compared character for character (the url as a whole is trimmed first,
+    as :func:`~dbas.importers.logos.logo_source_kind` trims it). A path holding
+    a dot segment or an empty segment (``../x.png``, ``a/./x.png``,
+    ``a//x.png``) is no path evidence at all: ``None``.
+    """
+    segments = rel.replace("\\", "/").strip("/").split("/")
+    if any(seg.strip() in ("", ".", "..") for seg in segments):
+        return None
+    return "/".join(segments).lower()
+
+
+def _hosted_logo_rel_key(value) -> str | None:
+    """The path under Dispatcharr's ``/data/logos/`` a url names, as a key.
+
+    Raw and lowercased (:func:`_logo_rel_key`): Dispatcharr never decodes it.
+    """
+    path = _logo_url_path(value)
+    if path is None or not path.startswith(_HOSTED_LOGO_URL_PREFIX):
+        return None
+    rel = path[len(_HOSTED_LOGO_URL_PREFIX):].strip("/")
+    return _logo_rel_key(rel) if rel else None
+
+
+class _SourceLogoIndex:
+    """SOURCE Dispatcharr logo rows, indexed for the uploads-dir correlation.
 
     PR #743 review item 1 (cm9bi): the restore importer's affected-channel
     drill-down keys on the SOURCE logo id (archive channels reference logos via
-    ``logo_id``), but an on-disk logo file carries no id. This index joins each
-    archived file to its Dispatcharr logo record by URL basename so the builder
-    can preserve the id in ``binary/metadata.json``. A logo the index cannot
-    resolve carries no ``id`` (never fabricated). On a basename collision the
-    lowest id wins, the same tie-break the importer's file match uses.
+    ``logo_id``), but an on-disk logo file carries no id. :meth:`correlate`
+    joins each archived file to its Dispatcharr logo record so the builder can
+    preserve the id in ``binary/metadata.json``, and the restore then attaches
+    the file's BYTES to that logo. A wrong join therefore gives a logo the wrong
+    image, so the join never guesses (bead …-v74pe):
+
+    1. **Legacy upload name (strong).** A url ``…/uploads/logos/<32 hex>.<ext>``
+       names the file ECM's old Logo Manager wrote; it binds on that name alone,
+       whatever other logo shares the basename. Such a logo is never a basename
+       candidate.
+    2. **Hosted path (weak).** A url ``/data/logos/<rel>`` equal to the file's
+       relative path binds only when no other unclaimed source logo shares the
+       basename and no other local file does.
+    3. **Basename, only when unambiguous.** Exactly ONE unclaimed source logo
+       and exactly ONE local file carry that basename (the url's query and
+       fragment stripped, percent-encoding decoded where safe; see
+       :func:`~dbas.importers.logos.logo_file_key`). Hosted logos take part
+       here as ordinary candidates.
+
+    Anything else, including several logos claiming one path, is NO match:
+    the file is still archived (uncorrelated), every candidate logo keeps its
+    normal accounting, and the file is reported as ambiguous. Previously the
+    lowest id won, which bound a local ``logo.png`` to whichever provider logo
+    happened to sort first.
     """
-    index: dict[str, dict] = {}
-    for logo in logos or []:
-        if not isinstance(logo, dict):
-            continue
-        logo_id = logo.get("id")
-        if not isinstance(logo_id, int) or isinstance(logo_id, bool):
-            continue
-        key = _logo_basename_key(logo.get("url")) or _logo_basename_key(logo.get("filename"))
-        if key is None:
-            continue
-        existing = index.get(key)
-        if existing is None or logo_id < existing["id"]:
+
+    def __init__(self, logos: Optional[list[dict]] = None):
+        self.by_legacy_name: dict[str, list[dict]] = {}
+        self.by_hosted_path: dict[str, list[dict]] = {}
+        self.by_basename: dict[str, list[dict]] = {}
+        for logo in logos or []:
+            if not isinstance(logo, dict):
+                continue
+            logo_id = logo.get("id")
+            if not isinstance(logo_id, int) or isinstance(logo_id, bool):
+                continue
             entry: dict = {"id": logo_id}
             name = logo.get("name")
             if isinstance(name, str) and name.strip():
                 entry["name"] = name
-            index[key] = entry
-    return index
+            url, filename = logo.get("url"), logo.get("filename")
+            legacy_key = _legacy_upload_rel_key(url) or _legacy_upload_rel_key(filename)
+            if legacy_key is not None:
+                # Its file is identified by name; it is no other file's logo.
+                self.by_legacy_name.setdefault(legacy_key, []).append(entry)
+                continue
+            hosted_key = _hosted_logo_rel_key(url) or _hosted_logo_rel_key(filename)
+            if hosted_key is not None:
+                self.by_hosted_path.setdefault(hosted_key, []).append(entry)
+            base_key = (
+                logo_file_key(url, is_url=True)
+                or logo_file_key(filename, is_url=False)
+            )
+            if base_key is not None:
+                self.by_basename.setdefault(base_key, []).append(entry)
+
+    def correlate(self, rels: list[str]) -> tuple[dict[str, dict], list[str]]:
+        """Correlate uploads-dir relative paths to source logo entries.
+
+        Returns ``(matches, ambiguous)``: ``matches`` maps each correlated rel to
+        its ``{"id", "name"?}`` entry, and ``ambiguous`` lists, in input order,
+        the rels that had candidate logos but no single unambiguous one. No
+        source id is ever claimed by two files.
+        """
+        matches: dict[str, dict] = {}
+        ambiguous: set[str] = set()
+        claimed: set[int] = set()
+
+        local_basenames: dict[str, int] = {}
+        for rel in rels:
+            key = _logo_basename_key(rel)
+            if key is not None:
+                local_basenames[key] = local_basenames.get(key, 0) + 1
+
+        # Tier 1: legacy upload name (strong). The key is case-folded, so two
+        # local files differing only in case can both hit one logo; neither
+        # then wins.
+        legacy_hits: dict[str, list[dict]] = {
+            rel: self.by_legacy_name.get(rel.strip("/").lower(), []) for rel in rels
+        }
+        hits_per_id: dict[int, int] = {}
+        for candidates in legacy_hits.values():
+            if len(candidates) == 1:
+                logo_id = candidates[0]["id"]
+                hits_per_id[logo_id] = hits_per_id.get(logo_id, 0) + 1
+        for rel, candidates in legacy_hits.items():
+            if len(candidates) == 1 and hits_per_id[candidates[0]["id"]] == 1:
+                matches[rel] = candidates[0]
+                claimed.add(candidates[0]["id"])
+            elif candidates:
+                ambiguous.add(rel)
+
+        # Tier 2: hosted /data path (weak) — binds only with no basename rival,
+        # on either side.
+        for rel in rels:
+            if rel in matches or rel in ambiguous:
+                continue
+            candidates = [
+                c for c in self.by_hosted_path.get(_logo_rel_key(rel) or "", [])
+                if c["id"] not in claimed
+            ]
+            if not candidates:
+                continue
+            key = _logo_basename_key(rel)
+            rivals = [
+                c for c in self.by_basename.get(key or "", [])
+                if c["id"] not in claimed and c is not candidates[0]
+            ]
+            if len(candidates) == 1 and not rivals and local_basenames.get(key) == 1:
+                matches[rel] = candidates[0]
+                claimed.add(candidates[0]["id"])
+            else:
+                ambiguous.add(rel)
+
+        # Tier 3: basename, only when one logo and one local file carry it.
+        for rel in rels:
+            if rel in matches or rel in ambiguous:
+                continue
+            key = _logo_basename_key(rel)
+            candidates = [
+                c for c in self.by_basename.get(key or "", [])
+                if c["id"] not in claimed
+            ]
+            if not candidates:
+                continue
+            if len(candidates) == 1 and local_basenames.get(key) == 1:
+                matches[rel] = candidates[0]
+                claimed.add(candidates[0]["id"])
+            else:
+                ambiguous.add(rel)
+
+        ambiguous_in_order = [rel for rel in rels if rel in ambiguous]
+        if ambiguous_in_order:
+            # Counts and ids only: a local path or a source url is a leak class
+            # in the logo helpers.
+            logger.warning(
+                "[BACKUP] %d ECM-local logo file(s) had no single unambiguous "
+                "source logo (several logos, or several local files, share the "
+                "name); archived without a source logo id rather than guessed.",
+                len(ambiguous_in_order),
+            )
+        return matches, ambiguous_in_order
+
+
+def _build_source_logo_index(logos: list[dict]) -> _SourceLogoIndex:
+    """Index SOURCE Dispatcharr logo rows for :meth:`_SourceLogoIndex.correlate`."""
+    return _SourceLogoIndex(logos)
 
 
 def _gather_logo_binary_subtree(
-    source_logo_index: Optional[dict] = None,
-) -> tuple[list[tuple[Path, str]], dict, dict]:
+    source_logo_index: Optional[_SourceLogoIndex] = None,
+) -> tuple[list[tuple[Path, str]], dict, dict, int]:
     """Enumerate logo files for the binary subtree without reading them.
 
-    Returns ``(entries, metadata, url_mappings)`` where:
+    Returns ``(entries, metadata, url_mappings, ambiguous_count)`` where:
       - ``entries`` is a list of ``(source_path, arcname)`` to stream into the
         ZIP one file at a time (D8 streaming-upload model — the builder writes
         each via zf.write(), which streams from disk, never buffering all logos
         in RAM).
       - ``metadata`` is the inventory written to binary/metadata.json. When
-        ``source_logo_index`` (see :func:`_build_source_logo_index`) resolves a
-        file's basename, the entry also carries the SOURCE Dispatcharr logo
+        ``source_logo_index`` (see :class:`_SourceLogoIndex`) correlates a
+        file UNAMBIGUOUSLY, the entry also carries the SOURCE Dispatcharr logo
         ``id`` (+ display ``name``) — the correlation the restore decoder
         attaches to each logo record so the importer's affected-channel lookup
-        works on genuine artifacts (PR #743 item 1). An uncorrelated file
-        carries no ``id`` (never fabricated).
+        works on genuine artifacts (PR #743 item 1). An uncorrelated or
+        ambiguous file carries no ``id`` (never fabricated, never guessed).
       - ``url_mappings`` maps each archived logo filename to its (best-effort)
         source reference for restore-side re-hosting.
+      - ``ambiguous_count`` is how many files had candidate source logos but no
+        single unambiguous one (bead …-v74pe). Informational: the file is still
+        archived and every candidate keeps its normal accounting.
     """
     entries: list[tuple[Path, str]] = []
     files_meta: list[dict] = []
     url_mappings: dict[str, str] = {}
-    logo_index = source_logo_index or {}
+    logo_index = source_logo_index or _SourceLogoIndex()
 
     logos_dir = CONFIG_DIR / "uploads" / "logos"
     if logos_dir.exists() and logos_dir.is_dir():
@@ -2118,31 +3620,35 @@ def _gather_logo_binary_subtree(
                 size = file_path.stat().st_size
             except OSError:
                 size = None
-            file_meta: dict = {"filename": rel, "size_bytes": size}
-            correlated = logo_index.get(_logo_basename_key(rel) or "")
-            if correlated is not None:
-                file_meta["id"] = correlated["id"]
-                if correlated.get("name"):
-                    file_meta["name"] = correlated["name"]
-            files_meta.append(file_meta)
+            files_meta.append({"filename": rel, "size_bytes": size})
             # Local logos are referenced by their on-disk relative path; the
             # restore importer (Phase 2, 0i2vt.15) re-hosts them. Remote logo
             # URL reconstruction is a restore-side concern and out of scope for
             # the builder — record the local path so the mapping is complete.
             url_mappings[rel] = "uploads/logos/%s" % rel
 
+    # Correlated over ALL files at once: whether a basename is unambiguous
+    # depends on every other local file, not just this one.
+    matches, ambiguous = logo_index.correlate([m["filename"] for m in files_meta])
+    for file_meta in files_meta:
+        correlated = matches.get(file_meta["filename"])
+        if correlated is not None:
+            file_meta["id"] = correlated["id"]
+            if correlated.get("name"):
+                file_meta["name"] = correlated["name"]
+
     metadata = {
         "logo_count": len(files_meta),
         "logos": files_meta,
     }
-    return entries, metadata, url_mappings
+    return entries, metadata, url_mappings, len(ambiguous)
 
 
 # ---------------------------------------------------------------------------
 # Dispatcharr-hosted logo bytes (bead enhancedchannelmanager-xb58a)
 # ---------------------------------------------------------------------------
 #
-# Dispatcharr is ECM's source of truth for logos (PO decision, 2026-08-04): a
+# Dispatcharr is ECM's source of truth for logos (policy decision, 2026-08-04): a
 # logo uploaded through ECM's own Logo Manager is written to DISPATCHARR's
 # ``/data/logos/``, and ECM's ``/config/uploads/logos/`` (what
 # :func:`_gather_logo_binary_subtree` collects) is empty on a normal install.
@@ -2150,7 +3656,9 @@ def _gather_logo_binary_subtree(
 # the same API with the same key it already uses for every other category. Logos
 # were the one category where ECM read the metadata and not the payload.
 #
-# Only Dispatcharr-HOSTED logos are fetched. A logo whose ``url`` is an absolute
+# Dispatcharr-HOSTED logos are fetched, and so (after them, bead …-260mc) are
+# logos whose url Dispatcharr is not expected to serve: a failed fetch of one of
+# those is "source unavailable", never a miss. A logo whose ``url`` is an absolute
 # http(s) CDN address restores byte-identically from the archived URL alone
 # (verified 10 of 10 in run 2026-08-04-run2), so archiving its bytes would be
 # waste, and the restore keeps its URL re-create path for exactly those.
@@ -2272,16 +3780,55 @@ def _unique_logo_filename(basename: str, logo_id: int, taken: set[str]) -> Optio
 def _dispatcharr_hosted_logos(source_logos: list[dict]) -> list[dict]:
     """The SOURCE logos whose image bytes only Dispatcharr can supply.
 
-    A logo qualifies when it carries a usable integer id and its ``url`` is NOT
-    an absolute ``http(s)`` address, i.e. it names a path inside Dispatcharr's
-    own volume (``/data/logos/x.png``, what ECM's Logo Manager writes) rather
-    than a CDN a restore can point at again.
+    A logo qualifies when it carries a usable integer id and
+    :func:`~dbas.importers.logos.logo_source_kind` calls it HOSTED: its ``url``
+    names a path inside Dispatcharr's own volume (``/data/logos/x.png``, what
+    ECM's Logo Manager writes) rather than a CDN a restore can point at again.
+
+    A url that is neither absolute ``http(s)`` nor ``/data``-prefixed (a
+    relative provider path copied from an EPG ``icon_url``) is NOT hosted (bead
+    …-v4bh6, GH #1061): Dispatcharr's cache endpoint is expected to 404 on it,
+    so its failed fetch is never a miss. It is still asked for, after every
+    hosted logo (:func:`_unserveable_source_logos`, bead …-260mc).
     """
     return [
         logo for logo in source_logos
         if isinstance(logo.get("id"), int) and not isinstance(logo.get("id"), bool)
-        and remote_logo_url(logo) is None
+        and logo_source_kind(logo) == LOGO_SOURCE_HOSTED
     ]
+
+
+def _unserveable_source_logos(source_logos: list[dict]) -> list[dict]:
+    """The SOURCE logos :func:`~dbas.importers.logos.logo_source_kind` calls
+    UNSERVEABLE, with a usable integer id.
+
+    The classification copies Dispatcharr's own ``/data`` prefix test; it does
+    not ask the live server. So the backup still ASKS (bead …-260mc L1): it
+    fetches these through the same id-keyed endpoint and budget as a hosted
+    logo, after every hosted one, and a logo whose bytes come back is archived
+    like any other. Only one whose fetch fails is "source unavailable"
+    (:func:`_source_unavailable_logo_ids`). Sync keeps skipping them.
+    """
+    return [
+        logo for logo in source_logos
+        if isinstance(logo.get("id"), int) and not isinstance(logo.get("id"), bool)
+        and logo_source_kind(logo) == LOGO_SOURCE_UNSERVEABLE
+    ]
+
+
+def _source_unavailable_logo_ids(source_logos: list[dict]) -> set[int]:
+    """SOURCE logo ids whose url the source Dispatcharr cannot serve (…-v4bh6).
+
+    Same classifier the restore importer and the sync gather consult
+    (:func:`~dbas.importers.logos.logo_source_kind`), so the backup's count is
+    the count a restore of this artifact reports. These logos are inventoried
+    in ``categories/logos.yaml`` like every other one and are never counted as
+    unarchived: the source has no image to give (policy decision of 2026-12-02 —
+    informational, not a miss). The caller subtracts every id whose bytes the
+    artifact DOES carry (a successful fetch, bead …-260mc L1, or a correlated
+    file in ECM's uploads folder), so only a logo with no bytes is counted.
+    """
+    return {logo["id"] for logo in _unserveable_source_logos(source_logos)}
 
 
 def _drop_superseded_local_logos(
@@ -2292,9 +3839,9 @@ def _drop_superseded_local_logos(
 ) -> int:
     """Remove on-disk logo files that a fetched Dispatcharr payload supersedes.
 
-    ``_build_source_logo_index`` correlates a file in ECM's
-    ``/config/uploads/logos/`` to a Dispatcharr logo BY BASENAME and stamps that
-    logo's ``id`` onto its metadata entry. When the byte fetch then archives the
+    ``_SourceLogoIndex.correlate`` correlates a file in ECM's
+    ``/config/uploads/logos/`` to a Dispatcharr logo (legacy upload name, else an
+    unrivalled /data path or basename) and stamps that logo's ``id`` onto its metadata entry. When the byte fetch then archives the
     same source id, the artifact would carry TWO entries claiming ONE source id
     and the restore has no way to tell them apart:
 
@@ -2309,7 +3856,7 @@ def _drop_superseded_local_logos(
     always the authoritative copy: the operator's channel silently ends up on a
     stale ECM-local image with no failure, no miss, and nothing in the report.
 
-    Dispatcharr is ECM's source of truth for logos (PO decision, 2026-08-04), so
+    Dispatcharr is ECM's source of truth for logos (policy decision, 2026-08-04), so
     the fetched bytes win and the local copy is dropped. This runs only for ids
     a fetch ACTUALLY returned, so a failed fetch still falls back to whatever
     local copy exists.
@@ -2355,6 +3902,8 @@ def _committed_artifact_bytes(
         if JOURNAL_DB_FILE.exists():
             total += JOURNAL_DB_FILE.stat().st_size
     except OSError:
+        # Best-effort, as the docstring says: an unstattable journal.db counts
+        # as zero, which only makes the logo budget more generous.
         pass
     for src_path, _arcname in local_logo_entries:
         try:
@@ -2388,7 +3937,7 @@ def _logo_byte_budget(spool_dir: Path, committed_bytes: int) -> int:
     """
     headroom = _ARTIFACT_MAX_TOTAL_UNCOMPRESSED - committed_bytes
     try:
-        free = shutil.disk_usage(str(spool_dir)).free
+        free = volume_free_bytes(str(spool_dir))
     except OSError as e:
         logger.warning(
             "[BACKUP] Could not measure free disk for the logo spool: %s",
@@ -2406,8 +3955,14 @@ async def _gather_dispatcharr_logo_payloads(
     spool_dir: Path,
     taken_filenames: set[str],
     committed_bytes: int = 0,
-) -> tuple[list[tuple[Path, str]], list[dict], dict[str, str], int]:
+) -> tuple[list[tuple[Path, str]], list[dict], dict[str, str], list[int]]:
     """Fetch the bytes of every DISPATCHARR-HOSTED logo into the binary subtree.
+
+    Then, with whatever fetch budget is left, the bytes of every logo the
+    classifier calls UNSERVEABLE (bead …-260mc L1): the classification mirrors
+    Dispatcharr's prefix test without asking the live server, so the server is
+    asked. Hosted logos go first, so a probe of an unserveable one never spends
+    budget a hosted logo needs.
 
     Each fetched payload is spooled to its own file under ``spool_dir`` and
     handed back as a ``(path, arcname)`` entry, so the builder streams it into
@@ -2433,50 +3988,66 @@ async def _gather_dispatcharr_logo_payloads(
             restore-side cumulative cap (see :func:`_logo_byte_budget`).
 
     Returns:
-        ``(entries, metadata_entries, url_mappings, unarchived_count)``.
+        ``(entries, metadata_entries, url_mappings, unfetched_ids)``.
         ``entries`` and ``metadata_entries`` extend the on-disk gather's;
-        ``unarchived_count`` is how many Dispatcharr-hosted logos could not be
-        archived and will therefore restore only as far as the pre-fix behaviour
-        allows. The caller MUST surface a non-zero count: a backup missing logo
-        bytes is not a clean success.
+        ``unfetched_ids`` lists, in fetch order, the source id of every logo
+        this function attempted (hosted or unserveable) whose bytes it did NOT
+        archive. It is NOT a count of losses: the caller classifies each id
+        (bead …-z3ggk). A hosted id is unarchived only when no correlated file
+        from ECM's uploads folder supplied its bytes, and an unserveable id is
+        "source unavailable", never unarchived. The caller MUST surface a
+        non-zero unarchived count: a backup missing logo bytes is not a clean
+        success.
     """
     entries: list[tuple[Path, str]] = []
     files_meta: list[dict] = []
     url_mappings: dict[str, str] = {}
-    misses = 0
+    unfetched: list[int] = []
 
     hosted = _dispatcharr_hosted_logos(source_logos)
-    if not hosted:
-        return entries, files_meta, url_mappings, misses
+    to_fetch = hosted + _unserveable_source_logos(source_logos)
+    if not to_fetch:
+        return entries, files_meta, url_mappings, unfetched
+
+    def _rest_unfetched(start: int) -> None:
+        unfetched.extend(logo["id"] for logo in to_fetch[start:])
 
     if not client:
         logger.warning(
-            "[BACKUP] No Dispatcharr client; %d Dispatcharr-hosted logo(s) "
-            "were archived without their image bytes.",
-            len(hosted),
+            "[BACKUP] No Dispatcharr client; %d logo(s) needing Dispatcharr's "
+            "image bytes were archived without them.",
+            len(to_fetch),
         )
-        return entries, files_meta, url_mappings, len(hosted)
+        _rest_unfetched(0)
+        return entries, files_meta, url_mappings, unfetched
 
     budget = _logo_byte_budget(spool_dir, committed_bytes)
     if budget <= 0:
         logger.warning(
-            "[BACKUP] No headroom for logo image bytes; %d Dispatcharr-hosted "
-            "logo(s) were archived without them.", len(hosted),
+            "[BACKUP] No headroom for logo image bytes; %d logo(s) needing "
+            "Dispatcharr's image bytes were archived without them.", len(to_fetch),
         )
-        return entries, files_meta, url_mappings, len(hosted)
+        _rest_unfetched(0)
+        return entries, files_meta, url_mappings, unfetched
 
     fetch_deadline: Optional[float] = None
-    for index, logo in enumerate(hosted):
+    for index, logo in enumerate(to_fetch):
         if len(entries) >= _MAX_FETCHED_LOGO_COUNT:
-            # Every logo from here on is unarchived, so count them all.
-            misses += len(hosted) - index
+            # No logo from here on is archived.
+            _rest_unfetched(index)
             logger.warning(
                 "[BACKUP] Logo file budget (%d files) reached; the remaining "
-                "Dispatcharr-hosted logos were archived without their image "
+                "logos were archived without their image "
                 "bytes.", _MAX_FETCHED_LOGO_COUNT,
             )
             break
         logo_id = logo["id"]
+        # A logo the classifier calls unserveable is a PROBE (bead …-260mc):
+        # on the GH #1061 shape hundreds of them 404 every run, so their
+        # per-logo lines go to DEBUG and one summary count line is logged
+        # below. A hosted logo's failure stays a per-logo WARNING.
+        is_probe = index >= len(hosted)
+        log_logo = logger.debug if is_probe else logger.warning
         basename = _archived_logo_filename(logo.get("url"))
         filename = (
             _unique_logo_filename(basename, logo_id, taken_filenames)
@@ -2484,9 +4055,9 @@ async def _gather_dispatcharr_logo_payloads(
             else None
         )
         if filename is None:
-            misses += 1
+            unfetched.append(logo_id)
             # Never log the url: it is a path, and paths are a leak class here.
-            logger.warning(
+            log_logo(
                 "[BACKUP] Logo id=%s has no usable archive filename; its image "
                 "bytes were not archived.", logo_id,
             )
@@ -2497,10 +4068,10 @@ async def _gather_dispatcharr_logo_payloads(
             fetch_deadline = now + _LOGO_FETCH_BUDGET_SECONDS
         remaining_fetch_seconds = fetch_deadline - now
         if remaining_fetch_seconds <= 0:
-            misses += len(hosted) - index
+            _rest_unfetched(index)
             logger.warning(
                 "[BACKUP] Logo fetch budget (%.0fs) spent; the remaining "
-                "Dispatcharr-hosted logos were archived without their image bytes.",
+                "logos were archived without their image bytes.",
                 _LOGO_FETCH_BUDGET_SECONDS,
             )
             break
@@ -2510,25 +4081,32 @@ async def _gather_dispatcharr_logo_payloads(
             remaining_fetch_seconds,
         )
         try:
-            data = await client.fetch_logo_image(
-                logo_id,
-                timeout=fetch_timeout,
-            )
+            if is_probe:
+                data = await client.fetch_logo_image(
+                    logo_id,
+                    timeout=fetch_timeout,
+                    failure_log_level=logging.DEBUG,
+                )
+            else:
+                data = await client.fetch_logo_image(
+                    logo_id,
+                    timeout=fetch_timeout,
+                )
         except asyncio.CancelledError:
             raise
         except TimeoutError:
             if fetch_timeout >= remaining_fetch_seconds:
-                misses += len(hosted) - index
+                _rest_unfetched(index)
                 logger.warning(
                     "[BACKUP] Logo fetch budget (%.0fs) spent while fetching "
-                    "logo id=%s; the remaining Dispatcharr-hosted logos were "
+                    "logo id=%s; the remaining logos were "
                     "archived without their image bytes.",
                     _LOGO_FETCH_BUDGET_SECONDS,
                     logo_id,
                 )
                 break
-            misses += 1
-            logger.warning(
+            unfetched.append(logo_id)
+            log_logo(
                 "[BACKUP] Timed out fetching image bytes for logo id=%s after %.0fs.",
                 logo_id,
                 _LOGO_FETCH_TIMEOUT_SECONDS,
@@ -2536,26 +4114,26 @@ async def _gather_dispatcharr_logo_payloads(
             continue
         except Exception as e:  # noqa: BLE001 - one logo must never fail a backup
             # Only the exception TYPE: an httpx error's text embeds the full URL.
-            logger.warning(
+            log_logo(
                 "[BACKUP] Could not fetch image bytes for logo id=%s: %s",
                 logo_id, type(e).__name__,
             )
             data = None
         if not data:
-            misses += 1
+            unfetched.append(logo_id)
             continue
 
         size = len(data)
         if size > MAX_LOGO_BYTES:
-            misses += 1
-            logger.warning(
+            unfetched.append(logo_id)
+            log_logo(
                 "[BACKUP] Logo id=%s is %d bytes, over the per-logo cap; its "
                 "image bytes were not archived.", logo_id, size,
             )
             continue
         if size > budget:
             # This logo and every one after it stays unarchived.
-            misses += len(hosted) - index
+            _rest_unfetched(index)
             logger.warning(
                 "[BACKUP] Logo byte budget exhausted after %d logo(s) "
                 "(%d bytes remaining); the rest were archived without their "
@@ -2567,8 +4145,8 @@ async def _gather_dispatcharr_logo_payloads(
         try:
             await asyncio.to_thread(spool_path.write_bytes, data)
         except OSError as e:
-            misses += 1
-            logger.warning(
+            unfetched.append(logo_id)
+            log_logo(
                 "[BACKUP] Could not spool image bytes for logo id=%s: %s",
                 logo_id, type(e).__name__,
             )
@@ -2591,11 +4169,21 @@ async def _gather_dispatcharr_logo_payloads(
         if isinstance(source_url, str) and source_url:
             url_mappings[filename] = source_url
 
+    probe_ids = {logo["id"] for logo in to_fetch[len(hosted):]}
+    probes_without_image = sum(1 for logo_id in unfetched if logo_id in probe_ids)
+    if probes_without_image:
+        logger.info(
+            "[BACKUP] %d of %d logo(s) whose path Dispatcharr is not expected "
+            "to serve returned no image (per-logo detail at DEBUG); they are "
+            "reported as source unavailable, not as misses.",
+            probes_without_image, len(probe_ids),
+        )
     logger.info(
-        "[BACKUP] Archived image bytes for %d of %d Dispatcharr-hosted logo(s).",
-        len(entries), len(hosted),
+        "[BACKUP] Archived image bytes for %d of %d logo(s) fetched from "
+        "Dispatcharr (%d hosted, %d with a path it may not serve).",
+        len(entries), len(to_fetch), len(hosted), len(to_fetch) - len(hosted),
     )
-    return entries, files_meta, url_mappings, misses
+    return entries, files_meta, url_mappings, unfetched
 
 
 async def build_backup_artifact(
@@ -2607,9 +4195,11 @@ async def build_backup_artifact(
 ) -> BackupArtifact:
     """Build the new-format DBAS backup artifact (0i2vt.7 + u81kh).
 
-    Streams a redacted, sealed ZIP to a temp file under ``dest_dir`` (defaults
-    to a temp dir on the CONFIG partition), then writes a SHA-256 sidecar
-    computed by streaming the finished file. Returns a :class:`BackupArtifact`.
+    Streams a redacted, sealed ZIP to a locked ``<name>.zip.partial`` under
+    ``dest_dir`` (default: the CONFIG partition), fsyncs it, links it to its
+    final ``ecm-backup-<ts>.zip`` name only once complete (bead nk7se), then
+    writes a SHA-256 sidecar computed by streaming the finished file. Returns
+    a :class:`BackupArtifact`.
 
     Redaction is non-bypassable: there is no plaintext switch. The redacted
     bytes are produced as a clean stream.
@@ -2629,7 +4219,9 @@ async def build_backup_artifact(
       checklist 28). It REQUIRES ``passphrase`` — there is no switch that ships
       unredacted creds without one.
 
-    On ANY failure, partial temp artifacts are cleaned up.
+    On exceptions, including actual coroutine cancellation, owned partial files
+    are removed best-effort. Cancellation waits for the encryption worker to
+    finish before cleanup; it is distinct from the task API's cooperative flag.
     """
     encrypt = passphrase is not None
     if include_credentials and not encrypt:
@@ -2658,7 +4250,7 @@ async def build_backup_artifact(
         else:
             logger.info("[BACKUP] WAL checkpoint completed")
     except Exception as e:
-        logger.warning("[BACKUP] WAL checkpoint failed (non-fatal): %s", e)
+        logger.warning("[BACKUP] WAL checkpoint failed (non-fatal): %s", redact_exception_text(e))
 
     # Pre-build free-disk check on the partition we will write to.
     if dest_dir is None:
@@ -2668,7 +4260,19 @@ async def build_backup_artifact(
     # Reclaim any logo spool a previously killed build left behind BEFORE the
     # free-disk check, so an orphan cannot fail the run it did not belong to.
     _sweep_orphaned_logo_spools(dest_dir)
-    _check_free_disk(dest_dir, _estimate_artifact_source_bytes())
+    # Bead nh5gb: every volume this build writes to, before it writes. An
+    # encrypted artifact holds the plaintext ZIP and its encrypted copy side by
+    # side until the plaintext is removed; the journal.db copy goes to the temp directory, which
+    # is often another volume (a Kubernetes emptyDir) and sometimes this one.
+    artifact_bytes = _estimate_artifact_source_bytes(include_credentials=include_credentials)
+    space_needs = [(
+        dest_dir,
+        artifact_bytes * (2 if encrypt else 1),
+        "the backup artifact and its encrypted copy" if encrypt else "the backup artifact",
+    )]
+    if JOURNAL_DB_FILE.exists():
+        space_needs += _journal_copy_needs(JOURNAL_DB_FILE, include_credentials)
+    _require_free_space(space_needs)
 
     # Re-arm the per-run EPG truncation flag so this build can never inherit a
     # previous one's value (see _EPG_INDEX_TRUNCATED). Same for the recordings
@@ -2692,27 +4296,13 @@ async def build_backup_artifact(
     logo_client = _safe_get_client()
     source_logos = await _fetch_source_logos(logo_client)
     source_logo_index = _build_source_logo_index(source_logos)
-    logo_entries, logo_metadata, url_mappings = _gather_logo_binary_subtree(
-        source_logo_index=source_logo_index
-    )
+    (
+        logo_entries, logo_metadata, url_mappings, ambiguous_local_logo_files,
+    ) = _gather_logo_binary_subtree(source_logo_index=source_logo_index)
 
-    # e0r3h — the producer owns the CANONICAL timestamped name
-    # ``ecm-backup-<UTC ts>.zip`` (no post-build rename in the task layer). This is
-    # the name retention's ``_BACKUP_ZIP_FILENAME_RE`` allowlist + filename
-    # timestamp-sort require. ``_get_backup_filename`` is the single source of that
-    # shape. On the rare same-second collision (two runs in the same UTC second)
-    # we suffix a short uniquifier so we never clobber an existing artifact; the
-    # base name still matches the retention regex's ``\d{6}`` second field is the
-    # canonical case, and the collision fallback degrades retention discoverability
-    # of the SECOND file only (same trade-off the old rename made).
-    zip_path = dest_dir / _get_backup_filename()
-    if zip_path.exists():
-        fd, tmp_zip_name = tempfile.mkstemp(
-            prefix="ecm-backup-", suffix=".zip", dir=str(dest_dir)
-        )
-        os.close(fd)
-        zip_path = Path(tmp_zip_name)
-    sidecar_path = Path(str(zip_path) + ".sha256")
+    zip_handle: Optional[BinaryIO] = None
+    enc_handle: Optional[BinaryIO] = None
+    owned_paths: list[Path] = []
     scrubbed_db_path: Optional[Path] = None
     logo_spool_dir: Optional[Path] = None
     file_hashes: dict[str, str] = {}
@@ -2734,6 +4324,22 @@ async def build_backup_artifact(
         file_hashes[arcname] = h.hexdigest()
 
     try:
+        # Reserve BEFORE the next await: concurrent builds cannot share an inode
+        # or encryption temporary. Register cleanup immediately on allocation;
+        # the opener itself owns failures before it returns (0m06f.3.1).
+        #
+        # Bead nk7se: the ZIP is written as <name>.zip.partial under an
+        # exclusive lock held by zip_handle, and only a finished, fsynced file
+        # is linked to a final name (_publish_partial_backup, as POST /save
+        # does). A build killed partway leaves a .partial that listing and
+        # retention never match and the startup sweep removes, never a
+        # truncated ecm-backup-*.zip.
+        partial_path, zip_handle = _allocate_partial_backup_file(
+            dest_dir / _get_backup_filename()
+        )
+        owned_paths.append(partial_path)
+        final_name = dest_dir / partial_path.name[: -len(_SAVE_PARTIAL_SUFFIX)]
+
         # Dispatcharr-hosted logo bytes (bead …-xb58a). Fetched into a spool dir
         # BEFORE the ZIP is opened, so a fetch problem never leaves a
         # half-written artifact, and streamed into the ZIP by the same
@@ -2752,22 +4358,23 @@ async def build_backup_artifact(
                 type(e).__name__,
             )
 
-        # An on-disk logo file whose basename correlates to a Dispatcharr logo is
+        # An on-disk logo file that correlates to a Dispatcharr logo is
         # a candidate for supersession, so its filename is NOT reserved: if the
         # fetch succeeds the local copy is dropped and the authoritative bytes
         # take the clean name; if the fetch fails the local copy stays and the
         # name was never contested.
         hosted_ids = {logo["id"] for logo in _dispatcharr_hosted_logos(source_logos)}
+        fetchable_ids = hosted_ids | _source_unavailable_logo_ids(source_logos)
         reserved = {
             m["filename"] for m in logo_metadata["logos"]
-            if not (isinstance(m.get("id"), int) and m["id"] in hosted_ids)
+            if not (isinstance(m.get("id"), int) and m["id"] in fetchable_ids)
         }
         if logo_spool_dir is not None:
             (
                 fetched_entries,
                 fetched_meta,
                 fetched_mappings,
-                unarchived_logos,
+                unfetched_ids,
             ) = await _gather_dispatcharr_logo_payloads(
                 source_logos,
                 client=logo_client,
@@ -2777,7 +4384,7 @@ async def build_backup_artifact(
             )
         else:
             fetched_entries, fetched_meta, fetched_mappings = [], [], {}
-            unarchived_logos = len(hosted_ids)
+            unfetched_ids = sorted(fetchable_ids)
 
         # Dispatcharr is the source of truth: where both a fetched payload and an
         # ECM-local file claim the SAME source logo id, the local copy goes.
@@ -2789,6 +4396,35 @@ async def build_backup_artifact(
         logo_metadata["logos"].extend(fetched_meta)
         logo_metadata["logo_count"] = len(logo_metadata["logos"])
         url_mappings.update(fetched_mappings)
+        # Logos the source cannot serve (bead …-v4bh6, GH #1061). Never fetched,
+        # never counted in unarchived_logos, never degrade the category. A logo
+        # whose bytes ECM's own uploads dir supplied (correlated unambiguously) IS
+        # archived and restores by upload, so it is not counted here either —
+        # otherwise this number would disagree with the restore report's.
+        archived_ids = {
+            m["id"] for m in logo_metadata["logos"]
+            if isinstance(m.get("id"), int) and not isinstance(m.get("id"), bool)
+        }
+        logos_source_unavailable = len(
+            _source_unavailable_logo_ids(source_logos) - archived_ids
+        )
+        # A hosted logo is unarchived only when the artifact carries NO bytes
+        # for it (bead …-z3ggk). A failed fetch whose logo a correlated file in
+        # ECM's uploads folder supplied is archived: that file stays in the
+        # artifact (nothing superseded it) with the logo's id, and the restore
+        # uploads it and binds the logo's channels. Counting it degraded the
+        # category and reported "Completed with Warnings" for a backup that
+        # restores in full.
+        unarchived_logos = len(
+            (set(unfetched_ids) & hosted_ids) - archived_ids
+        )
+        if logos_source_unavailable:
+            logger.info(
+                "[BACKUP] %d Dispatcharr logo(s) have a source path Dispatcharr "
+                "cannot serve (neither /data nor absolute http(s)); inventoried "
+                "without image bytes, reported as source unavailable.",
+                logos_source_unavailable,
+            )
         if unarchived_logos:
             # zt3kf rule: a backup that gathered less than it should is a
             # WARNING-level run, never a silent clean success. "logos" is a real
@@ -2804,80 +4440,120 @@ async def build_backup_artifact(
             )
 
         # Open the ZIP on a writable FILE HANDLE (NamedTemporaryFile-class temp
-        # path), NOT io.BytesIO — the artifact is streamed to disk (D8).
-        with _open_private_binary(zip_path) as zfh:
-            with zipfile.ZipFile(zfh, "w", zipfile.ZIP_DEFLATED) as zf:
-                # Per-category redacted YAML.
-                for name, yaml_text in categories.items():
-                    _writestr_hashed(
-                        zf,
-                        "%s/%s" % (ARTIFACT_CATEGORY_DIR, name),
-                        yaml_text.encode("utf-8"),
-                    )
-
-                # journal.db — scrubbed copy (alert_methods.config creds redacted,
-                # unless the cred-carrying migration opt-in preserves them).
-                if JOURNAL_DB_FILE.exists():
-                    scrubbed_db_path = _scrub_journal_db_to_temp(
-                        JOURNAL_DB_FILE, include_credentials=include_credentials
-                    )
-                    _write_hashed(zf, scrubbed_db_path, "journal.db")
-
-                # Binary subtree: metadata + url-mappings + per-image logo files.
+        # path), NOT io.BytesIO — the artifact is streamed to disk (D8). The
+        # handle stays open after the ZipFile closes (ZipFile never closes a
+        # file object it was given): it holds the .partial's lock until the
+        # file is published (bead nk7se).
+        with zipfile.ZipFile(zip_handle, "w", zipfile.ZIP_DEFLATED) as zf:
+            # Per-category redacted YAML.
+            for name, yaml_text in categories.items():
                 _writestr_hashed(
                     zf,
-                    ARTIFACT_BINARY_METADATA,
-                    json.dumps(logo_metadata, indent=2).encode("utf-8"),
+                    "%s/%s" % (ARTIFACT_CATEGORY_DIR, name),
+                    yaml_text.encode("utf-8"),
                 )
-                _writestr_hashed(
-                    zf,
-                    ARTIFACT_BINARY_URL_MAPPINGS,
-                    json.dumps(url_mappings, indent=2).encode("utf-8"),
-                )
-                for src_path, arcname in logo_entries:
-                    _write_hashed(zf, src_path, arcname)
 
-                # Manifest LAST so it can carry every member's hash. For a
-                # PLAINTEXT artifact this is the cleartext header (schema_version
-                # readable pre-decrypt); for an ENCRYPTED artifact it is sealed
-                # inside the ciphertext, and the envelope's format_version is the
-                # pre-decrypt version gate instead (checklist 30).
-                manifest = _build_artifact_manifest(
-                    BACKUP_SCHEMA_VERSION, file_hashes, redacted=not include_credentials
+            # journal.db — scrubbed copy (alert_methods.config creds redacted,
+            # unless the cred-carrying migration opt-in preserves them).
+            if JOURNAL_DB_FILE.exists():
+                scrubbed_db_path = _scrub_journal_db_to_temp(
+                    JOURNAL_DB_FILE, include_credentials=include_credentials
                 )
-                # The manifest itself is not in file_hashes (it hashes the others).
-                zf.writestr(ARTIFACT_MANIFEST_NAME, json.dumps(manifest, indent=2))
+                _write_hashed(zf, scrubbed_db_path, "journal.db")
+
+            # Binary subtree: metadata + url-mappings + per-image logo files.
+            _writestr_hashed(
+                zf,
+                ARTIFACT_BINARY_METADATA,
+                json.dumps(logo_metadata, indent=2).encode("utf-8"),
+            )
+            _writestr_hashed(
+                zf,
+                ARTIFACT_BINARY_URL_MAPPINGS,
+                json.dumps(url_mappings, indent=2).encode("utf-8"),
+            )
+            for src_path, arcname in logo_entries:
+                _write_hashed(zf, src_path, arcname)
+
+            # Manifest LAST so it can carry every member's hash. For a
+            # PLAINTEXT artifact this is the cleartext header (schema_version
+            # readable pre-decrypt); for an ENCRYPTED artifact it is sealed
+            # inside the ciphertext, and the envelope's format_version is the
+            # pre-decrypt version gate instead (checklist 30).
+            manifest = _build_artifact_manifest(
+                BACKUP_SCHEMA_VERSION, file_hashes, redacted=not include_credentials
+            )
+            # The manifest itself is not in file_hashes (it hashes the others).
+            zf.writestr(ARTIFACT_MANIFEST_NAME, json.dumps(manifest, indent=2))
+        zip_handle.flush()
+        os.fsync(zip_handle.fileno())
+        finished_path = partial_path
 
         # Optional whole-artifact passphrase encryption (ADR-012 D12 / u81kh).
-        # The sealed plaintext ZIP is encrypted OFF the event loop to a sibling
-        # temp, then atomically swapped into zip_path so the artifact on disk is
-        # the encrypted envelope. The plaintext is destroyed by the replace.
+        # The sealed plaintext ZIP is encrypted OFF the event loop into
+        # <name>.zip.enc.partial, locked like the plaintext one, so the
+        # plaintext never carries a final name (bead nk7se). The plaintext
+        # .partial is removed once the encrypted copy is complete.
         if encrypt:
-            enc_path = Path(str(zip_path) + ".enc")
+            enc_path = final_name.with_name(final_name.name + ".enc" + _SAVE_PARTIAL_SUFFIX)
+            # A sibling may have appeared since ZIP allocation. Reserve it
+            # exclusively before the worker can truncate it; only our files
+            # participate in cleanup, including submission/allocation failures.
+            enc_handle = _open_private_binary(enc_path, exclusive=True)
+            owned_paths.append(enc_path)
+            if not _lock_new_temp(enc_handle.fileno(), enc_path):
+                raise FileExistsError("The encrypted backup temporary was removed while it was created")
             loop = asyncio.get_running_loop()
+            worker = loop.run_in_executor(
+                None,
+                artifact_crypto.encrypt_file,
+                partial_path, passphrase, enc_path,
+            )
             try:
-                await loop.run_in_executor(
-                    None,
-                    artifact_crypto.encrypt_file,
-                    zip_path, passphrase, enc_path,
-                )
-                os.replace(enc_path, zip_path)  # plaintext ZIP -> encrypted bytes
-            except Exception:
-                # encrypt_file already unlinks its own partial output; clear any
-                # straggler so the outer cleanup sees a consistent state.
+                await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                # Cancelling an executor await does not stop a running thread.
+                # Keep its future alive (even while queued), and drain it before
+                # releasing paths for cleanup/reuse. Repeated cancellation must
+                # not escape this join. Tests: test_backup_cancellation.py.
+                while not worker.done():
+                    try:
+                        await asyncio.shield(worker)
+                    except asyncio.CancelledError:
+                        continue
+                    except BaseException:
+                        break  # Worker has terminated with an error.
+                # Observe a coincident worker error without replacing the first
+                # cancellation or leaving an un-retrieved future exception.
                 try:
-                    if enc_path.exists():
-                        enc_path.unlink()
-                except OSError:
+                    worker.result()
+                except BaseException:
+                    # Retrieved only so asyncio does not log it as never
+                    # retrieved; the cancellation re-raised below wins, and
+                    # the caller's cleanup removes the partial files.
                     pass
                 raise
+            # encrypt_file wrote through its own descriptor; fsync the inode.
+            os.fsync(enc_handle.fileno())
+            partial_path.unlink()  # the plaintext ZIP
+            owned_paths.remove(partial_path)
+            finished_path = enc_path
 
         # SHA-256 of the FINISHED artifact (encrypted bytes if encrypted),
-        # computed by streaming the file.
-        artifact_sha = _compute_sha256_streaming(zip_path)
-        _write_private_text(
-            sidecar_path, "%s  %s\n" % (artifact_sha, zip_path.name)
-        )
+        # computed by streaming the file before it is published.
+        artifact_sha = _compute_sha256_streaming(finished_path)
+        # The final name appears only now, linked to the complete file, and
+        # never over an existing backup (bead nk7se).
+        zip_path = _publish_partial_backup(finished_path, final_name)
+        owned_paths.remove(finished_path)
+        owned_paths.append(zip_path)
+        sidecar_path = Path(str(zip_path) + ".sha256")
+        with _open_private_binary(sidecar_path, exclusive=True) as sidecar:
+            owned_paths.append(sidecar_path)
+            sidecar.write(("%s  %s\n" % (artifact_sha, zip_path.name)).encode("utf-8"))
+            sidecar.flush()
+            os.fsync(sidecar.fileno())
+        _fsync_directory_best_effort(dest_dir)
 
         logger.info(
             "[BACKUP] Built artifact %s (schema_version=%d, %d members, "
@@ -2898,27 +4574,40 @@ async def build_backup_artifact(
             gathered_categories=len(categories),
             degraded_categories=degraded_categories,
             unarchived_logo_bytes=unarchived_logos,
+            logos_source_unavailable=logos_source_unavailable,
+            ambiguous_local_logo_files=ambiguous_local_logo_files,
             unresolved_epg_links=unresolved_epg_links,
             epg_index_truncated=_EPG_INDEX_TRUNCATED.get(),
             **_recording_exclusion_kwargs(),
         )
-    except Exception:
-        # Clean up partial temp artifacts on ANY failure.
-        for p in (zip_path, sidecar_path):
+    except BaseException as exc:
+        # The encryption worker has terminated before cancellation reaches here.
+        for p in owned_paths:
             try:
-                if p.exists():
-                    p.unlink()
-            except OSError as e:
-                logger.warning("[BACKUP] Failed to clean up partial artifact %s: %s", p, e)
-        raise
-    finally:
-        if scrubbed_db_path is not None:
-            try:
-                scrubbed_db_path.unlink()
+                p.unlink(missing_ok=True)
             except OSError as e:
                 logger.warning(
+                    "[BACKUP] Failed to clean up partial artifact %s: %s",
+                    p, redact_exception_text(e),
+                )
+        if _is_disk_full(exc) and not isinstance(exc, BackupInsufficientSpaceError):
+            raise _out_of_space_error([dest_dir, Path(tempfile.gettempdir())]) from exc
+        raise
+    finally:
+        # Closing releases the .partial locks, only after the final name exists
+        # or the partials are removed.
+        for handle in (zip_handle, enc_handle):
+            if handle is None:
+                continue
+            try:
+                handle.close()
+            except OSError as exc:
+                logger.warning("[BACKUP] Failed to close partial artifact: %s", type(exc).__name__)
+        if scrubbed_db_path is not None:
+            for path, e in _unlink_sqlite_files(scrubbed_db_path):
+                logger.warning(
                     "[BACKUP] Failed to unlink scrubbed journal temp %s: %s",
-                    scrubbed_db_path, e,
+                    path, redact_exception_text(e),
                 )
         if logo_spool_dir is not None:
             # The fetched bytes live only until they are inside the ZIP.
@@ -3137,7 +4826,10 @@ def _read_artifact_manifest(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> dict:
             raise ValueError("manifest exceeds bounded read")
         manifest = json.loads(raw)
     except (json.JSONDecodeError, UnicodeDecodeError, ValueError, KeyError) as exc:
-        logger.warning("[BACKUP] Refusing restore: unreadable artifact manifest: %s", exc)
+        logger.warning(
+            "[BACKUP] Refusing restore: unreadable artifact manifest: %s",
+            redact_exception_text(exc),
+        )
         raise HTTPException(status_code=400, detail="Invalid backup manifest")
     if not isinstance(manifest, dict):
         logger.warning("[BACKUP] Refusing restore: artifact manifest is not an object")
@@ -3305,7 +4997,7 @@ def validate_artifact_manifest(zf: zipfile.ZipFile) -> dict:
     try:
         validate_restore_schema_version(manifest)
     except UnsupportedBackupVersionError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e))  # local-exception-text: str() is exactly UNSUPPORTED_BACKUP_VERSION_MESSAGE, raised only by validate_restore_schema_version
 
     # 3. Integrity AFTER the version is known-supported.
     _verify_artifact_member_integrity(zf, manifest, infos)
@@ -3318,7 +5010,11 @@ class _ValidatedLegacyBackup(dict):
 
     def __init__(self, manifest: dict):
         super().__init__(manifest)
-        self._workspace = Path(tempfile.mkdtemp(prefix="ecm-legacy-restore-"))
+        # The lock on the workspace keeps the startup sweep in another process
+        # off it while this restore runs (bead 4khr9).
+        self._workspace_lock, self._workspace = _create_locked_temp_dir(
+            _LEGACY_RESTORE_WORKSPACE_PREFIX
+        )
         os.chmod(self._workspace, stat.S_IRWXU)
         self._files: dict[str, BinaryIO] = {}
         self.staged_paths: dict[str, Path] = {}
@@ -3346,6 +5042,10 @@ class _ValidatedLegacyBackup(dict):
         staged.seek(0)
         return staged
 
+    def staged_size(self, name: str) -> int:
+        """Bytes staged for ``name``: what restoring it writes beside its destination."""
+        return os.fstat(self._files[name].fileno()).st_size
+
     def load_json(self, name: str, max_bytes: int):
         staged = self.file(name)
         chunks: list[bytes] = []
@@ -3365,9 +5065,19 @@ class _ValidatedLegacyBackup(dict):
             staged.close()
         self._files.clear()
         shutil.rmtree(self._workspace, ignore_errors=True)
+        lock, self._workspace_lock = getattr(self, "_workspace_lock", None), None
+        if lock is not None:
+            try:
+                os.close(lock)
+            except OSError:
+                # The workspace is already removed above; a failed close of
+                # its lock descriptor leaves nothing to clean up, and close()
+                # also runs from __del__, where raising would only be printed.
+                pass
 
     def __del__(self):
-        self.close()
+        if hasattr(self, "_workspace"):
+            self.close()
 
 
 def _validate_backup_zip(zf: zipfile.ZipFile) -> _ValidatedLegacyBackup:
@@ -3391,8 +5101,10 @@ def _validate_backup_zip(zf: zipfile.ZipFile) -> _ValidatedLegacyBackup:
                 detail="Invalid backup manifest",
             )
         )
-    except (json.JSONDecodeError, UnicodeDecodeError, KeyError) as e:
-        raise HTTPException(status_code=400, detail="Invalid backup manifest: %s" % str(e))
+    except (json.JSONDecodeError, UnicodeDecodeError, KeyError):
+        # Fixed text (bead enhancedchannelmanager-f88y3.11): a decode error
+        # quotes the bytes it choked on.
+        raise HTTPException(status_code=400, detail="Invalid backup manifest")
 
     if not isinstance(manifest, dict) or "version" not in manifest:
         raise HTTPException(status_code=400, detail="Invalid backup manifest: missing version")
@@ -3405,14 +5117,30 @@ def _validate_backup_zip(zf: zipfile.ZipFile) -> _ValidatedLegacyBackup:
         if not str(resolved).startswith(str(CONFIG_DIR.resolve())):
             raise HTTPException(status_code=400, detail="Backup contains unsafe file paths")
 
+    restorable = {
+        name
+        for name in zf.namelist()
+        if name in {"settings.json", "journal.db"}
+        or any(name.startswith(directory + "/") for directory in LEGACY_RESTORE_DIRS)
+    }
+    # Bead 52tym: staging writes every restorable member into the private
+    # workspace in the system temp directory. The bomb guard above bounds the
+    # declared sizes, and a member cannot inflate past its declared size
+    # (zipfile stops reading there and fails the CRC), so the declared total
+    # is what staging writes.
+    staging_bytes = sum(
+        zf.getinfo(name).file_size for name in restorable if not name.endswith("/")
+    )
+    try:
+        _require_free_space(
+            [(Path(tempfile.gettempdir()), staging_bytes, "staged copy of the backup's files")],
+            operation="restore",
+        )
+    except BackupInsufficientSpaceError as exc:
+        raise HTTPException(status_code=507, detail=str(exc))  # local-exception-text: BackupInsufficientSpaceError is fixed text (volume path and MB figures)
+
     plan = _ValidatedLegacyBackup(manifest)
     try:
-        restorable = {
-            name
-            for name in zf.namelist()
-            if name in {"settings.json", "journal.db"}
-            or any(name.startswith(directory + "/") for directory in LEGACY_RESTORE_DIRS)
-        }
         if "settings.json" in restorable:
             info = zf.getinfo("settings.json")
             if info.file_size > _MAX_LEGACY_SETTINGS_BYTES:
@@ -3440,8 +5168,17 @@ def _validate_backup_zip(zf: zipfile.ZipFile) -> _ValidatedLegacyBackup:
     except (json.JSONDecodeError, UnicodeDecodeError, ValidationError, ValueError):
         plan.close()
         raise HTTPException(status_code=400, detail="Backup contains invalid settings.json")
-    except Exception:
+    except Exception as exc:
         plan.close()
+        if _is_disk_full(exc):
+            logger.warning(
+                "[BACKUP] Restore ran out of space while staging the backup: %s",
+                redact_exception_text(exc),
+            )
+            raise HTTPException(
+                status_code=507,
+                detail=_restore_out_of_space_detail([Path(tempfile.gettempdir())]),
+            ) from exc
         raise
 
     return plan
@@ -3522,20 +5259,108 @@ def _validate_legacy_journal_db(plan: _ValidatedLegacyBackup) -> None:
     except HTTPException:
         raise
     except (OSError, sqlite3.Error, RuntimeError) as exc:
-        logger.warning("[BACKUP] Refusing invalid legacy journal.db: %s", exc)
+        logger.warning(
+            "[BACKUP] Refusing invalid legacy journal.db: %s", redact_exception_text(exc)
+        )
         raise HTTPException(status_code=400, detail="Backup contains invalid journal.db") from exc
     finally:
         if connection is not None:
             connection.close()
 
 
-def _merge_settings_preserving_redacted(zip_settings_bytes: bytes) -> bytes:
+def _archived_timezone_note(archived: dict) -> Optional[str]:
+    """The operator note for an archived ``user_timezone`` ECM would refuse.
+
+    Bead hmdmc: the legacy ZIP and YAML restores, like the DBAS importer,
+    restore a name that fails :func:`operator_time.is_accepted_timezone_name`
+    as empty (UTC) instead of a value Settings shows but rule windows ignore.
+    None when the archive does not carry the key, carries the redaction
+    sentinel (kept as the live value), or carries an accepted name.
+    """
+    if "user_timezone" not in archived or archived["user_timezone"] == REDACTED:
+        return None
+    return restored_timezone_note(archived["user_timezone"])
+
+
+def _clear_secrets_for_moved_destinations(
+    stored: dict, merged: dict, archived: dict,
+) -> tuple[list[str], list[str]]:
+    """Clear in ``merged`` each stored secret the restore would move (bead vbbhy).
+
+    A restore keeps a live secret the archive leaves out or redacts. When the
+    same archive moves that secret's destination (SMTP host, a media server
+    base URL, the Dispatcharr URL), keeping it would send the secret to a host
+    it was never entered for, so it is cleared instead. The comparison is the
+    save's (``routers.settings.secrets_a_restore_moves``). Returns the cleared
+    field names and one operator note per secret to enter again. Names only,
+    never values.
+    """
+    from routers.settings import restore_cleared_secret_note, secrets_a_restore_moves
+
+    cleared: list[str] = []
+    notes: list[str] = []
+    moves = secrets_a_restore_moves(stored, merged, archived)
+    for destination_label, fields, labels in moves:
+        for field in fields:
+            merged[field] = ""
+        cleared.extend(fields)
+        if labels:
+            notes.append(restore_cleared_secret_note(destination_label, labels))
+    if cleared:
+        # Counts only. Every name here comes from the secret pair table, so no
+        # label or field name is logged (CodeQL py/clear-text-logging-sensitive-data);
+        # the operator notes in the restore response name the service.
+        logger.warning(
+            "[BACKUP] Restore changes %d secret destination(s); cleared %d saved "
+            "secret(s) instead of keeping them",
+            len(moves), len(cleared),
+        )
+    return cleared, notes
+
+
+def _check_restored_outbound_settings(
+    stored: dict, merged: dict, archived: dict,
+) -> tuple[list[str], list[str]]:
+    """Run the save's outbound checks on a ZIP or YAML settings restore (bead 1pqgo).
+
+    ``routers.settings.check_restored_outbound_settings`` edits ``merged``: the
+    outbound mode is never loosened, and an archived Dispatcharr, Emby, Plex or
+    Jellyfin URL the save would refuse is replaced by the live one with that
+    service's live secrets. Runs before
+    :func:`_clear_secrets_for_moved_destinations`, so a refused URL moves no
+    secret. Returns the fields it held back and the operator notes.
+    """
+    from routers.settings import check_restored_outbound_settings
+
+    refused, notes = check_restored_outbound_settings(stored, merged, archived)
+    if notes:
+        # Counts only: no service label, field name or URL (a URL can carry
+        # userinfo). The operator notes name the service.
+        logger.warning(
+            "[BACKUP] Restore kept %d current outbound URL(s) the outbound policy "
+            "refuses; %d outbound note(s)",
+            len(refused), len(notes),
+        )
+    return refused, notes
+
+
+def _merge_settings_preserving_redacted(
+    zip_settings_bytes: bytes, notices: Optional[list[str]] = None,
+) -> bytes:
     """Apply restored settings.json on top of existing settings, dropping
     REDACTED sentinels and the instance-bound MCP key.
 
     Mirrors the YAML restore semantics in _restore_settings (lines below) so
     a redacted ZIP behaves the same as a redacted YAML export. Backward-compat:
     Legacy non-redacted ZIP values remain restorable except for mcp_api_key.
+
+    Bead vbbhy: a stored secret the archive does not carry is cleared, not
+    kept, when the archive moves its destination; the operator note for each
+    is appended to ``notices`` when given.
+
+    Bead 1pqgo: before that, an archived outbound URL the save would refuse is
+    not written and the outbound mode is never loosened
+    (:func:`_check_restored_outbound_settings`); those notes go to ``notices`` too.
     """
     try:
         zipped = json.loads(zip_settings_bytes)
@@ -3561,8 +5386,18 @@ def _merge_settings_preserving_redacted(zip_settings_bytes: bytes) -> bytes:
             skipped.append(key)
             continue
         merged[key] = value
+    _, outbound_notes = _check_restored_outbound_settings(existing, merged, zipped)
+    cleared, cleared_notes = _clear_secrets_for_moved_destinations(existing, merged, zipped)
+    skipped = [key for key in skipped if key not in cleared]
+    if notices is not None:
+        notices.extend(outbound_notes)
+        notices.extend(cleared_notes)
     if skipped:
         logger.info("[BACKUP] Preserved existing protected settings: %s", skipped)
+    if _archived_timezone_note(zipped) is not None:
+        # The note itself reaches the operator through _restore_from_zip.
+        logger.warning("[BACKUP] Archived user_timezone is not accepted; restoring it as UTC")
+        merged["user_timezone"] = ""
     try:
         validated = DispatcharrSettings.model_validate(prepare_settings_data(merged))
     except ValidationError as exc:
@@ -3576,7 +5411,7 @@ def _capture_existing_alert_method_configs(
     """Read existing alert_methods rows directly from journal.db so we can
     re-merge non-redacted credential fields after the restored DB is written.
 
-    Returns {id: parsed_config_dict}. Rows with malformed JSON or missing
+    Returns {id: {method_type, config}}. Rows with malformed JSON or a missing
     table are skipped silently — the caller treats absent ids as 'no merge'.
     """
     journal_path = journal_path or JOURNAL_DB_FILE
@@ -3586,7 +5421,10 @@ def _capture_existing_alert_method_configs(
     try:
         conn = sqlite3.connect(str(journal_path))
     except sqlite3.Error as e:
-        logger.warning("[BACKUP] Could not open journal.db for pre-restore capture: %s", e)
+        logger.warning(
+            "[BACKUP] Could not open journal.db for pre-restore capture: %s",
+            redact_exception_text(e),
+        )
         return {}
     try:
         cur = conn.cursor()
@@ -3596,12 +5434,19 @@ def _capture_existing_alert_method_configs(
             )
             if cur.fetchone() is None:
                 return {}
-            cur.execute("SELECT id, config FROM alert_methods")
+            columns = {row[1] for row in cur.execute("PRAGMA table_info(alert_methods)")}
+            if "method_type" in columns:
+                cur.execute("SELECT id, method_type, config FROM alert_methods")
+            else:
+                cur.execute("SELECT id, NULL, config FROM alert_methods")
             rows = cur.fetchall()
         except sqlite3.DatabaseError as e:
-            logger.warning("[BACKUP] Could not read alert_methods for pre-restore capture: %s", e)
+            logger.warning(
+                "[BACKUP] Could not read alert_methods for pre-restore capture: %s",
+                redact_exception_text(e),
+            )
             return {}
-        for row_id, raw in rows:
+        for row_id, method_type, raw in rows:
             if not raw:
                 continue
             try:
@@ -3609,7 +5454,7 @@ def _capture_existing_alert_method_configs(
             except (json.JSONDecodeError, TypeError):
                 continue
             if isinstance(cfg, dict):
-                out[row_id] = cfg
+                out[row_id] = {"method_type": method_type, "config": cfg}
     finally:
         conn.close()
     return out
@@ -3620,16 +5465,15 @@ def _merge_alert_method_creds_after_restore(
 ) -> None:
     """For each alert_methods row in the restored DB, restore non-redacted
     credential-class values from the prior snapshot when the restored value
-    is the REDACTED sentinel. Match by row id.
+    is the REDACTED sentinel. Non-ntfy rows match by row id; ntfy rows also
+    require matching type/server and destination identity proof.
 
     A restored ``config`` that is the sentinel AS A WHOLE (rather than a JSON
     object with sentinel values inside it) is the producer's fail-closed
     treatment of a row it could not parse — see
-    :func:`_scrub_journal_db_in_place`. It is merged the same way, wholesale: the
-    destination's own config for that row id is authoritative and is restored
-    intact. Without this branch the fail-closed producer change would DESTROY a
-    working alert method on every restore, which is exactly the round-trip
-    asymmetry :data:`_ALERT_METHOD_PROTECTED_KEYS` exists to prevent.
+    :func:`_scrub_journal_db_in_place`. Non-ntfy destinations preserve the
+    destination's own config; ntfy destinations remain fail-closed because
+    their identity cannot be proven from an opaque blob.
 
     Backward-compat: legacy non-redacted ZIPs carry no sentinel — every value
     survives the merge unchanged.
@@ -3640,7 +5484,10 @@ def _merge_alert_method_creds_after_restore(
     try:
         conn = sqlite3.connect(str(journal_path))
     except sqlite3.Error as e:
-        logger.warning("[BACKUP] Could not open restored journal.db for cred merge: %s", e)
+        logger.warning(
+            "[BACKUP] Could not open restored journal.db for cred merge: %s",
+            redact_exception_text(e),
+        )
         return
     try:
         cur = conn.cursor()
@@ -3650,20 +5497,38 @@ def _merge_alert_method_creds_after_restore(
             )
             if cur.fetchone() is None:
                 return
-            cur.execute("SELECT id, config FROM alert_methods")
+            columns = {row[1] for row in cur.execute("PRAGMA table_info(alert_methods)")}
+            if "method_type" in columns:
+                cur.execute("SELECT id, method_type, config FROM alert_methods")
+            else:
+                cur.execute("SELECT id, NULL, config FROM alert_methods")
             rows = cur.fetchall()
         except sqlite3.DatabaseError as e:
-            logger.warning("[BACKUP] Could not read alert_methods after restore for merge: %s", e)
+            logger.warning(
+                "[BACKUP] Could not read alert_methods after restore for merge: %s",
+                redact_exception_text(e),
+            )
             return
         merged_count = 0
-        for row_id, raw in rows:
+        for row_id, method_type, raw in rows:
             if not raw:
                 continue
+            prior_record = prior.get(row_id, {})
+            if "config" in prior_record:
+                prior_type = prior_record.get("method_type")
+                prior_cfg = prior_record.get("config", {})
+            else:
+                # Compatibility for direct callers holding the former snapshot shape.
+                prior_type = None
+                prior_cfg = prior_record
             if raw == REDACTED:
                 # Whole-blob sentinel: the producer could not parse this row and
                 # refused to ship it. Reinstate the destination's own config.
-                prior_cfg = prior.get(row_id)
-                if prior_cfg:
+                # A webhook takes its config only from a local webhook row.
+                if (
+                    prior_cfg and method_type != "ntfy" and prior_type != "ntfy"
+                    and (method_type != "webhook" or prior_type == "webhook")
+                ):
                     cur.execute(
                         "UPDATE alert_methods SET config=? WHERE id=?",
                         (json.dumps(prior_cfg), row_id),
@@ -3676,7 +5541,108 @@ def _merge_alert_method_creds_after_restore(
                 continue
             if not isinstance(cfg, dict):
                 continue
-            prior_cfg = prior.get(row_id, {})
+
+            if method_type == "ntfy":
+                marker_removed = _NTFY_DESTINATION_HMAC_KEY in cfg
+                cfg.pop(_NTFY_DESTINATION_HMAC_KEY, None)
+                standard_shape = any(
+                    cfg.get(key) == REDACTED for key in ("topic", "access_token")
+                )
+                if not standard_shape:
+                    # A legacy credential-bearing artifact remains authoritative.
+                    if marker_removed:
+                        cur.execute(
+                            "UPDATE alert_methods SET config=? WHERE id=?",
+                            (json.dumps(cfg), row_id),
+                        )
+                        merged_count += 1
+                    continue
+
+                same_type = prior_type == "ntfy"
+                archived_server = cfg.get("server_url")
+                local_server = prior_cfg.get("server_url")
+                same_server = (
+                    isinstance(archived_server, str)
+                    and isinstance(local_server, str)
+                    and archived_server.rstrip("/") == local_server.rstrip("/")
+                )
+                local_topic = prior_cfg.get("topic")
+                local_token = prior_cfg.get("access_token")
+                legacy_topic_match = (
+                    same_type
+                    and same_server
+                    and isinstance(local_topic, str)
+                    and cfg.get("topic") not in (None, REDACTED)
+                    and cfg.get("topic") == local_topic
+                )
+                unauth_topic_fallback = (
+                    same_type
+                    and same_server
+                    and cfg.get("topic") == REDACTED
+                    and not credential_is_present(local_token)
+                    and isinstance(local_topic, str)
+                    and bool(local_topic)
+                )
+
+                if legacy_topic_match:
+                    cfg["topic"] = local_topic
+                    if credential_is_present(local_token):
+                        cfg["access_token"] = local_token
+                    elif cfg.get("access_token") == REDACTED:
+                        cfg.pop("access_token", None)
+                elif unauth_topic_fallback:
+                    cfg["topic"] = local_topic
+                    if cfg.get("access_token") == REDACTED:
+                        cfg.pop("access_token", None)
+                else:
+                    cfg.pop("topic", None)
+                    if cfg.get("access_token") == REDACTED:
+                        cfg.pop("access_token", None)
+
+                cur.execute(
+                    "UPDATE alert_methods SET config=? WHERE id=?",
+                    (json.dumps(cfg), row_id),
+                )
+                merged_count += 1
+                continue
+
+            if method_type == "webhook":
+                # Generic webhook (GH #1026 part 2): the URL and header values
+                # come back only from a local webhook row with the same
+                # destination (credential_sentinel.merge_redacted_webhook_config).
+                merged_cfg, _unresolved = merge_redacted_webhook_config(
+                    cfg, prior_cfg if prior_type == "webhook" else None,
+                )
+                if merged_cfg != cfg:
+                    cur.execute(
+                        "UPDATE alert_methods SET config=? WHERE id=?",
+                        (json.dumps(merged_cfg), row_id),
+                    )
+                    merged_count += 1
+                continue
+
+            # A colliding ntfy row never supplies protected values to another type.
+            if prior_type == "ntfy":
+                cfg.pop(_NTFY_DESTINATION_HMAC_KEY, None)
+                if cfg.get("topic") == REDACTED:
+                    cfg.pop("topic", None)
+                if cfg.get("access_token") == REDACTED:
+                    cfg.pop("access_token", None)
+                cur.execute(
+                    "UPDATE alert_methods SET config=? WHERE id=?",
+                    (json.dumps(cfg), row_id),
+                )
+                merged_count += 1
+                continue
+
+            cfg.pop(_NTFY_DESTINATION_HMAC_KEY, None)
+            # A local row of another type is not this destination: its
+            # ``webhook_url`` (a generic webhook's, say, matched by id to an
+            # archived Discord row) must not become this row's.
+            if prior_type is not None and method_type is not None and prior_type != method_type:
+                prior_cfg = {}
+            elif prior_type == "webhook" and method_type != "webhook":
+                prior_cfg = {}
             changed = False
             for key in _ALERT_METHOD_PROTECTED_KEYS:
                 if cfg.get(key) == REDACTED and prior_cfg.get(key) not in (None, "", REDACTED):
@@ -3698,15 +5664,216 @@ def _merge_alert_method_creds_after_restore(
         conn.close()
 
 
+# GH #1026 / #1027 review finding 2. Before #1026 the shared Discord webhook and
+# Telegram bot were settings.json fields; they are now alert_methods rows. A
+# STANDARD backup taken before the change carries those fields as the REDACTED
+# sentinel and a journal.db with no Discord / Telegram rows. Restored onto an
+# upgraded instance, _merge_settings_preserving_redacted keeps the live (empty)
+# fields, the archived journal replaces the live rows, and the post-restore
+# migration finds nothing to move: every Discord and Telegram destination was
+# silently dropped. The map below names, per alert-method type, the legacy
+# fields whose redaction marks such an archive.
+#
+# The sentinel alone cannot identify one: _gather_settings writes REDACTED for
+# every credential-class field whether it holds a value or not, so an archive
+# produced AFTER the change carries these (now always empty) fields as REDACTED
+# too. _build_manifest therefore stamps post-change archives with this marker,
+# and only an archive WITHOUT it is treated as pre-change. For the same reason a
+# pre-change standard archive cannot say whether the shared webhook or bot was
+# configured at all, so the carry-over keeps the live rows either way.
+LEGACY_NOTIFICATIONS_MIGRATED_MARKER = "discord_telegram_in_alert_methods"
+_LEGACY_NOTIFICATION_FIELDS_BY_TYPE: dict[str, tuple[str, ...]] = {
+    "discord": ("discord_webhook_url",),
+    "telegram": ("telegram_bot_token", "telegram_chat_id"),
+}
+_LEGACY_NOTIFICATION_LABELS = {
+    "discord": "shared Discord webhook",
+    "telegram": "shared Telegram bot",
+}
+# Notices from the last ZIP restore's alert-method carry-over (and, bead hmdmc,
+# its settings.json timezone check), drained by _post_restore_account_notices
+# exactly like _LAST_RESTORE_CONFIG_LOSSES.
+_LAST_RESTORE_ALERT_NOTICES: list[str] = []
+
+
+def _redacted_legacy_notification_types(
+    manifest: Optional[dict], archived_settings: Optional[dict],
+) -> list[str]:
+    """Alert-method types whose legacy shared secret a PRE-change archive redacted.
+
+    Empty for an archive stamped with :data:`LEGACY_NOTIFICATIONS_MIGRATED_MARKER`
+    (its Discord / Telegram destinations are journal.db rows like any other) and
+    for one whose legacy fields hold real values or nothing (the post-restore
+    migration in ``notification_migration`` handles those).
+    """
+    if isinstance(manifest, dict) and manifest.get(LEGACY_NOTIFICATIONS_MIGRATED_MARKER) is True:
+        return []
+    if not isinstance(archived_settings, dict):
+        return []
+    return [
+        method_type
+        for method_type, fields in _LEGACY_NOTIFICATION_FIELDS_BY_TYPE.items()
+        if any(archived_settings.get(field) == REDACTED for field in fields)
+    ]
+
+
+def _capture_live_alert_method_rows(
+    method_types: list[str], journal_path: Optional[Path] = None,
+) -> list[dict]:
+    """Whole ``alert_methods`` rows of ``method_types`` from the live journal.db.
+
+    Read before the restore replaces the database, so the carry-over below can
+    reinstate them. Returns ``[]`` when there is nothing to read; never raises.
+    """
+    journal_path = journal_path or JOURNAL_DB_FILE
+    if not method_types or not journal_path.exists():
+        return []
+    try:
+        conn = sqlite3.connect(str(journal_path))
+    except sqlite3.Error as e:
+        logger.warning(
+            "[BACKUP] Could not open journal.db to capture alert methods: %s",
+            redact_exception_text(e),
+        )
+        return []
+    try:
+        conn.row_factory = sqlite3.Row
+        placeholders = ", ".join("?" for _ in method_types)
+        try:
+            rows = conn.execute(
+                "SELECT * FROM alert_methods WHERE method_type IN (%s) ORDER BY id" % placeholders,  # noqa: S608 — placeholders only
+                tuple(method_types),
+            ).fetchall()
+        except sqlite3.DatabaseError as e:
+            logger.warning(
+                "[BACKUP] Could not read alert_methods for the legacy carry-over: %s",
+                redact_exception_text(e),
+            )
+            return []
+        return [dict(row) for row in rows]
+    finally:
+        conn.close()
+
+
+def _alert_method_identity(method_type: str, raw_config) -> Optional[tuple]:
+    """The config values that make two rows the same destination, if usable."""
+    try:
+        config = json.loads(raw_config) if isinstance(raw_config, str) else raw_config
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(config, dict):
+        return None
+    if method_type == "discord":
+        values = (config.get("webhook_url"),)
+    elif method_type == "telegram":
+        # As text: a chat id can be stored as a number on one side.
+        values = tuple(
+            str(value) if value is not None else None
+            for value in (config.get("bot_token"), config.get("chat_id"))
+        )
+    else:
+        return None
+    if not all(credential_is_present(value) for value in values):
+        return None
+    return values
+
+
+def _carry_over_redacted_legacy_destinations(
+    manifest: Optional[dict],
+    archived_settings: Optional[dict],
+    live_rows: list[dict],
+    journal_path: Path,
+) -> list[str]:
+    """Keep live Discord / Telegram rows when a pre-#1026 archive redacted them.
+
+    For each type whose legacy shared secret a pre-change archive's settings.json
+    carries as REDACTED, every live row of that type (captured before the
+    restore) is inserted into the restored journal at ``journal_path`` unless the
+    restored database already holds that destination. The whole row is kept
+    (name, enabled state, severities, category filters): the archive's only
+    record of the destination is a redacted value, so it cannot replace it.
+    If there is no live row to keep, nothing can recover the secret from either
+    side, and a notice tells the operator to re-enter it if it existed.
+
+    Runs on the STAGED journal, before the atomic swap, so a failure here
+    leaves the live database untouched. Returns the operator notices.
+    """
+    redacted_types = _redacted_legacy_notification_types(manifest, archived_settings)
+    if not redacted_types:
+        return []
+    missing: list[str] = []
+    carried = 0
+    try:
+        conn = sqlite3.connect(str(journal_path))
+    except sqlite3.Error as e:
+        raise HTTPException(status_code=500, detail="Could not open the restored journal.db") from e
+    try:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(alert_methods)")}
+        if not columns:
+            missing = list(redacted_types)
+        else:
+            existing = {
+                (method_type, _alert_method_identity(method_type, raw))
+                for method_type, raw in conn.execute("SELECT method_type, config FROM alert_methods")
+            }
+            for method_type in redacted_types:
+                rows = [row for row in live_rows if row.get("method_type") == method_type]
+                if not rows:
+                    missing.append(method_type)
+                    continue
+                for row in rows:
+                    identity = _alert_method_identity(method_type, row.get("config"))
+                    if identity is not None and (method_type, identity) in existing:
+                        continue
+                    keep = [name for name in row if name != "id" and name in columns]
+                    conn.execute(
+                        'INSERT INTO alert_methods (%s) VALUES (%s)' % (  # noqa: S608 — names from PRAGMA table_info
+                            ", ".join('"%s"' % name for name in keep),
+                            ", ".join("?" for _ in keep),
+                        ),
+                        tuple(row[name] for name in keep),
+                    )
+                    existing.add((method_type, identity))
+                    carried += 1
+        conn.commit()
+    finally:
+        conn.close()
+    notices: list[str] = []
+    if carried:
+        notice = (
+            "This backup was taken before Discord and Telegram moved to Alert "
+            "Methods, and a standard backup does not carry their webhook or bot "
+            "token, so this instance's %d Discord/Telegram destination(s) were "
+            "kept as they were instead of being replaced by the backup's. Review "
+            "them under Settings > Notification Settings > Alert Methods." % carried
+        )
+        logger.info("[BACKUP] %s", notice)
+        notices.append(notice)
+    if missing:
+        labels = " or ".join(_LEGACY_NOTIFICATION_LABELS[t] for t in missing)
+        notice = (
+            "This backup was taken before Discord and Telegram moved to Alert "
+            "Methods. A standard backup does not carry the %s's secret, and this "
+            "instance has no destination of that type to keep. If the backed-up "
+            "instance used one, add it again under Settings > Notification "
+            "Settings > Alert Methods." % labels
+        )
+        logger.warning("[BACKUP] %s", notice)
+        notices.append(notice)
+    return notices
+
+
 # The operator-facing half of the account purge (bead …-gi4zn, finding A-1).
 # ``restored_files`` alone reports what landed, never what an artifact could not
 # carry, and an operator whose disaster-recovery restore returns 200 and then
 # shows a first-run setup wizard has to guess whether that is correct.
 FIRST_RUN_SETUP_NOTICE = (
-    "This instance has no ECM user account. A standard (non-encrypted) backup "
-    "carries no account credentials by design, so accounts are not restored from "
-    "one — create your admin account through first-run setup. To migrate accounts "
-    "between instances instead, take an encrypted backup with credentials included."
+    "This instance has no ECM user account. A current backup does not carry ECM "
+    "accounts: a Full Backup keeps only a fixed list of configuration tables, and "
+    "a Configuration (DBAS) restore never applies journal.db, even from an "
+    "encrypted backup with credentials included. Create your admin account "
+    "through first-run setup. To move accounts to another instance, copy the "
+    "whole /config directory instead."
 )
 
 
@@ -3737,7 +5904,10 @@ def _capture_existing_auth_rows(
     try:
         conn = sqlite3.connect(str(journal_path))
     except sqlite3.Error as e:
-        logger.warning("[BACKUP] Could not open journal.db to capture accounts: %s", e)
+        logger.warning(
+            "[BACKUP] Could not open journal.db to capture accounts: %s",
+            redact_exception_text(e),
+        )
         return {}
     try:
         cur = conn.cursor()
@@ -3749,7 +5919,8 @@ def _capture_existing_auth_rows(
                 # Missing on a pre-auth-schema database; unreadable is logged and
                 # skipped for the same reason the docstring gives.
                 logger.warning(
-                    "[BACKUP] Could not capture %s before restore: %s", table, e
+                    "[BACKUP] Could not capture %s before restore: %s",
+                    table, redact_exception_text(e),
                 )
                 continue
             if not rows:
@@ -3791,7 +5962,7 @@ def _create_missing_auth_table(cur, table: str) -> list[str]:
     except Exception as e:  # noqa: BLE001 — best-effort; the fallback is first-run setup
         logger.warning(
             "[BACKUP] Could not recreate the %s table to reinstate this "
-            "instance's accounts: %s", table, e,
+            "instance's accounts: %s", table, redact_exception_text(e),
         )
         return []
     logger.info(
@@ -3840,7 +6011,7 @@ def _reassert_auth_rows_after_restore(
     except sqlite3.Error as e:
         logger.warning(
             "[BACKUP] Could not open the restored journal.db to reinstate "
-            "accounts: %s", e,
+            "accounts: %s", redact_exception_text(e),
         )
         return
     try:
@@ -3853,7 +6024,8 @@ def _reassert_auth_rows_after_restore(
                 dest_columns = [row[1] for row in cur.fetchall()]
             except sqlite3.DatabaseError as e:
                 logger.warning(
-                    "[BACKUP] Could not inspect restored %s: %s", table, e
+                    "[BACKUP] Could not inspect restored %s: %s",
+                    table, redact_exception_text(e),
                 )
                 continue
             if not dest_columns and captured:
@@ -3865,7 +6037,7 @@ def _reassert_auth_rows_after_restore(
             except sqlite3.DatabaseError as e:
                 logger.warning(
                     "[BACKUP] Could not clear restored %s before reinstating "
-                    "this instance's accounts: %s", table, e,
+                    "this instance's accounts: %s", table, redact_exception_text(e),
                 )
                 continue
             if not captured:
@@ -3885,7 +6057,7 @@ def _reassert_auth_rows_after_restore(
             except sqlite3.DatabaseError as e:
                 logger.warning(
                     "[BACKUP] Could not reinstate %d %s row(s) after restore: %s",
-                    len(rows), table, e,
+                    len(rows), table, redact_exception_text(e),
                 )
         conn.commit()
         logger.info(
@@ -3969,7 +6141,8 @@ def _post_restore_account_notices() -> list[str]:
        the allowlist: ``restored_files`` reports what landed and structurally
        cannot report what the artifact could not carry.
     """
-    notices: list[str] = []
+    notices: list[str] = list(_LAST_RESTORE_ALERT_NOTICES)
+    _LAST_RESTORE_ALERT_NOTICES.clear()
 
     lost = {t: n for t, n in _LAST_RESTORE_CONFIG_LOSSES.items() if n}
     _LAST_RESTORE_CONFIG_LOSSES.clear()
@@ -3980,9 +6153,8 @@ def _post_restore_account_notices() -> list[str]:
         notice = (
             "This backup did not carry every configured surface, because a "
             "standard (non-encrypted) backup omits credential stores and "
-            "personal data by design. Re-establish: %s. To carry these between "
-            "instances instead, take an encrypted backup with credentials "
-            "included." % detail
+            "personal data by design. Re-establish: %s. To keep these, copy the "
+            "whole /config directory instead." % detail
         )
         logger.warning("[BACKUP] %s", notice)
         notices.append(notice)
@@ -4044,7 +6216,8 @@ def _apply_restored_directory_modes(dir_rel: str, dir_path: Path, names: list[st
         # Non-fatal: the files are restored and usable. Surface it loudly —
         # material that should be owner-only is not.
         logger.warning(
-            "[BACKUP] Could not tighten permissions on restored %s: %s", dir_rel, e
+            "[BACKUP] Could not tighten permissions on restored %s: %s",
+            dir_rel, redact_exception_text(e),
         )
 
 
@@ -4064,7 +6237,10 @@ def _fsync_directory_best_effort(path: Path) -> None:
         descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
         os.fsync(descriptor)
     except OSError as exc:
-        logger.warning("[BACKUP] Could not fsync restore directory %s: %s", path, exc)
+        logger.warning(
+            "[BACKUP] Could not fsync restore directory %s: %s",
+            path, redact_exception_text(exc),
+        )
     finally:
         if descriptor is not None:
             os.close(descriptor)
@@ -4098,6 +6274,9 @@ def _stage_restore_file(
         try:
             staged.unlink()
         except OSError:
+            # The original failure re-raised below is what the caller must
+            # see. A stage file left behind is a dot-file named
+            # ".<name>.restore-stage-*" beside its destination.
             pass
         raise
 
@@ -4155,6 +6334,122 @@ def _remove_restore_path(path: Path) -> None:
         path.unlink()
 
 
+class LegacyRestoreRecoveryError(RuntimeError):
+    """A failed legacy restore could not put the prior state back.
+
+    Raised when the rollback could not be verified, or when the prior database
+    would not reinitialize afterwards. Every other exception out of
+    :func:`_restore_from_zip` means the prior state is in place: either the
+    failure came before anything live was touched, or the rollback ran and
+    was verified. The endpoints tell the operator which of the two happened
+    (bead enhancedchannelmanager-lqfds.1).
+    """
+
+
+# Operator-facing 500 details for a legacy restore that failed. Fixed text: the
+# exception itself goes to the log, scrubbed, never into the response.
+LEGACY_RESTORE_FAILED_DETAIL = (
+    "The backup could not be restored. Nothing was changed: ECM is still running "
+    "on your previous configuration. The ECM log gives the reason on the lines "
+    "that start with [BACKUP] or [DATABASE]."
+)
+LEGACY_RESTORE_RECOVERY_FAILED_DETAIL = (
+    "The backup could not be restored, and ECM could not confirm that your "
+    "previous configuration was put back. Restart the ECM container, then read "
+    "the ECM log lines that start with [BACKUP] or [DATABASE] before you try "
+    "again."
+)
+# The backup's database is from a release too old to upgrade from directly
+# (bead enhancedchannelmanager-lqfds.8). ``init_db`` refused it before changing
+# it, and the rollback put the prior database back.
+LEGACY_RESTORE_UNSUPPORTED_VERSION_DETAIL = (
+    "The backup could not be restored: its database was last used by an ECM "
+    f"release older than {PRE_BASELINE_UPGRADE_THROUGH_RELEASE}, and restoring "
+    "a backup that old is not supported. Nothing was changed: ECM is still "
+    "running on your previous configuration. To use this backup, restore it on "
+    f"ECM {PRE_BASELINE_UPGRADE_THROUGH_RELEASE} first, then upgrade that "
+    "installation to this release."
+)
+LEGACY_RESTORE_FAILURE_DETAILS = (
+    LEGACY_RESTORE_FAILED_DETAIL,
+    LEGACY_RESTORE_RECOVERY_FAILED_DETAIL,
+    LEGACY_RESTORE_UNSUPPORTED_VERSION_DETAIL,
+)
+
+
+class LegacyRestoreFailed(Exception):
+    """A legacy restore failed; ``detail`` is the fixed operator-facing text.
+
+    ``main.py`` answers it with HTTP 500 and this ``detail`` as JSON. It is not
+    an ``HTTPException`` because the app-wide handler replaces every 500
+    ``HTTPException`` detail with "Internal server error", to keep internal
+    text out of responses. That is the right default and is kept: ``detail``
+    here can only be one of the fixed constants in
+    ``LEGACY_RESTORE_FAILURE_DETAILS``, never exception text.
+    """
+
+    def __init__(self, detail: str) -> None:
+        if detail not in LEGACY_RESTORE_FAILURE_DETAILS:
+            raise ValueError("LegacyRestoreFailed takes only a fixed detail constant")
+        super().__init__(detail)
+        self.detail = detail
+
+
+def _apply_legacy_restore(zf: zipfile.ZipFile, manifest) -> list[str]:
+    """Run :func:`_restore_from_zip` and turn a failure into an operator 500.
+
+    Without this, an exception escaping the restore reached the client as
+    Starlette's plain-text "Internal Server Error", which the UI cannot read a
+    reason out of (bead enhancedchannelmanager-lqfds.1). ``HTTPException``
+    passes through unchanged: those are deliberate refusals with their own
+    detail. ``BaseException`` (an interrupt) is not caught.
+
+    Two settings-save errors also pass through unchanged, because ``main.py``
+    already answers each with its own 503: ``SettingsWriteTimeout`` (retry
+    shortly, with ``Retry-After``) and ``MCPApiKeyStorageError`` (repair
+    MCP_SECRETS_DIR). ``save_settings`` raises them after the journal swap, and
+    :func:`_restore_from_zip` has already rolled back before they reach here;
+    if that rollback could not be confirmed it raises
+    :class:`LegacyRestoreRecoveryError` instead, which is handled below.
+    """
+    try:
+        return _restore_from_zip(zf, manifest)
+    except (HTTPException, SettingsWriteTimeout, MCPApiKeyStorageError):
+        raise
+    except BackupInsufficientSpaceError as exc:
+        # Refused before anything was staged on /config (bead 52tym).
+        raise HTTPException(status_code=507, detail=str(exc)) from exc  # local-exception-text: BackupInsufficientSpaceError is fixed text (volume path and MB figures)
+    except LegacyRestoreRecoveryError as exc:
+        logger.error(
+            "[BACKUP] Restore failed and the prior state could not be confirmed: %s",
+            redact_exception(exc),
+        )
+        raise LegacyRestoreFailed(LEGACY_RESTORE_RECOVERY_FAILED_DETAIL) from exc
+    except UnsupportedUpgradePath as exc:
+        # init_db refused the backup's database before changing it, and the
+        # rollback put the prior one back (bead enhancedchannelmanager-lqfds.8).
+        logger.error(
+            "[BACKUP] Restore refused; the backup predates %s and the prior "
+            "configuration is in place: %s",
+            PRE_BASELINE_UPGRADE_THROUGH_RELEASE, redact_exception(exc),
+        )
+        raise LegacyRestoreFailed(LEGACY_RESTORE_UNSUPPORTED_VERSION_DETAIL) from exc
+    except Exception as exc:
+        logger.error(
+            "[BACKUP] Restore failed; the prior configuration is in place: %s",
+            redact_exception(exc),
+        )
+        if _is_disk_full(exc):
+            # Every stage was removed and any swap rolled back (a rollback that
+            # could not be confirmed is LegacyRestoreRecoveryError, above), so
+            # the operator is told the one thing to fix (bead 52tym).
+            raise HTTPException(
+                status_code=507,
+                detail=_restore_out_of_space_detail([CONFIG_DIR, Path(tempfile.gettempdir())]),
+            ) from exc
+        raise LegacyRestoreFailed(LEGACY_RESTORE_FAILED_DETAIL) from exc
+
+
 def _rollback_restore_swaps(records: list[dict]) -> None:
     """Compensate completed same-filesystem swaps and verify prior inodes."""
     errors: list[str] = []
@@ -4178,7 +6473,12 @@ def _rollback_restore_swaps(records: list[dict]) -> None:
                 if identity != record["identity"]:
                     raise RuntimeError("prior inode was not restored")
         except BaseException as exc:
-            errors.append(f"{target}: {exc}")
+            # The exception TYPE only in the raised text (bead
+            # enhancedchannelmanager-f88y3.11); the scrubbed chain goes to the log.
+            logger.error(
+                "[BACKUP] Restore rollback of %s failed: %s", target, redact_exception(exc)
+            )
+            errors.append(f"{target}: {type(exc).__name__}")
         finally:
             if discarded is not None:
                 try:
@@ -4187,11 +6487,13 @@ def _rollback_restore_swaps(records: list[dict]) -> None:
                     logger.warning(
                         "[BACKUP] Could not remove failed restore artifact %s: %s",
                         discarded,
-                        exc,
+                        redact_exception_text(exc),
                     )
             _fsync_directory_best_effort(target.parent)
     if errors:
-        raise RuntimeError("Restore rollback could not be verified: " + "; ".join(errors))
+        raise LegacyRestoreRecoveryError(
+            "Restore rollback could not be verified: " + "; ".join(errors)
+        )
 
 
 def _swap_staged_restore(staged_items: list[tuple[Path, Path]]) -> list[dict]:
@@ -4240,9 +6542,36 @@ def _discard_restore_backups(records: list[dict]) -> None:
                 logger.warning(
                     "[BACKUP] Could not remove prior restore artifact %s: %s",
                     backup,
-                    exc,
+                    redact_exception_text(exc),
                 )
             _fsync_directory_best_effort(record["target"].parent)
+
+
+def _restore_stage_needs(manifest) -> list[tuple[Path, int, str]]:
+    """What :func:`_restore_from_zip` stages beside each destination, as free-space needs.
+
+    ``journal.db`` is staged in its own directory and each restored directory
+    tree beside itself, so each need is on the volume of that destination's
+    parent. ``settings.json`` goes through ``save_settings``, which is small
+    and handles its own temporary file.
+    """
+    needs: list[tuple[Path, int, str]] = []
+    if "journal.db" in manifest.staged_paths:
+        needs.append((
+            JOURNAL_DB_FILE.parent,
+            manifest.staged_size("journal.db"),
+            "staged copy of journal.db",
+        ))
+    for dir_rel in LEGACY_RESTORE_DIRS:
+        prefix = dir_rel + "/"
+        size = sum(
+            manifest.staged_size(name)
+            for name in manifest.staged_paths
+            if name.startswith(prefix)
+        )
+        if size:
+            needs.append(((CONFIG_DIR / dir_rel).parent, size, "staged copy of %s" % dir_rel))
+    return needs
 
 
 def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
@@ -4253,6 +6582,11 @@ def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
     swap or database initialization fails, prior inodes are renamed back and
     verified before the old database is reinitialized.
     """
+    # Bead 52tym: every member is written once more beside its destination
+    # before the swap, while the live files are still in place. Refuse before
+    # the first byte when a volume cannot hold those stages.
+    _require_free_space(_restore_stage_needs(manifest), operation="restore")
+
     restored: list[str] = []
     staged_items: list[tuple[Path, Path]] = []
     records: list[dict] = []
@@ -4262,17 +6596,32 @@ def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
     # Finish settings validation and normalization before any database shutdown
     # or live write. Credential authority is reloaded later, at commit time.
     restored_settings = None
+    archived_settings = None
+    settings_notices: list[str] = []
     if "settings.json" in manifest.staged_paths:
         settings = manifest.load_json("settings.json", _MAX_LEGACY_SETTINGS_BYTES)
+        archived_settings = settings
         restored_settings = DispatcharrSettings.model_validate_json(
             _merge_settings_preserving_redacted(
-                json.dumps(settings).encode("utf-8")
+                json.dumps(settings).encode("utf-8"), notices=settings_notices
             )
         )
+        # The merge above has already refused a settings.json that is not
+        # an object, so ``settings`` is a dict here.
+        timezone_note = _archived_timezone_note(settings)
+        if timezone_note is not None:
+            settings_notices.append(timezone_note)
 
     # Capture existing alert_methods.config BEFORE we close/replace the DB so
     # we can merge real creds back where the restored ZIP has REDACTED.
     prior_alert_configs = _capture_existing_alert_method_configs()
+    # And the whole live Discord / Telegram rows when the archive predates
+    # GH #1026 and redacted their shared settings (see
+    # _carry_over_redacted_legacy_destinations).
+    _LAST_RESTORE_ALERT_NOTICES.clear()
+    legacy_live_rows = _capture_live_alert_method_rows(
+        _redacted_legacy_notification_types(manifest, archived_settings)
+    )
     # Same, for this instance's own account rows: a standard artifact carries
     # those tables EMPTY (bead …-gi4zn), and a restore must not log the operator
     # out of the instance they are restoring.
@@ -4283,6 +6632,7 @@ def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
     # restore must not leak its losses into this one's notices.
     _LAST_RESTORE_CONFIG_LOSSES.clear()
     prior_reestablish_counts = _count_reestablish_rows()
+    alert_notices: list[str] = []
 
     try:
         # Complete every potentially failing copy before closing SQLite or
@@ -4293,6 +6643,9 @@ def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
             )
             _merge_alert_method_creds_after_restore(
                 prior_alert_configs, staged_journal
+            )
+            alert_notices = _carry_over_redacted_legacy_destinations(
+                manifest, archived_settings, legacy_live_rows, staged_journal
             )
             _reassert_auth_rows_after_restore(prior_auth_rows, staged_journal)
             with staged_journal.open("rb") as staged_db:
@@ -4349,7 +6702,7 @@ def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
             try:
                 init_db()
             except BaseException as init_exc:
-                raise RuntimeError(
+                raise LegacyRestoreRecoveryError(
                     "Restore failed and the prior database could not be reinitialized"
                 ) from init_exc
         raise
@@ -4358,10 +6711,16 @@ def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
             try:
                 _remove_restore_path(staged)
             except OSError as exc:
-                logger.warning("[BACKUP] Could not remove restore stage %s: %s", staged, exc)
+                logger.warning(
+                    "[BACKUP] Could not remove restore stage %s: %s",
+                    staged, redact_exception_text(exc),
+                )
 
     for name in restored:
         logger.info("[BACKUP] Restored %s", name)
+    # Only a restore that committed reports what it could not carry.
+    _LAST_RESTORE_ALERT_NOTICES.extend(alert_notices)
+    _LAST_RESTORE_ALERT_NOTICES.extend(settings_notices)
 
     # Compare the same live counts across the swap. init_db() has already run, so
     # every model-declared table the artifact dropped is back and empty — a table
@@ -4380,7 +6739,16 @@ def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
     try:
         reset_client()
     except Exception as e:
-        logger.warning("[BACKUP] Failed to reset Dispatcharr client (non-fatal): %s", e)
+        logger.warning(
+            "[BACKUP] Failed to reset Dispatcharr client (non-fatal): %s",
+            redact_exception_text(e),
+        )
+
+    # GH #1026: the restored settings.json can carry the legacy shared
+    # Discord / Telegram fields, and journal.db was swapped under the alert
+    # manager. Move the fields into Alert Methods and reload the manager.
+    from notification_migration import migrate_after_settings_restore
+    migrate_after_settings_restore()
 
     return restored
 
@@ -4391,21 +6759,29 @@ async def create_backup(_admin=RequireAdminIfEnabled):
     logger.info("[BACKUP] Creating backup")
 
     try:
-        buf = _create_backup_zip()
+        # Bead ju784: built in a temp file, not in memory, and streamed from it.
+        # The name first (review F6): nothing after the build may fail before
+        # the response owns the open handle.
         filename = _get_backup_filename()
+        handle = _build_legacy_backup_temp()
 
-        return StreamingResponse(
-            buf,
+        return _TempFileStreamingResponse(
+            handle,
             media_type="application/zip",
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
+    except BackupInsufficientSpaceError as e:
+        logger.error("[BACKUP] Failed to create backup: %s", redact_exception(e))
+        raise HTTPException(status_code=507, detail=str(e))  # local-exception-text: BackupInsufficientSpaceError is fixed text (volume path and MB figures)
     except Exception as e:
-        logger.exception("[BACKUP] Failed to create backup: %s", e)
-        raise HTTPException(status_code=500, detail="Failed to create backup: %s" % str(e))
+        # Scrubbed chain, not logger.exception (which re-attaches the raw
+        # traceback), and a fixed detail (bead enhancedchannelmanager-f88y3.11).
+        logger.error("[BACKUP] Failed to create backup: %s", redact_exception(e))
+        raise HTTPException(status_code=500, detail="Failed to create backup")
 
 
-@router.post("/restore")
-async def restore_backup(file: UploadFile = File(...), _admin=RequireHumanAdminIfEnabled):
+@router.post("/restore", openapi_extra=_RESTORE_UPLOAD_OPENAPI)
+async def restore_backup(request: Request, _admin=RequireHumanAdminIfEnabled):
     """Restore ECM configuration from an uploaded backup zip. Human-admin only.
 
     kgz3k / bead 6n76m: gated with ``RequireHumanAdminIfEnabled`` (NOT the plain
@@ -4415,31 +6791,27 @@ async def restore_backup(file: UploadFile = File(...), _admin=RequireHumanAdminI
     key flip every admin-only field (and restore non-redacted credentials from a
     legacy ZIP) — bypassing the field-level gate ``_resolve_settings_admin``
     enforces on POST /api/settings.
-    """
-    logger.info("[BACKUP] Restore requested, filename=%s", file.filename)
 
-    # Stream to a bounded 0600 temp file. UploadFile itself may spool to disk,
-    # but reading it wholesale here created a second unbounded in-memory copy.
-    tmp_path = await _stream_upload_to_temp(file, _DBAS_RESTORE_TMP_DIR)
-    try:
+    Bead 73cht: the ``file`` part is read from the request here, after that
+    gate, and written once, straight into the restore pool.
+    """
+    logger.info("[BACKUP] Restore requested")
+
+    lease, upload = await _stream_request_upload_to_temp(request, _DBAS_RESTORE_TMP_DIR)
+    logger.info("[BACKUP] Restore upload received, filename=%s", upload.filename)
+    # The lease keeps the copy locked until it is removed (bead uzoii).
+    with lease:
         try:
-            zf = zipfile.ZipFile(tmp_path, "r")
+            zf = zipfile.ZipFile(lease.path, "r")
         except zipfile.BadZipFile:
             raise HTTPException(status_code=400, detail="Uploaded file is not a valid zip archive")
 
         with zf:
             manifest = _validate_backup_zip(zf)
             try:
-                restored = _restore_from_zip(zf, manifest)
+                restored = _apply_legacy_restore(zf, manifest)
             finally:
                 manifest.close()
-    finally:
-        try:
-            tmp_path.unlink()
-        except FileNotFoundError:
-            pass
-        except OSError as exc:
-            logger.warning("[BACKUP] Failed to remove legacy restore temp file: %s", exc)
 
     logger.info("[BACKUP] Restore complete, %d files restored", len(restored))
     return {
@@ -4547,10 +6919,9 @@ async def _guard_initial_restore(request: Request, session: Session) -> None:
     raise HTTPException(status_code=403, detail=_INITIAL_RESTORE_DENIED_DETAIL)
 
 
-@router.post("/restore-initial")
+@router.post("/restore-initial", openapi_extra=_RESTORE_UPLOAD_OPENAPI)
 async def restore_backup_initial(
     request: Request,
-    file: UploadFile = File(...),
     # COUPLED TO ``database.py``'s ``poolclass=StaticPool`` (bead …-9kwzp.5).
     # FastAPI holds this session — and its live SQLite read transaction — open
     # for the whole handler, which spans ``_restore_from_zip``'s ``close_db()``
@@ -4586,29 +6957,23 @@ async def restore_backup_initial(
 
     await _guard_initial_restore(request, session)
 
-    logger.info("[BACKUP] Initial restore requested, filename=%s", file.filename)
-
-    # Use the same bounded streaming path as authenticated and DBAS restores.
-    tmp_path = await _stream_upload_to_temp(file, _DBAS_RESTORE_TMP_DIR)
-    try:
+    # Bead 73cht: both checks above ran before any of the body was read; the
+    # route declares no File parameter, so FastAPI did not parse it first.
+    lease, upload = await _stream_request_upload_to_temp(request, _DBAS_RESTORE_TMP_DIR)
+    logger.info("[BACKUP] Initial restore requested, filename=%s", upload.filename)
+    # The lease keeps the copy locked until it is removed (bead uzoii).
+    with lease:
         try:
-            zf = zipfile.ZipFile(tmp_path, "r")
+            zf = zipfile.ZipFile(lease.path, "r")
         except zipfile.BadZipFile:
             raise HTTPException(status_code=400, detail="Uploaded file is not a valid zip archive")
 
         with zf:
             manifest = _validate_backup_zip(zf)
             try:
-                restored = _restore_from_zip(zf, manifest)
+                restored = _apply_legacy_restore(zf, manifest)
             finally:
                 manifest.close()
-    finally:
-        try:
-            tmp_path.unlink()
-        except FileNotFoundError:
-            pass
-        except OSError as exc:
-            logger.warning("[BACKUP] Failed to remove initial restore temp file: %s", exc)
 
     logger.info("[BACKUP] Initial restore complete, %d files restored", len(restored))
     return {
@@ -4639,6 +7004,17 @@ async def restore_backup_initial(
 
 DBAS_RESTORE_TASK_ID = "dbas_restore"
 _DBAS_RESTORE_TMP_DIR = CONFIG_DIR / "dbas" / "restore_uploads"
+
+
+def dbas_restore_pool_dir() -> Path:
+    """The private restore pool both DBAS restore routes stage artifacts in.
+
+    Upload temps sit directly in it; saved-restore snapshots sit one level down
+    in a ``PrivateRestoreSnapshot`` directory. ``DbasRestoreTask`` cleanup
+    refuses to delete anything outside it (bead iuf0f). Read at call time so a
+    relocated pool (tests) is honoured.
+    """
+    return _DBAS_RESTORE_TMP_DIR
 
 
 # ---------------------------------------------------------------------------
@@ -4702,6 +7078,45 @@ _DBAS_APPLY_MCP_DENIAL = (
 _DBAS_RESTORE_TMP_MAX_AGE_SECONDS = 6 * 60 * 60  # 6 hours
 
 
+def _remove_if_stale_and_unlocked(candidate: Path, cutoff: float) -> bool:
+    """Unlink ``candidate`` if it is older than ``cutoff`` and nobody holds its lock.
+
+    The glob in :func:`_sweep_stale_restore_temps` also matches the upload
+    and decrypted copies a running restore keeps an exclusive ``flock`` on
+    (beads uzoii and 52tym), so age alone is not enough (bead n8c5i). The
+    copy is kept when another holder has the lock, and also when its lock
+    state cannot be read (a filesystem that refuses ``flock``): the sweep
+    cannot prove nobody uses it. A symlink, or anything but a regular file,
+    is never opened through. The unlink happens under the lock and only if
+    the name still refers to the inode that was locked.
+
+    Raises:
+        FileNotFoundError: the candidate disappeared first.
+        OSError: the candidate could not be opened or removed.
+    """
+    fd = os.open(candidate, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        held = os.fstat(fd)
+        if not stat.S_ISREG(held.st_mode) or held.st_mtime >= cutoff:
+            return False
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        except OSError as exc:
+            logger.debug(
+                "[BACKUP] Kept restore temp %s: its lock state cannot be read (%s)",
+                candidate.name, type(exc).__name__,
+            )
+            return False
+        if not _same_inode(fd, candidate):
+            return False
+        candidate.unlink()
+        return True
+    finally:
+        os.close(fd)
+
+
 def _sweep_stale_restore_temps(dest_dir: Path) -> None:
     """Best-effort removal of abandoned restore temp artifacts (O8TBV-4).
 
@@ -4715,112 +7130,325 @@ def _sweep_stale_restore_temps(dest_dir: Path) -> None:
     :data:`_DBAS_RESTORE_TMP_MAX_AGE_SECONDS` so an orphan cannot accumulate.
 
     It never deletes a fresh temp (a live run still owns it — the age floor is far
-    longer than any realistic restore) and never double-deletes (a finished task
-    already unlinked its own). Any error is swallowed with a WARN — a sweep
-    failure must never block a legitimate restore.
+    longer than any realistic restore), never deletes one whose lock is held or
+    cannot be checked (:func:`_remove_if_stale_and_unlocked`, bead n8c5i), and
+    never double-deletes (a finished task already unlinked its own). Any error is
+    swallowed with a WARN — a sweep failure must never block a legitimate restore.
     """
     if not dest_dir.exists():
         return
     cutoff = time.time() - _DBAS_RESTORE_TMP_MAX_AGE_SECONDS
+    try:
+        from restore_snapshot_storage import sweep_private_restore_snapshots
+
+        sweep_private_restore_snapshots(dest_dir, cutoff)
+    except OSError as exc:
+        logger.warning(
+            "[BACKUP] Could not reclaim private restore snapshots: %s",
+            redact_exception_text(exc),
+        )
     removed = 0
     try:
         candidates = list(dest_dir.glob("ecm-restore-*.zip"))
     except OSError as exc:
-        logger.warning("[BACKUP] Could not list restore temp dir for sweep: %s", exc)
+        logger.warning(
+            "[BACKUP] Could not list restore temp dir for sweep: %s",
+            redact_exception_text(exc),
+        )
         return
     for candidate in candidates:
         try:
-            if candidate.stat().st_mtime < cutoff:
-                candidate.unlink()
+            if _remove_if_stale_and_unlocked(candidate, cutoff):
                 removed += 1
         except FileNotFoundError:
             # Already gone (raced with a task's own finally) — fine.
             continue
         except OSError as exc:
             logger.warning(
-                "[BACKUP] Failed to sweep stale restore temp %s: %s", candidate, exc
+                "[BACKUP] Failed to sweep stale restore temp %s: %s",
+                candidate, redact_exception_text(exc),
             )
     if removed:
         logger.info("[BACKUP] Swept %d stale restore temp artifact(s)", removed)
 
 
-async def _stream_upload_to_temp(file: UploadFile, dest_dir: Path) -> Path:
-    """Stream an uploaded artifact to a 0600 temp file, chunk by chunk.
+# Per-caller wording for _stream_upload_to_temp's errors: (response noun, log noun).
+_STREAM_SOURCE_WORDING = {
+    "upload": ("Uploaded artifact", "upload"),
+    "saved": ("Saved backup", "saved backup"),
+}
+# What the copy is, in a free-space refusal (bead 52tym).
+_STREAM_SOURCE_SPACE_WORDING = {
+    "upload": "the uploaded backup",
+    "saved": "the copy of the saved backup",
+}
 
-    NEVER reads the whole upload into RAM (ADR-008 D8) — it copies
-    ``_RESTORE_UPLOAD_CHUNK`` bytes at a time and enforces
-    :data:`_RESTORE_MAX_UPLOAD_BYTES`, aborting + unlinking the partial temp the
-    moment the cumulative size exceeds the cap (so an oversize upload can never
-    fill the partition). The temp file is created mode 0600 (owner-only) because
-    the artifact may carry credential-bearing material (journal.db) even though
-    it is redacted-by-default.
 
-    Returns the temp file path on success. Raises ``HTTPException(413)`` on
-    oversize and ``HTTPException(400)`` on a read error — the partial temp is
-    cleaned up in both cases.
+class _RestoreUploadLease:
+    """The exclusive ``flock`` on a restore upload copy, held until :meth:`cleanup`.
+
+    Bead uzoii. The copy can be up to 2 GiB in ``/config``. While this lease
+    lives, the startup sweep in any process skips the copy; once the process
+    dies the kernel drops the lock and the next startup sweep removes the copy
+    at once (``_STALE_UPLOAD_RE`` in ``_RESTORE_POOL_KINDS``), rather than the
+    age sweep six hours later. :meth:`cleanup` removes the copy only while its
+    name still refers to the locked inode, then closes the descriptor; it is
+    idempotent. If an owner is dropped without cleanup, the finalizer still
+    closes the descriptor, so the copy is left unlocked for the sweep.
     """
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix="ecm-restore-", suffix=".zip", dir=str(dest_dir))
-    tmp_path = Path(tmp_name)
-    # Owner read/write only — the artifact may carry sensitive (if redacted) data.
-    try:
-        os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)
-    except OSError:  # pragma: no cover — platform without fchmod
-        pass
 
-    total = 0
-    try:
-        with os.fdopen(fd, "wb") as out:
-            while True:
-                try:
-                    chunk = await file.read(_RESTORE_UPLOAD_CHUNK)
-                except Exception as exc:  # noqa: BLE001 - any read error is a 400
-                    raise HTTPException(status_code=400, detail="Failed to read uploaded artifact") from exc
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > _RESTORE_MAX_UPLOAD_BYTES:
-                    logger.warning(
-                        "[BACKUP] Refusing restore: upload exceeded size cap (%d bytes max)",
-                        _RESTORE_MAX_UPLOAD_BYTES,
-                    )
-                    raise HTTPException(
-                        status_code=413, detail="Uploaded artifact is too large"
-                    )
-                out.write(chunk)
-    except BaseException:
+    def __init__(self, path: Path, fd: int):
+        self.path = path
+        self._fd = fd
+        self._release = weakref.finalize(self, os.close, fd)
+
+    def cleanup(self) -> None:
+        if not self._release.alive:
+            return
         try:
-            if tmp_path.exists():
-                tmp_path.unlink()
+            if _same_inode(self._fd, self.path):
+                self.path.unlink()
+        except FileNotFoundError:
+            # Already gone (an earlier cleanup or the startup sweep removed
+            # it): the copy is absent, which is all cleanup has to achieve.
+            pass
         except OSError as exc:
-            logger.warning("[BACKUP] Failed to clean up partial restore upload: %s", exc)
+            logger.warning(
+                "[BACKUP] Failed to remove restore upload copy: %s",
+                redact_exception_text(exc),
+            )
+        finally:
+            self._release()
+
+    def __enter__(self) -> "_RestoreUploadLease":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.cleanup()
+
+
+class _RestoreUploadCopy:
+    """The restore pool's 0600 copy of an artifact, written chunk by chunk.
+
+    Shared by :func:`_stream_upload_to_temp` (an ``UploadFile``: the saved-
+    backup snapshot) and :func:`_stream_request_upload_to_temp` (a restore
+    upload, parsed off the request as it arrives, bead 73cht), so both apply
+    the same rules:
+
+    * NEVER the whole artifact in RAM (ADR-008 D8);
+    * :data:`_RESTORE_MAX_UPLOAD_BYTES` is enforced as the bytes arrive (413);
+    * bead 52tym: ``reserve`` bytes are checked against free space before the
+      file is created, with the nh5gb headroom, and every chunk past that is
+      checked again as it arrives, so a missing or low figure is not trusted
+      (507); a write that runs out of space anyway answers 507 too;
+    * the file is mode 0600, because the artifact may carry credential-bearing
+      material (journal.db) even though it is redacted by default;
+    * any failure removes the partial file;
+    * bead uzoii: a restore upload (``source="upload"``) is named
+      ``ecm-restore-up-XXXXXXXX.zip`` and locked from creation by
+      :attr:`lease`, which its owner keeps until the copy is no longer read.
+      The saved-backup snapshot keeps its ``ecm-restore-`` name: it sits in a
+      ``PrivateRestoreSnapshot`` directory that is already leased.
+
+    ``declared`` is a file size the caller already knows: above the cap it is
+    refused before anything is written.
+    """
+
+    def __init__(self, dest_dir: Path, *, source: str, declared: int = 0,
+                 reserve: Optional[int] = None):
+        self.noun, self.log_noun = _STREAM_SOURCE_WORDING[source]
+        self._space_what = _STREAM_SOURCE_SPACE_WORDING[source]
+        self._dest_dir = dest_dir
+        self.path: Optional[Path] = None
+        self._out = None
+        self.total = 0
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        if declared > _RESTORE_MAX_UPLOAD_BYTES:
+            # Known oversize: refuse before writing up to the cap only to discard it.
+            logger.warning(
+                "[BACKUP] Refusing restore: %s exceeds size cap (%d bytes max)",
+                self.log_noun, _RESTORE_MAX_UPLOAD_BYTES,
+            )
+            raise HTTPException(status_code=413, detail=f"{self.noun} is too large")
+        self._reserved = declared if reserve is None else reserve
+        self._require_room(self._reserved)
+        self.lease: Optional[_RestoreUploadLease] = None
+        if source == "upload":
+            lock_fd, self.path = _create_locked_temp(_RESTORE_UPLOAD_PREFIX, ".zip", dest_dir)
+            self.lease = _RestoreUploadLease(self.path, lock_fd)
+            # Written through a duplicate: closing it keeps the lock, which
+            # belongs to the shared open file description.
+            fd = os.dup(lock_fd)
+        else:
+            fd, tmp_name = tempfile.mkstemp(prefix="ecm-restore-", suffix=".zip", dir=str(dest_dir))
+            self.path = Path(tmp_name)
+        # Owner read/write only — the artifact may carry sensitive (if redacted) data.
+        try:
+            os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)
+        except OSError:  # pragma: no cover — platform without fchmod
+            pass
+        self._out = os.fdopen(fd, "wb")
+
+    def _require_room(self, nbytes: int) -> None:
+        try:
+            _require_free_space(
+                [(self._dest_dir, nbytes, self._space_what)], operation="restore"
+            )
+        except BackupInsufficientSpaceError as exc:
+            raise HTTPException(status_code=507, detail=str(exc))  # local-exception-text: BackupInsufficientSpaceError is fixed text (volume path and MB figures)
+
+    def write(self, chunk: bytes) -> None:
+        self.total += len(chunk)
+        if self.total > _RESTORE_MAX_UPLOAD_BYTES:
+            logger.warning(
+                "[BACKUP] Refusing restore: %s exceeded size cap (%d bytes max)",
+                self.log_noun, _RESTORE_MAX_UPLOAD_BYTES,
+            )
+            raise HTTPException(status_code=413, detail=f"{self.noun} is too large")
+        if self.total > self._reserved:
+            # Past what the preflight reserved: check this chunk's room.
+            self._require_room(len(chunk))
+        self._out.write(chunk)
+
+    def finish(self) -> Path:
+        """Close the copy and return its path; 400 if nothing was written.
+
+        Callers call this inside the ``try`` whose handler calls
+        :meth:`discard`: closing flushes the last buffered bytes, so it can
+        fail with ENOSPC like any write (bead 73cht).
+        """
+        self._out.close()
+        if self.total == 0:
+            self._remove()
+            raise HTTPException(status_code=400, detail=f"{self.noun} is empty")
+        logger.info("[BACKUP] Streamed restore artifact to temp (%d bytes)", self.total)
+        return self.path
+
+    def _remove(self) -> None:
+        """Remove the copy, and release its lock if it has one."""
+        if self.lease is not None:
+            self.lease.cleanup()
+            return
+        try:
+            if self.path.exists():
+                self.path.unlink()
+        except OSError as cleanup_exc:
+            logger.warning(
+                "[BACKUP] Failed to clean up partial restore upload: %s",
+                redact_exception_text(cleanup_exc),
+            )
+
+    def discard(self, exc: BaseException) -> Optional[HTTPException]:
+        """Remove the partial copy; the 507 to raise instead of ``exc``, if any."""
+        try:
+            self._out.close()
+        except OSError:
+            # The partial copy is removed on the next line either way, and a
+            # close that fails flushing its last bytes (ENOSPC, bead 73cht)
+            # loses only data being discarded; ``exc`` is what the caller
+            # reports.
+            pass
+        self._remove()
+        if not isinstance(exc, HTTPException) and _is_disk_full(exc):
+            logger.warning(
+                "[BACKUP] Restore %s ran out of space: %s",
+                self.log_noun, redact_exception_text(exc),
+            )
+            return HTTPException(
+                status_code=507, detail=_restore_out_of_space_detail([self._dest_dir])
+            )
+        return None
+
+
+async def _stream_upload_to_temp(
+    file: UploadFile, dest_dir: Path, *, source: str = "upload"
+) -> Path:
+    """Stream an ``UploadFile`` to a 0600 temp file in ``dest_dir``, chunk by chunk.
+
+    Reads ``_RESTORE_UPLOAD_CHUNK`` bytes at a time under the rules of
+    :class:`_RestoreUploadCopy`. ``UploadFile.size`` is the size reserved up
+    front (bead 52tym). Returns the temp file path. Raises
+    ``HTTPException(413)`` on oversize, ``HTTPException(400)`` on a read error
+    or an empty file, and ``HTTPException(507)`` when the volume is short; the
+    partial temp is removed in every case. ``source`` selects the error wording
+    (:data:`_STREAM_SOURCE_WORDING`) so a saved-backup snapshot does not report
+    itself as an upload.
+
+    The restore UPLOAD routes no longer come through here: they stream the
+    request itself, see :func:`_stream_request_upload_to_temp` (bead 73cht).
+    """
+    declared = getattr(file, "size", None)
+    declared = declared if isinstance(declared, int) and declared > 0 else 0
+    copy = _RestoreUploadCopy(dest_dir, source=source, declared=declared)
+    try:
+        while True:
+            try:
+                chunk = await file.read(_RESTORE_UPLOAD_CHUNK)
+            except Exception as exc:  # noqa: BLE001 - any read error is a 400
+                raise HTTPException(
+                    status_code=400, detail=f"Failed to read {copy.noun.lower()}"
+                ) from exc
+            if not chunk:
+                break
+            copy.write(chunk)
+        # Inside the try: close() flushes the last buffered bytes, and a full
+        # disk there must remove the partial and answer 507 like any write.
+        return copy.finish()
+    except BaseException as exc:
+        replacement = copy.discard(exc)  # exception-handoff: discard() only classifies it as disk-full (_is_disk_full); never rendered
+        if replacement is not None:
+            raise replacement from exc
         raise
 
-    if total == 0:
-        try:
-            tmp_path.unlink()
-        except OSError:
-            pass
-        raise HTTPException(status_code=400, detail="Uploaded artifact is empty")
 
-    logger.info("[BACKUP] Streamed restore artifact to temp (%d bytes)", total)
-    return tmp_path
+async def _stream_request_upload_to_temp(
+    request: Request, dest_dir: Path, *, text_fields: Optional[dict[str, int]] = None
+) -> tuple[_RestoreUploadLease, "upload_intake.StreamedUpload"]:
+    """Stream a restore upload from the request straight into ``dest_dir`` (bead 73cht).
+
+    The restore routes declare no ``File`` parameter, so FastAPI runs their
+    admin dependency (or, for ``restore-initial``, the handler runs its gate)
+    before this reads a single body byte. The ``file`` part is then written
+    once, to the restore pool, under :class:`_RestoreUploadCopy`'s rules:
+    Starlette never spools it to ``tempfile.gettempdir()`` and there is no
+    second copy.
+
+    The request's ``Content-Length`` (capped at the artifact cap) is the room
+    reserved before the file is created; a body without one is checked chunk
+    by chunk. ``text_fields`` names the small form fields to keep, each with
+    its byte limit. Returns the copy's lease (its ``path`` is the copy) and
+    what was parsed besides the file. The caller owns the lease and must
+    :meth:`~_RestoreUploadLease.cleanup` it once nothing reads the copy
+    (bead uzoii).
+    """
+    declared = upload_intake.declared_content_length(request) or 0
+    copy = _RestoreUploadCopy(
+        dest_dir, source="upload", reserve=min(declared, _RESTORE_MAX_UPLOAD_BYTES)
+    )
+    try:
+        parsed = await upload_intake.stream_multipart(
+            request,
+            file_field="file",
+            on_file_data=copy.write,
+            text_fields=text_fields or {},
+        )
+        # Inside the try: close() flushes the last buffered bytes, and a full
+        # disk there must remove the partial and answer 507 like any write.
+        copy.finish()
+        return copy.lease, parsed
+    except BaseException as exc:
+        replacement = copy.discard(exc)  # exception-handoff: discard() only classifies it as disk-full (_is_disk_full); never rendered
+        if replacement is not None:
+            raise replacement from exc
+        raise
 
 
-@router.post("/restore-dbas")
+@router.post("/restore-dbas", openapi_extra=_RESTORE_DBAS_OPENAPI)
 async def restore_dbas_artifact(
-    file: UploadFile = File(...),
+    request: Request,
     confirm_apply: bool = Query(
         default=False,
         description="False (default) runs a counts-only dry-run; True runs the apply.",
-    ),
-    passphrase: Optional[str] = Form(
-        default=None,
-        description=(
-            "Operator passphrase for an encrypted artifact (ADR-012 D12). Omit "
-            "for a plain artifact. Sent as a form field, never a query string, "
-            "so it does not land in access logs."
-        ),
     ),
     channel_reattach_mode: str = Query(
         default=ChannelReattachMode.PRESERVE.value,
@@ -4883,23 +7511,31 @@ async def restore_dbas_artifact(
     even if this flag were bypassed). Validation (.17 version + integrity) runs
     inside the task BEFORE any decode or importer.
     """
+    from uuid import uuid4
+
+    run_id = str(uuid4())
     reattach_mode = ChannelReattachMode.coerce(channel_reattach_mode)
     logger.info(
-        "[BACKUP] DBAS restore requested (filename=%s, confirm_apply=%s, "
-        "channel_reattach_mode=%s)",
-        file.filename, confirm_apply, reattach_mode.value,
+        "[BACKUP] DBAS restore requested (confirm_apply=%s, channel_reattach_mode=%s)",
+        confirm_apply, reattach_mode.value,
     )
 
     # Sweep any temp orphaned by a previous fire-and-forget run that returned
     # before its task's finally could clean up (task-not-found / ALREADY_RUNNING).
     _sweep_stale_restore_temps(_DBAS_RESTORE_TMP_DIR)
 
-    tmp_path = await _stream_upload_to_temp(file, _DBAS_RESTORE_TMP_DIR)
+    # Bead 73cht: read here, after the admin gate, straight into the pool.
+    lease, upload = await _stream_request_upload_to_temp(
+        request, _DBAS_RESTORE_TMP_DIR,
+        text_fields={"passphrase": _RESTORE_PASSPHRASE_MAX_BYTES},
+    )
+    passphrase = upload.fields.get("passphrase")
+    logger.info("[BACKUP] DBAS restore upload received, filename=%s", upload.filename)
 
     # Configure + kick the restore task. The task owns temp-artifact teardown
     # (cleanup_artifact=True) so the file never outlives the run.
     parameters = {
-        "artifact_path": str(tmp_path),
+        "artifact_path": str(lease.path),
         "confirm_apply": bool(confirm_apply),
         "cleanup_artifact": True,
         "channel_reattach_mode": reattach_mode.value,
@@ -4909,6 +7545,7 @@ async def restore_dbas_artifact(
     if passphrase:
         parameters["passphrase"] = passphrase
 
+    scheduled = None
     try:
         from task_engine import get_engine
 
@@ -4917,22 +7554,25 @@ async def restore_dbas_artifact(
         # background asyncio task and return the task id immediately. The
         # frontend polls /api/tasks/{id} for live progress. The task's own
         # finally-block cleans up the temp artifact on success AND failure.
-        asyncio.create_task(
-            engine.run_task(DBAS_RESTORE_TASK_ID, parameters=parameters)
-        )
+        scheduled = engine.run_task(DBAS_RESTORE_TASK_ID, parameters=parameters, run_id=run_id)
+        task = asyncio.create_task(scheduled)
+        # The lease, and so the copy's lock, lasts until the run is done:
+        # after the task's own cleanup, or as soon as run_task returns without
+        # executing it (task not registered, ALREADY_RUNNING) or is
+        # cancelled. Bead uzoii.
+        task.add_done_callback(lambda _task: lease.cleanup())
     except Exception as exc:
-        logger.exception("[BACKUP] Failed to schedule DBAS restore task: %s", exc)
+        if asyncio.iscoroutine(scheduled):
+            scheduled.close()
+        logger.error("[BACKUP] Failed to schedule DBAS restore task: %s", redact_exception(exc))
         # Scheduling failed before the task could own cleanup — remove the temp.
-        try:
-            if tmp_path.exists():
-                tmp_path.unlink()
-        except OSError:
-            pass
+        lease.cleanup()
         raise HTTPException(status_code=500, detail="Failed to start restore")
 
     return {
         "status": "started",
         "task_id": DBAS_RESTORE_TASK_ID,
+        "run_id": run_id,
         "is_dry_run": not confirm_apply,
         "channel_reattach_mode": reattach_mode.value,
     }
@@ -4977,7 +7617,11 @@ def _gather_settings(include_credentials: bool = False) -> dict:
     test_a_restore_preserves_the_working_url_the_producer_redacted``.
     """
     settings = get_settings()
-    data = settings.model_dump()
+    # JSON mode (bead …-zmcuc): an Enum, Path, Decimal, UUID or datetime field
+    # becomes the plain string the settings file itself stores, so the export
+    # dumper never meets a Python-only type. Every current field is already
+    # JSON-native, which tests/routers/test_zmcuc_safe_yaml_export.py pins.
+    data = settings.model_dump(mode="json")
     if not include_credentials:
         # Redact credentials — the export is for review/portability, not secret storage
         for key in _SETTINGS_CREDENTIAL_FIELDS:
@@ -4989,6 +7633,60 @@ def _gather_settings(include_credentials: bool = False) -> dict:
                 if scrubbed is not None:
                     data[key] = scrubbed
     return data
+
+
+# Columns of an alert_methods row the DBAS ``alert_methods`` category carries
+# (#1027 review finding 3). Row ids, timestamps and last_sent_at are instance
+# bookkeeping: the importer matches rows by (method_type, name).
+_ALERT_METHOD_ARTIFACT_FIELDS = (
+    "name", "method_type", "enabled",
+    "notify_info", "notify_success", "notify_warning", "notify_error",
+)
+
+
+def _gather_alert_method_rows(include_credentials: bool) -> list[dict]:
+    """The DBAS ``alert_methods`` category: every alert method, one dict per row.
+
+    Standard (redacted) mode applies :func:`_scrub_alert_method_config`, the
+    same policy the journal.db copy of these rows gets, so the category never
+    carries a secret, a ``username`` / ``chat_id`` identity, an ntfy topic or
+    the ntfy destination HMAC; a config that is not a JSON object is replaced
+    whole by the sentinel (fail closed). ``include_credentials`` (the
+    passphrase-encrypted migration artifact) carries the config as stored, as
+    the settings category does. ``config`` and ``alert_sources`` are decoded
+    from their JSON text columns so the YAML dump holds plain mappings.
+    """
+    from models import AlertMethod
+
+    session = get_session()
+    try:
+        rows = session.query(AlertMethod).order_by(AlertMethod.id).all()
+        out: list[dict] = []
+        for row in rows:
+            record = {field: getattr(row, field) for field in _ALERT_METHOD_ARTIFACT_FIELDS}
+            try:
+                config = json.loads(row.config) if row.config else {}
+            except (json.JSONDecodeError, TypeError, ValueError):
+                config = None
+            if not isinstance(config, dict):
+                config = row.config if include_credentials else REDACTED
+                if not include_credentials:
+                    logger.warning(
+                        "[BACKUP] alert method %r has a config that is not a JSON "
+                        "object; the backup carries the redaction sentinel instead",
+                        row.name,
+                    )
+            elif not include_credentials:
+                _scrub_alert_method_config(row.method_type, config)
+            record["config"] = config
+            try:
+                record["alert_sources"] = json.loads(row.alert_sources) if row.alert_sources else None
+            except (json.JSONDecodeError, TypeError, ValueError):
+                record["alert_sources"] = None
+            out.append(record)
+        return out
+    finally:
+        session.close()
 
 
 def _gather_db_tables() -> dict:
@@ -5061,7 +7759,10 @@ def _gather_db_tables() -> dict:
 
         # Auto-creation rules
         ac_rules = session.query(ChannelPipelineRule).all()
-        sections["auto_creation_rules"] = [r.to_dict() for r in ac_rules]
+        sections["auto_creation_rules"] = [
+            r.to_dict(preserve_invalid_required_provider_ids=True)
+            for r in ac_rules
+        ]
 
         # FFmpeg profiles
         profiles = session.query(FFmpegProfile).all()
@@ -5248,8 +7949,43 @@ def _epg_link_id(channel: dict) -> int | None:
     return as_int(channel.get("epg_data_id"))
 
 
+async def _epg_source_identities(client) -> dict[int, tuple[str, str | None]]:
+    """``source id -> (name, source_type)`` for the source instance's EPG sources.
+
+    Fails soft to ``{}``: a source this read cannot name is handled by the
+    caller, and a backup must never fail over it. Names and types only; the
+    source rows' URLs and credentials are never kept.
+    """
+    try:
+        sources = await client.get_epg_sources()
+    except Exception as e:  # noqa: BLE001 - one fetch must never fail a backup
+        logger.warning(
+            "[BACKUP] Could not list EPG sources to name channel guide sources: %s",
+            type(e).__name__,
+        )
+        return {}
+    identities: dict[int, tuple[str, str | None]] = {}
+    for source in sources if isinstance(sources, list) else []:
+        if not isinstance(source, dict):
+            continue
+        source_id = as_int(source.get("id"))
+        name = source.get("name")
+        if source_id is None or not isinstance(name, str) or not name.strip():
+            continue
+        source_type = source.get("source_type")
+        identities[source_id] = (
+            name.strip(),
+            source_type if isinstance(source_type, str) else None,
+        )
+    return identities
+
+
 async def _resolve_epg_link_natural_keys(
-    client, channels: list[dict], *, allow_truncated: bool = True
+    client,
+    channels: list[dict],
+    *,
+    allow_truncated: bool = True,
+    require_epg_source: bool = False,
 ) -> int:
     """Stamp each EPG-linked channel with the tvg_id of the row it points at.
 
@@ -5269,6 +8005,12 @@ async def _resolve_epg_link_natural_keys(
     adding :data:`ARCHIVE_EPG_TVG_ID_KEY` ONLY where the lookup resolved. The
     channel's own ``tvg_id`` is its own field and is never overwritten.
 
+    The row's EPG SOURCE is stamped too, by name and type
+    (:data:`ARCHIVE_EPG_SOURCE_NAME_KEY`, :data:`ARCHIVE_EPG_SOURCE_TYPE_KEY`),
+    from one more fetch of the source list. Two sources routinely carry the
+    same ``tvg_id``, so the restore needs the source to know which row the
+    channel was linked to.
+
     Fails soft in every direction: an unreachable EPG endpoint, an unindexed row,
     or a blank tvg_id leaves the channel exactly as it was, which degrades to the
     pre-fix behaviour (an unrestored link that the restore report COUNTS and
@@ -5280,6 +8022,10 @@ async def _resolve_epg_link_natural_keys(
         allow_truncated: Preserve legacy backup behavior when the bounded guide
             inventory hits its ceiling. Live sync passes ``False`` because an
             incomplete source inventory cannot prove link provenance safely.
+        require_epg_source: Leave a link unstamped when its guide row belongs
+            to an EPG source this read cannot name. Live sync passes ``True``:
+            a ``tvg_id`` without its source lets the replica attach the channel
+            to another source carrying the same id.
 
     Returns:
         The number of channels whose link natural key was resolved.
@@ -5317,7 +8063,7 @@ async def _resolve_epg_link_natural_keys(
         if not allow_truncated:
             return 0
 
-    index: dict[int, str] = {}
+    index: dict[int, tuple[str, int | None]] = {}
     for row in rows or []:
         if not isinstance(row, dict):
             continue
@@ -5327,15 +8073,39 @@ async def _resolve_epg_link_natural_keys(
             continue
         if not isinstance(tvg_id, str) or not tvg_id.strip():
             continue
-        index[row_id] = tvg_id.strip()
+        index[row_id] = (tvg_id.strip(), as_int(row.get("epg_source")))
+
+    sources = await _epg_source_identities(client) if index else {}
 
     resolved = 0
+    unnamed_sources = 0
     for channel in linked:
-        tvg_id = index.get(_epg_link_id(channel))
-        if tvg_id is None:
+        entry = index.get(_epg_link_id(channel))
+        if entry is None:
             continue
+        tvg_id, source_id = entry
+        identity = sources.get(source_id) if source_id is not None else None
+        if source_id is not None and identity is None:
+            # The row belongs to a source this read cannot name. Live sync
+            # refuses the link rather than let the replica pick a source by
+            # tvg_id alone; a backup keeps the tvg_id, as it always has, and
+            # its restore links only an unambiguous match.
+            unnamed_sources += 1
+            if require_epg_source:
+                continue
         channel[ARCHIVE_EPG_TVG_ID_KEY] = tvg_id
+        if identity is not None:
+            channel[ARCHIVE_EPG_SOURCE_NAME_KEY] = identity[0]
+            channel[ARCHIVE_EPG_SOURCE_TYPE_KEY] = identity[1]
         resolved += 1
+
+    if unnamed_sources:
+        logger.warning(
+            "[BACKUP] %d EPG-linked channel(s) point at a guide row whose EPG "
+            "source could not be named; their link is %s.",
+            unnamed_sources,
+            "not carried" if require_epg_source else "archived by guide ID only",
+        )
 
     if resolved < len(linked):
         logger.warning(
@@ -5518,8 +8288,15 @@ def _degraded_section(key: str, exc: Exception) -> dict:
     A fresh dict per call (never a shared/reused reference) — two degraded
     sections in the same gather (e.g. ``core_settings`` + ``comskip`` sharing
     one upstream call) must not alias the same mutable object.
+
+    The stub is written into the export, and the credential-carrying artifact
+    skips the URL scrub, so the reason is the upstream status and a scrubbed
+    body, or fixed text, never the exception's own text (bead
+    enhancedchannelmanager-f88y3.11, security review). Callers log the
+    scrubbed chain.
     """
-    return {"_warning": "Failed to fetch %s — %s" % (key, exc)}
+    reason = upstream_error_detail(exc) or "check server logs for details"
+    return {"_warning": "Failed to fetch %s — %s" % (key, reason)}
 
 
 async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
@@ -5555,8 +8332,12 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
     try:
         client = get_client()
     except Exception as e:
-        logger.warning("[BACKUP] Failed to obtain Dispatcharr client: %s", e)
-        return {"_warning": "Dispatcharr not connected — %s" % str(e)}
+        # The warning is written into the export, so fixed text only (bead
+        # enhancedchannelmanager-f88y3.11); the scrubbed chain goes to the log.
+        logger.warning(
+            "[BACKUP] Failed to obtain Dispatcharr client: %s", redact_exception(e)
+        )
+        return {"_warning": "Dispatcharr not connected — Dispatcharr sections skipped"}
 
     if not client:
         return {"_warning": "Dispatcharr not connected — Dispatcharr sections skipped"}
@@ -5568,7 +8349,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             accounts = await client.get_m3u_accounts()
             result["m3u_accounts"] = accounts or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch m3u_accounts: %s", e)
+            logger.warning("[BACKUP] Failed to fetch m3u_accounts: %s", redact_exception(e))
             result["m3u_accounts"] = _degraded_section("m3u_accounts", e)
 
     if "epg_sources" in needed:
@@ -5576,7 +8357,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             sources = await client.get_epg_sources()
             result["epg_sources"] = sources or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch epg_sources: %s", e)
+            logger.warning("[BACKUP] Failed to fetch epg_sources: %s", redact_exception(e))
             result["epg_sources"] = _degraded_section("epg_sources", e)
 
     if "channel_groups" in needed:
@@ -5584,7 +8365,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             groups = await client.get_channel_groups()
             result["channel_groups"] = groups or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch channel_groups: %s", e)
+            logger.warning("[BACKUP] Failed to fetch channel_groups: %s", redact_exception(e))
             result["channel_groups"] = _degraded_section("channel_groups", e)
 
     if "channel_profiles" in needed:
@@ -5592,7 +8373,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             profiles = await client.get_channel_profiles()
             result["channel_profiles"] = profiles or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch channel_profiles: %s", e)
+            logger.warning("[BACKUP] Failed to fetch channel_profiles: %s", redact_exception(e))
             result["channel_profiles"] = _degraded_section("channel_profiles", e)
 
     if "stream_profiles" in needed:
@@ -5600,7 +8381,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             profiles = await client.get_stream_profiles()
             result["stream_profiles"] = profiles or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch stream_profiles: %s", e)
+            logger.warning("[BACKUP] Failed to fetch stream_profiles: %s", redact_exception(e))
             result["stream_profiles"] = _degraded_section("stream_profiles", e)
 
     if "channels" in needed:
@@ -5610,7 +8391,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
         try:
             result["channels"] = await _gather_channels_with_streams(client)
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch channels: %s", e)
+            logger.warning("[BACKUP] Failed to fetch channels: %s", redact_exception(e))
             result["channels"] = _degraded_section("channels", e)
 
     if "logos" in needed:
@@ -5624,7 +8405,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             logos = await client.get_all_logos_paginated()
             result["logos"] = logos or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch logos: %s", e)
+            logger.warning("[BACKUP] Failed to fetch logos: %s", redact_exception(e))
             result["logos"] = _degraded_section("logos", e)
 
     if "dispatcharr_users" in needed:
@@ -5635,7 +8416,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             users = await client.get_users()
             result["dispatcharr_users"] = users or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch dispatcharr_users: %s", e)
+            logger.warning("[BACKUP] Failed to fetch dispatcharr_users: %s", redact_exception(e))
             result["dispatcharr_users"] = _degraded_section("dispatcharr_users", e)
 
     # lc6zu — the settings/agents producer set consumed by the Phase-2
@@ -5647,7 +8428,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             agents = await client.get_user_agents()
             result["user_agents"] = agents or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch user_agents: %s", e)
+            logger.warning("[BACKUP] Failed to fetch user_agents: %s", redact_exception(e))
             result["user_agents"] = _degraded_section("user_agents", e)
 
     if "dvr_rules" in needed:
@@ -5655,7 +8436,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             rules = await client.get_dvr_rules()
             result["dvr_rules"] = rules or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch dvr_rules: %s", e)
+            logger.warning("[BACKUP] Failed to fetch dvr_rules: %s", redact_exception(e))
             result["dvr_rules"] = _degraded_section("dvr_rules", e)
 
     if "server_groups" in needed:
@@ -5665,7 +8446,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             groups = await client.get_server_groups()
             result["server_groups"] = groups or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch server_groups: %s", e)
+            logger.warning("[BACKUP] Failed to fetch server_groups: %s", redact_exception(e))
             result["server_groups"] = _degraded_section("server_groups", e)
 
     if "upcoming_recordings" in needed:
@@ -5687,7 +8468,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
                 census["unreadable_schedule"],
             )
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch upcoming_recordings: %s", e)
+            logger.warning("[BACKUP] Failed to fetch upcoming_recordings: %s", redact_exception(e))
             result["upcoming_recordings"] = _degraded_section("upcoming_recordings", e)
 
     if "core_settings" in needed or "comskip" in needed:
@@ -5708,7 +8489,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             if "comskip" in needed:
                 result["comskip"] = _redact_marked_setting_values(comskip_blob)
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch core settings: %s", e)
+            logger.warning("[BACKUP] Failed to fetch core settings: %s", redact_exception(e))
             if "core_settings" in needed:
                 result["core_settings"] = _degraded_section("core_settings", e)
             if "comskip" in needed:
@@ -5721,8 +8502,20 @@ async def build_yaml_export(
     sections: Optional[set[str]] = None,
     include_credentials: bool = False,
     exempt_identity_keys: frozenset = frozenset(),
+    verify_restorable: bool = True,
+    category: Optional[str] = None,
 ) -> str:
     """Build a YAML export string, optionally limited to specific sections.
+
+    ``verify_restorable`` refuses (:class:`BackupNotRestorableError`) an export
+    the restore routes would refuse, so ECM never writes one. Only the DBAS
+    gather turns it off, because it verifies each category's final bytes itself.
+
+    The document is written with ``yaml.safe_dump`` (bead …-zmcuc), so a value
+    the safe loader could not read back fails here with
+    :class:`BackupNotRestorableError` whatever ``verify_restorable`` says.
+    ``category`` names the DBAS category in that message; a legacy export names
+    the offending section instead.
 
     If sections is None, all sections are included. Otherwise only the
     specified section keys (from RESTORABLE_SECTIONS) are included.
@@ -5775,6 +8568,8 @@ async def build_yaml_export(
     # ECM database sections
     db_sections = _gather_db_tables()
     filtered_db = {k: v for k, v in db_sections.items() if k in selected}
+    if "alert_methods" in selected:
+        filtered_db["alert_methods"] = _gather_alert_method_rows(include_credentials)
     if filtered_db:
         export_data["database"] = filtered_db
 
@@ -5783,12 +8578,62 @@ async def build_yaml_export(
     if dispatcharr_data:
         export_data["dispatcharr"] = dispatcharr_data
 
+    # Redaction, the budget measure and the dump each walk the whole export in
+    # pure Python, so they run off the event loop (bead yx2pn).
+    return await asyncio.to_thread(
+        _finish_yaml_export,
+        export_data,
+        include_credentials=include_credentials,
+        exempt_identity_keys=exempt_identity_keys,
+        verify_restorable=verify_restorable,
+        category=category,
+    )
+
+
+def _finish_yaml_export(
+    export_data: dict,
+    *,
+    include_credentials: bool,
+    exempt_identity_keys: frozenset,
+    verify_restorable: bool,
+    category: Optional[str],
+) -> str:
+    """Redact, verify and dump a gathered export. Runs in a worker thread."""
     if not include_credentials:
+        # First, while the accounts still carry their login: the deep redactor
+        # below replaces it, and it is what the patterns are searched for.
+        export_data = _redact_m3u_profile_pattern_logins(export_data)
         export_data = _redact_credentials_deep(
             export_data, exempt_identity_keys=exempt_identity_keys
         )
 
-    return yaml.dump(export_data, default_flow_style=False, sort_keys=False, allow_unicode=True)
+    if verify_restorable:
+        _verify_restorable_export(export_data, "YAML export")
+    if category is not None:
+        return _safe_dump_export(export_data, "Backup category '%s'" % category, category)
+    return _safe_dump_export(export_data, "YAML export")
+
+
+def _redact_m3u_profile_pattern_logins(export_data: dict) -> dict:
+    """Take each M3U account's own login out of its profiles' URL patterns (bead vo5br).
+
+    A profile's ``search_pattern`` / ``replace_pattern`` can hold the account's
+    username and password as text, which no key-name rule sees. Each is
+    replaced by a placeholder the restore can resolve
+    (:mod:`m3u_pattern_credentials`). A degraded section (a ``_warning`` stub)
+    and anything that is not an account list pass through as they are.
+    """
+    dispatcharr = export_data.get("dispatcharr")
+    accounts = dispatcharr.get("m3u_accounts") if isinstance(dispatcharr, dict) else None
+    if not isinstance(accounts, list):
+        return export_data
+    return {
+        **export_data,
+        "dispatcharr": {
+            **dispatcharr,
+            "m3u_accounts": [redact_account_profile_patterns(account) for account in accounts],
+        },
+    }
 
 
 @router.get("/export-sections")
@@ -5825,7 +8670,14 @@ async def export_yaml(
         if invalid:
             raise HTTPException(status_code=400, detail="Unknown sections: %s" % ", ".join(sorted(invalid)))
 
-    yaml_str = await build_yaml_export(selected)
+    try:
+        yaml_str = await build_yaml_export(selected)
+    except BackupNotRestorableError as exc:
+        logger.warning("[BACKUP] YAML export refused: %s", redact_exception_text(exc))
+        # Too large is the caller's problem to narrow (413). A value ECM cannot
+        # serialize is ECM's own fault (500), with the same fixed message.
+        status = 413 if exc.reason == "limit" else 500
+        raise HTTPException(status_code=status, detail=str(exc))  # local-exception-text: BackupNotRestorableError's message is fixed text (subject, limit or value type name, never the value)
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H%M%S")
     filename = f"ecm-export-{now}.yaml"
 
@@ -5852,6 +8704,14 @@ RESTORABLE_SECTIONS = {
     "auto_creation_rules": {"label": "Auto-Creation Rules", "db_key": "auto_creation_rules"},
     "ffmpeg_profiles": {"label": "FFmpeg Profiles", "db_key": "ffmpeg_profiles"},
     "dummy_epg_profiles": {"label": "Dummy EPG Profiles", "db_key": "dummy_epg_profiles"},
+    # #1027 review finding 3: ECM's alert methods (Discord, Telegram, email,
+    # ntfy destinations). Since GH #1026 the shared Discord webhook and Telegram
+    # bot live here rather than in settings, so without this category a DBAS
+    # backup / migration silently dropped them. ``artifact_only``: decoded into
+    # EntityType.ALERT_METHOD and applied by dbas/importers/alert_methods.py;
+    # the legacy per-section YAML restore has no restorer for it. Gathered by
+    # _gather_alert_method_rows, with the journal.db alert_methods redaction.
+    "alert_methods": {"label": "Alert Methods", "db_key": "alert_methods", "artifact_only": True},
     # Dispatcharr-managed sections (restored via Dispatcharr API)
     "m3u_accounts": {"label": "M3U Accounts", "dispatcharr": True},
     "epg_sources": {"label": "EPG Sources", "dispatcharr": True},
@@ -5955,9 +8815,14 @@ RESTORABLE_SECTIONS = {
 def _parse_yaml_export(content: bytes) -> dict:
     """Parse and validate a YAML export file. Raises HTTPException on failure."""
     try:
-        data = yaml.safe_load(content)
+        data = safe_load_bounded(content, max_nodes=LEGACY_MAX_NODES)
+    except YamlSafetyError as e:
+        logger.warning("[BACKUP] YAML export refused: %s", redact_exception_text(e))
+        raise HTTPException(status_code=400, detail=limit_message("YAML export", "backup", e))
     except yaml.YAMLError as e:
-        raise HTTPException(status_code=400, detail="Invalid YAML: %s" % str(e))
+        # Problem plus line and column only: the quoted snippet can carry a
+        # credential URL (enhancedchannelmanager-f88y3.5, review F2).
+        raise HTTPException(status_code=400, detail=yaml_error_detail(e))
 
     if not isinstance(data, dict):
         raise HTTPException(status_code=400, detail="Invalid YAML export: expected a mapping at top level")
@@ -5966,6 +8831,26 @@ def _parse_yaml_export(content: bytes) -> dict:
         raise HTTPException(status_code=400, detail="Not a valid ECM YAML export: missing ecm_export header")
 
     return data
+
+
+async def _read_legacy_yaml_upload(file: UploadFile) -> bytes:
+    """Read a legacy YAML upload in chunks, refusing with 413 past the cap."""
+    content = bytearray()
+    while True:
+        chunk = await file.read(_LEGACY_YAML_READ_CHUNK_BYTES)
+        if not chunk:
+            return bytes(content)
+        if len(content) + len(chunk) > _LEGACY_YAML_MAX_UPLOAD_BYTES:
+            logger.warning(
+                "[BACKUP] YAML upload refused: more than %d bytes",
+                _LEGACY_YAML_MAX_UPLOAD_BYTES,
+            )
+            raise HTTPException(
+                status_code=413,
+                detail="YAML export exceeds the backup size limit (more than %d MiB)"
+                % (_LEGACY_YAML_MAX_UPLOAD_BYTES // (1024 * 1024)),
+            )
+        content += chunk
 
 
 def _count_section_items(data: dict, section_key: str) -> int:
@@ -5989,16 +8874,27 @@ def _count_section_items(data: dict, section_key: str) -> int:
     return 0
 
 
-@router.post("/validate")
-async def validate_yaml_export(file: UploadFile = File(...), _admin=RequireAdminIfEnabled):
+_LEGACY_YAML_OPENAPI = upload_intake.multipart_openapi({"file": True}, title="YamlExportUpload")
+_LEGACY_YAML_RESTORE_OPENAPI = upload_intake.multipart_openapi(
+    {"file": True},
+    {"sections": (True, "JSON array of section keys to restore")},
+    title="YamlRestoreUpload",
+)
+
+
+@router.post("/validate", openapi_extra=_LEGACY_YAML_OPENAPI)
+async def validate_yaml_export(request: Request, _admin=RequireAdminIfEnabled):
     """Parse a YAML export and return section metadata with item counts.
 
     Used by the frontend to show which sections are available for selective restore.
+    The upload is read here, after the admin gate (bead 73cht).
     """
-    logger.info("[BACKUP] YAML validate requested, filename=%s", file.filename)
-
-    content = await file.read()
-    data = _parse_yaml_export(content)
+    async with upload_intake.upload_form(request, max_files=1) as form:
+        file = upload_intake.form_file(form, "file")
+        logger.info("[BACKUP] YAML validate requested, filename=%s", file.filename)
+        content = await _read_legacy_yaml_upload(file)
+    # Off the event loop (bead yx2pn): up to LEGACY_MAX_NODES of pure Python.
+    data = await asyncio.to_thread(_parse_yaml_export, content)
 
     export_meta = data.get("ecm_export", {})
     sections = []
@@ -6027,28 +8923,8 @@ class YamlRestoreRequest(BaseModel):
     sections: list[str]
 
 
-@router.post("/restore-yaml")
-async def restore_from_yaml(
-    file: UploadFile = File(...),
-    sections: str = Body(..., description="JSON array of section keys to restore"),
-    _admin=RequireHumanAdminIfEnabled,
-):
-    """Selectively restore ECM configuration from a YAML export. Human-admin only.
-
-    kgz3k / bead 6n76m: uses ``RequireHumanAdminIfEnabled`` so the MCP service
-    principal is rejected. The ``settings`` section restore path
-    (``_restore_settings`` -> ``save_settings``) writes the settings blob
-    wholesale, the same admin-only-field-bypass surface as the ZIP restores.
-
-    Accepts a YAML file and a list of section keys. Independent section failures
-    are reported without aborting other sections. When settings and Dispatcharr
-    sections are both selected, settings is restored first; if that fails, the
-    Dispatcharr sections are not attempted against stale connection settings.
-    Restore semantics: delete existing → recreate from YAML (replace all).
-    """
-    logger.info("[BACKUP] YAML restore requested, filename=%s", file.filename)
-
-    # Parse sections list from form field
+def _parse_selected_sections(sections: str) -> list[str]:
+    """The restore-yaml ``sections`` field, checked; 400 on anything unusable."""
     try:
         selected_sections = json.loads(sections)
     except (json.JSONDecodeError, TypeError):
@@ -6075,9 +8951,37 @@ async def restore_from_yaml(
             detail="Sections not restorable via YAML (use a DBAS backup): %s"
             % ", ".join(artifact_only),
         )
+    return selected_sections
 
-    content = await file.read()
-    data = _parse_yaml_export(content)
+
+@router.post("/restore-yaml", openapi_extra=_LEGACY_YAML_RESTORE_OPENAPI)
+async def restore_from_yaml(
+    request: Request,
+    _admin=RequireHumanAdminIfEnabled,
+):
+    """Selectively restore ECM configuration from a YAML export. Human-admin only.
+
+    kgz3k / bead 6n76m: uses ``RequireHumanAdminIfEnabled`` so the MCP service
+    principal is rejected. The ``settings`` section restore path
+    (``_restore_settings`` -> ``save_settings``) writes the settings blob
+    wholesale, the same admin-only-field-bypass surface as the ZIP restores.
+
+    Accepts a YAML file and a list of section keys. Independent section failures
+    are reported without aborting other sections. When settings and Dispatcharr
+    sections are both selected, settings is restored first; if that fails, the
+    Dispatcharr sections are not attempted against stale connection settings.
+    Restore semantics: delete existing → recreate from YAML (replace all).
+    """
+    # Bead 73cht: the form is read here, after the admin gate.
+    async with upload_intake.upload_form(request, max_files=1) as form:
+        file = upload_intake.form_file(form, "file")
+        sections = upload_intake.form_text(form, "sections")
+        logger.info("[BACKUP] YAML restore requested, filename=%s", file.filename)
+        selected_sections = _parse_selected_sections(sections)
+        content = await _read_legacy_yaml_upload(file)
+
+    # Off the event loop (bead yx2pn): up to LEGACY_MAX_NODES of pure Python.
+    data = await asyncio.to_thread(_parse_yaml_export, content)
 
     sections_restored = []
     sections_failed = []
@@ -6139,14 +9043,17 @@ async def restore_from_yaml(
             if section_key == "settings":
                 settings_restore_failed = True
             # CodeQL py/stack-trace-exposure (#1412): do NOT include str(e) in
-            # the response. The full exception is logged with type and trace
-            # via logger.exception so operators can correlate via X-Request-ID;
-            # the client receives only the section key + exception class so
-            # internal paths/values do not leak. Restore is admin-only, but
-            # ADR-005 disallows "won't fix" dismissal — this is the real fix.
+            # the response. The full exception chain is logged, scrubbed, with
+            # type and trace (redact_exception, never logger.exception, whose
+            # exc_info would re-attach the raw traceback: bead f88y3.12) so
+            # operators can correlate via X-Request-ID; the client receives
+            # only the section key + exception class so internal paths/values
+            # do not leak. Restore is admin-only, but ADR-005 disallows
+            # "won't fix" dismissal — this is the real fix.
             errors.append("%s: %s" % (section_key, type(e).__name__))
-            logger.exception(
-                "[BACKUP] Failed to restore section %s", section_key
+            logger.error(
+                "[BACKUP] Failed to restore section %s: %s",
+                section_key, redact_exception(e),
             )
 
     success = len(sections_failed) == 0
@@ -6176,7 +9083,10 @@ async def _restore_section(data: dict, section_key: str) -> dict:
     db_data = data.get("database", {})
     if section_key in _SECTION_RESTORERS:
         items = db_data.get(section_key, [])
-        return _SECTION_RESTORERS[section_key](items)
+        result = _SECTION_RESTORERS[section_key](items)
+        if asyncio.iscoroutine(result):
+            return await result
+        return result
 
     # Check Dispatcharr sections
     if section_key in _DISPATCHARR_RESTORERS:
@@ -6191,20 +9101,46 @@ def _restore_settings(settings_data: dict) -> dict:
     """Restore settings from YAML, preserving redacted credential fields."""
     warnings = []
     current = get_settings()
-    merged = current.model_dump()
+    stored = current.model_dump()
+    merged = dict(stored)
+    redacted_keys = []
 
     for key, value in settings_data.items():
         if key == "mcp_api_key":
             warnings.append("Skipped instance-bound field: mcp_api_key (kept existing value)")
             continue
         if value == REDACTED:
-            warnings.append("Skipped redacted field: %s (kept existing value)" % key)
+            redacted_keys.append(key)
             continue
         merged[key] = value
+
+    # Bead 1pqgo: an archived outbound URL the save would refuse is not
+    # written, and the outbound mode is never loosened.
+    _, outbound_notes = _check_restored_outbound_settings(stored, merged, settings_data)
+    warnings.extend(outbound_notes)
+    # Bead vbbhy: a secret whose destination this restore moves is cleared,
+    # not kept, so its "kept existing value" line would be untrue.
+    cleared, cleared_notes = _clear_secrets_for_moved_destinations(stored, merged, settings_data)
+    warnings.extend(
+        "Skipped redacted field: %s (kept existing value)" % key
+        for key in redacted_keys
+        if key not in cleared
+    )
+    warnings.extend(cleared_notes)
+
+    timezone_note = _archived_timezone_note(settings_data)
+    if timezone_note is not None:
+        # hmdmc: never restore a timezone POST /api/settings would refuse.
+        merged["user_timezone"] = ""
+        warnings.append(timezone_note)
 
     new_settings = DispatcharrSettings(**merged)
     save_settings(new_settings)
     clear_settings_cache()
+    # GH #1026: a YAML backup taken before Discord / Telegram moved to Alert
+    # Methods carries the legacy shared fields; move them now.
+    from notification_migration import migrate_after_settings_restore
+    migrate_after_settings_restore()
     return {"warnings": warnings}
 
 
@@ -6233,6 +9169,7 @@ def _restore_scheduled_tasks(items: list) -> dict:
                 send_to_email=item.get("send_to_email", True),
                 send_to_discord=item.get("send_to_discord", True),
                 send_to_telegram=item.get("send_to_telegram", True),
+                send_to_webhook=item.get("send_to_webhook", True),
                 show_notifications=item.get("show_notifications", True),
             )
             session.add(task)
@@ -6361,6 +9298,14 @@ def _restore_auto_creation_rules(items: list) -> dict:
     # config keeps the rule excluded from pipeline execution.
     from channel_pipeline_schema import validate_event_sync_config
 
+    serialized_required_provider_ids = []
+    for item in items:
+        validator = ChannelPipelineRule()
+        validator.set_required_provider_ids(
+            item.get("required_provider_ids")
+            if "required_provider_ids" in item else None
+        )
+        serialized_required_provider_ids.append(validator.required_provider_ids)
     session = get_session()
     warnings: list[str] = []
     # bead 8fq6x: the delete-all below CASCADEs to event_sync_reviews, dropping
@@ -6412,7 +9357,9 @@ def _restore_auto_creation_rules(items: list) -> dict:
         # with the restored rules' new ids below.
         session.query(EventSyncReview).delete()
         session.query(EventSyncExclusion).delete()
-        for item in items:
+        for item, required_provider_ids in zip(
+            items, serialized_required_provider_ids
+        ):
             # ti939.1.3: the export (to_dict) carries event_sync_config as a
             # parsed dict — re-serialize for the Text column. Dropping it
             # here would resurrect the rule as a STANDARD rule whose dormant
@@ -6452,6 +9399,7 @@ def _restore_auto_creation_rules(items: list) -> dict:
                 quality_tie_break_order=item.get("quality_tie_break_order", "desc"),
                 quality_m3u_tie_break_enabled=item.get("quality_m3u_tie_break_enabled", True),
                 normalization_group_ids=_resolve_backup_normalization_group_ids(item, session),
+                required_provider_ids=required_provider_ids,
                 skip_struck_streams=item.get("skip_struck_streams", False),
                 orphan_action=item.get("orphan_action", "delete"),
                 # bd-p6ko9: restore the stored per-rule value; ECM-generated
@@ -6556,6 +9504,45 @@ def _restore_auto_creation_rules(items: list) -> dict:
         session.close()
 
 
+async def _restore_auto_creation_rules_with_provider_validation(items: list) -> dict:
+    """Validate required M3U accounts before the delete-all rule restore."""
+    required_provider_ids: set[int] = set()
+    for item in items:
+        validator = ChannelPipelineRule()
+        validator.set_required_provider_ids(
+            item.get("required_provider_ids")
+            if "required_provider_ids" in item else None
+        )
+        required_provider_ids.update(validator.get_required_provider_ids())
+
+    if required_provider_ids:
+        client = get_client()
+        if client is None:
+            raise RuntimeError(
+                "Could not validate required_provider_ids because Dispatcharr "
+                "is not connected"
+            )
+        try:
+            accounts = await client.get_m3u_accounts()
+        except Exception as exc:
+            raise RuntimeError(
+                "Could not validate required_provider_ids because the M3U "
+                "account lookup failed"
+            ) from exc
+        existing_ids = {
+            account.get("id") for account in (accounts or [])
+            if isinstance(account, dict)
+        }
+        missing_ids = sorted(required_provider_ids - existing_ids)
+        if missing_ids:
+            raise ValueError(
+                "required_provider_ids %s do not exist; restore was not applied"
+                % ", ".join(str(provider_id) for provider_id in missing_ids)
+            )
+
+    return _restore_auto_creation_rules(items)
+
+
 def _restore_ffmpeg_profiles(items: list) -> dict:
     """Delete all FFmpeg profiles and recreate from YAML."""
     session = get_session()
@@ -6640,7 +9627,7 @@ _SECTION_RESTORERS = {
     "task_schedules": _restore_task_schedules,
     "normalization_rule_groups": _restore_normalization_rule_groups,
     "tag_groups": _restore_tag_groups,
-    "auto_creation_rules": _restore_auto_creation_rules,
+    "auto_creation_rules": _restore_auto_creation_rules_with_provider_validation,
     "ffmpeg_profiles": _restore_ffmpeg_profiles,
     "dummy_epg_profiles": _restore_dummy_epg_profiles,
 }
@@ -6666,19 +9653,36 @@ def _warn_credential_reentry(entity: str, label, removed: list[str]) -> list[str
     ]
 
 
+def _restore_warning_reason(action: str, exc: Exception) -> str:
+    """The operator-safe reason a legacy YAML restore step failed.
+
+    These warnings are returned in the ``restore-yaml`` response, and a raw
+    Dispatcharr error names the request URL, provider credentials included
+    (bead enhancedchannelmanager-f88y3.11; same mapping as
+    enhancedchannelmanager-0tdde). The upstream status and a scrubbed body when
+    there is one, else fixed text; the scrubbed chain goes to the log.
+    """
+    logger.warning("[BACKUP] Restore step failed (%s): %s", action, redact_exception(exc))
+    return upstream_error_detail(exc) or "check server logs for details"
+
+
 async def _restore_m3u_accounts(items: list) -> dict:
     """Delete all M3U accounts and recreate from YAML via Dispatcharr API."""
     client = get_client()
     if not client:
         return {"warnings": ["Dispatcharr not connected — skipped M3U accounts restore"]}
     warnings = []
-    # Delete existing
-    existing = await client.get_m3u_accounts() or []
+    # Dispatcharr's locked 'custom' account is neither deleted (Dispatcharr
+    # refuses, 400) nor recreated (that would add a second, unlocked
+    # 'custom' account); the destination keeps its own (bead dfg1k).
+    existing = provider_m3u_accounts(await client.get_m3u_accounts())
+    items = provider_m3u_accounts(items)
     for acct in existing:
         try:
             await client.delete_m3u_account(acct["id"])
         except Exception as e:
-            warnings.append("Failed to delete M3U account %s: %s" % (acct.get("name"), e))
+            warnings.append("Failed to delete M3U account %s: %s" % (
+                acct.get("name"), _restore_warning_reason("delete M3U account", e)))
     # Recreate
     for item in items:
         create_data = {k: v for k, v in item.items() if k not in ("id", "channel_groups", "streams_count")}
@@ -6690,15 +9694,33 @@ async def _restore_m3u_accounts(items: list) -> dict:
         # importer has stripped sentinels since 6pilh; this path did not, and
         # became reachable for the IDENTITY half once the export redacted it.
         create_data, removed = strip_redaction_sentinels(create_data)
+        # Nor a profile-pattern placeholder (bead vo5br). Dispatcharr ignores
+        # ``profiles`` on create (read-only); the profiles are written below
+        # through their own endpoints, and reported there.
+        create_data, _ = resolve_profile_pattern_placeholders(create_data)
         try:
-            await client.create_m3u_account(create_data)
+            created = await client.create_m3u_account(create_data)
         except Exception as e:
-            warnings.append("Failed to create M3U account %s: %s" % (item.get("name"), e))
+            warnings.append("Failed to create M3U account %s: %s" % (
+                item.get("name"), _restore_warning_reason("create M3U account", e)))
             continue
         warnings.extend(
             _warn_credential_reentry("M3U account", item.get("name"), removed)
         )
+        # The account's profiles (bead 56kbr), with the DBAS restore's plan.
+        # ``item`` still holds any placeholder; the plan fills it from the
+        # login ``create_data`` carries, or names the profile instead.
+        warnings.extend(await restore_profiles_for_legacy_account(
+            client=client, item=item, created=created, create_data=create_data,
+            failure_text=_legacy_profile_failure_text,
+            register_login=register_sensitive_values_from_object,
+        ))
     return {"warnings": warnings}
+
+
+def _legacy_profile_failure_text(exc: Exception) -> str:
+    """A refused profile write as warning text: upstream status and scrubbed fields (f88y3)."""
+    return stored_exception_text(exc, fallback=GENERIC_PROFILE_FAILURE)
 
 
 async def _restore_epg_sources(items: list) -> dict:
@@ -6712,15 +9734,28 @@ async def _restore_epg_sources(items: list) -> dict:
         try:
             await client.delete_epg_source(src["id"])
         except Exception as e:
-            warnings.append("Failed to delete EPG source %s: %s" % (src.get("name"), e))
+            warnings.append("Failed to delete EPG source %s: %s" % (
+                src.get("name"), _restore_warning_reason("delete EPG source", e)))
     for item in items:
         create_data = {k: v for k, v in item.items() if k not in ("id",)}
         # Same rule as the M3U path above — see its comment.
         create_data, removed = strip_redaction_sentinels(create_data)
+        # Save's scheme check (bead nnvl1): Dispatcharr fetches this URL, so a
+        # file:// or gopher:// address Save refuses is not restored either.
+        # The warning names the source, never the URL (it can carry a token).
+        if create_data.get("url"):
+            refusal = url_scheme_refusal(create_data["url"])
+            if refusal is not None:
+                warnings.append(
+                    "EPG source %s was not restored: its URL is refused (%s). "
+                    "Add it again in the EPG Manager." % (item.get("name"), refusal)
+                )
+                continue
         try:
             await client.create_epg_source(create_data)
         except Exception as e:
-            warnings.append("Failed to create EPG source %s: %s" % (item.get("name"), e))
+            warnings.append("Failed to create EPG source %s: %s" % (
+                item.get("name"), _restore_warning_reason("create EPG source", e)))
             continue
         warnings.extend(
             _warn_credential_reentry("EPG source", item.get("name"), removed)
@@ -6750,8 +9785,11 @@ async def _restore_channel_groups(items: list) -> dict:
             await client.create_channel_group(name)
             existing_names.add(name)
             created += 1
-        except Exception as e:
-            warnings.append("Failed to create channel group %s: %s" % (name, e))
+        except Exception as e:  # noqa: BLE001 - one group's failure is a warning, not an abort
+            # Never the raw exception: it carries Dispatcharr's response body
+            # (enhancedchannelmanager-0tdde).
+            reason = upstream_error_detail(e) or "check server logs for details"
+            warnings.append("Failed to create channel group %s: %s" % (name, reason))
     logger.info("[BACKUP] Channel groups restore: created %d new groups, kept %d existing", created, len(existing))
     return {"warnings": warnings}
 
@@ -6767,13 +9805,15 @@ async def _restore_channel_profiles(items: list) -> dict:
         try:
             await client.delete_channel_profile(prof["id"])
         except Exception as e:
-            warnings.append("Failed to delete channel profile %s: %s" % (prof.get("name"), e))
+            warnings.append("Failed to delete channel profile %s: %s" % (
+                prof.get("name"), _restore_warning_reason("delete channel profile", e)))
     for item in items:
         create_data = {k: v for k, v in item.items() if k not in ("id",)}
         try:
             await client.create_channel_profile(create_data)
         except Exception as e:
-            warnings.append("Failed to create channel profile %s: %s" % (item.get("name"), e))
+            warnings.append("Failed to create channel profile %s: %s" % (
+                item.get("name"), _restore_warning_reason("create channel profile", e)))
     return {"warnings": warnings}
 
 
@@ -6792,11 +9832,14 @@ async def _restore_stream_profiles(items: list) -> dict:
     for item in items:
         if item.get("name") in existing_names:
             continue  # Skip already existing
-        create_data = {k: v for k, v in item.items() if k not in ("id",)}
+        # Never create a locked profile: Dispatcharr 0.31+ refuses to edit or
+        # delete one (bead iu79c).
+        create_data = {k: v for k, v in item.items() if k not in ("id", "locked")}
         try:
             await client.create_stream_profile(create_data)
         except Exception as e:
-            warnings.append("Failed to create stream profile %s: %s" % (item.get("name"), e))
+            warnings.append("Failed to create stream profile %s: %s" % (
+                item.get("name"), _restore_warning_reason("create stream profile", e)))
     if existing_names:
         warnings.append("Existing stream profiles kept (cannot be deleted via API)")
     return {"warnings": warnings}
@@ -6817,15 +9860,25 @@ _DISPATCHARR_RESTORERS = {
 # ---------------------------------------------------------------------------
 
 BACKUPS_DIR = CONFIG_DIR / "backups"
-# Strict allowlist for the on-disk filename shape. ``.yaml`` = scheduled YAML
-# export; ``.zip`` = on-demand full backup persisted by POST /save (bd-0hjrk.5).
+# Strict allowlist for the on-disk filename shape. ``.yaml`` = YAML Backup task
+# export; ``.zip`` = either a DBAS artifact from the dbas_backup task or a full
+# backup persisted by POST /save (bd-0hjrk.5). Both zips are named by
+# _get_backup_filename, so nothing here can tell them apart (lqfds.5).
 # Both download_saved_backup and delete_saved_backup accept either extension;
 # restore-saved further restricts to ``.zip`` (the full-archive restore path).
-_BACKUP_FILENAME_RE = re.compile(r"^ecm-backup-\d{4}-\d{2}-\d{2}_\d{6}\.(yaml|zip)$")
+# ZIPs: canonical timestamp, timestamp + 8 lowercase hex collision suffix, or
+# the legacy tempfile fallback (exactly 8 lowercase ASCII letters/digits/_).
+# The dateless legacy form remains recoverable, but retention still cannot age
+# it. YAML keeps its original timestamp-only shape. No arbitrary '*' names.
+_BACKUP_FILENAME_RE = re.compile(
+    r"^ecm-backup-(?:[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{6}\.yaml|(?:[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{6}(?:-[0-9a-f]{8})?|[a-z0-9_]{8})\.zip)$"
+)
 # Zip-only allowlist for the full-archive restore path (restore-saved) and the
 # on-demand save path. YAML section-import is a different path
 # (POST /restore-yaml) and out of scope here.
-_BACKUP_ZIP_FILENAME_RE = re.compile(r"^ecm-backup-\d{4}-\d{2}-\d{2}_\d{6}\.zip$")
+_BACKUP_ZIP_FILENAME_RE = re.compile(
+    r"^ecm-backup-(?:[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{6}(?:-[0-9a-f]{8})?|[a-z0-9_]{8})\.zip$"
+)
 
 # SECURITY (CodeQL py/path-injection, CWE-22/23/36/73/99): the two-layer guard
 # (strict regex allowlist + canonicalize-and-verify containment under
@@ -6841,14 +9894,26 @@ _BACKUP_ZIP_FILENAME_RE = re.compile(r"^ecm-backup-\d{4}-\d{2}-\d{2}_\d{6}\.zip$
 
 @router.get("/saved")
 async def list_saved_backups(_admin=RequireAdminIfEnabled):
-    """List saved backup files on disk (YAML exports + on-demand ZIP archives),
-    newest first. Each entry carries a ``type`` field: "yaml" (scheduled YAML
-    export) or "zip" (full on-demand backup persisted by POST /save)."""
+    """List saved backup files on disk, newest first.
+
+    Each entry carries a ``type`` field: "yaml" (a YAML Backup task export) or
+    "zip". A "zip" is either a DBAS artifact written by the dbas_backup task or
+    a full backup persisted by POST /save. Both use the same filename pattern,
+    so the type cannot say which; the caller picks the matching restore.
+    """
     if not BACKUPS_DIR.exists():
         return []
+    # A symlink with a backup's name is not a backup (beads a0ifh, z3dju):
+    # download and delete refuse it, and listing it would show its target's
+    # size and date under the link's name. A broken or looping link would
+    # also fail the stat below and with it the whole listing.
     files = sorted(
-        list(BACKUPS_DIR.glob("ecm-backup-*.yaml"))
-        + list(BACKUPS_DIR.glob("ecm-backup-*.zip")),
+        (
+            f
+            for f in list(BACKUPS_DIR.glob("ecm-backup-*.yaml"))
+            + list(BACKUPS_DIR.glob("ecm-backup-*.zip"))
+            if not f.is_symlink()
+        ),
         key=lambda f: f.name,
         reverse=True,
     )
@@ -6875,8 +9940,6 @@ async def save_backup(_admin=RequireAdminIfEnabled):
     """
     logger.info("[BACKUP] Saving backup to disk")
     try:
-        buf = _create_backup_zip()
-        data = buf.getvalue()
         filename = _get_backup_filename()  # ecm-backup-<UTC ts>.zip
         BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
         # Two-layer guard, inlined (CodeQL py/path-injection, CWE-22/23/36/73/99
@@ -6892,20 +9955,54 @@ async def save_backup(_admin=RequireAdminIfEnabled):
             path.relative_to(safe_root)
         except (ValueError, OSError):
             raise HTTPException(status_code=400, detail="Invalid filename")
-        _write_private_bytes(path, data)
-        logger.info("[BACKUP] Saved backup %s (%d bytes)", filename, len(data))
+        # Bead ju784: the ZIP is written straight into the backups directory,
+        # never held in memory, so its size is estimated from what it archives
+        # (nh5gb's check, plus the scrub copy in the temp directory).
+        _require_free_space(_legacy_zip_needs(BACKUPS_DIR, "the saved backup file"))
+        # Allocate from the generated basename (not a resolved symlink target).
+        # Written as <name>.partial under its lock, fsynced, then linked to a
+        # final name no other producer holds (review F5): a kill mid-write
+        # leaves a .partial, never a truncated ecm-backup-*.zip.
+        partial, handle = _allocate_partial_backup_file(BACKUPS_DIR / filename)
+        try:
+            try:
+                _write_backup_zip(handle)
+                handle.flush()
+                os.fsync(handle.fileno())
+                path = _publish_partial_backup(partial, BACKUPS_DIR / filename)
+            finally:
+                # Closing releases the lock, only after the final name exists.
+                handle.close()
+        except BaseException as exc:
+            try:
+                partial.unlink(missing_ok=True)
+            except OSError as e:
+                logger.warning(
+                    "[BACKUP] Failed to remove partial saved backup %s: %s",
+                    partial.name, redact_exception_text(e),
+                )
+            if _is_disk_full(exc) and not isinstance(exc, BackupInsufficientSpaceError):
+                raise _out_of_space_error([BACKUPS_DIR, Path(tempfile.gettempdir())]) from exc
+            raise
+        filename = path.name
+        size_bytes = path.stat().st_size
+        logger.info("[BACKUP] Saved backup %s (%d bytes)", filename, size_bytes)
         return {
             "filename": filename,
-            "size_bytes": len(data),
+            "size_bytes": size_bytes,
             "created_at": datetime.fromtimestamp(
                 path.stat().st_mtime, tz=timezone.utc
             ).isoformat(),
         }
     except HTTPException:
         raise
+    except BackupInsufficientSpaceError as e:
+        logger.error("[BACKUP] Failed to save backup: %s", redact_exception(e))
+        raise HTTPException(status_code=507, detail=str(e))  # local-exception-text: BackupInsufficientSpaceError is fixed text (volume path and MB figures)
     except Exception as e:
-        logger.exception("[BACKUP] Failed to save backup: %s", e)
-        raise HTTPException(status_code=500, detail="Failed to save backup: %s" % str(e))
+        # Same as create_backup (bead enhancedchannelmanager-f88y3.11).
+        logger.error("[BACKUP] Failed to save backup: %s", redact_exception(e))
+        raise HTTPException(status_code=500, detail="Failed to save backup")
 
 
 class RestoreSavedRequest(BaseModel):
@@ -6974,7 +10071,7 @@ async def restore_saved_backup(req: RestoreSavedRequest, _admin=RequireHumanAdmi
     with archive, zf:
         manifest = _validate_backup_zip(zf)
         try:
-            restored = _restore_from_zip(zf, manifest)
+            restored = _apply_legacy_restore(zf, manifest)
         finally:
             manifest.close()
 
@@ -7007,6 +10104,38 @@ class RestoreDbasSavedRequest(BaseModel):
     passphrase: Optional[str] = None
 
 
+# Serializes saved-restore snapshot copies (each up to the size cap) within one
+# process; held from snapshot creation until the restore task is scheduled.
+_SAVED_RESTORE_SNAPSHOT_LOCK = asyncio.Lock()
+# Headroom left free on the config volume after a snapshot copy, so the copy
+# cannot take the space SQLite and logs need.
+_SNAPSHOT_FREE_SPACE_MARGIN_BYTES = 64 * 1024 * 1024
+
+
+def _require_snapshot_free_space(dest_dir: Path, size: int) -> None:
+    """Refuse (HTTP 507) before copying when the snapshot would not fit."""
+    try:
+        fs = os.statvfs(dest_dir)
+    except OSError as exc:
+        # Unmeasurable is not a refusal; the copy's ENOSPC handling still applies.
+        logger.warning(
+            "[BACKUP] Could not measure restore snapshot free space: %s",
+            redact_exception_text(exc),
+        )
+        return
+    available = fs.f_bavail * fs.f_frsize
+    needed = size + _SNAPSHOT_FREE_SPACE_MARGIN_BYTES
+    if available < needed:
+        logger.warning(
+            "[BACKUP] Refusing saved restore: %d bytes free, %d needed for snapshot",
+            available, needed,
+        )
+        raise HTTPException(
+            status_code=507,
+            detail="Not enough free space on the config volume to snapshot the saved backup",
+        )
+
+
 @router.post("/restore-dbas-saved")
 async def restore_dbas_saved(
     req: RestoreDbasSavedRequest,
@@ -7036,8 +10165,8 @@ async def restore_dbas_saved(
 
 
     Takes ``{"filename": "ecm-backup-<ts>.zip", "confirm_apply": false,
-    "passphrase": null}``, resolves the filename to its saved
-    ``/config/backups/`` path through the strict regex + containment guard, then
+    "passphrase": null}``, selects and snapshots a no-follow regular file from
+    ``/config/backups/`` before queuing, then
     kicks :class:`tasks.dbas_restore.DbasRestoreTask` in the background (the SAME
     fire-and-forget pattern as POST /restore-dbas) and returns its ``task_id`` so
     the caller can poll ``/api/tasks/{task_id}`` for the terminal RestoreReport.
@@ -7048,9 +10177,8 @@ async def restore_dbas_saved(
     old-format ZIPs.
 
     DRY-RUN is default-ON: without ``confirm_apply=True`` the run is a counts-only
-    plan that makes ZERO mutation. ``cleanup_artifact`` is DELIBERATELY False
-    here — the artifact is the operator's SAVED backup, NOT a throwaway temp, so
-    it MUST survive the restore.
+    plan that makes ZERO mutation. The task consumes a private temporary snapshot;
+    only that snapshot is cleaned up. The operator's SAVED backup is retained.
     """
     # The APPLY carve-out, raised BEFORE the filename is resolved so a refused
     # caller learns nothing about which artifacts exist on disk.
@@ -7060,6 +10188,9 @@ async def restore_dbas_saved(
         )
         raise HTTPException(status_code=403, detail=_DBAS_APPLY_MCP_DENIAL)
 
+    from uuid import uuid4
+
+    run_id = str(uuid4())
     filename = req.filename
     reattach_mode = ChannelReattachMode.coerce(req.channel_reattach_mode)
     logger.info(
@@ -7070,63 +10201,195 @@ async def restore_dbas_saved(
     # NB: req.passphrase is intentionally NOT logged here (and is excluded from
     # the task's get_config) — it must never surface in a log line or response.
 
-    # Path resolution by TRUSTED ENUMERATION (CodeQL py/path-injection,
-    # CWE-22/23/36/73/99). Unlike restore_saved_backup — whose validated path is
-    # consumed in-function — this path ESCAPES as the dbas_restore task's
-    # ``artifact_path`` (used to open the file in another function), so an
-    # in-function containment barrier is not tracked to that sink. Instead of
-    # building a path FROM the request, we enumerate the real saved backups (a
-    # trusted filesystem source) and select the matching one: the path we use
-    # then originates from ``iterdir()`` — a direct-child listing of BACKUPS_DIR,
-    # so no traversal is representable and the user value never reaches the sink.
-    # Layer 1 (defense in depth): strict zip-only regex allowlist (fullmatch).
+    # Select from the direct-child listing, then bind the file descriptor before
+    # any await. Enumeration or is_file alone cannot stop symlink rebinding.
+    # Regression coverage: tests/routers/test_saved_restore_binding.py.
     if not _BACKUP_ZIP_FILENAME_RE.fullmatch(filename):
         raise HTTPException(status_code=400, detail="Invalid filename")
-    # Layer 2: select from the trusted directory listing (breaks the taint flow —
-    # the chosen Path comes from iterdir, not from the request body).
     saved_backups = {}
     try:
         for entry in BACKUPS_DIR.iterdir():
-            if entry.is_file():
-                saved_backups[entry.name] = entry
+            saved_backups[entry.name] = entry
     except OSError:
         raise HTTPException(status_code=404, detail="Backup not found")
     path = saved_backups.get(filename)
     if path is None:
         raise HTTPException(status_code=404, detail="Backup not found")
 
-    # Kick the restore task against the SAVED path. cleanup_artifact=False so the
-    # operator's saved backup is NOT deleted after the restore.
-    parameters = {
-        "artifact_path": str(path),
-        "confirm_apply": bool(req.confirm_apply),
-        "cleanup_artifact": False,
-        "channel_reattach_mode": reattach_mode.value,
-    }
-    # Forward the passphrase only when present (encrypted artifact). The task
-    # excludes it from get_config so it is never persisted or logged.
-    if req.passphrase:
-        parameters["passphrase"] = req.passphrase
-
     try:
-        from task_engine import get_engine
-
-        engine = get_engine()
-        # Fire-and-forget: schedule as a background asyncio task and return the
-        # task id immediately. The caller polls /api/tasks/{id} for progress.
-        asyncio.create_task(
-            engine.run_task(DBAS_RESTORE_TASK_ID, parameters=parameters)
+        directory_fd = os.open(
+            BACKUPS_DIR, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
         )
-    except Exception as exc:
-        logger.exception("[BACKUP] Failed to schedule DBAS restore-from-saved task: %s", exc)
-        raise HTTPException(status_code=500, detail="Failed to start restore")
+        try:
+            descriptor = os.open(
+                path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                dir_fd=directory_fd,
+            )
+        finally:
+            os.close(directory_fd)
+    except OSError:
+        raise HTTPException(status_code=404, detail="Backup not found")
+    try:
+        source_info = os.fstat(descriptor)
+        if not stat.S_ISREG(source_info.st_mode):
+            raise HTTPException(status_code=404, detail="Backup not found")
+        # A second name for the same inode (st_nlink != 1) means bytes from
+        # outside the backup directory reached a valid backup name. Refuse
+        # before snapshotting so they are neither copied nor parsed (iuf0f N-4).
+        if source_info.st_nlink != 1:
+            logger.warning("[BACKUP] Refusing saved restore: backup file is hard-linked")
+            raise HTTPException(status_code=404, detail="Backup not found")
+        source = os.fdopen(descriptor, "rb")
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+    # Reuse bounded streaming (including its size cap and cancellation cleanup),
+    # in an owner-only directory outside the operator-writable backup listing.
+    # Decrypt/header/manifest reads later all use these same snapshot bytes.
+    with source:
+        from restore_snapshot_storage import (
+            PrivateRestoreSnapshot,
+            prepare_private_parent,
+        )
+
+        try:
+            prepare_private_parent(_DBAS_RESTORE_TMP_DIR)
+        except OSError as exc:
+            logger.error(
+                "[BACKUP] Refusing saved restore: unsafe snapshot parent: %s",
+                redact_exception_text(exc),
+            )
+            raise HTTPException(status_code=500, detail="Failed to start restore")
+        _sweep_stale_restore_temps(_DBAS_RESTORE_TMP_DIR)
+        # The streaming copy still enforces the cap; refusing on fstat first
+        # avoids copying up to the cap only to discard it.
+        if source_info.st_size > _RESTORE_MAX_UPLOAD_BYTES:
+            logger.warning(
+                "[BACKUP] Refusing saved restore: backup exceeds size cap (%d bytes max)",
+                _RESTORE_MAX_UPLOAD_BYTES,
+            )
+            raise HTTPException(status_code=413, detail="Saved backup is too large")
+        _require_snapshot_free_space(_DBAS_RESTORE_TMP_DIR, source_info.st_size)
+
+        try:
+            from task_engine import get_engine
+
+            engine = get_engine()
+            active_tasks = engine.get_status().get("active_tasks", ())
+        except Exception as exc:
+            logger.error(
+                "[BACKUP] Failed to query task engine for saved restore: %s",
+                redact_exception(exc),
+            )
+            raise HTTPException(status_code=500, detail="Failed to start restore")
+        # The engine refuses a duplicate run only after the copy, so preview
+        # callers could otherwise stack full-size copies. Same text as the
+        # engine's ALREADY_RUNNING result.
+        if DBAS_RESTORE_TASK_ID in active_tasks:
+            logger.warning("[BACKUP] Refusing saved restore: a DBAS restore is already running")
+            raise HTTPException(status_code=409, detail="Task is already running")
+        # One snapshot copy per process at a time. No await separates locked()
+        # from acquire(), and an uncontended acquire does not suspend.
+        if _SAVED_RESTORE_SNAPSHOT_LOCK.locked():
+            logger.warning("[BACKUP] Refusing saved restore: another snapshot is being prepared")
+            raise HTTPException(
+                status_code=409, detail="A saved restore is already being prepared"
+            )
+        await _SAVED_RESTORE_SNAPSHOT_LOCK.acquire()
+        try:
+            try:
+                snapshot = PrivateRestoreSnapshot(_DBAS_RESTORE_TMP_DIR)
+            except OSError as exc:
+                # The constructor removes its own directory on failure.
+                logger.error(
+                    "[BACKUP] Could not create saved restore snapshot: %s",
+                    redact_exception(exc),
+                )
+                raise HTTPException(status_code=500, detail="Failed to start restore")
+            try:
+                snapshot_path = await _stream_upload_to_temp(
+                    UploadFile(file=source), Path(snapshot.name), source="saved"
+                )
+            except OSError as exc:
+                snapshot.cleanup()
+                logger.error(
+                    "[BACKUP] Could not copy saved restore snapshot: %s",
+                    redact_exception(exc),
+                )
+                raise HTTPException(status_code=500, detail="Failed to start restore")
+            except BaseException:
+                snapshot.cleanup()
+                raise
+
+            parameters = {
+                "artifact_path": str(snapshot_path),
+                "confirm_apply": bool(req.confirm_apply),
+                "cleanup_artifact": True,
+                "channel_reattach_mode": reattach_mode.value,
+            }
+            # Forward the passphrase only when present (encrypted artifact). The
+            # task excludes it from get_config so it is never persisted or logged.
+            if req.passphrase:
+                parameters["passphrase"] = req.passphrase
+
+            scheduled = None
+            try:
+                async def run_bound_restore():
+                    # Even task-not-found/ALREADY_RUNNING never reaches execute's
+                    # cleanup. The wrapper owns this directory on every exit path.
+                    with snapshot:
+                        return await engine.run_task(
+                            DBAS_RESTORE_TASK_ID, parameters=parameters, run_id=run_id
+                        )
+
+                scheduled = run_bound_restore()
+                task = asyncio.create_task(scheduled)
+                # A task cancelled before its first step never enters the with
+                # block. The completion callback also owns cleanup, even if task
+                # refs survive.
+                task.add_done_callback(lambda _task: snapshot.cleanup())
+            except Exception as exc:
+                if scheduled is not None:
+                    scheduled.close()
+                snapshot.cleanup()
+                logger.error(
+                    "[BACKUP] Failed to schedule DBAS restore-from-saved task: %s",
+                    redact_exception(exc),
+                )
+                raise HTTPException(status_code=500, detail="Failed to start restore")
+        finally:
+            _SAVED_RESTORE_SNAPSHOT_LOCK.release()
 
     return {
         "status": "started",
         "task_id": DBAS_RESTORE_TASK_ID,
+        "run_id": run_id,
         "is_dry_run": not req.confirm_apply,
         "channel_reattach_mode": reattach_mode.value,
     }
+
+
+# How long a download waits for a backup caught mid-publish to drop its
+# .partial name (bead yii02): _PUBLISH_SETTLE_CHECKS pauses of
+# _PUBLISH_SETTLE_DELAY seconds. The window is two consecutive system calls
+# (os.link, then unlink), so this is ample; a name that stays linked past it
+# is refused.
+_PUBLISH_SETTLE_CHECKS = 20
+_PUBLISH_SETTLE_DELAY = 0.025
+
+
+async def _publish_settle_pause() -> None:
+    await asyncio.sleep(_PUBLISH_SETTLE_DELAY)
+
+
+async def _publish_settled(descriptor: int) -> bool:
+    """True once the open file has one name, within a bounded number of pauses."""
+    for _ in range(_PUBLISH_SETTLE_CHECKS):
+        await _publish_settle_pause()
+        if os.fstat(descriptor).st_nlink <= 1:
+            return True
+    return False
 
 
 @router.get("/saved/{filename}")
@@ -7134,28 +10397,88 @@ async def download_saved_backup(filename: str, _admin=RequireAdminIfEnabled):
     """Download a saved backup file (YAML export or ZIP archive)."""
     # Two-layer guard, inlined (CodeQL py/path-injection, CWE-22/23/36/73/99 —
     # the containment barrier is not tracked across a function-return boundary,
-    # so the barrier and the read_bytes/read_text sinks must live in this same
-    # function). Mirrors origin/dev's proven-passing inline pattern.
+    # so the barrier and the os.open sink must live in this same function).
+    # Mirrors origin/dev's proven-passing inline pattern.
     # Layer 1 (defense in depth): strict regex allowlist (fullmatch so a trailing
     # newline cannot pass the anchor).
     if not _BACKUP_FILENAME_RE.fullmatch(filename):
         raise HTTPException(status_code=400, detail="Invalid filename")
-    # Layer 2: canonicalize + verify containment under BACKUPS_DIR.
-    try:
-        safe_root = BACKUPS_DIR.resolve()
-        path = (BACKUPS_DIR / filename).resolve()
-        path.relative_to(safe_root)
-    except (ValueError, OSError):
+    link_refusal = HTTPException(
+        status_code=400,
+        detail=(
+            f"'{filename}' in the backups folder is a symbolic link, not a saved "
+            "backup file. Nothing was downloaded."
+        ),
+    )
+    # Layer 2: canonicalize + verify containment under BACKUPS_DIR, the
+    # realpath + startswith(root + os.sep) form CodeQL py/path-injection
+    # recognises as a barrier. A symlink with a backup's name is refused
+    # (bead z3dju, the rule a0ifh's delete follows): reading the resolved path
+    # would serve whatever the link points to, such as another backup, under
+    # this name, so the resolved path must equal the literal one under the
+    # resolved root. Checked before containment so a link pointing outside
+    # the folder gets the same message.
+    safe_root = os.path.realpath(BACKUPS_DIR)
+    literal = os.path.join(safe_root, filename)
+    path = os.path.realpath(literal)
+    if path != literal:
+        logger.warning(
+            "[BACKUP] Refused to download saved backup '%s': it is a symbolic link", filename,
+        )
+        raise link_refusal
+    if not path.startswith(safe_root + os.sep):
         raise HTTPException(status_code=400, detail="Invalid filename")
-    if not path.exists():
-        raise HTTPException(status_code=404, detail="Backup not found")
+    # Open once and serve from that open file. O_NOFOLLOW refuses a link that
+    # the check above cannot see (a self-looping one) or that replaced the
+    # file after it; O_NONBLOCK keeps a FIFO with a backup's name from
+    # blocking the request, and fstat refuses anything but a regular file.
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            logger.warning(
+                "[BACKUP] Refused to download saved backup '%s': it is a symbolic link",
+                filename,
+            )
+            raise link_refusal
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR):
+            raise HTTPException(status_code=404, detail="Backup not found")
+        raise
+    try:
+        opened = os.fstat(descriptor)
+        if not stat.S_ISREG(opened.st_mode):
+            raise HTTPException(status_code=404, detail="Backup not found")
+        # A second name for the open file (bead yii02), as the saved restore
+        # refuses: bytes from outside the folder, or another backup, under
+        # this name. A published backup has one name; it has two only
+        # between _publish_partial_backup's link and its unlink of the
+        # .partial, so the count is read again for a short, bounded time
+        # before refusing.
+        if opened.st_nlink > 1 and not await _publish_settled(descriptor):
+            logger.warning(
+                "[BACKUP] Refused to download saved backup '%s': it is hard-linked", filename,
+            )
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"'{filename}' in the backups folder has another name (a hard link), "
+                    "so it is not a saved backup file on its own. Nothing was downloaded."
+                ),
+            )
+        handle = os.fdopen(descriptor, "rb")
+    except (Exception, asyncio.CancelledError):
+        os.close(descriptor)
+        raise
     if filename.endswith(".zip"):
-        return StreamingResponse(
-            io.BytesIO(path.read_bytes()),
+        # Streamed from the open file in chunks, closed when the response
+        # finishes or the client goes away.
+        return _TempFileStreamingResponse(
+            handle,
             media_type="application/zip",
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
-    content = path.read_text()
+    with handle:
+        content = handle.read().decode("utf-8")
     return PlainTextResponse(
         content=content,
         media_type="text/yaml",
@@ -7174,15 +10497,67 @@ async def delete_saved_backup(filename: str, _admin=RequireAdminIfEnabled):
     # newline cannot pass the anchor).
     if not _BACKUP_FILENAME_RE.fullmatch(filename):
         raise HTTPException(status_code=400, detail="Invalid filename")
-    # Layer 2: canonicalize + verify containment under BACKUPS_DIR.
-    try:
-        safe_root = BACKUPS_DIR.resolve()
-        path = (BACKUPS_DIR / filename).resolve()
-        path.relative_to(safe_root)
-    except (ValueError, OSError):
+    link_refusal = HTTPException(
+        status_code=400,
+        detail=(
+            f"'{filename}' in the backups folder is a symbolic link, not a saved "
+            "backup file. Neither the link nor the file it points to was deleted."
+        ),
+    )
+    # Layer 2: canonicalize + verify containment under BACKUPS_DIR, the
+    # realpath + startswith(root + os.sep) form CodeQL py/path-injection
+    # recognises as a barrier.
+    safe_root = os.path.realpath(BACKUPS_DIR)
+    literal = os.path.join(safe_root, filename)
+    path = os.path.realpath(literal)
+    # A symlink with a backup's name is refused (bead a0ifh), the rule the
+    # checksum-file delete below follows: unlinking the resolved path would
+    # delete whatever the link points to, such as another backup, so the
+    # resolved path must equal the literal one under the resolved root. The
+    # link and its target are both left alone. Checked before containment so
+    # a link pointing outside the folder gets the same message.
+    if path != literal:
+        logger.warning(
+            "[BACKUP] Refused to delete saved backup '%s': it is a symbolic link", filename,
+        )
+        raise link_refusal
+    if not path.startswith(safe_root + os.sep):
         raise HTTPException(status_code=400, detail="Invalid filename")
-    if not path.exists():
+    # realpath leaves a self-looping link as it is, so the check above cannot
+    # see it (bead z3dju); the entry itself is checked too. A link swapped in
+    # after this is still safe: unlink removes a link, never its target.
+    if os.path.islink(path):
+        logger.warning(
+            "[BACKUP] Refused to delete saved backup '%s': it is a symbolic link", filename,
+        )
+        raise link_refusal
+    if not os.path.exists(path):
         raise HTTPException(status_code=404, detail="Backup not found")
-    path.unlink()
+    os.unlink(path)
     logger.info("[BACKUP] Deleted saved backup: %s", filename)
+    # The backup's <name>.sha256 checksum file goes with it (bead 73rsh), the
+    # way retention removes it (bead 0o3kq): only after the backup itself, from
+    # the same folder, behind the same containment check. Its name is the
+    # allowlisted filename plus a fixed suffix. A missing one is not an error.
+    # A symlink in its place is left alone: unlinking the resolved path would
+    # delete whatever it points to, so the resolved path must equal the
+    # literal one under the resolved root. The containment check is the
+    # realpath + startswith(root + os.sep) form, inline at the unlink, which
+    # CodeQL py/path-injection recognises as a barrier.
+    sidecar_name = filename + ".sha256"
+    sidecar_root = os.path.realpath(BACKUPS_DIR)
+    sidecar = os.path.realpath(os.path.join(sidecar_root, sidecar_name))
+    if sidecar.startswith(sidecar_root + os.sep) and sidecar == os.path.join(
+        sidecar_root, sidecar_name
+    ):
+        try:
+            os.unlink(sidecar)
+        except FileNotFoundError:
+            # A backup written without a checksum file: nothing to delete.
+            pass
+        except OSError as e:
+            logger.warning(
+                "[BACKUP] Failed to delete checksum file '%s': %s",
+                sidecar_name, redact_exception_text(e),
+            )
     return {"status": "ok", "deleted": filename}

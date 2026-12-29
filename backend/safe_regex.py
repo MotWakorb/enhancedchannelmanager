@@ -73,6 +73,7 @@ __all__ = [
     "match",
     "sub",
     "compile",
+    "pattern_compiles",
     "SafeRegexError",
     "RegexTimeoutError",
     "PatternTooLongError",
@@ -104,12 +105,12 @@ class SafeRegexError(Exception):
 
 
 class RegexTimeoutError(SafeRegexError):
-    """Raised only when a caller opts into strict-mode timeout propagation.
+    """Raised only when a caller opts into timeout propagation.
 
-    The module's default contract is sentinel-return (None / original text),
-    so this class is exposed for future strict-mode callers rather than
-    thrown from the default API. Reserving the name now avoids a breaking
-    change when strict-mode is introduced.
+    The module's default contract is sentinel-return (None / original text);
+    ``search(..., raise_on_timeout=True)`` raises this instead, so a caller
+    (the M3U digest's pattern filters) can drop a pattern after its first
+    timeout.
     """
 
 
@@ -261,11 +262,14 @@ def search(
     flags: int = 0,
     timeout_ms: int = DEFAULT_TIMEOUT_MS,
     max_pattern_len: int = DEFAULT_MAX_PATTERN_LEN,
+    raise_on_timeout: bool = False,
 ) -> Optional["_regex.Match"]:
     """Search *text* for *pattern*; return a Match or ``None``.
 
     On timeout or oversize pattern, returns ``None`` and logs WARN. See
-    the module docstring for the best-effort caveat on timeout.
+    the module docstring for the best-effort caveat on timeout. With
+    ``raise_on_timeout`` a timeout logs the same WARN and then raises
+    :class:`RegexTimeoutError`, so a caller can stop using the pattern.
 
     When *pattern* is a pre-compiled Pattern, the bound-method path is
     used (``pattern.search(text, ...)``) rather than the module-level
@@ -283,6 +287,8 @@ def search(
             return _regex.search(pattern, text, flags=flags, timeout=timeout_s)
         except TimeoutError:
             _log_timeout(pattern, len(text), timeout_ms)
+            if raise_on_timeout:
+                raise RegexTimeoutError("pattern timed out") from None
             return None
         except _regex.error as exc:
             logger.warning(
@@ -299,6 +305,8 @@ def search(
         return pattern.search(text, timeout=timeout_s)
     except TimeoutError:
         _log_timeout(pattern.pattern, len(text), timeout_ms)
+        if raise_on_timeout:
+            raise RegexTimeoutError("pattern timed out") from None
         return None
 
 
@@ -461,9 +469,27 @@ def sub(
         if on_error is not None:
             on_error(SubFailure(
                 kind="template" if template_error else "pattern",
-                message=str(exc),
+                message=str(exc),  # stored-exception-text: the regex or template error of the operator's own pattern
             ))
         return text
+
+
+def pattern_compiles(pattern: str, *, max_pattern_len: int = DEFAULT_MAX_PATTERN_LEN) -> bool:
+    """True when *pattern* is at most *max_pattern_len* long and compiles.
+
+    Logs nothing at all, not an excerpt and not a hash: this is the check for
+    a pattern that can hold a login, such as an M3U account profile's search
+    pattern after the account's username and password are filled back in
+    (beads 56kbr, vo5br). :func:`compile` logs an excerpt of a pattern it
+    refuses, which is right for an operator's own rule and wrong here.
+    """
+    if not isinstance(pattern, str) or len(pattern) > max_pattern_len:
+        return False
+    try:
+        _regex.compile(pattern)
+    except _regex.error:
+        return False
+    return True
 
 
 def compile(  # noqa: A001 — intentional parity with re/regex.compile

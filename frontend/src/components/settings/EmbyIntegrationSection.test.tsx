@@ -196,10 +196,7 @@ const settingsBase = {
   smtp_use_tls: true,
   smtp_use_ssl: false,
   discord_configured: false,
-  discord_webhook_url: '',
   telegram_configured: false,
-  telegram_bot_token: '',
-  telegram_chat_id: '',
   mcp_api_key_configured: false,
   telemetry_client_errors_enabled: true,
   dedup_threshold: 0.80,
@@ -219,6 +216,9 @@ const settingsBase = {
   trusted_media_networks: [],
   // nngkg: DBAS outbound-policy mode (default LAN-friendly).
   ssrf_outbound_mode: 'lan_friendly' as const,
+  m3u_snapshot_days: 30,
+  m3u_change_log_days: 90,
+  unique_client_connection_days: 90,
 };
 
 function renderOnIntegrations() {
@@ -495,9 +495,9 @@ describe('EmbyIntegrationSection (bd-8wc6q, epic bd-2cenq)', () => {
       expect(screen.getByTestId('emby-base-url-input')).toBeInTheDocument();
     });
 
-    fireEvent.change(screen.getByTestId('emby-base-url-input'), {
-      target: { value: 'http://new.emby:8096' },
-    });
+    // Bead ivxuv: the saved base URL. A new one needs the key typed again
+    // (SettingsTab.secretDestination.test.tsx), so the save goes to the saved
+    // server and still omits the blank field.
 
     fireEvent.click(screen.getByRole('button', { name: /save settings/i }));
 
@@ -506,7 +506,7 @@ describe('EmbyIntegrationSection (bd-8wc6q, epic bd-2cenq)', () => {
     });
 
     const callArgs = vi.mocked(api.saveSettings).mock.calls[0][0];
-    expect(callArgs.emby_base_url).toBe('http://new.emby:8096');
+    expect(callArgs.emby_base_url).toBe('http://old.emby:8096');
     // The blank password input must NOT be sent as an empty string — the
     // preserve-on-omit contract on the backend treats absence as "keep
     // the stored value" and an empty string as "clear it".

@@ -183,7 +183,8 @@ class TestDeleteEventSyncExclusion:
 
         async def side_effect(endpoint, **kwargs):
             calls.append((endpoint.name, kwargs.get("path_args")))
-            return None
+            # Bead hjtln.7: the delete answers 200 with journalRowsUnwritten.
+            return {"journalRowsUnwritten": 0}
 
         client = AsyncMock()
         client.call_endpoint.side_effect = side_effect
@@ -195,6 +196,24 @@ class TestDeleteEventSyncExclusion:
         assert calls == [("es_delete_exclusion", {"exclusion_id": 11})]
         assert "removed" in text
         assert "matchable again" in text
+        assert "Journal" not in text
+
+    @pytest.mark.asyncio
+    async def test_confirm_true_reports_a_lost_journal_row(self):
+        """Bead hjtln.7: journalRowsUnwritten > 0 reaches the caller."""
+        mcp = _make_mcp_and_register()
+        client = AsyncMock()
+        client.call_endpoint.return_value = {"journalRowsUnwritten": 1}
+        text = await _call_tool(
+            mcp, client, "delete_event_sync_exclusion",
+            {"exclusion_id": 11, "confirm": True},
+        )
+
+        assert "removed" in text
+        assert (
+            "The Journal row recording this could not be written; "
+            "the change landed, so do not retry it."
+        ) in text
 
 
 class TestPreviewRendersExclusions:

@@ -1,14 +1,15 @@
 """SSRF prevalidation for subprocess-backed stream probing (04c0u.6)."""
 
 from contextlib import asynccontextmanager
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
 
+pytestmark = pytest.mark.usefixtures("vlc_stream_user_agent")
+
 from security.ssrf import SSRFError, SSRFMode, ResolvedTarget
-from security.stream_outbound import SSRFPinnedTransport, validate_stream_subprocess_url
+from security.stream_outbound import SSRFPinnedTransport, ValidatedSubprocessInput, validate_stream_subprocess_url
 from security.stream_outbound import validated_subprocess_input as real_subprocess_input
 from stream_prober import StreamProber
 
@@ -24,9 +25,9 @@ def _public_target(url):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("method", ["_run_ffprobe", "_detect_black_screen"])
-async def test_subprocess_probe_rejects_denied_destination_before_spawn(method):
-    prober = StreamProber(MagicMock())
+@pytest.mark.parametrize("method", ["_run_ffprobe", "_run_resdet", "_detect_black_screen"])
+async def test_subprocess_probe_rejects_denied_destination_before_spawn(method, tmp_path):
+    prober = StreamProber(MagicMock(), _resdet_lock_path=tmp_path / "resdet.pipeline.lock")
     spawn = AsyncMock()
 
     @asynccontextmanager
@@ -43,8 +44,8 @@ async def test_subprocess_probe_rejects_denied_destination_before_spawn(method):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("method", ["_run_ffprobe", "_detect_black_screen"])
-async def test_real_redirect_to_metadata_is_denied_before_subprocess_spawn(method):
+@pytest.mark.parametrize("method", ["_run_ffprobe", "_run_resdet", "_detect_black_screen"])
+async def test_real_redirect_to_metadata_is_denied_before_subprocess_spawn(method, tmp_path):
     async def handler(request):
         return httpx.Response(
             302,
@@ -55,7 +56,7 @@ async def test_real_redirect_to_metadata_is_denied_before_subprocess_spawn(metho
     transport = SSRFPinnedTransport(
         inner=httpx.MockTransport(handler), mode=SSRFMode.LAN_FRIENDLY
     )
-    prober = StreamProber(MagicMock())
+    prober = StreamProber(MagicMock(), _resdet_lock_path=tmp_path / "resdet.pipeline.lock")
     spawn = AsyncMock()
     url = "http://provider.example/live.ts"
 
@@ -84,7 +85,7 @@ async def test_ffprobe_validates_immediately_before_every_spawn_and_retry():
     @asynccontextmanager
     async def allowed(url, **_kwargs):
         validations.append(url)
-        yield SimpleNamespace(argument=url, response=None, is_http_relay=False)
+        yield ValidatedSubprocessInput(argument=url)
 
     with patch("stream_prober.validated_subprocess_input", allowed), \
          patch(
@@ -109,7 +110,7 @@ async def test_ffprobe_retry_redirect_to_metadata_is_denied_before_retry_spawn()
         nonlocal attempts
         attempts += 1
         if attempts == 1:
-            yield SimpleNamespace(argument=candidate, response=None, is_http_relay=False)
+            yield ValidatedSubprocessInput(argument=candidate)
             return
         async with real_subprocess_input(candidate, **kwargs) as value:
             yield value
@@ -147,9 +148,8 @@ async def test_ffprobe_retry_redirect_to_metadata_is_denied_before_retry_spawn()
 async def test_http_relay_subprocess_uses_only_relay_and_crypto_protocols(method):
     @asynccontextmanager
     async def relayed(_url, **_kwargs):
-        yield SimpleNamespace(
+        yield ValidatedSubprocessInput(
             argument="http://127.0.0.1:1234/resource/0",
-            response=None,
             is_http_relay=True,
         )
 

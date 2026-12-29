@@ -56,7 +56,7 @@ def _make_target(session, **overrides) -> CloudStorageTarget:
 def _fake_artifact_factory(dest_dir: Path) -> BackupArtifact:
     """A built artifact with the CANONICAL timestamped name (the builder now owns
     it directly — bead e0r3h; there is no post-build rename), plus a sidecar whose
-    hash matches the bytes so verify_artifact_sha256 passes."""
+    hash matches the bytes so the task's checksum check passes."""
     import hashlib
     from routers.backup import _get_backup_filename
 
@@ -188,8 +188,9 @@ async def test_local_retention_skips_when_checksum_fails(_wire_db, _reset_metric
     for ts in ("2020-01-01_000000", "2020-01-02_000000"):
         (backups / ("ecm-backup-%s.zip" % ts)).write_bytes(b"old")
 
-    # Force checksum verification to report failure.
-    with patch.object(dbas_backup, "verify_artifact_sha256", return_value=False):
+    # Force checksum verification to report failure. The check reads the
+    # open files (bead jf9m3); a real mismatch is in test_jf9m3_*.
+    with patch.object(dbas_backup, "_artifact_matches_checksum", return_value=False):
         await _run(
             dbas_backup, DbasBackupTask, backups,
             {"retention_enabled": True, "retention_last_n": 1, "retention_max_age_days": 30},
@@ -229,6 +230,41 @@ async def test_cloud_retention_runs_per_successful_destination(_wire_db, _reset_
     adapter.list_files.assert_awaited()
     # 4 old beyond the floor of 1 → all 4 deleted.
     assert adapter.delete.await_count == 4
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stored, folder", [
+    ("/ecm//daily/", "ecm/daily"),
+    ("/ecm", "ecm"),
+    ("/", ""),
+])
+async def test_cloud_retention_prunes_the_folder_the_upload_went_to(
+    _wire_db, _reset_metrics, test_session, tmp_path, stored, folder,
+):
+    """Bead txqxu: retention gets the Upload Path's normal form, as the upload did."""
+    from tasks import dbas_backup
+    from tasks.dbas_backup import DbasBackupTask
+
+    target = _make_target(test_session, name="dest-a", upload_path=stored)
+    old = "ecm-backup-2020-01-01_000000.zip"
+    adapter = _adapter(_ok_upload, list_return=["ecm-backup-2026-06-18_120000.zip", old])
+
+    result, _ = await _run(
+        dbas_backup, DbasBackupTask, tmp_path / "backups",
+        {
+            "retention_enabled": True,
+            "retention_last_n": 1,
+            "retention_max_age_days": 30,
+            "cloud_targets": [{"cloud_target_id": target.id, "cloud_credential_version": 1}],
+        },
+        [adapter],
+    )
+
+    assert result.success is True
+    uploaded_folder = adapter.upload.await_args_list[0].args[1].rpartition("/")[0]
+    assert uploaded_folder == folder
+    adapter.list_files.assert_awaited_once_with(folder)
+    adapter.delete.assert_awaited_once_with(f"{folder}/{old}" if folder else old)
 
 
 @pytest.mark.asyncio
@@ -307,6 +343,28 @@ def test_retention_config_round_trip():
     assert cfg["retention_enabled"] is True
     assert cfg["retention_last_n"] == 14
     assert cfg["retention_max_age_days"] == 90
+
+
+@pytest.mark.parametrize("raw", [0, -1, -365])
+def test_retention_max_age_days_floored_to_one(raw):
+    """A zero or negative max age is floored to 1 server-side (bead 1vm5r).
+
+    The UI already refuses it; this closes the API/MCP path. Without the floor,
+    an age of 0 or less would make every beyond-N backup prunable at once.
+    """
+    from tasks.dbas_backup import DbasBackupTask
+
+    task = DbasBackupTask()
+    task.update_config({"retention_max_age_days": raw})
+    assert task.retention_max_age_days == 1
+
+
+def test_retention_max_age_days_valid_value_is_kept():
+    from tasks.dbas_backup import DbasBackupTask
+
+    task = DbasBackupTask()
+    task.update_config({"retention_max_age_days": 45})
+    assert task.retention_max_age_days == 45
 
 
 def test_retention_last_n_floored_to_one():

@@ -48,7 +48,7 @@
 .setup-error {
   padding: 0.75rem;
   background: var(--danger-bg, rgba(239, 68, 68, 0.1));
-  border: 1px solid var(--danger-border, rgb(239, 68, 68));
+  border: 1px solid var(--danger-border);
   border-radius: var(--radius-md);
   color: var(--danger-text, rgb(239, 68, 68));
   font-size: 0.875rem;

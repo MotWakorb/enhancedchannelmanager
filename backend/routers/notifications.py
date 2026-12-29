@@ -16,6 +16,23 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/notifications", tags=["Notifications"])
 
+# bead 5k016: notifications are stored once for the install, read state
+# included, so every user sees the same list and the same unread count. Adding,
+# deleting and marking them read are admin-only; the list read stays on
+# ``router``. This module does not import ``auth``: ``main`` mounts the three
+# routers below behind ``auth.require_admin_for`` with their actions, through
+# ``routers.ADMIN_WRITE_ROUTERS``. The MCP principal is admitted by that gate;
+# ``auth.mcp_capabilities`` lets it reach only the bulk delete and mark-all-read.
+#
+# Each router keeps its routes in their original order, which decides matching:
+# ``/mark-all-read`` and ``/by-source`` are declared before ``/{notification_id}``.
+notification_create_admin_router = APIRouter(prefix="/api/notifications", tags=["Notifications"])
+NOTIFICATION_CREATE_ADMIN_ACTION = "add notifications"
+notification_read_state_admin_router = APIRouter(prefix="/api/notifications", tags=["Notifications"])
+NOTIFICATION_READ_STATE_ADMIN_ACTION = "mark notifications read or unread"
+notification_delete_admin_router = APIRouter(prefix="/api/notifications", tags=["Notifications"])
+NOTIFICATION_DELETE_ADMIN_ACTION = "delete notifications"
+
 
 class CreateNotificationRequest(BaseModel):
     notification_type: str = "info"
@@ -85,7 +102,7 @@ async def get_notifications(
         session.close()
 
 
-@router.post("")
+@notification_create_admin_router.post("")
 async def create_notification(request: CreateNotificationRequest):
     """Create a new notification (API endpoint).
 
@@ -104,6 +121,7 @@ async def create_notification(request: CreateNotificationRequest):
         title=request.title,
         message=request.message,
         source=request.source,
+        alert_category="other",
         source_id=request.source_id,
         action_label=request.action_label,
         action_url=request.action_url,
@@ -118,7 +136,7 @@ async def create_notification(request: CreateNotificationRequest):
     return result
 
 
-@router.patch("/mark-all-read")
+@notification_read_state_admin_router.patch("/mark-all-read")
 async def mark_all_notifications_read(body: NotificationIdsRequest | None = None):
     """Mark all notifications as read."""
     logger.debug("[NOTIFY] PATCH /notifications/mark-all-read")
@@ -141,7 +159,7 @@ async def mark_all_notifications_read(body: NotificationIdsRequest | None = None
         session.close()
 
 
-@router.patch("/{notification_id}")
+@notification_read_state_admin_router.patch("/{notification_id}")
 async def update_notification(notification_id: int, read: Optional[bool] = None):
     """Update a notification (mark as read/unread)."""
     logger.debug("[NOTIFY] PATCH /notifications/%s - read=%s", notification_id, read)
@@ -166,7 +184,29 @@ async def update_notification(notification_id: int, read: Optional[bool] = None)
         session.close()
 
 
-@router.delete("/{notification_id}")
+# Declared before ``/{notification_id}``, which would otherwise match
+# "by-source" as a notification id and answer 422 (bead f2a14).
+@notification_delete_admin_router.delete("/by-source")
+async def delete_notifications_by_source(source: str, source_id: Optional[str] = None):
+    """Delete notifications matching source and optionally source_id."""
+    logger.debug("[NOTIFY] DELETE /notifications/by-source - source=%s source_id=%s", source, source_id)
+    from models import Notification
+
+    session = get_session()
+    try:
+        query = session.query(Notification).filter(Notification.source == source)
+        if source_id is not None:
+            query = query.filter(Notification.source_id == source_id)
+
+        count = query.delete(synchronize_session=False)
+        session.commit()
+        logger.info("[NOTIFY] Deleted notifications by source=%s source_id=%s count=%s", source, source_id, count)
+        return {"deleted": count, "source": source, "source_id": source_id}
+    finally:
+        session.close()
+
+
+@notification_delete_admin_router.delete("/{notification_id}")
 async def delete_notification(notification_id: int):
     """Delete a specific notification."""
     logger.debug("[NOTIFY] DELETE /notifications/%s", notification_id)
@@ -186,7 +226,7 @@ async def delete_notification(notification_id: int):
         session.close()
 
 
-@router.delete("")
+@notification_delete_admin_router.delete("")
 async def clear_all_notifications(
     read_only: bool = True, body: NotificationIdsRequest | None = None
 ):
@@ -206,25 +246,5 @@ async def clear_all_notifications(
         session.commit()
         logger.info("[NOTIFY] Cleared notifications count=%s read_only=%s", count, read_only)
         return {"deleted": count, "read_only": read_only}
-    finally:
-        session.close()
-
-
-@router.delete("/by-source")
-async def delete_notifications_by_source(source: str, source_id: Optional[str] = None):
-    """Delete notifications matching source and optionally source_id."""
-    logger.debug("[NOTIFY] DELETE /notifications/by-source - source=%s source_id=%s", source, source_id)
-    from models import Notification
-
-    session = get_session()
-    try:
-        query = session.query(Notification).filter(Notification.source == source)
-        if source_id is not None:
-            query = query.filter(Notification.source_id == source_id)
-
-        count = query.delete(synchronize_session=False)
-        session.commit()
-        logger.info("[NOTIFY] Deleted notifications by source=%s source_id=%s count=%s", source, source_id, count)
-        return {"deleted": count, "source": source, "source_id": source_id}
     finally:
         session.close()

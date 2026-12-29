@@ -2,13 +2,25 @@ import asyncio
 import hashlib
 import hmac
 import json
+import math
 import re
 import secrets
-import httpx
+import time
+from dataclasses import dataclass
+from datetime import timezone
+from email.utils import parsedate_to_datetime
+from urllib.parse import urlsplit
+import anyio
+import httpx  # ssrf-ok: every request goes through security.stream_outbound.SSRFPinnedTransport
 import logging
-from typing import Optional
+from typing import Awaitable, Callable, Optional, TypeVar
 from config import get_settings, DispatcharrSettings
 from concurrency import run_cpu_bound
+from log_utils import redact_exception, redact_exception_text
+from logo_upload_errors import LogoFileExistsError
+from m3u_locked_account import provider_m3u_accounts
+from security.ssrf import OutboundRefusedError, SSRFError
+from security.stream_outbound import SSRFPinnedTransport
 
 logger = logging.getLogger(__name__)
 
@@ -19,38 +31,486 @@ logger = logging.getLogger(__name__)
 # raising ``httpx.HTTPStatusError``:  "<thing> failed: <status> - <body>".
 _UPSTREAM_FAILURE_RE = re.compile(r"failed:\s*(\d{3})\s*-\s*(.*)", re.DOTALL)
 
+# Client-visible upstream detail (enhancedchannelmanager-0tdde). A Dispatcharr
+# error body can echo request fields, provider URLs carrying Xtream Codes
+# credentials, and tokens, so only a bounded field -> message mapping built from
+# string leaves is relayed. Whole URLs are dropped (the shape the group-delete
+# guidance in ``channel_group_delete`` uses), because a credential can sit in
+# any path or query form, not only the ones the URL obfuscator knows.
+_DETAIL_URL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s\"'<>]+")
+# Scheme-less and protocol-relative Xtream Codes stream paths
+# (``host:8080/live/<user>/<pass>/1.ts``, ``//host/movie/...``): the whole token
+# goes, since the credentials are bare path segments.
+_DETAIL_XC_PATH_RE = re.compile(
+    r"[^\s\"'<>]*/(?:live|movie|series|timeshift)/[^/\s\"'<>]+/[^/\s\"'<>]+[^\s\"'<>]*",
+    re.IGNORECASE,
+)
+# ``user:pass@host`` userinfo, with or without a leading ``//``.
+_DETAIL_USERINFO_RE = re.compile(r"(?://)?[^\s/@:\"'<>]+:[^\s/@\"'<>]+@[^\s\"'<>]+")
+# The same userinfo after ``redact_log_diagnostic`` has already masked it
+# (``***REDACTED***@host/...``, enhancedchannelmanager-f88y3.26): the rest of
+# the URL is still dropped, as for an unmasked one. A fixed literal, then one
+# greedy class with nothing after it: linear.
+_DETAIL_MASKED_USERINFO_RE = re.compile(r"(?://)?\*\*\*REDACTED\*\*\*@[^\s\"'<>]+")
+# Scheme-less provider URLs (``host/get.php?username=...``) escape the URL rule.
+# ``redact_log_diagnostic`` masks ``password=`` and ``token=`` but treats a
+# username as an identity, and has no bare ``key=``, so the provider query keys
+# are masked here too. The value may be quoted; an unclosed quote runs to the
+# end of the line so its contents cannot survive.
+_DETAIL_QUERY_CREDENTIAL_RE = re.compile(
+    r"(?i)\b(username|user|password|passwd|pass|pwd|token|api_key|apikey|auth|key|sig|signature)"
+    r"\s*=\s*(?:\"[^\"\n]*\"?|'[^'\n]*'?|[^&\s\"'<>]*)"
+)
+# Where a cut scan window may end without splitting a token.
+_DETAIL_TOKEN_BOUNDARY_RE = re.compile(r"[\s&=,;:/\"'<>()\[\]{}]")
+_DETAIL_FIELD_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.\-]{0,63}$")
+# Credential-like field names, matched after lower-casing and mapping ``-`` to
+# ``_``: anything containing one of these words, or naming a key.
+_DETAIL_CREDENTIAL_NAME_RE = re.compile(r"password|passwd|secret|token|(^|_)key$|^api_?key$")
+# DRF's own wording for a credential field carries no echoed value, so it is
+# the only text a credential-named field may relay.
+_DETAIL_CANONICAL_MESSAGE_RE = re.compile(
+    r"^(This field is required\.|This field may not be blank\.|This field may not be null\."
+    r"|Ensure this field has (no more than|at least) \d+ characters\.)$"
+)
+_DETAIL_WITHHELD_TEMPLATE = "{upstream} rejected this value."
+_DETAIL_MAX_CHARS = 500
+_DETAIL_MAX_MESSAGE_CHARS = 200
+_DETAIL_MAX_MESSAGES_PER_FIELD = 5
+_DETAIL_MAX_FIELDS = 20
+_DETAIL_MAX_DEPTH = 3
+# Total container children examined across the whole walk, however wide or deep.
+_DETAIL_MAX_NODES = 500
+_DETAIL_SCAN_CHARS = _DETAIL_MAX_MESSAGE_CHARS * 4
+_DETAIL_ELLIPSIS = "..."
+_GENERIC_UPSTREAM_DETAIL = {
+    400: "{upstream} rejected the request (HTTP 400).",
+    401: "{upstream} refused the request (HTTP 401).",
+    403: "{upstream} refused the request (HTTP 403).",
+    404: "{upstream} could not find the requested item (HTTP 404).",
+    409: "{upstream} reported a conflict (HTTP 409).",
+}
 
-def _format_upstream_detail(status_code: int, body: str) -> str:
-    """Turn a raw upstream response body into a concise HTTPException detail.
+# Which upstream an error came from, as operators know it (bead rd8k1). Only
+# ECM's own code names it, from this fixed list: never text from the error.
+DISPATCHARR_UPSTREAM_NAME = "Dispatcharr"
+ACME_UPSTREAM_NAME = "The ACME certificate authority"
+# Any other upstream, or one ECM cannot tell.
+UNNAMED_UPSTREAM_NAME = "The remote server"
+_KNOWN_UPSTREAM_NAMES = frozenset({DISPATCHARR_UPSTREAM_NAME, ACME_UPSTREAM_NAME})
+# Request extension the Dispatcharr client sets on every request it sends, so
+# an ``httpx.HTTPStatusError`` raised from its response names Dispatcharr.
+UPSTREAM_NAME_EXTENSION = "ecm_upstream_name"
+# The fixed prefix of each hand-built ``"<prefix> failed: <status> - <body>"``
+# client error, by upstream. A guard test fails when a backend module raises
+# one whose prefix is not here (tests/security/test_rd8k1_*).
+_FAILURE_PREFIX_UPSTREAMS = {
+    "Channel creation": DISPATCHARR_UPSTREAM_NAME,
+    "Channel group creation": DISPATCHARR_UPSTREAM_NAME,
+    "Stream creation": DISPATCHARR_UPSTREAM_NAME,
+    "Logo upload": DISPATCHARR_UPSTREAM_NAME,
+    "User creation": DISPATCHARR_UPSTREAM_NAME,
+    "ACME request": ACME_UPSTREAM_NAME,
+}
+_FAILURE_PREFIX_RE = re.compile(
+    "(%s) $" % "|".join(re.escape(prefix) for prefix in _FAILURE_PREFIX_UPSTREAMS)
+)
+
+
+def _invalidate_epg_match_cache() -> None:
+    """Drop cached ``POST /api/epg/match`` responses after a channel EPG write.
+
+    The match response embeds ``shared_epg_links``, computed from each
+    channel's ``epg_data_id``, and is cached for 5 minutes (routers/epg.py).
+    Every channel write ECM makes goes through this client, so invalidating
+    here covers Edit Mode Apply, the single-channel PATCH, the EPG link route,
+    imports and pipeline actions alike (review of bead k9e4y). Best effort:
+    a cache failure must never fail the write that already landed.
+    """
+    try:
+        from cache import get_cache
+        get_cache().invalidate_prefix("epg_match:")
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning(
+            "[DISPATCHARR] Could not invalidate EPG match cache: %s", redact_exception(exc)
+        )
+
+
+def _generic_upstream_detail(status_code: int, upstream: str = DISPATCHARR_UPSTREAM_NAME) -> str:
+    if status_code in _GENERIC_UPSTREAM_DETAIL:
+        return _GENERIC_UPSTREAM_DETAIL[status_code].format(upstream=upstream)
+    if 400 <= status_code < 500:
+        return f"{upstream} rejected the request (HTTP {status_code})."
+    return f"{upstream} returned an error (HTTP {status_code})."
+
+
+def _cap(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    return text[: limit - len(_DETAIL_ELLIPSIS)] + _DETAIL_ELLIPSIS
+
+
+def _sweep_registered_literals(text: str, scan_chars: int = _DETAIL_SCAN_CHARS) -> str:
+    """Replace registered credential spellings in the head of ``text``.
+
+    The same value sweep ``redact_log_diagnostic`` applies, with its minimum
+    length, over ``scan_chars`` plus the longest registered spelling.
+    Fails closed to an empty string.
+    """
+    try:
+        from log_utils import get_registered_sensitive_value_forms
+        from obfuscate import _MIN_LITERAL_SWEEP_LENGTH
+
+        forms = [
+            form for form in get_registered_sensitive_value_forms()
+            if len(form) >= _MIN_LITERAL_SWEEP_LENGTH
+        ]
+        window = text[: scan_chars + max((len(f) for f in forms), default=0)]
+        for form in forms:
+            window = window.replace(form, "***REDACTED***")
+        return window
+    except Exception:  # noqa: BLE001 - a scrub failure must drop the text, not leak it
+        return ""
+
+
+def _scrub_upstream_text(
+    text: str,
+    *,
+    scan_chars: int = _DETAIL_SCAN_CHARS,
+    max_chars: int = _DETAIL_MAX_MESSAGE_CHARS,
+    collapse_whitespace: bool = True,
+) -> str:
+    """Return ``text`` with URLs dropped, credentials masked and whitespace collapsed.
+
+    The keyword arguments exist for ``scrub_upstream_error_text``, which keeps
+    line breaks and allows a longer text; the defaults are the detail policy.
+    """
+    from log_utils import redact_log_diagnostic
+
+    # Cap before the regex passes so a huge body costs bounded work. A cut can
+    # split a token (a registered secret, a URL), and a partial secret matches
+    # no literal sweep. Registered values are therefore swept first, over the
+    # window plus the longest registered spelling, so any value that starts
+    # before the cut is whole when swept; boundary characters inside a value
+    # (``a/b``, a passphrase with spaces) cannot leave a prefix behind. Then
+    # everything after the last boundary before the cut is dropped, for the
+    # unregistered tokens. A single token longer than the window leaves nothing.
+    if len(text) > scan_chars:
+        text = _sweep_registered_literals(text, scan_chars)[:scan_chars]
+        last = None
+        for last in _DETAIL_TOKEN_BOUNDARY_RE.finditer(text):
+            pass
+        text = text[: last.start()] if last is not None else ""
+    # The project policy runs first, on text nothing has rewritten yet: its
+    # key=value rule handles quoted, escaped and list values, and an earlier
+    # local rewrite of a key would hide the value from it. The local passes
+    # below only remove more.
+    text = redact_log_diagnostic(text)
+    text = _DETAIL_URL_RE.sub("[URL omitted]", text)
+    text = _DETAIL_XC_PATH_RE.sub("[URL omitted]", text)
+    text = _DETAIL_USERINFO_RE.sub("[URL omitted]", text)
+    text = _DETAIL_MASKED_USERINFO_RE.sub("[URL omitted]", text)
+    text = _DETAIL_QUERY_CREDENTIAL_RE.sub(r"\1=***REDACTED***", text)
+    if collapse_whitespace:
+        text = " ".join(text.split())
+    return _cap(text, max_chars)
+
+
+def _safe_field_name(name: object) -> Optional[str]:
+    if not isinstance(name, str) or not _DETAIL_FIELD_NAME_RE.match(name):
+        return None
+    # A key that the scrubber would rewrite is upstream data, not a field name.
+    if _scrub_upstream_text(name) != name:
+        return None
+    return name
+
+
+def _is_credential_name(segment: str) -> bool:
+    from credential_sentinel import URL_CREDENTIAL_QUERY_KEYS
+
+    normalized = segment.lower().replace("-", "_")
+    return normalized in URL_CREDENTIAL_QUERY_KEYS or bool(
+        _DETAIL_CREDENTIAL_NAME_RE.search(normalized)
+    )
+
+
+def _is_credential_field(path: str) -> bool:
+    # Any segment: ``password.0`` and ``credentials.password`` are both a
+    # credential's messages.
+    return any(_is_credential_name(segment) for segment in path.split("."))
+
+
+def _collect_field_errors(
+    node: object, path: str, depth: int, out: list, budget: list,
+    upstream: str = DISPATCHARR_UPSTREAM_NAME,
+) -> None:
+    """Append ``(path, [messages])`` for string leaves; drop every other leaf.
+
+    ``budget`` is a one-element list holding the container children still
+    allowed to be examined, shared by the whole walk. ``upstream`` names the
+    source in the message that replaces a credential field's own.
+    """
+    if len(out) >= _DETAIL_MAX_FIELDS or depth > _DETAIL_MAX_DEPTH:
+        return
+    if isinstance(node, str):
+        node = [node]
+    if isinstance(node, (list, tuple)) and all(isinstance(m, str) for m in node):
+        messages = [m for m in node if m.strip()][:_DETAIL_MAX_MESSAGES_PER_FIELD]
+        if not messages:
+            return
+        if _is_credential_field(path):
+            withheld = _DETAIL_WITHHELD_TEMPLATE.format(upstream=upstream)
+            messages = [
+                m if _DETAIL_CANONICAL_MESSAGE_RE.match(m.strip()) else withheld
+                for m in messages
+            ]
+        scrubbed = [s for s in (_scrub_upstream_text(m) for m in messages) if s]
+        if scrubbed:
+            out.append((path, scrubbed))
+        return
+    if isinstance(node, dict):
+        children = node.items()
+    elif isinstance(node, (list, tuple)):
+        children = ((str(index), item) for index, item in enumerate(node))
+    else:
+        return
+    for key, value in children:
+        if len(out) >= _DETAIL_MAX_FIELDS or budget[0] <= 0:
+            return
+        budget[0] -= 1
+        name = _safe_field_name(key)
+        if name is None:
+            continue
+        _collect_field_errors(
+            value, f"{path}.{name}" if path else name, depth + 1, out, budget, upstream
+        )
+
+
+def _safe_upstream_message(body: str, upstream: str = DISPATCHARR_UPSTREAM_NAME) -> Optional[str]:
+    """The scrubbed, bounded message of an upstream error body, or None.
 
     Dispatcharr returns DRF-style validation errors as JSON, e.g.
     ``{"channel_group_id": ["Invalid pk \"999\" - object does not exist."]}``.
-    We surface the actionable content rather than the whole envelope. If the
-    body is not JSON (HTML error page, plain text), it is passed through
-    trimmed.
+    Those keep their field names, with each message scrubbed and capped. A
+    lone ``{"detail": "..."}`` or a list of strings is relayed the same way.
+    Anything else (HTML, plain text, non-string leaves, a shape with nothing
+    safe left in it) gives None. The raw body is never returned.
     """
-    body = (body or "").strip()
-    if not body:
-        return f"Dispatcharr returned HTTP {status_code}"
     try:
-        parsed = json.loads(body)
-    except (ValueError, TypeError):
-        return body
-    # DRF errors are usually a dict of field -> [messages] or {"detail": "..."}.
-    if isinstance(parsed, dict):
-        if "detail" in parsed and len(parsed) == 1:
-            return str(parsed["detail"])
-        parts = []
-        for field, messages in parsed.items():
-            if isinstance(messages, (list, tuple)):
-                joined = "; ".join(str(m) for m in messages)
-            else:
-                joined = str(messages)
-            parts.append(f"{field}: {joined}")
-        return " ".join(parts) if parts else body
-    if isinstance(parsed, list):
-        return "; ".join(str(m) for m in parsed)
-    return str(parsed)
+        parsed = json.loads((body or "").strip())
+    except (ValueError, TypeError, RecursionError):
+        return None
+
+    if isinstance(parsed, dict) and set(parsed) == {"detail"} and isinstance(parsed["detail"], str):
+        return _scrub_upstream_text(parsed["detail"]) or None
+    if isinstance(parsed, list) and parsed and all(isinstance(m, str) for m in parsed):
+        messages = [_scrub_upstream_text(m) for m in parsed[:_DETAIL_MAX_MESSAGES_PER_FIELD]]
+        return _cap("; ".join(m for m in messages if m), _DETAIL_MAX_CHARS) or None
+    if not isinstance(parsed, (dict, list)):
+        return None
+
+    fields: list = []
+    _collect_field_errors(parsed, "", 1, fields, [_DETAIL_MAX_NODES], upstream)
+    parts = [f"{path}: {'; '.join(messages)}" for path, messages in fields]
+    return _cap(" ".join(parts), _DETAIL_MAX_CHARS) if parts else None
+
+
+def _format_upstream_detail(status_code: int, body: str) -> str:
+    """Turn a Dispatcharr error body into an operator-safe HTTPException detail.
+
+    The body's safe message (:func:`_safe_upstream_message`), or the fixed
+    message for the status when nothing safe is left. The HTTP response that
+    carries this detail has a status of its own.
+    """
+    return _safe_upstream_message(body) or _generic_upstream_detail(status_code)
+
+
+def _upstream_failure(exc: Exception) -> tuple[Optional[int], str, str]:
+    """``(status, body, upstream name)`` of an upstream error; status None if none.
+
+    The name comes only from ECM's own code: the tag the Dispatcharr client
+    puts on its requests, or the fixed prefix of a hand-built client error.
+    Anything else is :data:`UNNAMED_UPSTREAM_NAME`.
+    """
+    if isinstance(exc, httpx.HTTPStatusError):
+        try:
+            tag = exc.request.extensions.get(UPSTREAM_NAME_EXTENSION)
+        except (AttributeError, RuntimeError, TypeError):  # no request, or a stub
+            tag = None
+        upstream = tag if tag in _KNOWN_UPSTREAM_NAMES else UNNAMED_UPSTREAM_NAME
+        return exc.response.status_code, exc.response.text, upstream
+    text = str(exc)  # local-exception-text: parsed for the status; only the safe mapping is kept
+    match = _UPSTREAM_FAILURE_RE.search(text)
+    if not match:
+        return None, "", UNNAMED_UPSTREAM_NAME
+    prefix = _FAILURE_PREFIX_RE.search(text, 0, match.start())
+    upstream = _FAILURE_PREFIX_UPSTREAMS[prefix.group(1)] if prefix else UNNAMED_UPSTREAM_NAME
+    return int(match.group(1)), match.group(2), upstream
+
+
+def _upstream_status_and_body(exc: Exception) -> tuple[Optional[int], str]:
+    status_code, body, _upstream = _upstream_failure(exc)
+    return status_code, body
+
+
+def upstream_error_detail(exc: Exception) -> Optional[str]:
+    """Return an operator-safe description of an upstream error, any status.
+
+    For surfaces other than ``HTTPException`` (task history, restore reports,
+    per-item results) that store the text without the response status. It
+    always starts with a fixed sentence naming the upstream and the HTTP
+    status, e.g. ``"Dispatcharr rejected the request (HTTP 400)."``; when the
+    body has a safe message, the message follows a colon in place of the
+    period (bead rd8k1). The upstream is Dispatcharr, the ACME certificate
+    authority, or "The remote server" for any other (see
+    :func:`_upstream_failure`).
+
+    Args:
+        exc: An ``httpx.HTTPStatusError`` or a client ``"... failed: <status> -
+            <body>"`` exception.
+
+    Returns:
+        The safe detail, or ``None`` when ``exc`` carries no upstream status.
+        The caller then supplies its own fixed message.
+    """
+    status_code, body, upstream = _upstream_failure(exc)
+    if status_code is None:
+        return None
+    return _upstream_detail_text(status_code, body, upstream)
+
+
+def _upstream_detail_text(status_code: int, body: str, upstream: str) -> str:
+    """The fixed sentence naming ``upstream`` and the status, then the body's
+    safe message after a colon when it has one (bead rd8k1)."""
+    generic = _generic_upstream_detail(status_code, upstream)
+    message = _safe_upstream_message(body, upstream)
+    if not message:
+        return generic
+    return f"{generic[:-1]}: {message}"
+
+
+_STORED_ERROR_MAX_CHARS = 4000
+_STORED_ERROR_PRE_CUT_CHARS = _STORED_ERROR_MAX_CHARS * 4
+# No pre-filter: every string takes the full scrub. A second, hand-kept list of
+# "could this need scrubbing" patterns drifts from the mask rules (it missed
+# bare IPv4 and AWS key ids); callers that need speed run the scrub through
+# ``run_cpu_bound`` instead.
+_EMBEDDED_UPSTREAM_FAILURE_RE = re.compile(r"failed:\s*(\d{3})\s*-\s*")
+# ``httpx.Response.raise_for_status`` text, which names the request URL.
+_HTTPX_STATUS_TEXT_RE = re.compile(
+    r"(?:Informational response|Redirect response|Client error|Server error|Invalid status code)"
+    r" '(\d{3})[^'\n]*' for url '[^'\n]*'"
+    r"(?:\s*For more information check: [^\s'\"<>]+)?"
+)
+
+
+def scrub_upstream_error_text(text):
+    """Scrub an error text that may embed raw Dispatcharr output.
+
+    For text stored before enhancedchannelmanager-bvv0m (pipeline execution
+    logs and ``error_message``), applied when the API returns it; nothing
+    stored is rewritten. Each embedded ``"... failed: <status> - <JSON body>"``
+    becomes ``"failed: "`` and the safe detail ``upstream_error_detail``
+    gives for that error: the fixed sentence naming the upstream and the
+    HTTP status, then the body's safe message (bead 6qem7). The upstream is
+    named, as there, from the fixed client-error prefix right before
+    ``failed:`` (:data:`_FAILURE_PREFIX_UPSTREAMS`), otherwise "The remote
+    server". httpx ``raise_for_status`` text (which names the internal
+    request URL, and no upstream ECM can trust) becomes the fixed sentence
+    for its status, naming "The remote server". Then the whole text gets the detail scrub (URLs dropped, credentials masked), keeping its
+    line breaks, bounded to ``_STORED_ERROR_MAX_CHARS``. A body that is not
+    complete JSON (HTML, or JSON cut short by an earlier summary bound) is
+    left to that scrub. Every string takes the full scrub; already-safe text
+    comes back unchanged. Input over 16,000 characters is cut first, after the
+    registered value sweep and at a token boundary.
+
+    Args:
+        text: The stored text. Anything that is not a non-empty string is
+            returned as is.
+
+    Returns:
+        The scrubbed text.
+    """
+    if not isinstance(text, str) or not text:
+        return text
+    # Bound the work before anything parses the text. The replacements below
+    # shorten it, which can pull whatever sits at this cut inside the final
+    # window, so the cut follows the ``_scrub_upstream_text`` discipline:
+    # registered values are swept over the pre-cut window plus the longest
+    # registered spelling first (a value starting before the cut is replaced
+    # whole), then everything after the last token boundary is dropped (an
+    # unregistered token cut in two leaves no prefix).
+    if len(text) > _STORED_ERROR_PRE_CUT_CHARS:
+        text = _sweep_registered_literals(text, _STORED_ERROR_PRE_CUT_CHARS)[
+            :_STORED_ERROR_PRE_CUT_CHARS
+        ]
+        last = None
+        for last in _DETAIL_TOKEN_BOUNDARY_RE.finditer(text):
+            pass
+        text = text[: last.start()] if last is not None else ""
+    decoder = json.JSONDecoder()
+    parts: list[str] = []
+    pos = 0
+    for match in _EMBEDDED_UPSTREAM_FAILURE_RE.finditer(text):
+        if match.start() < pos:
+            continue
+        try:
+            value, end = decoder.raw_decode(text, match.end())
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(value, (dict, list)):
+            continue
+        prefix = _FAILURE_PREFIX_RE.search(text, pos, match.start())
+        upstream = _FAILURE_PREFIX_UPSTREAMS[prefix.group(1)] if prefix else UNNAMED_UPSTREAM_NAME
+        detail = _upstream_detail_text(
+            int(match.group(1)), text[match.end():end], upstream
+        )
+        parts.append(f"{text[pos:match.start()]}failed: {detail}")
+        pos = end
+    parts.append(text[pos:])
+    text = _HTTPX_STATUS_TEXT_RE.sub(
+        lambda m: _generic_upstream_detail(int(m.group(1)), UNNAMED_UPSTREAM_NAME),
+        "".join(parts),
+    )
+    return _scrub_upstream_text(
+        text,
+        scan_chars=_STORED_ERROR_MAX_CHARS,
+        max_chars=_STORED_ERROR_MAX_CHARS,
+        collapse_whitespace=False,
+    )
+
+
+# What ``upstream_http_exception`` tells the caller when Dispatcharr refuses
+# ECM itself rather than the operator's input (enhancedchannelmanager-s2ti6).
+# Fixed text: the upstream body of a 401/403 is about ECM's token or key and
+# has nothing the operator can act on, so none of it is relayed.
+UPSTREAM_RATE_LIMITED_DETAIL = "Dispatcharr is rate-limiting requests; try again shortly."
+UPSTREAM_AUTH_REJECTED_DETAIL = (
+    "Dispatcharr rejected ECM's login. Check the Dispatcharr connection settings."
+)
+UPSTREAM_FORBIDDEN_DETAIL = (
+    "Dispatcharr refused ECM's access (HTTP 403). Check the Dispatcharr connection "
+    "settings and that the Dispatcharr account ECM uses is allowed to do this."
+)
+# Ceiling on the ``Retry-After`` relayed with a 503. A longer upstream value is
+# clamped rather than dropped, so the caller still learns to back off.
+UPSTREAM_RETRY_AFTER_MAX_SECONDS = 300
+
+
+def _relayed_retry_after(exc: Exception) -> str | None:
+    """Dispatcharr's ``Retry-After`` as whole seconds for the caller, or None.
+
+    Accepts what :func:`_parse_retry_after` accepts (delay-seconds or an
+    HTTP-date), rounds up, and clamps to ``UPSTREAM_RETRY_AFTER_MAX_SECONDS``.
+    Anything unusable, and the hand-built error shape (no headers), gives None:
+    the header is then left out rather than invented.
+    """
+    if not isinstance(exc, httpx.HTTPStatusError) or exc.response is None:
+        return None
+    seconds = _parse_retry_after(exc.response.headers.get("Retry-After"))
+    if seconds is None:
+        return None
+    return str(min(math.ceil(seconds), UPSTREAM_RETRY_AFTER_MAX_SECONDS))
 
 
 def upstream_http_exception(exc: Exception):
@@ -65,13 +525,28 @@ def upstream_http_exception(exc: Exception):
        ``"<thing> failed: <status> - <body>"`` — from helpers that build the
        error string by hand (e.g. ``create_channel``, ``create_channel_group``).
 
-    For an upstream **4xx** this returns an ``HTTPException`` that preserves the
-    actionable upstream status + detail (404 stays 404; every other 4xx maps to
-    400 with the upstream detail so the caller sees *why* the request was
-    rejected instead of an opaque 500). For anything else (5xx, connection
-    errors, non-matching exceptions) it returns ``None`` so the caller falls
-    through to its generic ``500 Internal server error`` handler. This keeps
-    genuine server faults as 500 while exposing actionable client errors.
+    For an upstream **4xx** this returns an ``HTTPException``:
+
+    * **429** (Dispatcharr rate-limiting, after the client's own bounded
+      backoff gave up) becomes **503** with ``UPSTREAM_RATE_LIMITED_DETAIL`` and
+      Dispatcharr's ``Retry-After`` when it sent a usable one (see
+      :func:`_relayed_retry_after`). It is retryable, not the caller's error.
+    * **401/403** (Dispatcharr refusing ECM's own login, token or key, after
+      the client's token refresh) becomes **502** with a fixed detail pointing
+      at the Dispatcharr connection settings. The upstream body is not relayed.
+    * **404** stays 404; every other 4xx maps to **400**, so the caller sees
+      *why* the request was rejected instead of an opaque 500. The detail is
+      the safe mapping from ``_format_upstream_detail``, never the raw body
+      (enhancedchannelmanager-0tdde).
+
+    A request refused before connecting
+    (:class:`security.ssrf.OutboundRefusedError`, bead 8mpbh)
+    becomes **502** with its fixed text.
+
+    For anything else (5xx, connection errors, non-matching exceptions) it
+    returns ``None`` so the caller falls through to its generic
+    ``500 Internal server error`` handler. This keeps genuine server faults as
+    500 while exposing actionable client errors.
 
     Imported lazily inside callers' ``except`` blocks; FastAPI's
     ``HTTPException`` is imported here to avoid a module-level web-framework
@@ -79,20 +554,24 @@ def upstream_http_exception(exc: Exception):
     """
     from fastapi import HTTPException
 
-    status_code: Optional[int] = None
-    body: str = ""
+    if isinstance(exc, OutboundRefusedError):
+        return HTTPException(status_code=502, detail=str(exc))
 
-    if isinstance(exc, httpx.HTTPStatusError):
-        status_code = exc.response.status_code
-        body = exc.response.text
-    else:
-        match = _UPSTREAM_FAILURE_RE.search(str(exc))
-        if match:
-            status_code = int(match.group(1))
-            body = match.group(2)
-
+    status_code, body = _upstream_status_and_body(exc)
     if status_code is None or not (400 <= status_code < 500):
         return None
+
+    if status_code == 429:
+        retry_after = _relayed_retry_after(exc)
+        return HTTPException(
+            status_code=503,
+            detail=UPSTREAM_RATE_LIMITED_DETAIL,
+            headers={"Retry-After": retry_after} if retry_after is not None else None,
+        )
+    if status_code == 401:
+        return HTTPException(status_code=502, detail=UPSTREAM_AUTH_REJECTED_DETAIL)
+    if status_code == 403:
+        return HTTPException(status_code=502, detail=UPSTREAM_FORBIDDEN_DETAIL)
 
     detail = _format_upstream_detail(status_code, body)
     if status_code == 404:
@@ -101,6 +580,108 @@ def upstream_http_exception(exc: Exception):
     # detail. The point of the bead is "stop masking the actionable 4xx detail
     # as 500", not to perfectly mirror every upstream status code.
     return HTTPException(status_code=400, detail=detail)
+
+
+# Dispatcharr's live status page: active channels and their provider profiles.
+# Probe admission, live stats, bandwidth and watch history all read it.
+LIVE_STATUS_PATH = "/proxy/ts/status"
+
+# Path segments that mark a redirect target as a sign-in page. Compared against
+# whole segments of the Location path, never the host or query, so the target
+# is only inspected, not repeated.
+_LOGIN_PATH_SEGMENTS = frozenset({
+    "auth", "authenticate", "authorize", "login", "signin", "sign-in", "sign_in",
+    "sso", "oauth", "oauth2", "oidc", "saml", "outpost.goauthentik.io",
+})
+
+_LIVE_STATUS_FIX = (
+    f"If an authentication proxy sits in front of Dispatcharr, allow {LIVE_STATUS_PATH} "
+    "for ECM or point ECM at Dispatcharr's internal address."
+)
+LIVE_STATUS_DETAILS = {
+    "login_redirect": (
+        f"Dispatcharr's live status page ({LIVE_STATUS_PATH}) redirected ECM to a login "
+        f"page. {_LIVE_STATUS_FIX}"
+    ),
+    "redirect": (
+        f"Dispatcharr's live status page ({LIVE_STATUS_PATH}) redirected ECM to a "
+        "different address. Check that ECM's Dispatcharr URL points at Dispatcharr "
+        f"itself. {_LIVE_STATUS_FIX}"
+    ),
+    "unauthorized": (
+        f"Dispatcharr's live status page ({LIVE_STATUS_PATH}) rejected ECM's login "
+        "(HTTP 401). Check the Dispatcharr connection settings. "
+        f"{_LIVE_STATUS_FIX}"
+    ),
+    "forbidden": (
+        f"Dispatcharr's live status page ({LIVE_STATUS_PATH}) refused ECM's access "
+        "(HTTP 403). Check that the Dispatcharr account ECM uses may view live "
+        f"status. {_LIVE_STATUS_FIX}"
+    ),
+    "not_found": (
+        f"Dispatcharr has no live status page at {LIVE_STATUS_PATH} (HTTP 404). Check "
+        "that ECM's Dispatcharr URL points at Dispatcharr itself, with no extra path."
+    ),
+}
+
+
+@dataclass(frozen=True)
+class LiveStatusBlocked:
+    """A live status read failure that will repeat until someone changes a setting.
+
+    Attributes:
+        kind: One of the ``LIVE_STATUS_DETAILS`` keys.
+        status_code: The HTTP status Dispatcharr (or a proxy in front of it) sent.
+        detail: Operator-readable cause and fix. Fixed text: it never carries the
+            redirect target, a token or any part of the upstream body.
+    """
+
+    kind: str
+    status_code: int
+    detail: str
+
+
+def classify_live_status_failure(exc: Exception) -> Optional[LiveStatusBlocked]:
+    """Sort a failed live status read into permanent or transient.
+
+    Permanent (a :class:`LiveStatusBlocked`): a redirect (3xx), 401, 403 or 404.
+    The client does not follow redirects, and Dispatcharr's own API never
+    redirects this page, so a 3xx is a proxy or gateway in front of it, most
+    often a login page. Retrying cannot clear any of these.
+
+    Transient (``None``): timeouts, connection errors, 5xx, 429 and anything
+    that carries no HTTP status. Callers keep their bounded retry for these.
+
+    Uses the same status extraction as :func:`upstream_http_exception`.
+
+    Args:
+        exc: What ``get_channel_stats`` raised.
+
+    Returns:
+        The permanent cause, or ``None`` for a transient failure.
+    """
+    status_code, _ = _upstream_status_and_body(exc)
+    if status_code is None:
+        return None
+    if 300 <= status_code < 400:
+        kind = "redirect"
+        response = getattr(exc, "response", None)
+        location = response.headers.get("location", "") if response is not None else ""
+        try:
+            segments = {s.lower() for s in urlsplit(location).path.split("/") if s}
+        except ValueError:
+            segments = set()
+        if segments & _LOGIN_PATH_SEGMENTS:
+            kind = "login_redirect"
+    elif status_code == 401:
+        kind = "unauthorized"
+    elif status_code == 403:
+        kind = "forbidden"
+    elif status_code == 404:
+        kind = "not_found"
+    else:
+        return None
+    return LiveStatusBlocked(kind=kind, status_code=status_code, detail=LIVE_STATUS_DETAILS[kind])
 
 # Process-local random key used by ``_settings_hash`` (see below). Generated
 # once per Python process; same Python process always produces the same hash
@@ -159,6 +740,20 @@ _CORE_SETTINGS_MAX_PAGES = 20
 _EPG_DATA_BYTES_PER_RESULT = 2048
 _EPG_DATA_MIN_RESPONSE_BYTES = 1024 * 1024
 
+
+def validate_stop_identifier(identifier: int | str) -> str:
+    """Keep numeric IDs, UUIDs and legacy tokens in one literal URL segment.
+
+    Pinned by tests/unit/test_dispatcharr_stop_identifiers.py and the stats
+    router's TestStopIdentifiers. Do not decode, strip or truncate identifiers.
+    """
+    if isinstance(identifier, int) and not isinstance(identifier, bool):
+        identifier = str(identifier)
+    if not isinstance(identifier, str) or re.fullmatch(r"[A-Za-z0-9_-]+", identifier) is None:
+        raise ValueError("Invalid stop identifier")
+    return identifier
+
+
 # ---------------------------------------------------------------------------
 # Dispatcharr version advisory (ADR-014 option c, bead ax0kf)
 #
@@ -168,7 +763,7 @@ _EPG_DATA_MIN_RESPONSE_BYTES = 1024 * 1024
 # gap: the operator upgrades Dispatcharr underneath ECM, CI stays green against
 # the recorded snapshot, and nothing says a word until something breaks.
 #
-# The advisory is WARN-ONLY and must stay that way (PO decision 2026-08-03,
+# The advisory is WARN-ONLY and must stay that way (policy decision of 2026-08-03,
 # home-lab tier). ECM has no way to know a new Dispatcharr is actually
 # incompatible, and locking an operator out of their own tool over a version
 # tuple is a worse failure than the drift it would be guarding against.
@@ -179,7 +774,7 @@ _EPG_DATA_MIN_RESPONSE_BYTES = 1024 * 1024
 # (see scripts/record_dispatcharr_openapi_manifest.py and docs/dispatcharr_api.md).
 # Entries are MAJOR.MINOR *series*, not full versions: Dispatcharr is 0.x, so
 # the MINOR is its breaking-change axis, and a patch release must never nag.
-TESTED_DISPATCHARR_SERIES = ("0.28",)
+TESTED_DISPATCHARR_SERIES = ("0.28", "0.35")
 
 _VERSION_SERIES_RE = re.compile(r"^v?(\d+)\.(\d+)")
 
@@ -253,28 +848,697 @@ def dispatcharr_version_advisory(version) -> Optional[str]:
     )
 
 
+# ---------------------------------------------------------------------------
+# Non-admin login notice (bead enhancedchannelmanager-lkckr)
+#
+# Dispatcharr answers a user below admin (``user_level`` < 10) with ``200`` and
+# leaves fields out, so stream probing, backup, restore and sync quietly run on
+# incomplete data. The connection test reads the level from
+# ``GET /api/accounts/users/me/`` and tells the operator what is missing.
+#
+# What a non-admin loses, read from the upstream serializers tag by tag (the
+# table in docs/dispatcharr_api.md, "ECM's Dispatcharr login must be an admin"):
+#
+# * 0.28 on, every release ECM supports: the M3U account ``password``
+#   (``M3UAccountSerializer.to_representation`` re-adds it for admins only);
+# * 0.33 on: the stream ``url`` (``StreamSerializer.to_representation``);
+# * 0.35 on: the M3U account ``server_url`` and ``username``, and the EPG
+#   source ``url``, ``username`` and ``custom_properties``.
+#
+# Nothing changed for non-admins in 0.32. A release newer than the last one
+# checked gets the 0.35 list, because the restrictions have only grown. An
+# undeterminable version still warns, since the level itself was read, but
+# names everything and says the list depends on the version.
+
+# Dispatcharr's ``User.UserLevel.ADMIN``; ``apps.channels.access.is_admin_user``
+# compares ``user_level >= 10``.
+DISPATCHARR_ADMIN_USER_LEVEL = 10
+
+# The username is upstream-controlled text that reaches an operator notice, so
+# it is clamped like the version string: one line, bounded length.
+_MAX_USERNAME_LENGTH = 64
+
+_LEVEL_STREAM_URLS = "stream URLs, which stream probing needs"
+_LEVEL_M3U_PASSWORDS = "M3U account passwords"
+_LEVEL_M3U_AND_EPG_ADDRESSES = (
+    "M3U account server addresses, usernames and passwords, and EPG source "
+    "addresses and credentials"
+)
+_LEVEL_BACKUP_USE = "which backups, restores and sync need"
+
+
+def _clamped_dispatcharr_username(value) -> Optional[str]:
+    if not isinstance(value, str):
+        return None
+    cleaned = _VERSION_CONTROL_CHARS_RE.sub(" ", value).strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > _MAX_USERNAME_LENGTH:
+        cleaned = cleaned[:_MAX_USERNAME_LENGTH] + _VERSION_TRUNCATION_MARKER
+    return cleaned
+
+
+def non_admin_user_level(user) -> Optional[int]:
+    """Return the reported ``user_level`` when it is below admin, else None.
+
+    Args:
+        user: The decoded ``/api/accounts/users/me/`` body, or anything else.
+
+    Returns:
+        The level as reported, or ``None`` for an admin and for any body whose
+        level is missing or not an integer. Only a level Dispatcharr actually
+        reported may produce a notice.
+    """
+    if not isinstance(user, dict):
+        return None
+    level = user.get("user_level")
+    if isinstance(level, bool) or not isinstance(level, int):
+        return None
+    if level >= DISPATCHARR_ADMIN_USER_LEVEL:
+        return None
+    return level
+
+
+def dispatcharr_login_level_warning(user, version) -> Optional[str]:
+    """Return operator text when ECM's Dispatcharr user is not an admin.
+
+    Args:
+        user: The decoded ``/api/accounts/users/me/`` body.
+        version: The ``version`` value from ``/api/core/version/``, or None
+            when it could not be read.
+
+    Returns:
+        The notice, or ``None`` when the user is an admin or the level cannot
+        be read. The user is named by username, never by id.
+    """
+    if non_admin_user_level(user) is None:
+        return None
+
+    name = _clamped_dispatcharr_username(user.get("username"))
+    who = f'The Dispatcharr user "{name}"' if name else "The Dispatcharr user ECM connects as"
+
+    series = dispatcharr_version_series(version)
+    if series is None:
+        source = (
+            "Dispatcharr leaves these out of its answers to a non-admin user "
+            "and reports no error (which of them depends on the Dispatcharr version): "
+        )
+        missing = f"{_LEVEL_STREAM_URLS}; {_LEVEL_M3U_AND_EPG_ADDRESSES}, {_LEVEL_BACKUP_USE}."
+    else:
+        major, minor = (int(part) for part in series.split("."))
+        source = (
+            f"Dispatcharr {clamp_dispatcharr_version(version)} leaves these out of "
+            "its answers to a non-admin user and reports no error: "
+        )
+        if (major, minor) >= (0, 35):
+            missing = f"{_LEVEL_STREAM_URLS}; {_LEVEL_M3U_AND_EPG_ADDRESSES}, {_LEVEL_BACKUP_USE}."
+        elif (major, minor) >= (0, 33):
+            missing = f"{_LEVEL_STREAM_URLS}; {_LEVEL_M3U_PASSWORDS}, {_LEVEL_BACKUP_USE}."
+        else:
+            missing = f"{_LEVEL_M3U_PASSWORDS}, {_LEVEL_BACKUP_USE}."
+
+    return (
+        f"{who} is not an admin. {source}{missing} Set this user's level to Admin "
+        "in Dispatcharr, or connect with an admin user's API key or login. The "
+        "connection works and can be saved."
+    )
+
+
+# 429 handling (GH #1009). Dispatcharr rate-limits its JWT endpoints (login is
+# 3/min per IP) and, under bulk writes, ordinary API calls too. Before this no
+# code path handled 429: every write called ``raise_for_status`` and one
+# rate-limited response aborted a planned pipeline replay. A 429 is retried
+# with bounded exponential backoff, honouring ``Retry-After`` when present.
+RATE_LIMIT_MAX_RETRIES = 3
+RATE_LIMIT_BACKOFF_BASE = 1.0
+RATE_LIMIT_BACKOFF_CAP = 10.0
+# Explicit finite budget for the TOTAL time one call may spend waiting on 429s
+# across all its retries (PR #1010 review item 4). A server-directed
+# ``Retry-After`` that would push the cumulative wait past this is surfaced as
+# throttling immediately rather than slept on: the login path holds
+# ``_auth_lock`` while it waits, so an unbounded wait would stall every
+# request behind it.
+RATE_LIMIT_MAX_TOTAL_WAIT = 30.0
+# Indirection so tests can patch the sleeper/clock without touching the stdlib.
+_sleep = asyncio.sleep
+_now = time.time
+
+
+# Connection-pool safety (enhancedchannelmanager-xc5l9, GH #1074).
+#
+# Cancellation leak. httpcore 1.0.x releases a connection inside an anyio
+# shielded scope, but that shield only stops anyio's own cancellation. A plain
+# asyncio cancellation (``asyncio.wait_for``, ``asyncio.timeout``,
+# ``Task.cancel()``) that lands while httpcore is releasing a connection
+# interrupts the release half-way: the connection stays marked active, nothing
+# ever frees it, and its pool slot is gone until the process restarts. ECM
+# cancels Dispatcharr calls that way on purpose (probe admission nests
+# ``asyncio.timeout`` around ``asyncio.wait_for``, the request-timeout
+# middleware, the readiness ping), so a burst of cancellations drains the pool.
+# ``_run_cancel_safe`` runs every HTTP exchange in its own task under an anyio
+# cancel scope and turns the caller's cancellation into a cancel of that scope,
+# which httpcore's shield does respect.
+#
+# Self-heal. Should a pool still end up with every slot stuck (a leak this
+# module does not know about), every request fails with ``PoolTimeout`` and
+# keeps failing. After ``POOL_SELF_HEAL_THRESHOLD`` pool timeouts in a row the
+# client builds a fresh httpx client and swaps it in. Any exchange on the live
+# client that ends some other way (a response, a read timeout, a connect
+# error) got a slot and resets the count, so the count only grows while no
+# request is being granted a slot at all. There is no time window: under light
+# traffic a stuck pool yields one ``PoolTimeout`` per pool-timeout period, and
+# a window would keep restarting the count. A pool that is only saturated can
+# still, rarely, reach the threshold: when ``POOL_SELF_HEAL_THRESHOLD``
+# requests in a row give up waiting before any request holding a connection
+# finishes (the number of connections does not matter). The cooldown bounds
+# that to one extra pool per period, and the WARNING reports the old pool's
+# active connections next to the requests holding one, so a leak (more active
+# connections than holders) can be told apart from saturation.
+POOL_SELF_HEAL_THRESHOLD = 5
+# At least as long as the retired-client grace below, so at most two pools
+# (the live one and one draining) ever exist at once.
+POOL_SELF_HEAL_COOLDOWN_SECONDS = 300.0
+# A retired client closes as soon as its last in-flight request finishes. This
+# ceiling only matters for a request with no timeout at all: every bounded
+# request (30s default, 120s EPG grid) ends well before it.
+RETIRED_CLIENT_GRACE_SECONDS = 180.0
+_monotonic = time.monotonic
+
+_T = TypeVar("_T")
+# Strong references to the helper tasks below; asyncio keeps only weak ones.
+_BACKGROUND_TASKS: set[asyncio.Task] = set()
+
+
+def _reap_background_task(task: asyncio.Task) -> None:
+    _BACKGROUND_TASKS.discard(task)
+    # Retrieve the outcome so a request whose caller was cancelled away does
+    # not log "exception was never retrieved".
+    if not task.cancelled():
+        task.exception()
+
+
+def _spawn(coro) -> asyncio.Task:
+    task = asyncio.ensure_future(coro)
+    _BACKGROUND_TASKS.add(task)
+    task.add_done_callback(_reap_background_task)
+    return task
+
+
+def _pool_of(http):
+    """The httpcore pool behind ``http``, through an SSRF-pinning transport.
+
+    The client's transport is ``SSRFPinnedTransport`` (bead 8mpbh) or, for a
+    DBAS sync destination, its own pinned transport; both keep the socket-layer
+    transport as ``_inner``. A plain transport is read directly.
+    """
+    transport = http._transport
+    return getattr(transport, "_inner", transport)._pool
+
+
+def _pool_occupancy(http) -> Optional[tuple[int, int]]:
+    """``(active connections, queued requests)`` of a pool, or None.
+
+    Reads httpcore internals for one log line only; any surprise degrades to
+    None rather than failing the swap.
+    """
+    try:
+        pool = _pool_of(http)
+        active = sum(
+            1 for connection in pool.connections
+            if not connection.is_idle() and not connection.is_closed()
+        )
+        queued = sum(1 for request in pool._requests if request.is_queued())
+        return active, queued
+    except Exception:  # noqa: BLE001 - diagnostics must never break the swap
+        return None
+
+
+def _prune_orphaned_connections(http) -> int:
+    """Free pool slots held by connections nobody will ever use. Synchronous.
+
+    httpcore 1.0.9 creates a connection for a queued request and assigns it
+    before that request has run. If the request is cancelled in that gap, the
+    connection is left never-connected (``_connection is None``) and not
+    failed, a state in which httpcore treats it as neither idle, closed,
+    expired nor available, so it holds its slot forever. Such a connection is
+    an orphan once no pool request is assigned to it: a connecting request
+    stays in ``pool._requests`` until it ends, and a failed connect sets
+    ``_connect_failed``. Orphans are dropped from the pool and queued requests
+    are reassigned. Any surprise in httpcore's internals makes this a no-op;
+    the self-heal guard stays as the fallback.
+
+    Returns:
+        The number of orphaned connections removed.
+    """
+    try:
+        pool = _pool_of(http)
+        with pool._optional_thread_lock:
+            assigned = {
+                id(request.connection) for request in pool._requests
+                if request.connection is not None
+            }
+            orphans = [
+                connection for connection in pool._connections
+                if connection._connection is None
+                and not connection._connect_failed
+                and id(connection) not in assigned
+            ]
+            if not orphans:
+                return 0
+            for connection in orphans:
+                pool._connections.remove(connection)
+            closing = pool._assign_requests_to_connections()
+        for connection in orphans + closing:
+            _spawn(connection.aclose())
+    except Exception:  # noqa: BLE001 - best effort; self-heal is the fallback
+        return 0
+    return len(orphans)
+
+
+def _tag_dispatcharr_request(request) -> None:
+    """Mark a request as Dispatcharr's, for :func:`upstream_error_detail` (rd8k1)."""
+    try:
+        request.extensions[UPSTREAM_NAME_EXTENSION] = DISPATCHARR_UPSTREAM_NAME
+    except (AttributeError, RuntimeError, TypeError):  # no request, or a stub
+        pass
+
+
+async def _run_cancel_safe(call: Callable[[], Awaitable[_T]]) -> _T:
+    """Await ``call()`` so that cancelling the caller cannot strand a pool slot.
+
+    The exchange runs in a child task inside an anyio cancel scope. When the
+    caller is cancelled, the caller raises ``CancelledError`` at once and the
+    scope is cancelled; the child then unwinds through httpcore's shielded
+    clean-up, which a plain asyncio cancellation would have interrupted.
+    Further cancellations of the caller never reach the child.
+    """
+    scope = anyio.CancelScope()
+
+    async def child() -> _T:
+        with scope:
+            return await call()
+        # Only reached when the scope swallowed its own cancellation, which
+        # happens only after the caller has already gone away.
+        raise asyncio.CancelledError
+
+    task = _spawn(child())
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        scope.cancel()
+        raise
+
+
+def _rate_limited_error(response: httpx.Response, reason: str | None = None) -> httpx.HTTPStatusError:
+    """Dispatcharr kept answering 429 after the retry budget was spent.
+
+    A plain ``HTTPStatusError`` (no subclass: the contract sweep forbids
+    classes in this module inheriting from outside it) whose ``response``
+    carries the 429, so callers can tell a rate-limit rejection, which
+    upstream never applied, from every other failure by status code.
+    """
+    detail = reason or f"after {RATE_LIMIT_MAX_RETRIES} retries"
+    return httpx.HTTPStatusError(
+        f"Dispatcharr rate limited (429) {detail}",
+        request=getattr(response, "request", None),
+        response=response,
+    )
+
+
+def _parse_retry_after(value: str | None) -> float | None:
+    """Seconds a ``Retry-After`` header asks us to wait, or None if unusable.
+
+    Accepts both representations RFC 9110 allows: delay-seconds and an
+    HTTP-date (PR #1010 review item 5). Only finite, non-negative results are
+    honoured; ``inf``, ``nan``, negatives and garbage yield None so the caller
+    falls back to exponential backoff instead of sleeping forever or zero.
+    """
+    if not value:
+        return None
+    text = value.strip()
+    try:
+        seconds = float(text)
+    except ValueError:
+        seconds = None
+    if seconds is not None:
+        # delay-seconds: only a finite, non-negative number is a valid delay.
+        if not math.isfinite(seconds) or seconds < 0:
+            return None
+        return seconds
+    try:
+        when = parsedate_to_datetime(text)
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+    if when is None:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    remaining = when.timestamp() - _now()
+    if not math.isfinite(remaining):
+        return None
+    # HTTP-date: a date already in the past means "retry now".
+    return max(0.0, remaining)
+
+
+def _rate_limit_delay(response: httpx.Response, attempt: int, waited: float) -> float | None:
+    """Seconds to wait before retry ``attempt`` (0-based) of a 429, or None.
+
+    ``waited`` is the time this call has already spent waiting on 429s. None
+    means the retry-wait budget (:data:`RATE_LIMIT_MAX_TOTAL_WAIT`) does not
+    admit another wait: the caller must surface the throttling instead of
+    retrying early (which the server forbade) or waiting past the budget.
+    """
+    headers = response.headers if response.headers is not None else {}
+    delay = _parse_retry_after(headers.get("Retry-After"))
+    if delay is None:
+        delay = min(RATE_LIMIT_BACKOFF_BASE * (2 ** attempt), RATE_LIMIT_BACKOFF_CAP)
+    if waited + delay > RATE_LIMIT_MAX_TOTAL_WAIT:
+        return None
+    return delay
+
+
+# Marker set on a logo row that ``create_logo`` RESOLVED instead of created
+# (PR #1014 review item 1). Absent on a freshly created row.
+LOGO_REUSED_KEY = "ecm_reused"
+
+
+def _mark_logo_reused(row: dict) -> dict:
+    marked = dict(row)
+    marked[LOGO_REUSED_KEY] = True
+    return marked
+
+
+def logo_was_reused(row) -> bool:
+    """True when ``create_logo`` returned an existing row rather than creating one."""
+    return bool(isinstance(row, dict) and row.get(LOGO_REUSED_KEY))
+
+
+def strip_logo_reuse_marker(row):
+    """Return ``row`` without the internal reuse marker (for API responses)."""
+    if isinstance(row, dict) and LOGO_REUSED_KEY in row:
+        return {key: value for key, value in row.items() if key != LOGO_REUSED_KEY}
+    return row
+
+
+def _classify_logo_create_failure(response: httpx.Response) -> str:
+    """Safe, bounded classification of a failed logo POST (never the body).
+
+    The body can echo the submitted URL, which may carry provider credentials,
+    so only a fixed vocabulary is ever logged or raised: ``duplicate_url``,
+    ``validation``, ``server_error`` or ``error``.
+    """
+    status = response.status_code
+    if status == 400:
+        try:
+            body = response.json()
+        except Exception:  # noqa: BLE001 - classification only
+            body = None
+        if isinstance(body, dict):
+            url_errors = body.get("url")
+            if isinstance(url_errors, list) and any(
+                "exist" in str(item).lower() for item in url_errors
+            ):
+                return "duplicate_url"
+        return "validation"
+    if status >= 500:
+        return "server_error"
+    return "error"
+
+
+# The connection pool. httpx ignores ``AsyncClient(limits=...)`` once a
+# transport is passed, so these go to the socket-layer transport that
+# ``SSRFPinnedTransport`` builds (bead 8mpbh). Every connection the pool may
+# open is kept alive between requests: with fewer, each burst of concurrent
+# requests closed the extras on release and reopened them on the next burst,
+# about one TCP connection per request (bead r7glh). Idle ones still close
+# after ``keepalive_expiry``.
+_POOL_MAX_CONNECTIONS = 20
+_POOL_LIMITS = httpx.Limits(
+    max_connections=_POOL_MAX_CONNECTIONS,
+    max_keepalive_connections=_POOL_MAX_CONNECTIONS,
+    keepalive_expiry=5.0,
+)
+
+
+def _socket_transport(verify: bool = True) -> httpx.AsyncHTTPTransport:
+    return httpx.AsyncHTTPTransport(limits=_POOL_LIMITS, verify=verify)
+
+
+class _TimeoutDefault:
+    """Distinguish an omitted timeout from explicitly unbounded None."""
+
+
+_CLIENT_TIMEOUT_DEFAULT = _TimeoutDefault()
+
+
 class DispatcharrClient:
     """API client for Dispatcharr with JWT authentication."""
 
-    def __init__(self, settings: DispatcharrSettings):
+    def __init__(self, settings: DispatcharrSettings, *, verify: bool = True):
+        """Build a client for ``settings.url``.
+
+        ``verify=False`` skips TLS certificate verification: only for a
+        cross-instance sync target marked insecure, whose caller writes the
+        per-cycle audit row (``tasks.dbas_sync_client``). Self-heal rebuilds
+        with the same setting.
+        """
         self.settings = settings
+        self._tls_verify = verify
         from log_utils import register_sensitive_values_from_object
 
         register_sensitive_values_from_object(settings.model_dump())
         self.base_url = self.settings.url.rstrip("/")
         self.access_token: Optional[str] = None
         self.refresh_token: Optional[str] = None
-        self._client = httpx.AsyncClient(
-            timeout=30.0,
-            limits=httpx.Limits(
-                max_connections=20,
-                max_keepalive_connections=5,
-                keepalive_expiry=5.0,
-            ),
-        )
+        # Pool bookkeeping (xc5l9). ``_client`` is always the live httpx client;
+        # requests read it once, synchronously, and hold a lease on that object
+        # until their exchange (including any clean-up) has finished.
+        self._leases: dict[httpx.AsyncClient, int] = {}
+        # Retired client -> timer that force-closes it at the grace ceiling.
+        self._retired: dict[httpx.AsyncClient, asyncio.TimerHandle] = {}
+        self._pool_timeout_streak = 0
+        self._last_pool_self_heal: Optional[float] = None
+        # Set by close(): a swap must not build a pool nobody will close.
+        self._closing = False
+        # True from a connect-time outbound refusal until a request passes the
+        # policy again: the bandwidth poll would otherwise log a WARNING per
+        # request for as long as the address is refused (bead wgxmj).
+        self._outbound_refused = False
+        http = self._build_http_client()
+        self._client = http
+        # The client and transport this object built. Self-heal only rebuilds a
+        # client it can reproduce faithfully: once a caller swaps in its own
+        # client or transport (tests inject mock transports), a rebuild would
+        # silently drop it.
+        self._owned_client = http
+        self._owned_transport = getattr(http, "_transport", None)
         # Lock to prevent multiple concurrent authentication attempts
         # This prevents race conditions when many requests arrive simultaneously
         self._auth_lock = asyncio.Lock()
+
+    def _build_http_client(self) -> httpx.AsyncClient:
+        """Build the httpx client: the one constructor and self-heal both use.
+
+        Bead 8mpbh: the Dispatcharr URL is checked on Save, but a name can
+        resolve differently later (DNS rebinding), so every request resolves
+        once under the live outbound mode, checks every address, and connects
+        to the checked one with the hostname kept for SNI, certificate
+        verification and ``Host:``. Pooled keep-alive connections to that
+        address are reused. With a transport given, httpx no longer reads the
+        ``HTTP(S)_PROXY`` environment variables. The socket layer carries the
+        pool limits and this client's TLS verification setting.
+        """
+        verify = getattr(self, "_tls_verify", True)
+        return httpx.AsyncClient(
+            timeout=30.0,
+            transport=SSRFPinnedTransport(inner_factory=lambda: _socket_transport(verify)),
+        )
+
+    async def _http_call(
+        self, call: Callable[[httpx.AsyncClient], Awaitable[_T]]
+    ) -> _T:
+        """Run one HTTP exchange on the live client, cancellation-safely.
+
+        Every outbound call goes through here. The live client is read and
+        leased in one synchronous step, so a concurrent self-heal swap either
+        happens before (this call uses the new client) or after (the old client
+        stays open until this lease is released). The lease is released by the
+        child task itself, after httpcore's clean-up, not by the caller.
+        """
+        http = self._client
+        self._leases[http] = self._leases.get(http, 0) + 1
+
+        async def exchange() -> _T:
+            # The streak reset lives here, in the child, so an exchange that
+            # finishes after its caller was cancelled still counts.
+            try:
+                result = await call(http)
+            except SSRFError:
+                # Refused before the pool was asked for a connection: this
+                # says nothing about the pool either way.
+                raise
+            except httpx.PoolTimeout:
+                # A holder may have assigned this request a fresh connection
+                # in the same pass as its pool deadline fired.
+                _prune_orphaned_connections(http)
+                raise
+            except Exception:
+                # Any other failure (read timeout, connect error, ...) came
+                # after the pool granted a slot, so the pool is serving.
+                self._note_slot_granted(http)
+                _prune_orphaned_connections(http)
+                raise
+            except BaseException:
+                # Cancelled: possibly after the pool built a connection for
+                # this request but before it ran (see the prune's docstring).
+                # Synchronous on purpose: a cancelled scope fails any await.
+                _prune_orphaned_connections(http)
+                raise
+            else:
+                self._note_slot_granted(http)
+                return result
+            finally:
+                self._release_lease(http)
+
+        try:
+            result = await _run_cancel_safe(exchange)
+        except httpx.HTTPStatusError as exc:
+            _tag_dispatcharr_request(exc.request)
+            raise
+        except httpx.PoolTimeout:
+            self._note_pool_timeout(http)
+            raise
+        except OutboundRefusedError:
+            raise
+        except SSRFError as exc:
+            raise self._outbound_refusal(exc) from exc
+        if self._outbound_refused:
+            self._outbound_refused = False
+            logger.info(
+                "[DISPATCHARR] Requests are no longer refused by the outbound address policy"
+            )
+        if isinstance(result, httpx.Response):
+            # A later raise_for_status() on it then names Dispatcharr (rd8k1).
+            _tag_dispatcharr_request(result.request)
+        return result
+
+    def _outbound_refusal(self, exc: SSRFError) -> OutboundRefusedError:
+        """Log a connect-time outbound-policy refusal; return the error to raise.
+
+        The log keeps the chokepoint's reason (host and address) for the
+        operator, scrubbed of registered credentials; the raised message is
+        fixed text (bead 8mpbh). The first refusal of a run is a WARNING and
+        the repeats are DEBUG, until a request succeeds (bead wgxmj).
+        """
+        if self._outbound_refused:
+            logger.debug(
+                "[DISPATCHARR] Request refused before connecting again: %s",
+                redact_exception_text(exc),
+            )
+        else:
+            self._outbound_refused = True
+            logger.warning(
+                "[DISPATCHARR] Request refused before connecting: %s "
+                "(repeats are logged at debug level until a request succeeds)",
+                redact_exception_text(exc),
+            )
+        return OutboundRefusedError("Dispatcharr", exc)
+
+    def _note_slot_granted(self, http: httpx.AsyncClient) -> None:
+        if http is self._client:
+            self._pool_timeout_streak = 0
+
+    def _release_lease(self, http: httpx.AsyncClient) -> None:
+        remaining = self._leases.get(http, 0) - 1
+        if remaining > 0:
+            self._leases[http] = remaining
+            return
+        self._leases.pop(http, None)
+        if http in self._retired:
+            self._close_retired(http)
+
+    def _note_pool_timeout(self, http: httpx.AsyncClient) -> None:
+        # Timeouts from a client already swapped out say nothing about the
+        # live pool.
+        if http is not self._client:
+            return
+        self._pool_timeout_streak += 1
+        if self._pool_timeout_streak >= POOL_SELF_HEAL_THRESHOLD:
+            self._self_heal_pool(_monotonic())
+
+    def _self_heal_pool(self, now: float) -> None:
+        """Swap in a fresh httpx client. Synchronous, so it cannot interleave."""
+        if self._closing:
+            return
+        if (
+            self._last_pool_self_heal is not None
+            and now - self._last_pool_self_heal < POOL_SELF_HEAL_COOLDOWN_SECONDS
+        ):
+            return
+        if (
+            self._client is not self._owned_client
+            or getattr(self._owned_client, "_transport", None) is not self._owned_transport
+        ):
+            logger.debug("[DISPATCHARR] Pool self-heal skipped: client was replaced after construction")
+            return
+        old = self._owned_client
+        streak = self._pool_timeout_streak
+        fresh = self._build_http_client()
+        self._client = fresh
+        self._owned_client = fresh
+        self._owned_transport = getattr(fresh, "_transport", None)
+        self._last_pool_self_heal = now
+        self._pool_timeout_streak = 0
+        loop = asyncio.get_running_loop()
+        self._retired[old] = loop.call_later(
+            RETIRED_CLIENT_GRACE_SECONDS, self._force_close_retired, old
+        )
+        leases = self._leases.get(old, 0)
+        occupancy = _pool_occupancy(old)
+        if occupancy is None:
+            active = holding = waiting = "unknown"
+        else:
+            active, waiting = occupancy
+            holding = max(0, leases - waiting)
+        logger.warning(
+            "[DISPATCHARR] Connection pool stopped serving requests (%d pool timeouts in a row); "
+            "replaced it with a fresh pool. Old pool: %s active connection(s), %s request(s) holding a "
+            "connection, %s waiting for one; more active connections than holders means connections "
+            "leaked. In-flight requests finish on the old pool before it closes.",
+            streak, active, holding, waiting,
+        )
+        if old not in self._leases:
+            self._close_retired(old)
+
+    def _close_retired(self, http: httpx.AsyncClient) -> None:
+        handle = self._retired.pop(http, None)
+        if handle is not None:
+            handle.cancel()
+        _spawn(http.aclose())
+
+    def _force_close_retired(self, http: httpx.AsyncClient) -> None:
+        if http not in self._retired:
+            return
+        logger.warning(
+            "[DISPATCHARR] Closing a replaced connection pool with %d request(s) still in flight after %.0fs",
+            self._leases.get(http, 0), RETIRED_CLIENT_GRACE_SECONDS,
+        )
+        self._close_retired(http)
+
+    async def ping(self) -> httpx.Response:
+        """GET the Dispatcharr base URL, for the readiness probe.
+
+        Any response, including a 4xx, means Dispatcharr is up. Goes through the
+        same cancellation-safe path as every other request, because the
+        readiness probe bounds it with ``asyncio.wait_for``.
+
+        Returns:
+            The upstream response, whatever its status.
+
+        Raises:
+            httpx.HTTPError: the request failed at the transport level.
+        """
+        return await self._http_call(lambda http: http.request("GET", self.base_url))
 
     @property
     def _uses_api_key(self) -> bool:
@@ -305,13 +1569,34 @@ class DispatcharrClient:
         """Authenticate and obtain JWT tokens."""
         logger.debug("[DISPATCHARR] Authenticating to Dispatcharr at %s", self.base_url)
         try:
-            response = await self._client.post(
-                f"{self.base_url}/api/accounts/token/",
-                json={
-                    "username": self.settings.username,
-                    "password": self.settings.password,
-                },
-            )
+            waited = 0.0
+            for attempt in range(RATE_LIMIT_MAX_RETRIES + 1):
+                response = await self._http_call(lambda http: http.post(
+                    f"{self.base_url}/api/accounts/token/",
+                    json={
+                        "username": self.settings.username,
+                        "password": self.settings.password,
+                    },
+                ))
+                if response.status_code != 429:
+                    break
+                if attempt >= RATE_LIMIT_MAX_RETRIES:
+                    raise _rate_limited_error(response)
+                delay = _rate_limit_delay(response, attempt, waited)
+                if delay is None:
+                    logger.warning(
+                        "[DISPATCHARR] Login rate limited (429); Retry-After exceeds the %.0fs wait budget, giving up",
+                        RATE_LIMIT_MAX_TOTAL_WAIT,
+                    )
+                    raise _rate_limited_error(
+                        response, f"Retry-After exceeds the {RATE_LIMIT_MAX_TOTAL_WAIT:.0f}s wait budget",
+                    )
+                logger.warning(
+                    "[DISPATCHARR] Login rate limited (429); retrying in %.1fs (attempt %d/%d)",
+                    delay, attempt + 1, RATE_LIMIT_MAX_RETRIES,
+                )
+                waited += delay
+                await _sleep(delay)
             response.raise_for_status()
             data = response.json()
             self.access_token = data["access"]
@@ -324,7 +1609,9 @@ class DispatcharrClient:
             logger.error("[DISPATCHARR] Authentication failed - status: %s", e.response.status_code)
             raise
         except Exception as e:
-            logger.exception("[DISPATCHARR] Authentication error: %s", e)
+            # Type only, as at the request boundary: login error text and its
+            # traceback can carry the credentials or the full request URL.
+            logger.error("[DISPATCHARR] Authentication error: %s", type(e).__name__)
             raise
 
     async def _refresh_access_token(self) -> None:
@@ -335,10 +1622,11 @@ class DispatcharrClient:
             return
 
         logger.debug("[DISPATCHARR] Refreshing access token")
-        response = await self._client.post(
+        refresh_token = self.refresh_token
+        response = await self._http_call(lambda http: http.post(
             f"{self.base_url}/api/accounts/token/refresh/",
-            json={"refresh": self.refresh_token},
-        )
+            json={"refresh": refresh_token},
+        ))
         if response.status_code == 200:
             data = response.json()
             self.access_token = data["access"]
@@ -372,6 +1660,12 @@ class DispatcharrClient:
         request, so it passes ``retry_on_401=False`` and takes the 401 as its
         answer. Ordinary callers leave it on: they hold a long-lived client
         whose access token legitimately expires mid-session.
+
+        An omitted timeout inherits the HTTPX client's configured timeout
+        (30s by default), except EPG grid requests which default to 120s.
+        Explicit floats, httpx.Timeout objects, and None (unbounded) survive
+        both token-refresh and rate-limit retries. These are transport-phase
+        budgets, not a total deadline covering authentication and retries.
         """
         # Clear-text-logging hygiene (bead 0i2vt.13): NEVER log ``path`` at any
         # sink in this method. ``path`` is attacker-influenced/credential-tainted
@@ -400,36 +1694,74 @@ class DispatcharrClient:
         else:
             headers["Authorization"] = f"Bearer {self.access_token}"
 
-        # Use extended timeout for EPG grid endpoint (large channel counts)
-        request_timeout = kwargs.pop("timeout", None)
-        if request_timeout is None and path == "/api/epg/grid/":
+        # Omit the keyword to inherit HTTPX's client default. Explicit None
+        # disables timeouts, including on the EPG grid endpoint.
+        if "timeout" not in kwargs and path == "/api/epg/grid/":
             request_timeout = 120.0  # 2 minutes for filtered EPG grid data
+            kwargs["timeout"] = request_timeout
             logger.debug("[DISPATCHARR] Using extended timeout (%ss) for EPG grid request", request_timeout)
 
         try:
-            response = await self._client.request(
-                method,
-                f"{self.base_url}{path}",
-                headers=headers,
-                timeout=request_timeout,
-                **kwargs,
-            )
-
-            # If unauthorized in JWT mode, try refreshing token and retry.
-            # In api-key mode a 401 is terminal (the key is invalid or revoked),
-            # and callers that opted out of the retry take the 401 as terminal
-            # too rather than risk a rate-limited re-login (see the docstring).
-            if response.status_code == 401 and not self._uses_api_key and retry_on_401:
-                logger.debug("[DISPATCHARR] Got 401, refreshing token and retrying: %s", method)
-                await self._refresh_access_token()
-                headers["Authorization"] = f"Bearer {self.access_token}"
-                response = await self._client.request(
-                    method,
-                    f"{self.base_url}{path}",
-                    headers=headers,
-                    timeout=request_timeout,
-                    **kwargs,
+            waited = 0.0
+            attempt = 0
+            # At most one token refresh per rate-limit attempt (the historical
+            # contract: a 401 triggers a refresh and ONE re-issue).
+            refreshed_this_attempt = False
+            # ONE request call site. The 401 re-issue and the 429 retry both
+            # loop back here instead of duplicating the outbound call, so the
+            # request URL has exactly one sink for static analysis and one
+            # place to reason about (PR #1010 review; CodeQL alert 2034).
+            while True:
+                url = f"{self.base_url}{path}"
+                response = await self._http_call(
+                    lambda http: http.request(method, url, headers=headers, **kwargs)
                 )
+
+                # If unauthorized in JWT mode, try refreshing token and retry.
+                # In api-key mode a 401 is terminal (the key is invalid or revoked),
+                # and callers that opted out of the retry take the 401 as terminal
+                # too rather than risk a rate-limited re-login (see the docstring).
+                if (
+                    response.status_code == 401
+                    and not self._uses_api_key
+                    and retry_on_401
+                    and not refreshed_this_attempt
+                ):
+                    logger.debug("[DISPATCHARR] Got 401, refreshing token and retrying: %s", method)
+                    await self._refresh_access_token()
+                    headers["Authorization"] = f"Bearer {self.access_token}"
+                    refreshed_this_attempt = True
+                    continue
+
+                # Rate limited: back off and retry (GH #1009). Exhausting the
+                # budget raises an HTTPStatusError carrying the 429 so callers
+                # can tell "upstream rejected this before applying it" from
+                # other failures.
+                if response.status_code != 429:
+                    break
+                if attempt >= RATE_LIMIT_MAX_RETRIES:
+                    logger.warning(
+                        "[DISPATCHARR] Rate limited (429) on %s after %d retries; giving up",
+                        method, RATE_LIMIT_MAX_RETRIES,
+                    )
+                    raise _rate_limited_error(response)
+                delay = _rate_limit_delay(response, attempt, waited)
+                if delay is None:
+                    logger.warning(
+                        "[DISPATCHARR] Rate limited (429) on %s; Retry-After exceeds the %.0fs wait budget, giving up",
+                        method, RATE_LIMIT_MAX_TOTAL_WAIT,
+                    )
+                    raise _rate_limited_error(
+                        response, f"Retry-After exceeds the {RATE_LIMIT_MAX_TOTAL_WAIT:.0f}s wait budget",
+                    )
+                logger.warning(
+                    "[DISPATCHARR] Rate limited (429) on %s; retrying in %.1fs (attempt %d/%d)",
+                    method, delay, attempt + 1, RATE_LIMIT_MAX_RETRIES,
+                )
+                waited += delay
+                await _sleep(delay)
+                attempt += 1
+                refreshed_this_attempt = False
 
             if response.status_code >= 400:
                 logger.warning("[DISPATCHARR] API request failed: %s - status: %s", method, response.status_code)
@@ -440,10 +1772,9 @@ class DispatcharrClient:
         except Exception as e:
             # Log only the exception TYPE name -- never the exception object or
             # ``str(e)``. An httpx error's text can embed the full request URL
-            # (with query params/credentials), so logging ``e`` here would leak
-            # exactly what CodeQL flags. Method + exception type is enough to
-            # triage; ``logger.exception`` still attaches the traceback.
-            logger.exception("[DISPATCHARR] API request error: %s - %s", method, type(e).__name__)
+            # (with query params/credentials). Keep this low-level boundary
+            # type-only; logger.exception would append the raw traceback.
+            logger.error("[DISPATCHARR] API request error: %s - %s", method, type(e).__name__)
             raise
 
     # -------------------------------------------------------------------------
@@ -517,6 +1848,8 @@ class DispatcharrClient:
             "PATCH", f"/api/channels/channels/{channel_id}/", json=data
         )
         response.raise_for_status()
+        if "epg_data_id" in data:
+            _invalidate_epg_match_cache()
         return response.json()
 
     async def create_channel(self, data: dict) -> dict:
@@ -532,6 +1865,8 @@ class DispatcharrClient:
             # Include response body in exception for better error handling
             error_body = response.text
             raise Exception(f"Channel creation failed: {response.status_code} - {error_body}")
+        if data.get("epg_data_id") is not None:
+            _invalidate_epg_match_cache()
         return response.json()
 
     async def delete_channel(self, channel_id: int) -> None:
@@ -540,6 +1875,8 @@ class DispatcharrClient:
             "DELETE", f"/api/channels/channels/{channel_id}/"
         )
         response.raise_for_status()
+        # A deleted channel can leave a cached shared-EPG-link group behind.
+        _invalidate_epg_match_cache()
 
     async def assign_channel_numbers(
         self, channel_ids: list[int], starting_number: Optional[float] = None
@@ -849,7 +2186,10 @@ class DispatcharrClient:
         # conflicts.
         rows_by_group: dict = {}
         total_groups_found = 0
-        for account in accounts:
+        # The locked 'custom' account's rows mark a group as user-owned, not
+        # provider-served; as the lowest id it would otherwise win the
+        # collapse (bead enhancedchannelmanager-dfg1k).
+        for account in provider_m3u_accounts(accounts):
             channel_groups = account.get("channel_groups", [])
             total_groups_found += len(channel_groups)
             logger.info("[DISPATCHARR]   Account %s: %s has %s channel_groups", account.get('id'), account.get('name'), len(channel_groups))
@@ -928,11 +2268,12 @@ class DispatcharrClient:
         # groups can redirect into the same effective target and carry different
         # selections. Bucket the already-collapsed raw groups by that effective
         # target, then stamp every participant so no representative can write.
-        from services.event_sync_preflight import resolve_effective_master_group_id
+        from services.event_sync_preflight import effective_group_resolver
 
+        resolve_effective = effective_group_resolver(all_settings)
         by_effective: dict[int, list[int]] = {}
         for gid in all_settings:
-            effective_gid = resolve_effective_master_group_id(all_settings, gid)
+            effective_gid = resolve_effective(gid)
             by_effective.setdefault(effective_gid, []).append(gid)
 
         for effective_gid, source_gids in by_effective.items():
@@ -1010,7 +2351,7 @@ class DispatcharrClient:
         """
         accounts = await self.get_m3u_accounts()
         by_pair: dict = {}
-        for account in accounts:
+        for account in provider_m3u_accounts(accounts):
             for setting in account.get("channel_groups", []):
                 channel_group_id = setting.get("channel_group")
                 if channel_group_id:
@@ -1267,31 +2608,89 @@ class DispatcharrClient:
         response.raise_for_status()
         return response.json()
 
-    async def create_logo(self, data: dict) -> dict:
-        """Create a new logo.
+    async def create_logo(self, data: dict, *, precheck: bool = True) -> dict:
+        """Create a logo, or return the existing row that already has its URL.
 
-        Returns the created logo, or raises an exception with the response body
-        if creation fails (e.g., logo already exists).
+        Dispatcharr's ``POST /api/channels/logos/`` answers 400 when a logo
+        with the same ``url`` already exists, and logo rows outlive the
+        channels that used them. A planned channel-pipeline commit replays a
+        recorded ``create_logo`` verbatim, so one stale row from an earlier
+        event cycle turned the whole replay into a 502 with zero writes. The
+        method is therefore idempotent on ``url``: an existing row is resolved
+        before the POST (unless ``precheck`` is False because the caller has
+        already established the URL is absent from the catalog), and again
+        after a 400 (the row can appear in between).
+
+        **Created versus reused is preserved.** A reused row is returned with
+        :data:`LOGO_REUSED_KEY` set to True (test with :func:`logo_was_reused`);
+        a freshly created row never carries the key. Callers whose contract
+        depends on ownership must check it: the DBAS logo importer ledgers a
+        created logo for compensating delete and counts it as created, and a
+        reused row must do neither (PR #1014 review item 1). The pipeline
+        executor and ``POST /api/channels/logos`` only need the id.
+
+        Raises an exception naming the status and a classification of the
+        failure when the POST fails and no row with that URL can be found.
+        The upstream response body is never logged or included: it can echo
+        the logo URL, which may carry provider credentials.
         """
+        url = data.get("url") if isinstance(data, dict) else None
+        if url and precheck:
+            existing = await self._find_logo_by_url_quietly(url)
+            if existing is not None:
+                return _mark_logo_reused(existing)
         response = await self._request("POST", "/api/channels/logos/", json=data)
+        if response.status_code == 400 and url:
+            existing = await self._find_logo_by_url_quietly(url)
+            if existing is not None:
+                logger.info(
+                    "[DISPATCHARR] Logo create returned 400; reusing existing logo id=%s",
+                    existing.get("id"),
+                )
+                return _mark_logo_reused(existing)
         if response.status_code >= 400:
-            # Include response body in exception for better error handling
-            error_body = response.text
-            raise Exception(f"Logo creation failed: {response.status_code} - {error_body}")
+            kind = _classify_logo_create_failure(response)
+            logger.warning(
+                "[DISPATCHARR] Logo creation failed: status %s (%s)",
+                response.status_code, kind,
+            )
+            raise Exception(f"Logo creation failed: {response.status_code} ({kind})")
         return response.json()
 
+    async def _find_logo_by_url_quietly(self, url: str) -> Optional[dict]:
+        """``find_logo_by_url`` for the create path: a lookup failure must not
+        mask the create's own outcome, so it logs and reports "not found"."""
+        try:
+            return await self.find_logo_by_url(url)
+        except Exception as exc:  # noqa: BLE001 - best-effort pre-check
+            logger.warning(
+                "[DISPATCHARR] Logo lookup by URL failed: %s", type(exc).__name__
+            )
+            return None
+
     async def upload_logo_file(self, name: str, filename: str,
-                               content: bytes, content_type: str) -> dict:
+                               content: bytes, content_type: str,
+                               *, overwrite: bool = False) -> dict:
         """Upload a logo image file directly to Dispatcharr.
 
         Uses the /api/channels/logos/upload/ multipart endpoint so the file
         is stored and served by Dispatcharr, not ECM.
+
+        Dispatcharr 0.30+ refuses with 409 when ``/data/logos/<filename>``
+        already exists, unless ``overwrite`` is sent; that refusal raises
+        :class:`LogoFileExistsError`. Older servers ignore the field and
+        replace the file. The field is sent only when ``overwrite`` is True.
         """
+        form = {"name": name}
+        if overwrite:
+            form["overwrite"] = "true"
         response = await self._request(
             "POST", "/api/channels/logos/upload/",
             files={"file": (filename, content, content_type)},
-            data={"name": name},
+            data=form,
         )
+        if response.status_code == 409:
+            raise LogoFileExistsError(filename)
         if response.status_code >= 400:
             error_body = response.text
             raise Exception(f"Logo upload failed: {response.status_code} - {error_body}")
@@ -1302,6 +2701,7 @@ class DispatcharrClient:
         logo_id: int,
         *,
         timeout: Optional[float] = None,
+        failure_log_level: int = logging.WARNING,
     ) -> Optional[bytes]:
         """Fetch ONE logo's image BYTES from Dispatcharr's cache endpoint.
 
@@ -1322,6 +2722,11 @@ class DispatcharrClient:
             logo_id: The Dispatcharr logo id.
             timeout: Maximum total seconds for authentication, request, and any
                 401 retry. ``None`` uses the client's normal request timeout.
+            failure_log_level: Level for the error-status log line. The DBAS
+                backup passes ``logging.DEBUG`` when it probes a logo whose url
+                Dispatcharr is not expected to serve (bead …-260mc), so an
+                expected 404 per logo does not flood the log; it logs one
+                summary count instead. The request itself is unchanged.
 
         Returns:
             The image bytes, or ``None`` when the upstream returned any error
@@ -1345,7 +2750,8 @@ class DispatcharrClient:
             raise TimeoutError from e
         if response.status_code >= 400:
             # Never log the url or the body: both can carry a path or a token.
-            logger.warning(
+            logger.log(
+                failure_log_level,
                 "[DISPATCHARR] Logo image fetch failed for id=%s: status %s",
                 logo_id, response.status_code,
             )
@@ -1525,7 +2931,10 @@ class DispatcharrClient:
                 await self.refresh_epg_source(source["id"])
                 refreshed.append(source["name"])
             except Exception as e:
-                logger.error("[DISPATCHARR] EPG refresh failed for %s: %s", source['name'], e)
+                logger.error(
+                    "[DISPATCHARR] EPG refresh failed for %s: %s",
+                    source['name'], redact_exception_text(e),
+                )
                 errors.append(source['name'])
 
         if errors:
@@ -1680,36 +3089,45 @@ class DispatcharrClient:
             headers["Authorization"] = f"Bearer {self.access_token}"
         headers["Accept-Encoding"] = "identity"
 
-        async def send() -> httpx.Response:
-            request = self._client.build_request(
+        async def read_bounded(http: httpx.AsyncClient, *, allow_refresh: bool):
+            # Send, read, and close happen inside one leased, cancellation-safe
+            # exchange (xc5l9): a streamed response is exactly where a stray
+            # cancellation strands a pool slot.
+            request = http.build_request(
                 "GET", f"{self.base_url}{path}", headers=headers, params=params
             )
-            return await self._client.send(request, stream=True)
+            response = await http.send(request, stream=True)
+            try:
+                if allow_refresh and response.status_code == 401:
+                    return None
+                response.raise_for_status()
+                content_encoding = response.headers.get("Content-Encoding", "").strip()
+                if content_encoding and content_encoding.lower() != "identity":
+                    raise ValueError(
+                        "Dispatcharr EPG response used unexpected Content-Encoding"
+                    )
+                body = bytearray()
+                async for chunk in response.aiter_bytes():
+                    if len(body) + len(chunk) > max_bytes:
+                        raise ValueError(
+                            f"Dispatcharr EPG response exceeds {max_bytes} bytes"
+                        )
+                    body.extend(chunk)
+                return bytes(body)
+            finally:
+                await response.aclose()
 
-        response = await send()
-        if response.status_code == 401 and not self._uses_api_key:
-            await response.aclose()
+        body = await self._http_call(
+            lambda http: read_bounded(http, allow_refresh=not self._uses_api_key)
+        )
+        if body is None:
             await self._refresh_access_token()
             headers["Authorization"] = f"Bearer {self.access_token}"
-            response = await send()
-        try:
-            response.raise_for_status()
-            content_encoding = response.headers.get("Content-Encoding", "").strip()
-            if content_encoding and content_encoding.lower() != "identity":
-                raise ValueError(
-                    "Dispatcharr EPG response used unexpected Content-Encoding"
-                )
-            body = bytearray()
-            async for chunk in response.aiter_bytes():
-                if len(body) + len(chunk) > max_bytes:
-                    raise ValueError(
-                        f"Dispatcharr EPG response exceeds {max_bytes} bytes"
-                    )
-                body.extend(chunk)
-            # Parsing occurs only after the bounded stream is complete.
-            return await run_cpu_bound(json.loads, bytes(body))
-        finally:
-            await response.aclose()
+            body = await self._http_call(
+                lambda http: read_bounded(http, allow_refresh=False)
+            )
+        # Parsing occurs only after the bounded stream is complete.
+        return await run_cpu_bound(json.loads, body)
 
     async def get_epg_data_by_id(self, data_id: int) -> dict:
         """Get a single EPG data entry by ID."""
@@ -1863,12 +3281,25 @@ class DispatcharrClient:
     # -------------------------------------------------------------------------
 
     async def get_users(self) -> list:
-        """Get all Dispatcharr user accounts."""
+        """Get all Dispatcharr user accounts.
+
+        Each row's ``custom_properties.xc_password`` (and ``api_key``) is
+        registered with the log scrubber (bead gb50p). Usernames are not: they
+        name accounts on this instance, and restore notes name users by them.
+        """
         response = await self._request("GET", "/api/accounts/users/")
         response.raise_for_status()
-        return response.json()
+        users = response.json()
+        from log_utils import register_secret_values_from_object
 
-    async def get_current_user(self) -> dict:
+        register_secret_values_from_object(users)
+        return users
+
+    async def get_current_user(
+        self,
+        timeout: float | httpx.Timeout | None | _TimeoutDefault = _CLIENT_TIMEOUT_DEFAULT,
+        retry_on_401: bool = True,
+    ) -> dict:
         """Return the AUTH SUBJECT of the credentials in use.
 
         Reads ``/api/accounts/users/me/`` — the user that the configured
@@ -1884,8 +3315,16 @@ class DispatcharrClient:
         same; ``_request`` attaches the right credential). Raises on a non-2xx
         response: the importer MUST NOT proceed without a confirmed operator
         identity (fail closed rather than guess).
+
+        The connection test also reads it, for ``user_level`` (bead lkckr). It
+        passes a short ``timeout`` and ``retry_on_401=False``, as for
+        :meth:`get_version`, so the check cannot spend one of Dispatcharr's
+        3/min logins. The body carries the user's ``api_key``: never log it.
         """
-        response = await self._request("GET", "/api/accounts/users/me/")
+        kwargs = {} if timeout is _CLIENT_TIMEOUT_DEFAULT else {"timeout": timeout}
+        response = await self._request(
+            "GET", "/api/accounts/users/me/", retry_on_401=retry_on_401, **kwargs
+        )
         response.raise_for_status()
         return response.json()
 
@@ -2014,12 +3453,23 @@ class DispatcharrClient:
             if not (isinstance(spec, dict) and spec.get("readOnly") is True)
         }
 
-    async def get_channel_stats(self) -> dict:
+    async def get_channel_stats(
+        self, *, timeout: Optional[float] = None, retry_on_401: bool = True,
+    ) -> dict:
         """Get status of all active channels.
 
         Returns summary including active channels, client counts, bitrates, etc.
+        A failure is sorted by :func:`classify_live_status_failure`.
+
+        Args:
+            timeout: Transport timeout in seconds; None inherits the client's.
+            retry_on_401: Passed to :meth:`_request`. The connection test turns
+                it off so a refused page cannot spend a login.
         """
-        response = await self._request("GET", "/proxy/ts/status")
+        kwargs = {} if timeout is None else {"timeout": timeout}
+        response = await self._request(
+            "GET", LIVE_STATUS_PATH, retry_on_401=retry_on_401, **kwargs,
+        )
         response.raise_for_status()
         return response.json()
 
@@ -2033,7 +3483,9 @@ class DispatcharrClient:
         return response.json()
 
     async def get_version(
-        self, timeout: Optional[float] = None, retry_on_401: bool = True
+        self,
+        timeout: float | httpx.Timeout | None | _TimeoutDefault = _CLIENT_TIMEOUT_DEFAULT,
+        retry_on_401: bool = True,
     ) -> dict:
         """Return Dispatcharr's self-reported version.
 
@@ -2044,20 +3496,19 @@ class DispatcharrClient:
         undeterminable version means, and for the connection test that is
         "stay silent".
 
-        ``timeout`` is forwarded to :meth:`_request` as a per-request override.
-        The connection test passes a short one (5s): the operator is watching a
-        button spin, and an advisory is never worth making them wait for. Note
-        that ``timeout=None`` means "no override supplied", and ``_request``
-        forwards that ``None`` straight to httpx — which reads it as *no
-        timeout*, not "use the client default" (pre-existing, tracked as
-        ``enhancedchannelmanager-6imr3``). Every caller today passes a value.
+        Omitting timeout inherits the HTTPX client's configured timeout
+        (30s by default). An explicit float or httpx.Timeout overrides its
+        transport-phase budgets; explicit None disables them. This is not
+        a total operation deadline. The connection test passes a short override
+        (5s) because an advisory is not worth a long wait.
 
         ``retry_on_401=False`` forbids :meth:`_request`'s refresh-and-retry
         branch, which can otherwise spend one of Dispatcharr's 3/min logins.
         Best-effort callers pass it; see :meth:`_request`.
         """
+        kwargs = {} if timeout is _CLIENT_TIMEOUT_DEFAULT else {"timeout": timeout}
         response = await self._request(
-            "GET", "/api/core/version/", timeout=timeout, retry_on_401=retry_on_401
+            "GET", "/api/core/version/", retry_on_401=retry_on_401, **kwargs
         )
         response.raise_for_status()
         return response.json()
@@ -2083,14 +3534,16 @@ class DispatcharrClient:
         response.raise_for_status()
         return response.json()
 
-    async def stop_channel(self, channel_id: int) -> dict:
+    async def stop_channel(self, channel_id: int | str) -> dict:
         """Stop a channel and release all associated resources."""
+        channel_id = validate_stop_identifier(channel_id)
         response = await self._request("POST", f"/proxy/ts/stop/{channel_id}")
         response.raise_for_status()
         return response.json() if response.content else {"success": True}
 
-    async def stop_client(self, channel_id: int) -> dict:
+    async def stop_client(self, channel_id: int | str) -> dict:
         """Stop a specific client connection."""
+        channel_id = validate_stop_identifier(channel_id)
         response = await self._request("POST", f"/proxy/ts/stop_client/{channel_id}")
         response.raise_for_status()
         return response.json() if response.content else {"success": True}
@@ -2241,14 +3694,14 @@ class DispatcharrClient:
         response = await self._request("DELETE", f"{_RECORDINGS_PATH}{recording_id}/")
         response.raise_for_status()
 
-    async def get_core_settings(self) -> dict:
-        """Get Dispatcharr's core/global settings as a key->value mapping.
+    async def get_core_settings(self) -> list:
+        """Get Dispatcharr's core/global settings as a bare list of rows.
 
         WARNING (DBAS restore, enhancedchannelmanager-0i2vt.13): the response can
         carry credential/instance-identity material (API keys, auth config). The
         caller (settings_agents importer) MUST sanitize before logging/reporting.
-        Returns the raw mapping; callers normalize a list-of-{key,value} response
-        into a dict themselves.
+        Returns the raw list of {id, key, name, value} records; callers that need
+        a key/value mapping normalize it themselves (recorded against 0.28.2).
         """
         response = await self._request("GET", _CORE_SETTINGS_PATH)
         response.raise_for_status()
@@ -2391,7 +3844,13 @@ class DispatcharrClient:
     # -------------------------------------------------------------------------
 
     async def close(self) -> None:
-        """Close the HTTP client."""
+        """Close the HTTP client, and any replaced one still draining."""
+        self._closing = True
+        retired = list(self._retired)
+        for http in retired:
+            self._retired.pop(http).cancel()
+        for http in retired:
+            await http.aclose()
         await self._client.aclose()
 
 

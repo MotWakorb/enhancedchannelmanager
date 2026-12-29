@@ -1,0 +1,157 @@
+{
+  "_comment": "Shared sync-target base-URL comparison vectors (bead ev1y8). Asserted by BOTH frontend/src/utils/outboundBaseUrl.test.ts (syncTargetBaseUrlKey) and backend/tests/routers/test_ev1y8_sync_target_secret_destination.py (routers.settings.sync_target_base_url_key), so the sync target edit form asks for the secrets exactly when the update sees a new base URL. 'key' is what the comparison uses: scheme and host lower-cased (an IPv6 zone after % kept as typed), userinfo and port as typed, the path without trailing slashes, then any query and fragment; null when the URL is refused as malformed or its authority is not ASCII. Generated from the Python function; change a vector here and both suites must still pass.",
+  "vectors": [
+    {
+      "input": "https://b.example.com",
+      "key": "https://b.example.com"
+    },
+    {
+      "input": "https://b.example.com/",
+      "key": "https://b.example.com"
+    },
+    {
+      "input": "https://b.example.com///",
+      "key": "https://b.example.com"
+    },
+    {
+      "input": "HTTPS://B.Example.COM",
+      "key": "https://b.example.com"
+    },
+    {
+      "input": "https://B.example.com:8443/Dispatcharr/",
+      "key": "https://b.example.com:8443/Dispatcharr"
+    },
+    {
+      "input": "https://b.example.com/dispatcharr",
+      "key": "https://b.example.com/dispatcharr"
+    },
+    {
+      "input": "https://b.example.com/dispatcharr/",
+      "key": "https://b.example.com/dispatcharr"
+    },
+    {
+      "input": "https://b.example.com/Dispatcharr",
+      "key": "https://b.example.com/Dispatcharr"
+    },
+    {
+      "input": "https://b.example.com/a/b/",
+      "key": "https://b.example.com/a/b"
+    },
+    {
+      "input": "https://Admin:Secret@B.example.com/x",
+      "key": "https://Admin:Secret@b.example.com/x"
+    },
+    {
+      "input": "https://b.example.com@evil.example.net/x",
+      "key": "https://b.example.com@evil.example.net/x"
+    },
+    {
+      "input": "http://[::1]:9191/x/",
+      "key": "http://[::1]:9191/x"
+    },
+    {
+      "input": "http://[FE80::1]/",
+      "key": "http://[fe80::1]"
+    },
+    {
+      "input": "https://b.example.com/x?y=1",
+      "key": "https://b.example.com/x?y=1"
+    },
+    {
+      "input": "https://b.example.com/x/?y=1#frag",
+      "key": "https://b.example.com/x?y=1#frag"
+    },
+    {
+      "input": "https://b.example.com/x?",
+      "key": "https://b.example.com/x"
+    },
+    {
+      "input": "https://b.example.com/x#",
+      "key": "https://b.example.com/x"
+    },
+    {
+      "input": "https://b.example.com#a?b",
+      "key": "https://b.example.com#a?b"
+    },
+    {
+      "input": "  https://b.example.com/x",
+      "key": "https://b.example.com/x"
+    },
+    {
+      "input": "https://b.exa\tmple.com/x\n/",
+      "key": "https://b.example.com/x"
+    },
+    {
+      "input": "https://b.example.com:99999",
+      "key": null
+    },
+    {
+      "input": "ftp://b.example.com",
+      "key": null
+    },
+    {
+      "input": "b.example.com/x",
+      "key": null
+    },
+    {
+      "input": "https:///x",
+      "key": null
+    },
+    {
+      "input": "",
+      "key": null
+    },
+    {
+      "input": "https://b.example.com/x;p=1",
+      "key": "https://b.example.com/x;p=1"
+    },
+    {
+      "input": "https://b\u00e9.example.com/x",
+      "key": null
+    },
+    {
+      "input": "https://B\u00c9.example.com",
+      "key": null
+    },
+    {
+      "input": "https://b.example.com\\x",
+      "key": "https://b.example.com\\x"
+    },
+    {
+      "input": "https://evil.example.net\\@b.example.com",
+      "key": "https://evil.example.net\\@b.example.com"
+    },
+    {
+      "input": "http://[FE80::1%25ETH0]:9191/x/",
+      "key": "http://[fe80::1%25ETH0]:9191/x"
+    },
+    {
+      "input": "http://[FE80::1%eth0]/",
+      "key": "http://[fe80::1%eth0]"
+    },
+    {
+      "input": "http://[fe80::1%]/",
+      "key": null
+    },
+    {
+      "input": "http://[FE80::1%25ETH0]",
+      "key": "http://[fe80::1%25ETH0]"
+    },
+    {
+      "input": "https://b.example.com/x@y",
+      "key": "https://b.example.com/x@y"
+    },
+    {
+      "input": "https://u@b.example.com/x@y/",
+      "key": "https://u@b.example.com/x@y"
+    },
+    {
+      "input": "http://b.example.com",
+      "key": "http://b.example.com"
+    },
+    {
+      "input": "https://b.example.com/x?y=1#Top",
+      "key": "https://b.example.com/x?y=1#Top"
+    }
+  ]
+}

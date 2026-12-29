@@ -41,6 +41,10 @@ The right-hand group is not covered by **Cancel** or **Discard**. If you merge t
 
 One small exception worth knowing about **Set Logo from M3U** and **Set Logo from EPG**: the *assignment* to the channel is staged, but the logo record itself is added to your Logo Manager library straight away. Discarding the session leaves the channel's logo untouched and leaves the new artwork behind as an unused entry. Clean those up with Logo Manager's **Unused only** filter.
 
+### Renumber a selection
+
+Choose **Renumber** on the selection toolbar and enter a starting number. If channels you did not select already sit inside the new range, the dialog lists them and offers **Shift & Renumber**, which moves them past the end of the range. They go to the next numbers **no other channel holds**: a number above the range that is already taken is skipped rather than shared, so shifting never creates a duplicate for **Apply All** to refuse. A number one of the moving channels is leaving counts as free.
+
 ### Import channels from a CSV file
 
 1. Enter **Edit Mode**, then open **More actions** (⋮) above the Channels panel and choose **Import CSV**.

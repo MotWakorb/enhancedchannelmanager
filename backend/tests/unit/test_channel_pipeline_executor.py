@@ -7,6 +7,9 @@ and streams with proper rollback tracking.
 from types import SimpleNamespace
 from unittest.mock import MagicMock, AsyncMock, patch
 import asyncio
+from copy import deepcopy
+import json
+from pathlib import Path
 import pytest
 
 from channel_number import is_valid_channel_number
@@ -67,6 +70,449 @@ class TestActionResult:
         assert result.success is False
         assert result.error == "API connection failed"
 
+
+class TestProviderChannelNumber:
+    @staticmethod
+    def _provider_fixture_stream() -> StreamContext:
+        """Load the sanitized provider-number response fixture.
+
+        Repository history does not establish how the response was captured.
+        """
+        fixture_path = (
+            Path(__file__).parents[1]
+            / "fixtures"
+            / "dispatcharr_stream_provider_channel_number.json"
+        )
+        return StreamContext.from_dispatcharr_stream(json.loads(fixture_path.read_text()))
+
+    @staticmethod
+    def _executor() -> tuple[ActionExecutor, AsyncMock]:
+        client = MagicMock()
+        client.update_channel = AsyncMock()
+        client.create_channel = AsyncMock(
+            return_value={"id": 9, "name": "FloRacing", "channel_number": 20174}
+        )
+        executor = ActionExecutor(
+            client,
+            existing_channels=[
+                {"id": 1, "name": "FloRacing", "channel_number": 7, "streams": [39491]}
+            ],
+        )
+        return executor, client
+
+    @pytest.mark.parametrize("dry_run", [True, False])
+    def test_set_channel_number_resolves_provider_fixture_number(self, dry_run):
+        executor, client = self._executor()
+        exec_ctx = ExecutionContext(dry_run=dry_run)
+        exec_ctx.current_channel_id = 1
+
+        result = asyncio.get_event_loop().run_until_complete(executor.execute(
+            {"type": "set_channel_number", "value": "{provider_channel_number}"},
+            self._provider_fixture_stream(),
+            exec_ctx,
+        ))
+
+        assert result.success is True
+        assert result.modified is True
+        assert executor._channel_by_id[1]["channel_number"] == 20174
+        if dry_run:
+            client.update_channel.assert_not_awaited()
+            assert result.description == "Would set channel number to 20174"
+        else:
+            client.update_channel.assert_awaited_once_with(1, {"channel_number": 20174})
+            assert result.description == "Set channel number to 20174"
+
+    @pytest.mark.parametrize(
+        ("provider_number", "expected_success", "expected_error"),
+        [
+            (None, True, None),
+            (0, False, "Provider channel number is invalid"),
+            (0.0, False, "Provider channel number is invalid"),
+            (-1, False, "Provider channel number is invalid"),
+            ("20174", False, "Provider channel number is invalid"),
+        ],
+    )
+    @pytest.mark.parametrize("dry_run", [True, False])
+    def test_set_channel_number_does_not_fallback_for_missing_or_invalid_provider_number(
+        self, provider_number, expected_success, expected_error, dry_run
+    ):
+        executor, client = self._executor()
+        stream = self._provider_fixture_stream()
+        stream.stream_chno = provider_number
+        exec_ctx = ExecutionContext(dry_run=dry_run)
+        exec_ctx.current_channel_id = 1
+
+        result = asyncio.get_event_loop().run_until_complete(executor.execute(
+            {"type": "set_channel_number", "value": "{provider_channel_number}"},
+            stream,
+            exec_ctx,
+        ))
+
+        assert result.success is expected_success
+        assert result.skipped is True
+        assert result.error == expected_error
+        assert executor._channel_by_id[1]["channel_number"] == 7
+        client.update_channel.assert_not_awaited()
+
+    @pytest.mark.parametrize("dry_run", [True, False])
+    def test_create_channel_uses_provider_channel_number(self, dry_run):
+        executor, client = self._executor()
+
+        result = asyncio.get_event_loop().run_until_complete(executor.execute(
+            {
+                "type": "create_channel",
+                "name_template": "{stream_name}",
+                "channel_number": "{provider_channel_number}",
+            },
+            self._provider_fixture_stream(),
+            ExecutionContext(dry_run=dry_run),
+        ))
+
+        assert result.success is True
+        if dry_run:
+            client.create_channel.assert_not_awaited()
+            assert "(#20174)" in result.description
+        else:
+            assert client.create_channel.await_args.args[0]["channel_number"] == 20174
+
+    @pytest.mark.parametrize("dry_run", [True, False])
+    def test_create_channel_skips_when_provider_channel_number_is_missing(self, dry_run):
+        executor, client = self._executor()
+        stream = self._provider_fixture_stream()
+        stream.stream_chno = None
+
+        result = asyncio.get_event_loop().run_until_complete(executor.execute(
+            {
+                "type": "create_channel",
+                "name_template": "{stream_name} New",
+                "channel_number": "{provider_channel_number}",
+            },
+            stream,
+            ExecutionContext(dry_run=dry_run),
+        ))
+
+        assert result.success is True
+        assert result.skipped is True
+        assert "provider channel number is missing" in result.description.lower()
+        client.create_channel.assert_not_awaited()
+
+    @pytest.mark.parametrize("dry_run", [True, False])
+    @pytest.mark.parametrize("occupied_by_current_channel", [True, False])
+    def test_set_channel_number_preserves_provider_number_on_collision(
+        self, dry_run, occupied_by_current_channel
+    ):
+        executor, client = self._executor()
+        if occupied_by_current_channel:
+            executor._channel_by_id[1]["channel_number"] = 20174
+        else:
+            occupied = {
+                "id": 2,
+                "name": "Other",
+                "channel_number": 20174,
+                "streams": [],
+                "auto_created": True,
+            }
+            executor.existing_channels.append(occupied)
+            executor._channel_by_id[2] = occupied
+        executor._mark_channel_number_used(20174)
+        exec_ctx = ExecutionContext(dry_run=dry_run)
+        exec_ctx.current_channel_id = 1
+
+        result = asyncio.get_event_loop().run_until_complete(executor.execute(
+            {"type": "set_channel_number", "value": "{provider_channel_number}"},
+            self._provider_fixture_stream(),
+            exec_ctx,
+        ))
+
+        assert result.success is True
+        assert executor._channel_by_id[1]["channel_number"] == 20174
+        if occupied_by_current_channel:
+            assert result.skipped is True
+            client.update_channel.assert_not_awaited()
+            assert result.description == "Channel number is already 20174; action skipped"
+        elif dry_run:
+            client.update_channel.assert_not_awaited()
+            assert result.description == "Would set channel number to 20174"
+        else:
+            client.update_channel.assert_awaited_once_with(1, {"channel_number": 20174})
+
+    @pytest.mark.parametrize("dry_run", [True, False])
+    def test_create_channel_preserves_provider_number_on_collision(self, dry_run):
+        executor, client = self._executor()
+        executor._mark_channel_number_used(20174)
+
+        result = asyncio.get_event_loop().run_until_complete(executor.execute(
+            {
+                "type": "create_channel",
+                "name_template": "{stream_name} New",
+                "channel_number": "{provider_channel_number}",
+            },
+            self._provider_fixture_stream(),
+            ExecutionContext(dry_run=dry_run),
+        ))
+
+        assert result.success is True
+        if dry_run:
+            client.create_channel.assert_not_awaited()
+            assert "(#20174)" in result.description
+        else:
+            assert client.create_channel.await_args.args[0]["channel_number"] == 20174
+
+    @pytest.mark.parametrize("provider_number", [None, 0, 0.0])
+    @pytest.mark.parametrize("dry_run", [True, False])
+    @pytest.mark.parametrize(
+        ("if_exists", "normalization_enabled"),
+        [
+            ("merge", False),
+            ("merge_only", False),
+            ("update", False),
+            ("skip", True),
+        ],
+        ids=["merge", "merge-only", "update", "normalization"],
+    )
+    def test_create_channel_rejects_provider_number_before_existing_channel_mutation(
+        self, if_exists, normalization_enabled, dry_run, provider_number
+    ):
+        client = MagicMock()
+        client.update_channel = AsyncMock()
+        client.create_channel = AsyncMock()
+        normalizer = MagicMock() if normalization_enabled else None
+        if normalizer is not None:
+            normalized = MagicMock(normalized="FloRacing", transformations=[])
+            normalizer.normalize.return_value = normalized
+            normalizer.extract_core_name.side_effect = lambda value: value
+            normalizer.extract_call_sign.return_value = None
+        existing = {
+            "id": 1,
+            "name": "FloRacing",
+            "channel_number": 7,
+            "streams": [100],
+            "auto_created": True,
+        }
+        executor = ActionExecutor(
+            client,
+            existing_channels=[existing],
+            normalization_engine=normalizer,
+        )
+        if normalizer is not None:
+            normalizer.reset_mock()
+        before_channel = deepcopy(executor._channel_by_id[1])
+        stream = self._provider_fixture_stream()
+        stream.stream_chno = provider_number
+        stream.logo_url = "https://example.test/logo.png"
+
+        result = asyncio.get_event_loop().run_until_complete(executor.execute(
+            {
+                "type": "create_channel",
+                "name_template": "FloRacing",
+                "channel_number": "{provider_channel_number}",
+                "if_exists": if_exists,
+            },
+            stream,
+            ExecutionContext(dry_run=dry_run),
+            normalization_group_ids=[1] if normalization_enabled else None,
+        ))
+
+        assert result.skipped is True
+        assert result.success is (provider_number is None)
+        assert executor._channel_by_id[1] == before_channel
+        client.update_channel.assert_not_awaited()
+        client.create_channel.assert_not_awaited()
+        if normalizer is not None:
+            normalizer.normalize.assert_not_called()
+
+    @pytest.mark.parametrize("action_type", ["set_channel_number", "create_channel"])
+    @pytest.mark.parametrize(
+        ("provider_number", "expected_success"),
+        [(20174.1, True), (20174.12, False)],
+    )
+    def test_provider_actions_enforce_canonical_tenths_precision(
+        self, action_type, provider_number, expected_success
+    ):
+        executor, client = self._executor()
+        stream = self._provider_fixture_stream()
+        stream.stream_chno = provider_number
+        exec_ctx = ExecutionContext()
+        action = {"type": action_type}
+        if action_type == "set_channel_number":
+            action["value"] = "{provider_channel_number}"
+            exec_ctx.current_channel_id = 1
+        else:
+            action.update({
+                "name_template": "{stream_name} New",
+                "channel_number": "{provider_channel_number}",
+            })
+
+        result = asyncio.get_event_loop().run_until_complete(
+            executor.execute(action, stream, exec_ctx)
+        )
+
+        assert result.success is expected_success
+        if expected_success and action_type == "set_channel_number":
+            client.update_channel.assert_awaited_once_with(
+                1, {"channel_number": provider_number}
+            )
+        elif expected_success:
+            assert client.create_channel.await_args.args[0]["channel_number"] == provider_number
+        else:
+            assert result.skipped is True
+            client.update_channel.assert_not_awaited()
+            client.create_channel.assert_not_awaited()
+
+    @pytest.mark.parametrize("dry_run", [True, False], ids=["preview", "live"])
+    def test_create_auto_then_provider_set_then_create_auto_has_mode_parity(self, dry_run):
+        client = MagicMock()
+        client.update_channel = AsyncMock()
+        next_id = iter([101, 102])
+        client.create_channel = AsyncMock(side_effect=lambda data: {
+            **data,
+            "id": next(next_id),
+        })
+        executor = ActionExecutor(client, existing_channels=[])
+        exec_ctx = ExecutionContext(dry_run=dry_run)
+        first = StreamContext(
+            stream_id=1, stream_name="First", m3u_account_id=1, stream_chno=2,
+        )
+        second = StreamContext(
+            stream_id=2, stream_name="Second", m3u_account_id=1,
+        )
+
+        results = [
+            asyncio.get_event_loop().run_until_complete(executor.execute(
+                {"type": "create_channel", "channel_number": "auto"},
+                first,
+                exec_ctx,
+            )),
+            asyncio.get_event_loop().run_until_complete(executor.execute(
+                {"type": "set_channel_number", "value": "{provider_channel_number}"},
+                first,
+                exec_ctx,
+            )),
+            asyncio.get_event_loop().run_until_complete(executor.execute(
+                {"type": "create_channel", "channel_number": "auto"},
+                second,
+                exec_ctx,
+            )),
+        ]
+
+        first_id, second_id = (-1, -2) if dry_run else (101, 102)
+        assert [result.success for result in results] == [True, True, True]
+        assert [result.skipped for result in results] == [False, False, False]
+        assert executor._channel_by_id[first_id]["channel_number"] == 2
+        assert executor._channel_by_id[second_id]["channel_number"] == 3
+        assert len(exec_ctx.results) == 3
+        assert exec_ctx.channels_created == 2
+        assert exec_ctx.channels_updated == 1
+        assert exec_ctx.streams_skipped == 0
+        if dry_run:
+            client.create_channel.assert_not_awaited()
+            client.update_channel.assert_not_awaited()
+        else:
+            assert [
+                call.args[0]["channel_number"]
+                for call in client.create_channel.await_args_list
+            ] == [1, 3]
+            client.update_channel.assert_awaited_once_with(101, {"channel_number": 2})
+
+    def test_live_create_then_provider_set_is_not_suppressed_by_assignment_tracking(self):
+        client = MagicMock()
+        client.update_channel = AsyncMock()
+        client.create_channel = AsyncMock(return_value={
+            "id": 101,
+            "name": "First",
+            "channel_number": 1,
+            "streams": [1],
+        })
+        executor = ActionExecutor(client, existing_channels=[])
+        exec_ctx = ExecutionContext()
+        stream = StreamContext(
+            stream_id=1, stream_name="First", m3u_account_id=1, stream_chno=20174,
+        )
+
+        asyncio.get_event_loop().run_until_complete(executor.execute(
+            {"type": "create_channel", "channel_number": "auto"}, stream, exec_ctx,
+        ))
+        result = asyncio.get_event_loop().run_until_complete(executor.execute(
+            {"type": "set_channel_number", "value": "{provider_channel_number}"},
+            stream,
+            exec_ctx,
+        ))
+
+        assert result.modified is True
+        assert result.skipped is False
+        assert executor._channel_by_id[101]["channel_number"] == 20174
+        client.update_channel.assert_awaited_once_with(101, {"channel_number": 20174})
+
+    @pytest.mark.parametrize("dry_run", [True, False], ids=["preview", "live"])
+    def test_canonically_equal_provider_set_is_an_accounted_noop(self, dry_run):
+        executor, client = self._executor()
+        executor._channel_by_id[1]["channel_number"] = 1.2
+        exec_ctx = ExecutionContext(dry_run=dry_run)
+        exec_ctx.current_channel_id = 1
+        stream = self._provider_fixture_stream()
+        stream.stream_chno = 1.1 + 0.1
+
+        result = asyncio.get_event_loop().run_until_complete(executor.execute(
+            {"type": "set_channel_number", "value": "{provider_channel_number}"},
+            stream,
+            exec_ctx,
+        ))
+
+        assert result.success is True
+        assert result.skipped is True
+        assert result.modified is False
+        assert len(exec_ctx.results) == 1
+        assert exec_ctx.streams_skipped == 1
+        assert exec_ctx.channels_updated == 0
+        client.update_channel.assert_not_awaited()
+
+    @pytest.mark.parametrize("action_type", ["set_channel_number", "create_channel"])
+    @pytest.mark.parametrize("dry_run", [True, False], ids=["preview", "live"])
+    @pytest.mark.parametrize(
+        ("provider_number", "expected_success"),
+        [
+            (None, True),
+            (0, False),
+            (-1, False),
+            ("2", False),
+            (2.12, False),
+        ],
+        ids=["missing", "zero", "negative", "numeric-string", "unsupported-precision"],
+    )
+    def test_invalid_provider_action_has_one_accounted_result_and_no_state_mutation(
+        self, provider_number, expected_success, dry_run, action_type
+    ):
+        executor, client = self._executor()
+        executor._channel_assigned_numbers[1] = 7
+        stream = self._provider_fixture_stream()
+        stream.stream_chno = provider_number
+        exec_ctx = ExecutionContext(dry_run=dry_run)
+        exec_ctx.current_channel_id = 1
+        action = {
+            "type": action_type,
+            "value": "{provider_channel_number}",
+            "name_template": "Never Created",
+            "channel_number": "{provider_channel_number}",
+        }
+        before_channels = deepcopy(executor._channel_by_id)
+        before_created = deepcopy(executor._created_channels)
+        before_assignments = dict(executor._channel_assigned_numbers)
+        before_occupancy = set(executor._used_channel_number_ticks)
+
+        result = asyncio.get_event_loop().run_until_complete(
+            executor.execute(action, stream, exec_ctx)
+        )
+
+        assert result.success is expected_success
+        assert result.skipped is True
+        assert exec_ctx.results == [result]
+        assert exec_ctx.streams_skipped == 1
+        assert executor._channel_by_id == before_channels
+        assert executor._created_channels == before_created
+        assert executor._channel_assigned_numbers == before_assignments
+        assert executor._used_channel_number_ticks == before_occupancy
+        client.update_channel.assert_not_awaited()
+        client.create_channel.assert_not_awaited()
 
 class TestExecutionContext:
     """Tests for ExecutionContext dataclass."""
@@ -629,6 +1075,110 @@ class TestActionExecutorCreateChannel:
         assert result.success is True
         call_args = self.client.create_channel.call_args[0][0]
         assert call_args["name"] == "ESPN News (1080p)"
+
+
+class TestCreateChannelTvgIdMode:
+    """GH #1005: create_channel.tvg_id_mode controls whether the matched
+    stream's tvg_id is copied onto a NEW channel ("inherit", the legacy
+    default) or left empty and never back-filled ("none")."""
+
+    def setup_method(self):
+        self.client = MagicMock()
+        self.client.create_channel = AsyncMock(return_value={"id": 500, "name": "Snooker 1", "streams": [301]})
+        self.client.update_channel = AsyncMock()
+        self.channels = [
+            {"id": 1, "name": "ESPN", "tvg_id": None, "channel_number": 100,
+             "streams": [101], "auto_created": True},
+        ]
+        self.executor = ActionExecutor(
+            self.client,
+            existing_channels=self.channels,
+            existing_groups=[{"id": 1, "name": "Sports"}],
+        )
+        self.stream_ctx = StreamContext(
+            stream_id=301,
+            stream_name="Snooker 1",
+            m3u_account_id=1,
+            m3u_account_name="Provider A",
+            group_name="Sports",
+            tvg_id="BossSports.HBO Max UK.017",
+            resolution_height=1080,
+            logo_url=None,
+        )
+
+    def _run(self, action, dry_run=False):
+        return asyncio.get_event_loop().run_until_complete(
+            self.executor.execute(action, self.stream_ctx, ExecutionContext(dry_run=dry_run))
+        )
+
+    def test_default_inherits_stream_tvg_id(self):
+        """No tvg_id_mode => byte-identical to today: the stream's tvg_id is copied."""
+        result = self._run({"type": "create_channel", "name_template": "{stream_name}", "group_id": 1})
+        assert result.success is True
+        payload = self.client.create_channel.call_args[0][0]
+        assert payload["tvg_id"] == "BossSports.HBO Max UK.017"
+
+    def test_explicit_inherit_copies_stream_tvg_id(self):
+        result = self._run({"type": "create_channel", "name_template": "{stream_name}",
+                            "group_id": 1, "tvg_id_mode": "inherit"})
+        assert result.success is True
+        payload = self.client.create_channel.call_args[0][0]
+        assert payload["tvg_id"] == "BossSports.HBO Max UK.017"
+
+    def test_none_omits_tvg_id_from_create_payload(self):
+        result = self._run({"type": "create_channel", "name_template": "{stream_name}",
+                            "group_id": 1, "tvg_id_mode": "none"})
+        assert result.success is True
+        assert result.created is True
+        payload = self.client.create_channel.call_args[0][0]
+        assert "tvg_id" not in payload
+        # Everything else in the payload is untouched.
+        assert payload["name"] == "Snooker 1"
+        assert payload["streams"] == [301]
+        assert any("tvg_id left empty" in d for d in result.details)
+
+    def test_none_dry_run_simulated_channel_has_no_tvg_id(self):
+        result = self._run({"type": "create_channel", "name_template": "{stream_name}",
+                            "group_id": 1, "tvg_id_mode": "none"}, dry_run=True)
+        assert result.success is True
+        self.client.create_channel.assert_not_called()
+        simulated = self.executor._created_channels["snooker 1"]
+        assert "tvg_id" not in simulated
+        assert any("tvg_id left empty" in d for d in result.details)
+
+    def test_inherit_dry_run_simulated_channel_keeps_tvg_id(self):
+        result = self._run({"type": "create_channel", "name_template": "{stream_name}",
+                            "group_id": 1}, dry_run=True)
+        assert result.success is True
+        simulated = self.executor._created_channels["snooker 1"]
+        assert simulated["tvg_id"] == "BossSports.HBO Max UK.017"
+
+    def test_none_skips_update_backfill_of_empty_tvg_id(self):
+        """if_exists=update must NOT repopulate a tvg_id the create path left empty."""
+        self.stream_ctx.stream_name = "ESPN"  # matches existing channel with tvg_id=None
+        result = self._run({"type": "create_channel", "name_template": "{stream_name}",
+                            "if_exists": "update", "tvg_id_mode": "none"})
+        assert result.success is True
+        assert result.modified is False
+        self.client.update_channel.assert_not_called()
+        assert self.channels[0]["tvg_id"] is None
+
+    def test_inherit_update_still_backfills_empty_tvg_id(self):
+        """Regression guard: the legacy update back-fill is unchanged for inherit."""
+        self.stream_ctx.stream_name = "ESPN"
+        result = self._run({"type": "create_channel", "name_template": "{stream_name}",
+                            "if_exists": "update"})
+        assert result.success is True
+        self.client.update_channel.assert_called_once_with(1, {"tvg_id": "BossSports.HBO Max UK.017"})
+
+    def test_none_with_stream_lacking_tvg_id_adds_no_detail(self):
+        """Nothing to suppress => no noisy detail line."""
+        self.stream_ctx.tvg_id = None
+        result = self._run({"type": "create_channel", "name_template": "{stream_name}",
+                            "group_id": 1, "tvg_id_mode": "none"})
+        assert result.success is True
+        assert "tvg_id" not in self.client.create_channel.call_args[0][0]
+        assert not any("tvg_id left empty" in d for d in result.details)
 
 
 class TestCreateChannelNormalizationLookup:
@@ -1311,6 +1861,50 @@ class TestNormalizeThenMergeIdentity:
         assert len(executor._created_channels) == 1
 
 
+class TestResolveLogoIdReusesExistingRow:
+    """_resolve_logo_id looks the URL up before creating (GitHub #1013).
+
+    Dispatcharr rejects a duplicate logo URL with 400 and logo rows outlive their
+    channels. Under the planning client the create never reaches the network,
+    so the plan used to record a create_logo write whose real replay collided
+    with the stale row. Resolving first keeps the write out of the plan and
+    points the channel at the row that already exists.
+    """
+
+    def setup_method(self):
+        self.client = MagicMock()
+        self.client.get_all_m3u_group_settings = AsyncMock(return_value={})
+        self.client.create_logo = AsyncMock(return_value={"id": 2257})
+        self.executor = ActionExecutor(self.client, existing_channels=[])
+
+    def test_existing_logo_is_reused_and_nothing_is_created(self):
+        self.client.find_logo_by_url = AsyncMock(return_value={"id": 765, "url": "http://l/x.png"})
+        logo_id = asyncio.get_event_loop().run_until_complete(self.executor._resolve_logo_id("http://l/x.png", "Snooker"))
+        assert logo_id == 765
+        self.client.create_logo.assert_not_awaited()
+        self.client.find_logo_by_url.assert_awaited_once_with("http://l/x.png")
+
+    def test_unknown_logo_is_created(self):
+        self.client.find_logo_by_url = AsyncMock(return_value=None)
+        logo_id = asyncio.get_event_loop().run_until_complete(self.executor._resolve_logo_id("http://l/x.png", "Snooker"))
+        assert logo_id == 2257
+        self.client.create_logo.assert_awaited_once_with(
+            {"name": "Snooker", "url": "http://l/x.png"}, precheck=False,
+        )
+
+    def test_lookup_failure_falls_through_to_create(self):
+        self.client.find_logo_by_url = AsyncMock(side_effect=Exception("upstream hiccup"))
+        logo_id = asyncio.get_event_loop().run_until_complete(self.executor._resolve_logo_id("http://l/x.png", "Snooker"))
+        assert logo_id == 2257
+        self.client.create_logo.assert_awaited_once()
+
+    def test_resolution_is_cached_per_run(self):
+        self.client.find_logo_by_url = AsyncMock(return_value={"id": 765})
+        asyncio.get_event_loop().run_until_complete(self.executor._resolve_logo_id("http://l/x.png", "Snooker"))
+        asyncio.get_event_loop().run_until_complete(self.executor._resolve_logo_id("http://l/x.png", "Snooker 2"))
+        assert self.client.find_logo_by_url.await_count == 1
+
+
 class TestActionExecutorPropertyActions:
     """Tests for property assignment actions."""
 
@@ -1324,6 +1918,10 @@ class TestActionExecutorPropertyActions:
         self.channels = [
             {"id": 1, "name": "ESPN", "logo_url": None, "tvg_id": None, "auto_created": True},
         ]
+        self.client.get_all_m3u_group_settings = AsyncMock(return_value={})
+        self.client.get_channel = AsyncMock(side_effect=lambda channel_id: dict(
+            next(channel for channel in self.channels if channel["id"] == channel_id)
+        ))
         self.executor = ActionExecutor(
             self.client,
             existing_channels=self.channels
@@ -1518,6 +2116,78 @@ class TestActionExecutorPropertyActions:
         assert result.success is True
         self.client.update_channel.assert_called_with(1, {"stream_profile_id": 3})
 
+    def test_unassign_selected_stream_profile_only_when_it_matches(self):
+        self.channels[0]["stream_profile_id"] = 3
+        action = {"type": "unassign_profile", "target": "selected", "profile_id": 3}
+        exec_ctx = ExecutionContext()
+        exec_ctx.current_channel_id = 1
+
+        result = asyncio.get_event_loop().run_until_complete(
+            self.executor.execute(action, self.stream_ctx, exec_ctx)
+        )
+
+        assert result.success is True
+        assert result.modified is True
+        assert result.previous_state == {"stream_profile_id": 3}
+        assert exec_ctx.channels_updated == 1
+        self.client.update_channel.assert_called_with(1, {"stream_profile_id": None})
+
+    def test_unassign_selected_stream_profile_mismatch_is_noop(self):
+        self.channels[0]["stream_profile_id"] = 4
+        action = {"type": "unassign_profile", "target": "selected", "profile_id": 3}
+        exec_ctx = ExecutionContext()
+        exec_ctx.current_channel_id = 1
+
+        result = asyncio.get_event_loop().run_until_complete(
+            self.executor.execute(action, self.stream_ctx, exec_ctx)
+        )
+
+        assert result.success is True
+        assert result.modified is False
+        self.client.update_channel.assert_not_called()
+
+    def test_unassign_all_stream_profiles_requires_explicit_all(self):
+        self.channels[0]["stream_profile_id"] = 4
+        action = {"type": "unassign_profile", "target": "all"}
+        exec_ctx = ExecutionContext()
+        exec_ctx.current_channel_id = 1
+
+        result = asyncio.get_event_loop().run_until_complete(
+            self.executor.execute(action, self.stream_ctx, exec_ctx)
+        )
+
+        assert result.success is True
+        assert result.modified is True
+        self.client.update_channel.assert_called_once_with(1, {"stream_profile_id": None})
+
+    def test_unassign_stream_profile_omitted_target_does_not_broaden(self):
+        self.channels[0]["stream_profile_id"] = 4
+        action = {"type": "unassign_profile"}
+        exec_ctx = ExecutionContext()
+        exec_ctx.current_channel_id = 1
+
+        result = asyncio.get_event_loop().run_until_complete(
+            self.executor.execute(action, self.stream_ctx, exec_ctx)
+        )
+
+        assert result.success is False
+        self.client.update_channel.assert_not_called()
+
+    def test_unassign_stream_profile_dry_run_does_not_write(self):
+        self.channels[0]["stream_profile_id"] = 4
+        action = {"type": "unassign_profile", "target": "all"}
+        exec_ctx = ExecutionContext(dry_run=True)
+        exec_ctx.current_channel_id = 1
+
+        result = asyncio.get_event_loop().run_until_complete(
+            self.executor.execute(action, self.stream_ctx, exec_ctx)
+        )
+
+        assert result.success is True
+        assert result.modified is True
+        assert "Would remove" in result.description
+        self.client.update_channel.assert_not_called()
+
     def test_set_channel_number(self):
         """Set channel number."""
         action = {"type": "set_channel_number", "value": 999}  # Params at top level
@@ -1530,6 +2200,44 @@ class TestActionExecutorPropertyActions:
 
         assert result.success is True
         self.client.update_channel.assert_called_with(1, {"channel_number": 999})
+
+    def test_set_channel_number_records_the_number_it_wrote_for_rollback(self):
+        """Bead wbqlf: the rollback entity carries the number the run wrote, the
+        baseline its undo checks. The action itself is exempt from the baseline
+        check (hjtln.6): it reads nothing before writing and its write is
+        unchanged."""
+        self.channels[0]["channel_number"] = 7
+        self.client.get_channel = AsyncMock()
+        action = {"type": "set_channel_number", "value": 999}
+        exec_ctx = ExecutionContext()
+        exec_ctx.current_channel_id = 1
+
+        result = asyncio.get_event_loop().run_until_complete(
+            self.executor.execute(action, self.stream_ctx, exec_ctx)
+        )
+        exec_ctx.add_result(result)
+
+        assert result.success is True
+        self.client.get_channel.assert_not_awaited()
+        self.client.update_channel.assert_awaited_once_with(1, {"channel_number": 999})
+        assert exec_ctx.modified_entities[-1] == {
+            "type": "channel", "id": 1, "name": None,
+            "previous": {"channel_number": 7},
+            "written": {"channel_number": 999},
+        }
+
+    def test_rollback_entities_without_a_written_state_are_unchanged(self):
+        """Only results that record what they wrote gain a ``written`` key; the
+        shape of every other rollback entity is untouched."""
+        exec_ctx = ExecutionContext()
+        exec_ctx.add_result(ActionResult(
+            success=True, action_type="assign_logo", description="x",
+            entity_type="channel", entity_id=1, modified=True,
+            previous_state={"logo_url": None},
+        ))
+        assert exec_ctx.modified_entities[-1] == {
+            "type": "channel", "id": 1, "name": None, "previous": {"logo_url": None},
+        }
 
 
 class TestSortGroupAction:
@@ -2461,6 +3169,230 @@ class TestDeferredEPGAssignment:
         assert result2.success is True
         assert result2.deferred is False
         self.client.update_channel.assert_called_with(1, {"epg_data_id": 42})
+
+    # GitHub #1011: a dummy source that already has entries for OTHER channels
+    # (the steady state once a profile has been generated once) must not
+    # hard-fail assign_epg for a channel this run just created — the XMLTV
+    # cannot describe it yet. Only same-run-created channels defer; existing
+    # channels keep the no-match = failure behaviour.
+    _STALE_DUMMY_ENTRIES = [
+        {"id": 87, "tvg_id": "ecm-87", "name": "Old Event A", "epg_source": 9},
+        {"id": 88, "tvg_id": "ecm-88", "name": "Old Event B", "epg_source": 9},
+    ]
+    _DUMMY_SOURCES = [
+        {"id": 9, "name": "ECM Dummy", "url": "http://localhost:6100/api/dummy-epg/xmltv/1"}
+    ]
+
+    def _new_channel_executor(self, epg_sources=None, epg_data=None, created=True):
+        channel = {
+            "id": 5494, "name": "Snooker: Round 1", "logo_url": None,
+            "tvg_id": "BossSports.HBO Max UK.017", "auto_created": True,
+        }
+        executor = ActionExecutor(
+            self.client,
+            existing_channels=[channel],
+            epg_data=self._STALE_DUMMY_ENTRIES if epg_data is None else epg_data,
+            epg_sources=self._DUMMY_SOURCES if epg_sources is None else epg_sources,
+        )
+        if created:
+            # Mirror what _execute_create_channel records for a channel it
+            # created in this run: the name cache AND the id provenance set.
+            executor._created_channels[channel["name"].lower()] = channel
+            executor._created_channel_ids.add(channel["id"])
+        exec_ctx = ExecutionContext()
+        exec_ctx.current_channel_id = 5494
+        return executor, exec_ctx
+
+    def test_assign_epg_dummy_source_no_match_for_created_channel_defers(self):
+        """Dummy source has entries but none for a channel created this run → deferred."""
+        executor, exec_ctx = self._new_channel_executor(created=True)
+
+        result = asyncio.get_event_loop().run_until_complete(
+            executor.execute({"type": "assign_epg", "epg_id": 9}, self.stream_ctx, exec_ctx)
+        )
+
+        assert result.success is True
+        assert result.deferred is True
+        assert "Deferred" in result.description
+        assert executor._deferred_epg_assignments[0][0] == 5494
+        self.client.update_channel.assert_not_called()
+
+    def test_assign_epg_dummy_source_no_match_for_existing_channel_fails_naming_source(self):
+        """Dummy source has entries but none for a PRE-EXISTING channel → fails,
+        and the error says the dummy source has no entry for the channel yet."""
+        executor, exec_ctx = self._new_channel_executor(created=False)
+
+        result = asyncio.get_event_loop().run_until_complete(
+            executor.execute({"type": "assign_epg", "epg_id": 9}, self.stream_ctx, exec_ctx)
+        )
+
+        assert result.success is False
+        assert result.deferred is False
+        assert executor._deferred_epg_assignments == []
+        assert "no entry" in result.error.lower()
+        assert "Snooker: Round 1" in result.error
+        # Names the source, not its ID number (ly1ns).
+        assert "EPG source 'ECM Dummy'" in result.error
+        assert "source 9" not in result.error
+
+    # ---- PR #1012 review items 1, 2, 4, 5, 6 -------------------------------
+
+    def test_plan_only_run_does_not_defer_a_same_run_created_channel(self):
+        """Item 1: a planned run cannot regenerate/refresh the dummy EPG before
+        commit, so the same-run exception must NOT defer there. The action is
+        an explicit failure whose reason says why."""
+        channel = {"id": 5494, "name": "Snooker: Round 1", "logo_url": None,
+                   "tvg_id": "BossSports.HBO Max UK.017", "auto_created": True}
+        executor = ActionExecutor(
+            self.client, existing_channels=[channel],
+            epg_data=self._STALE_DUMMY_ENTRIES, epg_sources=self._DUMMY_SOURCES,
+            plan_only=True,
+        )
+        executor._created_channels[channel["name"].lower()] = channel
+        executor._created_channel_ids.add(5494)
+        exec_ctx = ExecutionContext()
+        exec_ctx.current_channel_id = 5494
+
+        result = asyncio.get_event_loop().run_until_complete(
+            executor.execute({"type": "assign_epg", "epg_id": 9}, self.stream_ctx, exec_ctx)
+        )
+        assert result.success is False
+        assert result.deferred is False
+        assert executor._deferred_epg_assignments == []
+        assert "planned run" in result.error
+        assert "Snooker: Round 1" in result.error
+        self.client.update_channel.assert_not_called()
+
+    def test_deferred_assignment_is_pinned_to_its_original_channel(self):
+        """Item 2: a later action moving current_channel_id must not redirect
+        the queued retry."""
+        executor, exec_ctx = self._new_channel_executor(created=True)
+        exec_ctx.rule_id = 7
+        exec_ctx.rule_name = "Snooker (MAX UK)"
+        result = asyncio.get_event_loop().run_until_complete(
+            executor.execute({"type": "assign_epg", "epg_id": 9}, self.stream_ctx, exec_ctx)
+        )
+        assert result.deferred is True
+        # A following create_channel in the same action sequence selects 5001.
+        exec_ctx.current_channel_id = 5001
+
+        channel_id, _action, _stream, queued_ctx = executor._deferred_epg_assignments[0]
+        assert channel_id == 5494
+        assert queued_ctx.current_channel_id == 5494
+        assert queued_ctx is not exec_ctx
+        # Item 5: the pinned copy carries the originating rule identity.
+        assert (queued_ctx.rule_id, queued_ctx.rule_name) == (7, "Snooker (MAX UK)")
+        # The copy shares the accumulators (nothing is double-counted).
+        assert queued_ctx.results is exec_ctx.results
+
+    def test_same_run_eligibility_uses_channel_ids_not_the_name_cache(self):
+        """Item 4: same-named channels in different groups overwrite each other
+        in the name cache; the earlier one must still count as created this run."""
+        first = {"id": 5000, "name": "Snooker: Round 1", "channel_group_id": 1, "auto_created": True}
+        second = {"id": 5001, "name": "Snooker: Round 1", "channel_group_id": 2, "auto_created": True}
+        executor = ActionExecutor(
+            self.client, existing_channels=[first, second],
+            epg_data=self._STALE_DUMMY_ENTRIES, epg_sources=self._DUMMY_SOURCES,
+        )
+        # What two creates leave behind: the cache keeps only the LAST one...
+        executor._created_channels["snooker: round 1"] = second
+        # ...while the id set keeps both.
+        executor._created_channel_ids.update({5000, 5001})
+
+        exec_ctx = ExecutionContext()
+        exec_ctx.current_channel_id = 5000
+        result = asyncio.get_event_loop().run_until_complete(
+            executor.execute({"type": "assign_epg", "epg_id": 9}, self.stream_ctx, exec_ctx)
+        )
+        assert result.deferred is True, result.error
+        assert executor._deferred_epg_assignments[0][0] == 5000
+
+    def test_final_retry_is_terminal_not_a_new_deferral(self):
+        """Item 6: with allow_defer=False (the Pass 5 retry) an unmatched
+        same-run channel fails explicitly and nothing is re-queued."""
+        executor, exec_ctx = self._new_channel_executor(created=True)
+        from channel_pipeline_schema import Action
+        result = asyncio.get_event_loop().run_until_complete(
+            executor._execute_assign_epg(
+                Action.from_dict({"type": "assign_epg", "epg_id": 9}),
+                self.stream_ctx, exec_ctx, allow_defer=False,
+            )
+        )
+        assert result.success is False
+        assert result.deferred is False
+        assert executor._deferred_epg_assignments == []
+        assert "even after the dummy EPG was regenerated" in result.error
+        assert "Snooker: Round 1" in result.error
+        assert result.entity_id == 5494
+
+    def test_final_retry_against_a_still_empty_source_is_terminal(self):
+        executor, exec_ctx = self._new_channel_executor(created=True, epg_data=[])
+        from channel_pipeline_schema import Action
+        result = asyncio.get_event_loop().run_until_complete(
+            executor._execute_assign_epg(
+                Action.from_dict({"type": "assign_epg", "epg_id": 9}),
+                self.stream_ctx, exec_ctx, allow_defer=False,
+            )
+        )
+        assert result.success is False and result.deferred is False
+        assert executor._deferred_epg_assignments == []
+        assert "still has no data entries" in result.error
+
+    def test_event_sync_defer_on_no_match_is_also_terminal_on_the_final_retry(self):
+        executor, exec_ctx = self._new_channel_executor(created=False)
+        from channel_pipeline_schema import Action
+        result = asyncio.get_event_loop().run_until_complete(
+            executor._execute_assign_epg(
+                Action.from_dict({"type": "assign_epg", "epg_id": 9}),
+                self.stream_ctx, exec_ctx, defer_on_no_match=True, allow_defer=False,
+            )
+        )
+        assert result.success is False and result.deferred is False
+        assert executor._deferred_epg_assignments == []
+
+    def test_create_records_id_based_provenance_live_and_dry_run(self):
+        """PR #1012 review item 4: both create paths record the created id."""
+        client = MagicMock()
+        client.create_channel = AsyncMock(return_value={"id": 500, "name": "New Channel", "streams": [201]})
+        client.update_channel = AsyncMock()
+        stream = StreamContext(stream_id=201, stream_name="New Channel", m3u_account_id=1,
+                               m3u_account_name="P", group_name="Sports", tvg_id=None,
+                               resolution_height=1080, logo_url=None)
+        live = ActionExecutor(client, existing_channels=[], existing_groups=[{"id": 1, "name": "Sports"}])
+        result = asyncio.get_event_loop().run_until_complete(
+            live.execute({"type": "create_channel", "name_template": "{stream_name}", "group_id": 1},
+                         stream, ExecutionContext(dry_run=False))
+        )
+        assert result.success is True and result.created is True
+        assert 500 in live._created_channel_ids
+
+        dry = ActionExecutor(client, existing_channels=[], existing_groups=[{"id": 1, "name": "Sports"}])
+        dry_result = asyncio.get_event_loop().run_until_complete(
+            dry.execute({"type": "create_channel", "name_template": "{stream_name}", "group_id": 1},
+                        stream, ExecutionContext(dry_run=True))
+        )
+        assert dry_result.success is True
+        assert dry._created_channels["new channel"]["id"] in dry._created_channel_ids
+
+    def test_assign_epg_non_dummy_source_no_match_for_created_channel_fails(self):
+        """A non-dummy source with no match still fails, even for a created channel."""
+        executor, exec_ctx = self._new_channel_executor(
+            epg_sources=[{"id": 5, "name": "XMLTV Provider", "url": "http://example.com/epg.xml"}],
+            epg_data=[
+                {"id": 1, "tvg_id": "other.uk", "name": "Other", "epg_source": 5},
+                {"id": 2, "tvg_id": "another.uk", "name": "Another", "epg_source": 5},
+            ],
+            created=True,
+        )
+
+        result = asyncio.get_event_loop().run_until_complete(
+            executor.execute({"type": "assign_epg", "epg_id": 5}, self.stream_ctx, exec_ctx)
+        )
+
+        assert result.success is False
+        assert result.deferred is False
+        assert result.error == "No EPG data match found"
+        assert executor._deferred_epg_assignments == []
 
 
 class TestVerifyEpgAssignments:
@@ -4027,7 +4959,8 @@ class TestManualChannelBlockVisibility:
         # description must name the blocked manual channel and the flag.
         assert result.success is False
         assert "ESPN" in result.description
-        assert "id=99" in result.description
+        # Names the channel, not its ID number (ly1ns).
+        assert "'ESPN'" in result.description and "99" not in result.description
         assert "allow_manual_channel_merge" in result.description
         assert result.entity_id == 99
 
@@ -4042,7 +4975,8 @@ class TestManualChannelBlockVisibility:
         # manual block, not the generic "no existing channel found".
         assert result.skipped is True
         assert "ESPN" in result.description
-        assert "id=99" in result.description
+        # Names the channel, not its ID number (ly1ns).
+        assert "'ESPN'" in result.description and "99" not in result.description
         assert "allow_manual_channel_merge" in result.description
 
     def test_merge_streams_tvg_id_blocked_journals_and_describes(self):
@@ -4087,7 +5021,7 @@ class TestManualChannelBlockVisibility:
         # ...but the block and its consequence are now user-visible details.
         joined = " ".join(result.details)
         assert "allow_manual_channel_merge" in joined
-        assert "id=99" in joined
+        assert "'ESPN'" in joined and "id=99" not in joined
         blocked = [e for e in executor._journal_buffer
                    if e.get("action_type") == "manual_channel_merge_blocked"]
         assert len(blocked) == 1
@@ -4320,6 +5254,205 @@ class TestNameTransformFailureVisibility:
                              rule_target_group_id=1)
         )
         assert executor._journal_buffer == []
+
+
+class TestMergeStreamsFoldMatchKey:
+    """Rule-level folding extends exact ``merge_streams target:auto`` lookup."""
+
+    @staticmethod
+    def _normalizer():
+        engine = MagicMock()
+
+        def normalize(value, group_ids=None):
+            return SimpleNamespace(normalized=value)
+
+        engine.normalize.side_effect = normalize
+        engine.extract_core_name.side_effect = lambda value: value
+        engine.extract_call_sign.return_value = None
+        return engine
+
+    @staticmethod
+    def _channel(channel_id, name, *, group_id=7, auto_created=True):
+        return {
+            "id": channel_id,
+            "name": name,
+            "streams": [],
+            "auto_created": auto_created,
+            "channel_group_id": group_id,
+        }
+
+    @staticmethod
+    def _stream(name):
+        return StreamContext(
+            stream_id=901,
+            stream_name=name,
+            m3u_account_id=1,
+            m3u_account_name="Synthetic provider",
+            group_name="Sports",
+        )
+
+    async def _merge(self, channels, stream_name, **execute_kwargs):
+        client = MagicMock()
+        client.update_channel = AsyncMock(return_value={})
+        executor = ActionExecutor(
+            client,
+            existing_channels=channels,
+            normalization_engine=self._normalizer(),
+        )
+        result = await executor.execute(
+            {"type": "merge_streams", "target": "auto"},
+            self._stream(stream_name),
+            ExecutionContext(),
+            normalization_group_ids=[41],
+            **execute_kwargs,
+        )
+        return client, result
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("stream_name", "channel_name"),
+        [("Motor Trend", "Motortrend"), ("Moto GP", "MotoGP")],
+    )
+    async def test_folded_spacing_variants_merge_when_enabled(
+        self, stream_name, channel_name
+    ):
+        client, result = await self._merge(
+            [self._channel(51, channel_name)],
+            stream_name,
+            fold_match_key=True,
+        )
+
+        assert result.success is True
+        assert result.skipped is False
+        client.update_channel.assert_awaited_once_with(51, {"streams": [901]})
+
+    @pytest.mark.asyncio
+    async def test_folded_spacing_variants_stay_unmatched_by_default(self):
+        client, result = await self._merge(
+            [self._channel(51, "Motortrend")],
+            "Motor Trend",
+        )
+
+        assert result.skipped is True
+        client.update_channel.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_exact_identity_wins_before_folded_candidates(self):
+        client, result = await self._merge(
+            [
+                self._channel(51, "Moto GP"),
+                self._channel(52, "MotoGP"),
+            ],
+            "Moto GP",
+            fold_match_key=True,
+        )
+
+        assert result.success is True
+        client.update_channel.assert_awaited_once_with(51, {"streams": [901]})
+
+    @pytest.mark.asyncio
+    async def test_ambiguous_folded_identity_skips(self):
+        client, result = await self._merge(
+            [
+                self._channel(51, "Motortrend"),
+                self._channel(52, "Motor  trend"),
+            ],
+            "Motor Trend",
+            fold_match_key=True,
+        )
+
+        assert result.skipped is True
+        client.update_channel.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_folded_candidates_are_filtered_by_rule_group_scope(self):
+        client, result = await self._merge(
+            [
+                self._channel(51, "MotoGP", group_id=7),
+                self._channel(52, "Moto  GP", group_id=8),
+            ],
+            "Moto GP",
+            fold_match_key=True,
+            rule_scope_group_id=8,
+        )
+
+        assert result.success is True
+        client.update_channel.assert_awaited_once_with(52, {"streams": [901]})
+
+    @pytest.mark.asyncio
+    async def test_manual_folded_candidate_remains_protected(self):
+        client, result = await self._merge(
+            [self._channel(51, "Motortrend", auto_created=False)],
+            "Motor Trend",
+            fold_match_key=True,
+        )
+
+        assert result.skipped is True
+        assert "allow_manual_channel_merge" in result.description
+        client.update_channel.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_manual_folded_candidate_requires_explicit_opt_in(self):
+        client, result = await self._merge(
+            [self._channel(51, "Motortrend", auto_created=False)],
+            "Motor Trend",
+            fold_match_key=True,
+            allow_manual_channel_merge=True,
+        )
+
+        assert result.success is True
+        assert result.skipped is False
+        client.update_channel.assert_awaited_once_with(51, {"streams": [901]})
+
+    @pytest.mark.asyncio
+    async def test_rename_evicts_old_folded_identity_and_keeps_numbered_base(self):
+        engine = MagicMock()
+
+        def normalize(value, group_ids=None):
+            normalized = "Discovery" if value == "Motortrend" else value
+            return SimpleNamespace(normalized=normalized, transformations=[])
+
+        engine.normalize.side_effect = normalize
+        engine.extract_core_name.side_effect = lambda value: value
+        engine.extract_call_sign.return_value = None
+        client = MagicMock()
+        client.update_channel = AsyncMock(return_value={})
+        executor = ActionExecutor(
+            client,
+            existing_channels=[self._channel(51, "4000 | Motortrend")],
+            normalization_engine=engine,
+        )
+
+        rename_result = await executor.execute(
+            {"type": "create_channel", "if_exists": "merge"},
+            StreamContext(stream_id=902, stream_name="Discovery", m3u_account_id=1),
+            ExecutionContext(),
+            normalization_group_ids=[41],
+        )
+        assert rename_result.success is True
+        assert executor._channel_by_id[51]["name"] == "4000 | Discovery"
+
+        client.update_channel.reset_mock()
+        old_name_result = await executor.execute(
+            {"type": "merge_streams", "target": "auto"},
+            self._stream("Motor Trend"),
+            ExecutionContext(),
+            normalization_group_ids=[41],
+            fold_match_key=True,
+        )
+        assert old_name_result.skipped is True
+        client.update_channel.assert_not_awaited()
+
+        new_name_result = await executor.execute(
+            {"type": "merge_streams", "target": "auto"},
+            self._stream("Dis cov ery"),
+            ExecutionContext(),
+            normalization_group_ids=[41],
+            fold_match_key=True,
+        )
+        assert new_name_result.success is True
+        assert new_name_result.skipped is False
+        client.update_channel.assert_awaited_once_with(51, {"streams": [902, 901]})
 
 
 class TestCreateChannelFoldMatchKey:
@@ -4922,6 +6055,271 @@ class TestAssignChannelProfileAction:
         assert len(results) == 1
         touched = {c.args[1] for c in self.client.update_profile_channel.call_args_list}
         assert touched == {50}
+
+
+class TestUnassignChannelProfileAction:
+    def setup_method(self):
+        self.client = MagicMock()
+        self.client.update_profile_channel = AsyncMock()
+        self.client.update_channel = AsyncMock()
+        self.client.get_all_m3u_group_settings = AsyncMock(return_value={})
+        self.client.get_channel_profiles = AsyncMock(return_value=[])
+        self.client.get_channel = AsyncMock(return_value={"id": 99, "custom_properties": {}})
+        self.stream_ctx = StreamContext(
+            stream_id=201, stream_name="ESPN2 HD", m3u_account_id=1,
+        )
+
+    def _run(self, executor, action, exec_ctx):
+        return asyncio.get_event_loop().run_until_complete(
+            executor.execute(action, self.stream_ctx, exec_ctx)
+        )
+
+    def test_selected_disables_only_explicit_profiles(self):
+        self.client.get_channel_profiles.return_value = [
+            {"id": 1, "channels": [99]},
+            {"id": 2, "channels": [99]},
+            {"id": 3, "channels": [99]},
+        ]
+        executor = ActionExecutor(
+            self.client,
+            existing_channels=[{"id": 99, "name": "ESPN2"}],
+            all_profile_ids=[1, 2, 3],
+            channel_profile_membership={99: {1, 2, 3}},
+        )
+        exec_ctx = ExecutionContext()
+        exec_ctx.current_channel_id = 99
+
+        result = self._run(executor, {
+            "type": "unassign_channel_profile",
+            "target": "selected",
+            "channel_profile_ids": [2, 3],
+        }, exec_ctx)
+
+        assert result.success is True
+        assert result.modified is True
+        assert {call.args[0]: call.args[2]["enabled"] for call in self.client.update_profile_channel.call_args_list} == {2: False, 3: False}
+        assert result.rollbackable is False
+        assert exec_ctx.channels_updated == 1
+
+    def test_all_disables_every_current_membership(self):
+        self.client.get_channel_profiles.return_value = [
+            {"id": 1, "channels": [99]},
+            {"id": 2, "channels": []},
+            {"id": 3, "channels": [99]},
+        ]
+        executor = ActionExecutor(
+            self.client,
+            existing_channels=[{"id": 99, "name": "ESPN2"}],
+            all_profile_ids=[1, 2, 3],
+            channel_profile_membership={99: {1, 3}},
+        )
+        exec_ctx = ExecutionContext()
+        exec_ctx.current_channel_id = 99
+
+        result = self._run(
+            executor,
+            {"type": "unassign_channel_profile", "target": "all"},
+            exec_ctx,
+        )
+
+        assert result.success is True
+        assert {call.args[0]: call.args[2]["enabled"] for call in self.client.update_profile_channel.call_args_list} == {1: False, 3: False}
+
+    def test_omitted_target_and_ids_fails_without_writes(self):
+        executor = ActionExecutor(self.client, all_profile_ids=[1, 2, 3])
+        exec_ctx = ExecutionContext()
+        exec_ctx.current_channel_id = 99
+
+        result = self._run(executor, {"type": "unassign_channel_profile"}, exec_ctx)
+
+        assert result.success is False
+        self.client.update_profile_channel.assert_not_called()
+
+    def test_all_fails_closed_when_profile_universe_unavailable(self):
+        self.client.get_channel_profiles.side_effect = RuntimeError("profiles unavailable")
+        executor = ActionExecutor(self.client, all_profile_ids=None)
+        exec_ctx = ExecutionContext()
+        exec_ctx.current_channel_id = 99
+
+        result = self._run(
+            executor,
+            {"type": "unassign_channel_profile", "target": "all"},
+            exec_ctx,
+        )
+
+        assert result.success is False
+        assert "unavailable" in (result.error or "").lower()
+        self.client.update_profile_channel.assert_not_called()
+
+    def test_selected_removal_fails_closed_when_membership_fetch_unavailable(self):
+        self.client.get_channel_profiles.side_effect = RuntimeError("profiles unavailable")
+        executor = ActionExecutor(
+            self.client,
+            existing_channels=[{"id": 99, "name": "ESPN2"}],
+            all_profile_ids=None,
+            channel_profile_membership={},
+        )
+        exec_ctx = ExecutionContext()
+        exec_ctx.current_channel_id = 99
+
+        result = self._run(
+            executor,
+            {"type": "unassign_channel_profile", "target": "selected", "channel_profile_ids": [2]},
+            exec_ctx,
+        )
+
+        assert result.success is False
+        self.client.update_profile_channel.assert_not_called()
+
+    def test_selected_partial_failure_reports_landed_removals(self):
+        async def update_profile(profile_id, _channel_id, _body):
+            if profile_id == 2:
+                raise RuntimeError("profile unavailable")
+
+        self.client.update_profile_channel = AsyncMock(side_effect=update_profile)
+        self.client.get_channel_profiles.return_value = [
+            {"id": 1, "channels": [99]},
+            {"id": 2, "channels": [99]},
+        ]
+        executor = ActionExecutor(
+            self.client,
+            existing_channels=[{"id": 99, "name": "ESPN2"}],
+            all_profile_ids=[1, 2],
+            channel_profile_membership={99: {1, 2}},
+        )
+        exec_ctx = ExecutionContext()
+        exec_ctx.current_channel_id = 99
+
+        result = self._run(
+            executor,
+            {"type": "unassign_channel_profile", "target": "selected", "channel_profile_ids": [1, 2]},
+            exec_ctx,
+        )
+
+        assert result.success is False
+        assert result.modified is True
+        assert result.rollbackable is False
+        assert result.error and "2" in result.error
+        assert exec_ctx.channels_updated == 1
+        assert exec_ctx.non_reversible_channel_ids == {99}
+
+    def test_dry_run_reports_scope_without_writes(self):
+        executor = ActionExecutor(
+            self.client,
+            existing_channels=[{"id": 99, "name": "ESPN2"}],
+            all_profile_ids=[1, 2, 3],
+            channel_profile_membership={99: {1, 2}},
+        )
+        exec_ctx = ExecutionContext(dry_run=True)
+        exec_ctx.current_channel_id = 99
+
+        result = self._run(
+            executor,
+            {"type": "unassign_channel_profile", "target": "selected", "channel_profile_ids": [2]},
+            exec_ctx,
+        )
+
+        assert result.success is True
+        assert result.modified is True
+        assert "selected channel profile(s) [2]" in result.description
+        self.client.update_profile_channel.assert_not_called()
+
+    def test_dry_run_updates_simulated_membership_for_sequential_actions(self):
+        executor = ActionExecutor(
+            self.client,
+            existing_channels=[{"id": 99, "name": "A"}],
+            all_profile_ids=[1, 2],
+            channel_profile_membership={99: {1, 2}},
+        )
+        exec_ctx = ExecutionContext(dry_run=True)
+        exec_ctx.current_channel_id = 99
+        action = {
+            "type": "unassign_channel_profile",
+            "target": "selected",
+            "channel_profile_ids": [2],
+        }
+
+        first = self._run(executor, action, exec_ctx)
+        second = self._run(executor, action, exec_ctx)
+
+        assert first.modified is True
+        assert second.modified is False
+        assert executor._channel_profile_membership[99] == {1}
+        self.client.get_channel_profiles.assert_not_called()
+        self.client.update_profile_channel.assert_not_called()
+
+    def test_fresh_membership_inside_lock_catches_concurrent_enable(self):
+        self.client.get_channel_profiles.return_value = [
+            {"id": 1, "channels": []},
+            {"id": 2, "channels": [99]},
+        ]
+        executor = ActionExecutor(
+            self.client,
+            existing_channels=[{"id": 99, "name": "A"}],
+            all_profile_ids=[1, 2],
+            channel_profile_membership={99: set()},
+        )
+        exec_ctx = ExecutionContext()
+        exec_ctx.current_channel_id = 99
+
+        result = self._run(executor, {
+            "type": "unassign_channel_profile",
+            "target": "selected",
+            "channel_profile_ids": [2],
+        }, exec_ctx)
+
+        assert result.success is True
+        self.client.update_profile_channel.assert_called_once_with(
+            2, 99, {"enabled": False}
+        )
+
+    def test_noop_does_not_stamp_ownership(self):
+        self.client.get_channel_profiles.return_value = [
+            {"id": 2, "channels": []},
+        ]
+        executor = ActionExecutor(
+            self.client,
+            existing_channels=[{"id": 99, "name": "A"}],
+            all_profile_ids=[2],
+            channel_profile_membership={99: {2}},
+        )
+        exec_ctx = ExecutionContext()
+        exec_ctx.current_channel_id = 99
+
+        result = self._run(executor, {
+            "type": "unassign_channel_profile",
+            "target": "selected",
+            "channel_profile_ids": [2],
+        }, exec_ctx)
+
+        assert result.success is True
+        assert result.modified is False
+        self.client.update_channel.assert_not_called()
+        self.client.update_profile_channel.assert_not_called()
+
+    def test_failed_removal_does_not_stamp_ownership(self):
+        self.client.get_channel_profiles.return_value = [
+            {"id": 2, "channels": [99]},
+        ]
+        self.client.update_profile_channel.side_effect = RuntimeError("write failed")
+        executor = ActionExecutor(
+            self.client,
+            existing_channels=[{"id": 99, "name": "A"}],
+            all_profile_ids=[2],
+            channel_profile_membership={99: {2}},
+        )
+        exec_ctx = ExecutionContext()
+        exec_ctx.current_channel_id = 99
+
+        result = self._run(executor, {
+            "type": "unassign_channel_profile",
+            "target": "selected",
+            "channel_profile_ids": [2],
+        }, exec_ctx)
+
+        assert result.success is False
+        assert result.modified is False
+        self.client.update_channel.assert_not_called()
 
 
 class TestProfileMembershipDiffOnlyWrites:

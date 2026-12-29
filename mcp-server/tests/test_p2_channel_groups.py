@@ -127,3 +127,49 @@ class TestDeleteChannelGroupHiddenVsDeleted:
         assert any(term in text.lower() for term in ["m3u", "sync", "not deleted"]), (
             f"Expected explanation (M3U/sync/not deleted) in hidden message: {text!r}"
         )
+
+
+class TestHiddenReasonIsTheAssociation:
+    """Bead enhancedchannelmanager-3ot61: the tool said "has M3U sync settings"
+    and "Remove M3U sync settings first" for a group whose association had
+    auto-sync OFF. The backend hides on ANY association, so the tool relays
+    the backend's account-naming reason instead of inventing one."""
+
+    @staticmethod
+    async def _call(delete_body):
+        mcp = _make_mcp_and_register()
+
+        async def call_endpoint_side_effect(endpoint, **kwargs):
+            if endpoint.name == "groups_delete":
+                return delete_body
+            return []
+
+        client = AsyncMock()
+        client.call_endpoint.side_effect = call_endpoint_side_effect
+        with patch("tools.channel_groups.get_ecm_client", return_value=client):
+            result = await mcp.call_tool("delete_channel_group", {"group_id": 1304})
+        return result[0][0].text
+
+    @pytest.mark.asyncio
+    async def test_non_sync_association_is_not_reported_as_sync_settings(self):
+        text = await self._call({
+            "status": "hidden",
+            "message": "Group hidden, not deleted: it is associated with M3U account 'HD Homerun'. "
+                       "Dispatcharr does not delete a group that an M3U account is associated with. "
+                       "It can be deleted once no M3U account is associated with it.",
+            "m3u_account_id": 11,
+            "m3u_account_name": "HD Homerun",
+            "auto_channel_sync": False,
+        })
+
+        assert "1304" in text
+        assert "HD Homerun" in text
+        assert "sync" not in text.lower(), text
+
+    @pytest.mark.asyncio
+    async def test_older_backend_without_a_message_falls_back_to_association_wording(self):
+        text = await self._call({"status": "hidden"})
+
+        assert "1304" in text
+        assert "M3U account" in text
+        assert "sync settings" not in text.lower(), text

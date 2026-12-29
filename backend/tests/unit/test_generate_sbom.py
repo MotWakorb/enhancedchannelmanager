@@ -12,6 +12,8 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import shutil
+import ssl
 from pathlib import Path
 from urllib.parse import parse_qsl
 
@@ -29,10 +31,59 @@ RUN npm ci
 FROM python:3.12-slim@sha256:{python} AS python-builder
 COPY --from=ghcr.io/astral-sh/uv:latest@sha256:{uv} /uv /usr/local/bin/uv
 
+FROM python:3.12-slim@sha256:{python} AS resdet-builder
+COPY scripts/generate_sbom.py scripts/build_resdet.py sbom/native-dependencies.json /tmp/
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential ca-certificates pkg-config \\
+    && rm -rf /var/lib/apt/lists/* \\
+    && python /tmp/build_resdet.py --manifest /tmp/native-dependencies.json --work-dir /tmp/resdet-work --output-dir /tmp/resdet-output
+
 FROM python:3.12-slim@sha256:{python}
 COPY --from=python-builder /opt/venv /opt/venv
 COPY --from=frontend-builder /app/frontend/dist ./static
+RUN mkdir /config
+COPY --from=resdet-builder /tmp/resdet-output/resdet /usr/local/bin/resdet
+COPY --from=resdet-builder /tmp/resdet-output/licenses/ /usr/share/doc/resdet/
+RUN test "$(resdet -V)" = "$(printf 'resdet version 2.4.3\\nlibresdet version 3.2.0\\nBuilt with image readers: Y4M')"
 """
+
+NATIVE_DEPENDENCIES = {
+    "subjects": {
+        "ecm": {
+            "packages": [
+                {
+                    "id": "resdet",
+                    "name": "resdet",
+                    "version": "2.4.3",
+                    "license": "MIT AND LGPL-2.1-only",
+                    "purl": "pkg:github/0x09/resdet@2.4.3",
+                    "build": {
+                        "commit": "1" * 40,
+                        "archiveBaseUrl": "https://example.test/resdet.tar.gz",
+                        "archiveSha256": "2" * 64,
+                        "pixelMax": 8_847_360,
+                        "y4mLimitMultiplier": 1,
+                    },
+                },
+                {
+                    "id": "kissfft",
+                    "name": "KISS FFT",
+                    "version": "131.1.0",
+                    "license": "BSD-3-Clause",
+                    "downloadLocation": (
+                        "https://example.test/resdet/tree/" + "1" * 40 + "/lib/kissfft"
+                    ),
+                    "purl": "pkg:generic/kissfft@131.1.0",
+                },
+            ],
+            "relationships": [
+                {"source": "ecm", "type": "CONTAINS", "target": "resdet"},
+                {"source": "resdet", "type": "CONTAINS", "target": "kissfft"},
+                {"source": "resdet", "type": "STATIC_LINK", "target": "kissfft"},
+            ],
+        },
+        "mcp": {"packages": [], "relationships": []},
+    }
+}
 
 MCP_DOCKERFILE = "FROM python:3.12-alpine@sha256:{alpine}\nRUN apk upgrade --no-cache\n"
 
@@ -40,6 +91,17 @@ NODE_DIGEST = "a" * 64
 PYTHON_DIGEST = "b" * 64
 UV_DIGEST = "c" * 64
 ALPINE_DIGEST = "d" * 64
+SUSE_IMAGE = (
+    "registry.opensuse.org/opensuse/tumbleweed@sha256:"
+    "c807eabd03acb6f5dfb6a23fd58ed93700d11283a255cd18184f57815e19fc55"
+)
+SUSE_HEALTHCHECK = (
+    "HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 "
+    'CMD /opt/venv/bin/python -c "import urllib.request, os; '
+    "port = os.environ.get('ECM_PORT', '6100'); "
+    "urllib.request.urlopen(f'http://localhost:{port}/api/health')\" || exit 1"
+)
+SUSE_DOCKERFILE = (ROOT / "docker/native/Dockerfile.suse").read_text(encoding="utf-8")
 BUILDKIT_INSTRUCTION_WHITESPACE = (" ", "\t", "\v", "\f", "\r")
 BUILDKIT_INSTRUCTION_WHITESPACE_IDS = (
     "space",
@@ -132,6 +194,10 @@ def tree(tmp_path: Path) -> Path:
         tmp_path / "Dockerfile",
         DOCKERFILE.format(node=NODE_DIGEST, python=PYTHON_DIGEST, uv=UV_DIGEST),
     )
+    _write(
+        tmp_path / "sbom" / "native-dependencies.json",
+        json.dumps(NATIVE_DEPENDENCIES),
+    )
     _write(tmp_path / "mcp-server" / "Dockerfile", MCP_DOCKERFILE.format(alpine=ALPINE_DIGEST))
     return tmp_path
 
@@ -141,6 +207,18 @@ def generated(sbom, tree: Path) -> Path:
     directory = tree / "sbom" / "v9.9.9"
     sbom.generate(tree, directory, "9.9.9", CREATED)
     return directory
+
+
+@pytest.fixture
+def suse_tree(tree: Path) -> Path:
+    _write(tree / "Dockerfile", SUSE_DOCKERFILE)
+    shutil.copytree(ROOT / "docker/native", tree / "docker/native")
+    shutil.copytree(ROOT / "docker/trust", tree / "docker/trust")
+    for name in ("build_native_runtime.py", "collect_native_sources.py"):
+        destination = tree / "scripts" / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / "scripts" / name, destination)
+    return tree
 
 
 # ─── The document itself ───────────────────────────────────────────────
@@ -161,6 +239,29 @@ def test_documents_are_spdx_2_3_with_purls_for_every_dependency(sbom, generated)
     assert "pkg:pypi/cryptography@50.0.0" in locators
     assert "pkg:npm/react@19.0.0" in locators
     assert "pkg:npm/vite@6.0.0" in locators
+    assert "pkg:github/0x09/resdet@2.4.3" in locators
+    assert "pkg:generic/kissfft@131.1.0" in locators
+
+
+def test_source_built_native_packages_include_licenses_sources_and_relationships(generated):
+    document = json.loads((generated / "ecm.spdx.json").read_text(encoding="utf-8"))
+    packages = {package["name"]: package for package in document["packages"]}
+
+    assert packages["resdet"]["versionInfo"] == "2.4.3"
+    assert packages["resdet"]["licenseDeclared"] == "MIT AND LGPL-2.1-only"
+    assert packages["resdet"]["downloadLocation"] == (
+        "https://example.test/resdet.tar.gz/" + "1" * 40
+    )
+    assert packages["KISS FFT"]["versionInfo"] == "131.1.0"
+    assert packages["KISS FFT"]["licenseDeclared"] == "BSD-3-Clause"
+    assert packages["KISS FFT"]["downloadLocation"].endswith("/lib/kissfft")
+    relationships = {
+        (item["spdxElementId"], item["relationshipType"], item["relatedSpdxElement"])
+        for item in document["relationships"]
+    }
+    assert ("SPDXRef-Package-ecm", "CONTAINS", "SPDXRef-Package-native-resdet-2.4.3") in relationships
+    assert ("SPDXRef-Package-native-resdet-2.4.3", "CONTAINS", "SPDXRef-Package-native-kissfft-131.1.0") in relationships
+    assert ("SPDXRef-Package-native-resdet-2.4.3", "STATIC_LINK", "SPDXRef-Package-native-kissfft-131.1.0") in relationships
 
 
 def test_the_coverage_limit_is_stated_inside_the_document(sbom, generated):
@@ -327,14 +428,22 @@ def test_scoped_npm_purl_is_canonical(sbom, generated):
 
 def test_oci_purls_are_canonical_and_use_only_supported_qualifiers(sbom, generated):
     expected = {
-        f"pkg:oci/node@sha256:{NODE_DIGEST}"
-        "?repository_url=docker.io%2Flibrary%2Fnode&tag=20-alpine",
-        f"pkg:oci/python@sha256:{PYTHON_DIGEST}"
-        "?repository_url=docker.io%2Flibrary%2Fpython&tag=3.12-slim",
-        f"pkg:oci/uv@sha256:{UV_DIGEST}"
-        "?repository_url=ghcr.io%2Fastral-sh%2Fuv&tag=latest",
-        f"pkg:oci/python@sha256:{ALPINE_DIGEST}"
-        "?repository_url=docker.io%2Flibrary%2Fpython&tag=3.12-alpine",
+        (
+            f"pkg:oci/node@sha256:{NODE_DIGEST}"
+            "?repository_url=docker.io%2Flibrary%2Fnode&tag=20-alpine"
+        ),
+        (
+            f"pkg:oci/python@sha256:{PYTHON_DIGEST}"
+            "?repository_url=docker.io%2Flibrary%2Fpython&tag=3.12-slim"
+        ),
+        (
+            f"pkg:oci/uv@sha256:{UV_DIGEST}"
+            "?repository_url=ghcr.io%2Fastral-sh%2Fuv&tag=latest"
+        ),
+        (
+            f"pkg:oci/python@sha256:{ALPINE_DIGEST}"
+            "?repository_url=docker.io%2Flibrary%2Fpython&tag=3.12-alpine"
+        ),
     }
     actual = set()
     for name in ("ecm.spdx.json", "mcp.spdx.json"):
@@ -356,7 +465,7 @@ def test_creator_identifies_the_generator_format_version(sbom, generated):
     for name in ("ecm.spdx.json", "mcp.spdx.json"):
         document = json.loads((generated / name).read_text(encoding="utf-8"))
         assert document["creationInfo"]["creators"] == [
-            "Tool: scripts/generate_sbom.py-3"
+            "Tool: scripts/generate_sbom.py-6"
         ]
 
 
@@ -410,6 +519,599 @@ def test_a_dependency_edited_without_regenerating_is_caught(sbom, tree, generate
         "fastapi==0.136.1\ncryptography==49.0.0\n",
     )
     assert sbom.verify(tree, generated, "9.9.9") == ["ecm.spdx.json", "index.json"]
+
+
+def test_a_native_dependency_omitted_without_regenerating_is_caught(sbom, tree, generated):
+    manifest = tree / "sbom" / "native-dependencies.json"
+    native = json.loads(manifest.read_text(encoding="utf-8"))
+    native["subjects"]["ecm"]["packages"].pop()
+    native["subjects"]["ecm"]["relationships"] = [
+        {"source": "ecm", "type": "CONTAINS", "target": "resdet"}
+    ]
+    _write(manifest, json.dumps(native))
+
+    with pytest.raises(sbom.SbomError, match="exact native package graph"):
+        sbom.verify(tree, generated, "9.9.9")
+
+
+@pytest.mark.parametrize("package_id", ["resdet", "kissfft"])
+def test_each_required_native_package_is_mandatory(sbom, tree, package_id):
+    manifest = tree / "sbom" / "native-dependencies.json"
+    native = json.loads(manifest.read_text(encoding="utf-8"))
+    ecm = native["subjects"]["ecm"]
+    ecm["packages"] = [item for item in ecm["packages"] if item["id"] != package_id]
+    ecm["relationships"] = [
+        item for item in ecm["relationships"]
+        if item["source"] != package_id and item["target"] != package_id
+    ]
+    _write(manifest, json.dumps(native))
+    with pytest.raises(sbom.SbomError, match="exact native package graph"):
+        sbom.render(tree, "9.9.9", CREATED)
+
+
+@pytest.mark.parametrize("edge_index", range(3))
+@pytest.mark.parametrize("mutation", ["missing", "reversed"])
+def test_each_required_native_edge_is_exact(sbom, tree, edge_index, mutation):
+    manifest = tree / "sbom" / "native-dependencies.json"
+    native = json.loads(manifest.read_text(encoding="utf-8"))
+    edges = native["subjects"]["ecm"]["relationships"]
+    if mutation == "missing":
+        edges.pop(edge_index)
+    else:
+        edge = edges[edge_index]
+        edge["source"], edge["target"] = edge["target"], edge["source"]
+    _write(manifest, json.dumps(native))
+    with pytest.raises(sbom.SbomError, match="exact native relationship graph"):
+        sbom.render(tree, "9.9.9", CREATED)
+
+
+def test_kissfft_version_is_exact(sbom, tree):
+    manifest = tree / "sbom" / "native-dependencies.json"
+    native = json.loads(manifest.read_text(encoding="utf-8"))
+    native["subjects"]["ecm"]["packages"][1]["version"] = "999"
+    native["subjects"]["ecm"]["packages"][1]["purl"] = "pkg:generic/kissfft@999"
+    _write(manifest, json.dumps(native))
+    with pytest.raises(sbom.SbomError, match="exact native package graph"):
+        sbom.render(tree, "9.9.9", CREATED)
+
+
+def test_a_native_relationship_to_an_unknown_package_is_rejected(sbom, tree):
+    manifest = tree / "sbom" / "native-dependencies.json"
+    native = json.loads(manifest.read_text(encoding="utf-8"))
+    native["subjects"]["ecm"]["relationships"].append(
+        {"source": "resdet", "type": "CONTAINS", "target": "missing"}
+    )
+    _write(manifest, json.dumps(native))
+
+    with pytest.raises(sbom.SbomError, match="unknown native package"):
+        sbom.render(tree, "9.9.9", CREATED)
+
+
+def test_a_known_subject_missing_from_the_native_manifest_is_rejected(sbom, tree):
+    manifest = tree / "sbom" / "native-dependencies.json"
+    native = json.loads(manifest.read_text(encoding="utf-8"))
+    del native["subjects"]["mcp"]
+    _write(manifest, json.dumps(native))
+
+    with pytest.raises(sbom.SbomError, match="missing known subject.*mcp"):
+        sbom.render(tree, "9.9.9", CREATED)
+
+
+def test_a_docker_only_resdet_pin_cannot_regenerate_to_green(sbom, tree):
+    dockerfile = tree / "Dockerfile"
+    dockerfile.write_text(
+        dockerfile.read_text(encoding="utf-8").replace(
+            "FROM python:3.12-slim@sha256:" + PYTHON_DIGEST + " AS resdet-builder",
+            "FROM python:3.12-slim@sha256:" + PYTHON_DIGEST + " AS resdet-builder\nARG RESDET_COMMIT=3" + "3" * 39,
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(sbom.SbomError, match="resdet-builder|malformed instruction"):
+        sbom.render(tree, "9.9.9", CREATED)
+
+
+@pytest.mark.parametrize(
+    "marker",
+    [
+        "ENV CFLAGS=-O0",
+        "ARG CC=clang",
+        "RUN ./configure --pixel-max=1",
+        "RUN make resdet",
+        "RUN python /tmp/build_resdet.py --manifest /tmp/native-dependencies.json --work-dir /tmp/resdet-work --output-dir /tmp/resdet-output",
+        "COPY replacement /tmp/resdet-output/resdet",
+    ],
+)
+def test_resdet_builder_rejects_decoys_and_overrides(sbom, tree, marker):
+    dockerfile = tree / "Dockerfile"
+    text = dockerfile.read_text(encoding="utf-8")
+    insertion = text.index("\nFROM python:3.12-slim@sha256:", text.index("AS resdet-builder"))
+    _write(dockerfile, text[:insertion] + "\n" + marker + text[insertion:])
+    with pytest.raises(sbom.SbomError, match="resdet-builder"):
+        sbom.render(tree, "9.9.9", CREATED)
+
+
+def test_resdet_builder_command_in_a_comment_is_not_an_invocation(sbom, tree):
+    dockerfile = tree / "Dockerfile"
+    text = dockerfile.read_text(encoding="utf-8")
+    command = "RUN apt-get update && apt-get install -y build-essential ca-certificates \\\n    && python /tmp/build_resdet.py --manifest /tmp/native-dependencies.json --work-dir /tmp/resdet-work --output-dir /tmp/resdet-output"
+    start = text.index("RUN apt-get update", text.index("AS resdet-builder"))
+    end = text.index("\n\nFROM ", start)
+    command = text[start:end]
+    assert command in text
+    _write(dockerfile, text.replace(command, "# " + command.replace("RUN ", "", 1)))
+    with pytest.raises(sbom.SbomError, match="resdet-builder|malformed instruction"):
+        sbom.render(tree, "9.9.9", CREATED)
+
+
+def test_final_resdet_cannot_be_replaced_after_fixed_copy(sbom, tree):
+    dockerfile = tree / "Dockerfile"
+    _write(dockerfile, dockerfile.read_text(encoding="utf-8") + "COPY replacement /usr/local/bin/resdet\n")
+    with pytest.raises(sbom.SbomError, match="final resdet artifacts"):
+        sbom.render(tree, "9.9.9", CREATED)
+
+
+def test_reviewed_suse_graph_records_one_runtime_image_and_manifest_native_graph(sbom, suse_tree):
+    tree = suse_tree
+    rendered = sbom.render(tree, "9.9.9", CREATED)
+    document = json.loads(rendered["ecm.spdx.json"])
+    suse = [p for p in document["packages"] if p["name"] == "registry.opensuse.org/opensuse/tumbleweed"]
+    assert len(suse) == 1
+    assert suse[0]["comment"].startswith("Final base image")
+    assert not any(p["name"] in {"runtime-base", "resdet-builder"} for p in document["packages"])
+    assert {p["name"] for p in document["packages"] if "native-" in p["SPDXID"]} == {
+        "resdet", "KISS FFT", "FFmpeg", "gosu",
+    }
+    directory = tree / "sbom" / "v9.9.9"
+    sbom.generate(tree, directory, "9.9.9", CREATED)
+    assert sbom.verify(tree, directory, "9.9.9") == []
+    assert sbom.audit(directory) == []
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (SUSE_IMAGE, SUSE_IMAGE.split("@")[0]),
+        (SUSE_IMAGE, SUSE_IMAGE[:-1] + "0"),
+        ("AS runtime-base", "AS Runtime-Base"),
+        ("FROM runtime-base AS resdet-builder", "FROM python-builder AS resdet-builder"),
+        ("FROM runtime-base\n", "FROM python-builder\n"),
+        ("FROM runtime-base AS python-builder", "FROM resdet-builder AS python-builder"),
+        ("AS python-builder", "AS runtime-base"),
+        ("RUN case", "ENV CFLAGS=-O0\nRUN case"),
+        ("RUN case", 'SHELL ["/bin/true"]\nRUN case'),
+        ("RUN case", "ARG PATH=/tmp\nRUN case"),
+        ("zypper --non-interactive --no-refresh update", "true || zypper --non-interactive --no-refresh update"),
+        ("/tmp/runtime-rpms/*.rpm \\\n", "ffmpeg \\\n"),
+        ("$(cat /tmp/runtime-packages.txt)", "libxml2-16"),
+        ("install --no-recommends gcc", "install --dry-run --no-recommends gcc"),
+        ("&& python3.12 /tmp/build_resdet.py", "&& python /tmp/build_resdet.py"),
+        ("COPY scripts/generate_sbom.py", "ENV CC=false\nCOPY scripts/generate_sbom.py"),
+        ("uv venv --python /usr/bin/python3.12", "uv venv"),
+        ("COPY backend/requirements.txt", "ENV PYTHONPATH=/tmp\nCOPY backend/requirements.txt"),
+        ("RUN mkdir -p /config", 'SHELL ["/bin/true"]\nRUN mkdir -p /config'),
+        ("RUN mkdir -p /config", "ENV LD_PRELOAD=/app/fake.so\nRUN mkdir -p /config"),
+        ("RUN mkdir -p /config", "ONBUILD RUN false\nRUN mkdir -p /config"),
+        ("ARG GIT_COMMIT=unknown", "ARG PATH=/tmp"),
+        ("ENV GIT_COMMIT=$GIT_COMMIT", "ENV GIT_COMMIT=$GIT_COMMIT LD_PRELOAD=/app/fake.so"),
+    ],
+)
+def test_suse_native_contract_rejects_unreviewed_inheritance_and_recipes(sbom, suse_tree, old, new):
+    tree = suse_tree
+    assert old in SUSE_DOCKERFILE
+    _write(tree / "Dockerfile", SUSE_DOCKERFILE.replace(old, new, 1))
+    with pytest.raises(sbom.SbomError):
+        sbom.render(tree, "9.9.9", CREATED)
+
+
+@pytest.mark.parametrize("extra", [
+    "COPY replacement /usr/local/bin/resdet\n",
+    "ADD replacement /usr/share/doc/resdet/\n",
+    "RUN cp /app/fake /usr/local/bin/resdet\n",
+    "ENV LD_PRELOAD=/app/fake.so\n",
+    'SHELL ["/bin/true"]\n',
+])
+def test_suse_final_artifacts_remain_immutable(sbom, suse_tree, extra):
+    tree = suse_tree
+    _write(tree / "Dockerfile", SUSE_DOCKERFILE + extra)
+    with pytest.raises(sbom.SbomError):
+        sbom.render(tree, "9.9.9", CREATED)
+
+
+@pytest.mark.parametrize("extra", [
+    "VOLUME /usr/local/bin\n",
+    'CMD ["/bin/sh"]\n',
+    "USER nobody\n",
+    "WORKDIR /usr/local/bin\n",
+    "LABEL unreviewed=true\n",
+    "ARG GIT_COMMIT=unknown\n",
+])
+def test_suse_suffix_rejects_unreviewed_postcopy_instructions(sbom, suse_tree, extra):
+    tree = suse_tree
+    _write(tree / "Dockerfile", SUSE_DOCKERFILE + extra)
+    with pytest.raises(sbom.SbomError):
+        sbom.render(tree, "9.9.9", CREATED)
+
+
+@pytest.mark.parametrize(("old", "new"), [
+    ('ENTRYPOINT ["/app/entrypoint.sh"]', 'ENTRYPOINT ["/bin/sh"]'),
+    (SUSE_HEALTHCHECK, "HEALTHCHECK NONE"),
+    ("CMD /opt/venv/bin/python", "CMD python"),
+    ("EXPOSE 6100 6143", "EXPOSE 6100"),
+    ("ENV PUID=1000\n", ""),
+    ("ENV PUID=1000\nENV PGID=1000", "ENV PGID=1000\nENV PUID=1000"),
+    ('ENTRYPOINT ["/app/entrypoint.sh"]\n', ""),
+])
+def test_suse_suffix_rejects_changed_runtime_defaults(sbom, suse_tree, old, new):
+    tree = suse_tree
+    if old == SUSE_HEALTHCHECK:
+        old = old.replace(" CMD ", " \\\n  CMD ")
+    assert old in SUSE_DOCKERFILE
+    _write(tree / "Dockerfile", SUSE_DOCKERFILE.replace(old, new, 1))
+    with pytest.raises(sbom.SbomError):
+        sbom.render(tree, "9.9.9", CREATED)
+
+
+@pytest.mark.parametrize("mutation", ["missing", "before-copy", "after-env", "duplicated"])
+def test_suse_suffix_requires_version_assertion_immediately_after_artifacts(sbom, suse_tree, mutation):
+    tree = suse_tree
+    assertion = next(line for line in SUSE_DOCKERFILE.splitlines() if line.startswith("RUN test "))
+    text = SUSE_DOCKERFILE.replace(assertion + "\n", "", 1)
+    if mutation == "before-copy":
+        marker = "COPY --from=resdet-builder /tmp/resdet-output/resdet"
+        text = text.replace(marker, assertion + "\n" + marker, 1)
+    elif mutation == "after-env":
+        text = text.replace("ENV PUID=1000\n", "ENV PUID=1000\n" + assertion + "\n", 1)
+    elif mutation == "duplicated":
+        text = SUSE_DOCKERFILE + assertion + "\n"
+    _write(tree / "Dockerfile", text)
+    with pytest.raises(sbom.SbomError):
+        sbom.render(tree, "9.9.9", CREATED)
+
+
+def test_suse_suffix_accepts_ordinary_comments_spacing_and_continuations(sbom, suse_tree):
+    tree = suse_tree
+    prefix, suffix = SUSE_DOCKERFILE.split("RUN test ", 1)
+    suffix = "RUN test " + suffix
+    spaced = "\n".join("# ordinary comment\n" + line.replace(" ", " \t ") for line in suffix.splitlines())
+    spaced = spaced.replace("HEALTHCHECK \t ", "HEALTHCHECK \\\n    ", 1)
+    _write(tree / "Dockerfile", prefix + spaced + "\n")
+    sbom.validate_resdet_docker_contract(NATIVE_DEPENDENCIES, (tree / "Dockerfile").read_text(), "Dockerfile")
+
+
+def test_legacy_debian_recipe_retains_only_its_historical_tail_checks(sbom, tree):
+    text = (tree / "Dockerfile").read_text()
+    _write(tree / "Dockerfile", text + "VOLUME /usr/local/bin\n")
+    # Historical compatibility is not a claim of full legacy tail protection.
+    sbom.validate_resdet_docker_contract(NATIVE_DEPENDENCIES, (tree / "Dockerfile").read_text(), "Dockerfile")
+
+
+def test_suse_build_recipe_cannot_run_before_manifest_copy(sbom, suse_tree):
+    tree = suse_tree
+    start = SUSE_DOCKERFILE.index("COPY scripts/generate_sbom.py")
+    end = SUSE_DOCKERFILE.index("\n\n# Retain exact sources", start)
+    copy, run = SUSE_DOCKERFILE[start:end].split("\n", 1)
+    _write(tree / "Dockerfile", SUSE_DOCKERFILE[:start] + run + "\n" + copy + SUSE_DOCKERFILE[end:])
+    with pytest.raises(sbom.SbomError):
+        sbom.render(tree, "9.9.9", CREATED)
+
+
+@pytest.mark.parametrize("stage", [
+    "frontend-builder", "native-builder", "runtime-base", "python-builder",
+    "resdet-builder", "source-builder",
+])
+@pytest.mark.parametrize("instruction", [
+    "ARG PATH=/tmp", "ENV LD_PRELOAD=/tmp/fake.so", 'SHELL ["/bin/true"]',
+    "ONBUILD COPY replacement /usr/local/bin/ffmpeg",
+])
+def test_suse_every_stage_rejects_injected_build_environment(sbom, stage, instruction):
+    marker = f"AS {stage}\n"
+    assert marker in SUSE_DOCKERFILE
+    mutant = SUSE_DOCKERFILE.replace(marker, marker + instruction + "\n", 1)
+    with pytest.raises(sbom.SbomError):
+        sbom.validate_resdet_docker_contract(NATIVE_DEPENDENCIES, mutant, "Dockerfile")
+
+
+@pytest.mark.parametrize(("old", "new"), [
+    ("FROM native-builder AS source-builder", "FROM runtime-base AS source-builder"),
+    ("--arch \"$arch\"", "--arch amd64"),
+    ("python3.12 /tmp/build_native_runtime.py", "echo python3.12 /tmp/build_native_runtime.py"),
+    ("COPY scripts/build_native_runtime.py", "COPY replacement"),
+    ("COPY docker/native/ /tmp/native/", "COPY docker/other/ /tmp/native/"),
+    ("--output-dir /tmp/native-output", "--output-dir /tmp/substitute-output"),
+    ("/tmp/native-output/runtime-rpms/", "/tmp/native-output/builder-rpms/"),
+    ("/tmp/native-output/runtime-packages.txt", "/tmp/native-output/builder-packages.txt"),
+    ("rpm --checksig /tmp/runtime-rpms/*.rpm", "true"),
+    ("rpm --import /tmp/packman.asc", "true"),
+    ("install --no-recommends /tmp/runtime-rpms/*.rpm", "install --dry-run --no-recommends /tmp/runtime-rpms/*.rpm"),
+    ("python312 python312-base shadow", "gcc python312 python312-base shadow"),
+    ("if rpm -q \"$package\"; then exit 1; fi;", "true;"),
+    ("rpm -qa --qf", "printf --"),
+    ("--check --gpgcheck --refresh", "--no-gpgcheck --refresh"),
+    ("COPY --from=native-builder /tmp/native-output/root/ /", "COPY replacement /"),
+    ("COPY --from=runtime-base /tmp/runtime-inventory.tsv", "COPY --from=native-builder /tmp/runtime-inventory.tsv"),
+    ("--inventory /tmp/runtime-inventory.tsv", "--inventory /tmp/builder-inventory.tsv"),
+    ("python3.12 /tmp/collect_native_sources.py", "echo python3.12 /tmp/collect_native_sources.py"),
+    ("--suse-key /tmp/suse.asc", "--suse-key /tmp/packman.asc"),
+    ("--packman-key /tmp/native/packman.asc", "--packman-key /tmp/suse.asc"),
+    ("/tmp/native-output/build-output.json", "/tmp/native-output/decoy.json"),
+    ("/tmp/native-output/source-files.json", "/tmp/native-output/decoy.json"),
+])
+def test_suse_native_invocation_provider_and_actual_inventory_are_canonical(sbom, old, new):
+    assert old in SUSE_DOCKERFILE
+    with pytest.raises(sbom.SbomError):
+        sbom.validate_resdet_docker_contract(
+            NATIVE_DEPENDENCIES, SUSE_DOCKERFILE.replace(old, new, 1), "Dockerfile"
+        )
+
+
+SOURCE_DELIVERY_COPIES = [
+    line for line in SUSE_DOCKERFILE.splitlines()
+    if line.startswith("COPY ") and (
+        "/usr/share/ecm/sources/" in line or "/usr/share/ecm/provenance/" in line
+        or "/usr/share/doc/ecm/python-third-party/" in line
+    )
+]
+
+
+@pytest.mark.parametrize("copy", SOURCE_DELIVERY_COPIES)
+@pytest.mark.parametrize("mutation", ["missing", "substitute", "duplicate"])
+def test_suse_delivers_each_complete_source_tree_once(sbom, copy, mutation):
+    replacement = {
+        "missing": "", "substitute": copy.replace("COPY ", "COPY replacement ", 1),
+        "duplicate": copy + "\n" + copy,
+    }[mutation]
+    with pytest.raises(sbom.SbomError):
+        sbom.validate_resdet_docker_contract(
+            NATIVE_DEPENDENCIES, SUSE_DOCKERFILE.replace(copy, replacement, 1), "Dockerfile"
+        )
+
+
+def test_suse_native_source_inputs_are_fingerprinted_and_identities_come_from_manifest(sbom, suse_tree):
+    rendered = sbom.render(suse_tree, "9.9.9", CREATED)
+    index = json.loads(rendered["index.json"])
+    expected = {path.relative_to(suse_tree).as_posix() for path in (suse_tree / "docker/native").rglob("*") if path.is_file()}
+    expected.update({"scripts/build_native_runtime.py", "scripts/collect_native_sources.py"})
+    expected.update(path.relative_to(suse_tree).as_posix() for path in (suse_tree / "docker/trust").rglob("*") if path.is_file())
+    assert expected <= index["sources"].keys()
+    for path in expected:
+        assert index["sources"][path] == "sha256:" + sbom.sha256_file(suse_tree / path)
+    manifest = json.loads((suse_tree / "docker/native/manifest.json").read_text())
+    document = json.loads(rendered["ecm.spdx.json"])
+    packages = {package["name"]: package for package in document["packages"]}
+    for key, name in (("ffmpeg", "FFmpeg"), ("gosu", "gosu")):
+        assert packages[name]["versionInfo"] == manifest[key]["version"]
+        assert packages[name]["downloadLocation"] == manifest[key]["url"]
+        assert packages[name]["checksums"] == [{"algorithm": "SHA256", "checksumValue": manifest[key]["sha256"]}]
+    manifest["gosu"]["version"] = "99.99"
+    _write(suse_tree / "docker/native/manifest.json", json.dumps(manifest))
+    changed = json.loads(sbom.render(suse_tree, "9.9.9", CREATED)["ecm.spdx.json"])
+    assert next(p for p in changed["packages"] if p["name"] == "gosu")["versionInfo"] == "99.99"
+
+
+@pytest.mark.parametrize("path", [
+    "docker/native/manifest.json", "docker/native/ffmpeg.args",
+    "docker/native/patches/CVE-2026-107696.patch", "docker/native/packman.asc",
+    "scripts/build_native_runtime.py", "scripts/collect_native_sources.py",
+    "docker/trust/emsign-ecc-root-ca-g3.pem", "docker/trust/README.md",
+])
+def test_suse_native_input_edits_invalidate_source_sbom(sbom, suse_tree, path):
+    directory = suse_tree / "sbom/v9.9.9"
+    sbom.generate(suse_tree, directory, "9.9.9", CREATED)
+    target = suse_tree / path
+    target.write_text(target.read_text() + "\n")
+    assert "index.json" in sbom.verify(suse_tree, directory, "9.9.9")
+
+
+@pytest.mark.parametrize("mutation", ["add", "remove", "symlink"])
+def test_suse_native_asset_set_cannot_change_without_invalidating_fingerprint(sbom, suse_tree, mutation):
+    directory = suse_tree / "sbom/v9.9.9"
+    sbom.generate(suse_tree, directory, "9.9.9", CREATED)
+    if mutation == "add":
+        _write(suse_tree / "docker/native/new-input.args", "--disable-network\n")
+    elif mutation == "remove":
+        (suse_tree / "docker/native/README.md").unlink()
+    else:
+        (suse_tree / "docker/native/alias.args").symlink_to("ffmpeg.args")
+        with pytest.raises(sbom.SbomError, match="must not be a symlink"):
+            sbom.verify(suse_tree, directory, "9.9.9")
+        return
+    assert "index.json" in sbom.verify(suse_tree, directory, "9.9.9")
+
+
+def test_suse_native_manifest_base_must_match_the_reviewed_graph(sbom, suse_tree):
+    path = suse_tree / "docker/native/manifest.json"
+    manifest = json.loads(path.read_text())
+    manifest["base_image"] = SUSE_IMAGE[:-1] + "0"
+    _write(path, json.dumps(manifest))
+    with pytest.raises(sbom.SbomError, match="reviewed SUSE base"):
+        sbom.render(suse_tree, "9.9.9", CREATED)
+
+
+@pytest.mark.parametrize("mutation", ["missing", "corrupt", "wrong-root", "extra-root", "symlink"])
+def test_suse_blacklist_requires_exact_certificate_bytes(sbom, suse_tree, mutation):
+    target = suse_tree / "docker/trust/emsign-ecc-root-ca-g3.pem"
+    if mutation == "missing":
+        target.unlink()
+    elif mutation == "corrupt":
+        target.write_text("not a certificate\n")
+    elif mutation == "wrong-root":
+        # A real unaffected G1 certificate must never become the blocklist entry.
+        context = ssl.create_default_context(cafile=ROOT / "docker/python-third-party/sources/certifi-2026.10.19-cacert.pem")
+        der = next(cert for cert in context.get_ca_certs(binary_form=True) if hashlib.sha256(cert).hexdigest()
+                   == "40f6af0346a99aa1cd1d555a4e9cce62c7f9634603ee406615833dc8c8d00367")
+        target.write_text(ssl.DER_cert_to_PEM_cert(der))
+    elif mutation == "extra-root":
+        target.write_text(target.read_text() * 2)
+    else:
+        original = target.read_bytes()
+        target.unlink()
+        (suse_tree / "root.pem").write_bytes(original)
+        target.symlink_to("../../root.pem")
+    with pytest.raises(sbom.SbomError):
+        sbom.render(suse_tree, "9.9.9", CREATED)
+
+
+@pytest.mark.parametrize("text", [
+    f"FROM node@sha256:{NODE_DIGEST} AS build\nFROM node@sha256:{NODE_DIGEST} AS build\n",
+    f"FROM node@sha256:{NODE_DIGEST} AS Build\nFROM build\n",
+    f"FROM node@sha256:{NODE_DIGEST} AS build ignored\nFROM build\n",
+    f"FROM node@sha256:{NODE_DIGEST} AS registry.test/evil:latest\nFROM registry.test/evil:latest\n",
+    f"FROM node@sha256:{NODE_DIGEST} AS build\nCOPY --from=build /x /x\n",
+    f"FROM node@sha256:{NODE_DIGEST}\nCOPY --from=later /x /x\nFROM node@sha256:{NODE_DIGEST} AS later\n",
+    f"FROM later AS build\nFROM node@sha256:{NODE_DIGEST} AS later\n",
+    f"# escape=`\nFROM node@sha256:{NODE_DIGEST}\n",
+])
+def test_image_parser_rejects_ambiguous_aliases_and_parser_overrides(sbom, text):
+    with pytest.raises(sbom.SbomError):
+        sbom.parse_dockerfile_images(text, "Dockerfile")
+
+
+# Fail-closed policy for BuildKit forms the generic parser does not model
+# (bead enhancedchannelmanager-uzt5e, PO decision 2026-11-29): instructions
+# and flags are allowlisted, and each form below is refused with an error that
+# names it, instead of being accepted without a complete pull inventory.
+_STAGE = f"FROM node@sha256:{NODE_DIGEST} AS build\n"
+_FLOATING = "busybox:latest"
+_PINNED = f"busybox@sha256:{UV_DIGEST}"
+
+
+@pytest.mark.parametrize(("text", "named"), [
+    # A heredoc body is file content, but a line-oriented parser reads its
+    # lines as instructions: here it fabricates stage "fake", so the later
+    # COPY looks stage-local while BuildKit pulls image "fake" from a registry.
+    # The trailing backslash joins the terminator onto a body line, so no bare
+    # "EOF" line is left to fail as malformed.
+    pytest.param(
+        _STAGE + f"RUN <<EOF\nFROM {_PINNED} AS fake\necho \\\nEOF\nFROM build\nCOPY --from=fake /x /x\n",
+        "heredoc", id="heredoc-fabricates-stage-alias",
+    ),
+    pytest.param(_STAGE + "COPY <<EOF /etc/motd\nhello \\\nEOF\n", "heredoc",
+                 id="copy-heredoc"),
+    pytest.param(_STAGE + "RUN cat <<-'EOF'\nhi \\\nEOF\n", "heredoc", id="quoted-dash-heredoc"),
+    # RUN --mount from= pulls an image unless it names an earlier stage.
+    pytest.param(_STAGE + f"RUN --mount=type=bind,from={_FLOATING},target=/m true\n",
+                 "RUN --mount from=", id="mount-from-floating-image"),
+    pytest.param(_STAGE + f"RUN --mount=type=bind,from={_PINNED},target=/m true\n",
+                 "RUN --mount from=", id="mount-from-pinned-image"),
+    pytest.param(_STAGE + f"RUN --mount=type=cache,target=/c,from={_FLOATING} true\n",
+                 "RUN --mount from=", id="cache-mount-from-image"),
+    pytest.param(_STAGE + "RUN --mount=type=bind,from=build,target=/m true\n",
+                 "RUN --mount from=", id="mount-from-own-stage"),
+    pytest.param(_STAGE + f"RUN --mount=from=later,target=/m true\nFROM {_PINNED} AS later\n",
+                 "RUN --mount from=", id="mount-from-later-stage"),
+    # ONBUILD runs its instruction in a downstream build the SBOM never sees.
+    pytest.param(_STAGE + f"ONBUILD COPY --from={_FLOATING} /x /x\n", "ONBUILD",
+                 id="onbuild-copy-from-floating"),
+    pytest.param(_STAGE + "ONBUILD RUN true\n", "ONBUILD", id="onbuild-run"),
+    # ADD fetches URLs and git repositories; nothing pins them.
+    pytest.param(_STAGE + "ADD https://example.test/a.tar.gz /a\n", "ADD", id="add-url"),
+    pytest.param(_STAGE + "ADD local.txt /local.txt\n", "ADD", id="add-local"),
+    pytest.param(_STAGE + "MAINTAINER someone\n", "MAINTAINER", id="unknown-instruction"),
+    # Quoted, escaped, split and variable COPY flags: BuildKit unquotes,
+    # unescapes, joins and expands them; this parser does not.
+    pytest.param(_STAGE + f'COPY --from="{_FLOATING}" /x /x\n', "quote", id="copy-quoted-from-value"),
+    pytest.param(_STAGE + f'COPY "--from={_FLOATING}" /x /x\n', "quote", id="copy-quoted-flag"),
+    pytest.param(_STAGE + f"COPY '--from={_PINNED}' /x /x\n", "quote", id="copy-single-quoted-flag"),
+    pytest.param(_STAGE + f"COPY \\--from={_FLOATING} /x /x\n", "escape", id="copy-escaped-flag"),
+    pytest.param(_STAGE + f"COPY --fr\\\nom={_FLOATING} /x /x\n", "--fr", id="copy-flag-split-by-continuation"),
+    pytest.param(_STAGE + f"COPY -\\\n-from={_FLOATING} /x /x\n", "'-'", id="copy-dash-split-by-continuation"),
+    pytest.param(_STAGE + f"ARG IMG={_PINNED}\nCOPY --from=$IMG /x /x\n", "variable", id="copy-variable-from"),
+    pytest.param(_STAGE + f"ARG IMG={_PINNED}\nCOPY --from=${{IMG}} /x /x\n", "variable", id="copy-braced-variable-from"),
+    pytest.param(_STAGE + "COPY --parents a /x/\n", "--parents", id="copy-unknown-flag"),
+    pytest.param(_STAGE + f"COPY --exclude=*.md --from={_FLOATING} /x /x\n", "--exclude", id="copy-flag-before-from"),
+    pytest.param(_STAGE + "RUN --security=insecure true\n", "--security", id="run-unknown-flag"),
+    pytest.param(_STAGE + f"RUN --mount=type=bind,from={_FLOATING}\\\n,target=/m true\n", "RUN --mount from=",
+                 id="mount-from-split-by-continuation"),
+    pytest.param(_STAGE + "WORKDIR --x /app\n", "WORKDIR flag", id="flag-on-flagless-instruction"),
+    pytest.param("FROM ${BASE}\n", "variable", id="from-variable"),
+    pytest.param(f'FROM "{_PINNED}"\n', "quote", id="from-quoted"),
+])
+def test_unsupported_buildkit_forms_fail_closed_with_a_named_error(sbom, text, named):
+    with pytest.raises(sbom.SbomError, match="unsupported") as raised:
+        sbom.parse_dockerfile_images(text, "Dockerfile")
+    assert named in str(raised.value)
+
+
+def test_reviewed_flags_and_stage_mounts_still_parse(sbom):
+    images = sbom.parse_dockerfile_images(
+        _STAGE
+        + "RUN --network=none --mount=type=bind,source=scripts,target=/s "
+          "--mount=type=cache,target=/root/.cache true\n"
+        + f"FROM {_PINNED} AS runtime\n"
+        + "RUN --mount=type=bind,from=build,target=/b true\n"
+        + "COPY --from=build --chown=1000:1000 --chmod=0644 --link /app /app\n"
+        + "HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 "
+          "CMD wget -q -O - http://localhost/ || exit 1\n"
+        + 'ENTRYPOINT ["/bin/sh", "-c", "echo $HOME"]\n',
+        "Dockerfile",
+    )
+    assert [(item["image"], item["role"]) for item in images] == [
+        ("busybox", "runtime"), ("node", "base"),
+    ]
+
+
+@pytest.mark.parametrize("path", ["Dockerfile", "mcp-server/Dockerfile"])
+def test_the_shipped_dockerfiles_pass_the_fail_closed_policy(sbom, path):
+    assert sbom.parse_dockerfile_images((ROOT / path).read_text(), path)
+
+
+def test_a_manifest_only_resdet_pin_divergence_cannot_regenerate_to_green(sbom, tree):
+    manifest = tree / "sbom" / "native-dependencies.json"
+    native = json.loads(manifest.read_text(encoding="utf-8"))
+    native["subjects"]["ecm"]["packages"][0]["build"]["commit"] = "3" * 40
+    _write(manifest, json.dumps(native))
+
+    with pytest.raises(sbom.SbomError, match="KISS FFT source does not match"):
+        sbom.render(tree, "9.9.9", CREATED)
+
+
+@pytest.mark.parametrize(
+    ("mutation", "message"),
+    [
+        ("relationship_type", "unsupported relationship type"),
+        ("duplicate_relationship", "duplicate native relationship"),
+        ("duplicate_package_id", "repeats native package id"),
+        ("duplicate_spdx_id", "duplicate package SPDXIDs"),
+        ("purl", "malformed purl"),
+        ("url", "malformed HTTPS URL"),
+        ("license", "unsupported SPDX license"),
+        ("checksum", "archiveSha256"),
+    ],
+)
+def test_malformed_or_duplicate_native_inventory_is_rejected(sbom, tree, mutation, message):
+    manifest = tree / "sbom" / "native-dependencies.json"
+    native = json.loads(manifest.read_text(encoding="utf-8"))
+    ecm = native["subjects"]["ecm"]
+    if mutation == "relationship_type":
+        ecm["relationships"][0]["type"] = "INVENTED"
+    elif mutation == "duplicate_relationship":
+        ecm["relationships"].append(dict(ecm["relationships"][0]))
+    elif mutation == "duplicate_package_id":
+        ecm["packages"].append(dict(ecm["packages"][0]))
+    elif mutation == "duplicate_spdx_id":
+        ecm["packages"][1]["id"] = "kissfft_"
+        for relationship in ecm["relationships"]:
+            if relationship["source"] == "kissfft":
+                relationship["source"] = "kissfft_"
+            if relationship["target"] == "kissfft":
+                relationship["target"] = "kissfft_"
+        duplicate = dict(ecm["packages"][1])
+        duplicate["id"] = "kissfft."
+        duplicate["purl"] = "pkg:generic/kissfft-alt@131.1.0"
+        ecm["packages"].append(duplicate)
+    elif mutation == "purl":
+        ecm["packages"][0]["purl"] = "not a purl"
+    elif mutation == "url":
+        ecm["packages"][1]["downloadLocation"] = "javascript:alert(1)"
+    elif mutation == "license":
+        ecm["packages"][0]["license"] = "probably MIT"
+    else:
+        ecm["packages"][0]["build"]["archiveSha256"] = "not-a-checksum"
+    _write(manifest, json.dumps(native))
+
+    with pytest.raises(sbom.SbomError, match=message):
+        sbom.render(tree, "9.9.9", CREATED)
 
 
 def test_a_base_image_repinned_without_regenerating_is_caught(sbom, tree, generated):
@@ -519,13 +1221,19 @@ def test_pinned_images_and_stage_aliases_work_for_every_buildkit_instruction_whi
     images = sbom.parse_dockerfile_images(
         line_ending.join(
             [
-                f"FROM{instruction_whitespace}node:20-alpine@sha256:{NODE_DIGEST}"
-                f"{instruction_whitespace}AS{instruction_whitespace}build",
-                f"COPY{instruction_whitespace}--from=busybox:1.36@sha256:{UV_DIGEST}"
-                f"{instruction_whitespace}/bin/x{instruction_whitespace}/bin/x",
+                (
+                    f"FROM{instruction_whitespace}node:20-alpine@sha256:{NODE_DIGEST}"
+                    f"{instruction_whitespace}AS{instruction_whitespace}build"
+                ),
+                (
+                    f"COPY{instruction_whitespace}--from=busybox:1.36@sha256:{UV_DIGEST}"
+                    f"{instruction_whitespace}/bin/x{instruction_whitespace}/bin/x"
+                ),
                 f"FROM{instruction_whitespace}build",
-                f"COPY{instruction_whitespace}--from=build"
-                f"{instruction_whitespace}/app{instruction_whitespace}/app",
+                (
+                    f"COPY{instruction_whitespace}--from=build"
+                    f"{instruction_whitespace}/app{instruction_whitespace}/app"
+                ),
                 "",
             ]
         ),
@@ -544,6 +1252,44 @@ def test_pinned_images_and_stage_aliases_work_for_every_buildkit_instruction_whi
             "role": "runtime",
         },
     ]
+
+
+def test_named_source_context_accounts_for_both_pinned_carrier_images(sbom):
+    text = (ROOT / "Dockerfile").read_text()
+    # Legacy retained-source contexts still have an exact parser contract, but
+    # the refreshed product recipe must not depend on the old source carriers.
+    assert not any(item["image"] == "ghcr.io/motwakorb/enhancedchannelmanager"
+                   for item in sbom.parse_dockerfile_images(text, "Dockerfile"))
+    text += "\nCOPY --from=ecm-native-sources / /legacy-source-fixture/\n"
+    images = sbom.parse_dockerfile_images(text, "Dockerfile")
+    carriers = [item for item in images if item["image"] == "ghcr.io/motwakorb/enhancedchannelmanager"]
+    assert {item["digest"] for item in carriers} == {
+        "sha256:13cbcfffff8d5091f857583656b91ed8fe40ad3b472b54f7a67ab50e22846c01",
+        "sha256:98722bea0ddb8f7c52398151751b89d4173b775f6612afc5bb75aa133d091d48",
+    }
+    assert {item["role"] for item in carriers} == {"build"}
+    assert next(item for item in images if item["role"] == "runtime")["image"] == "python:3.12-alpine3.24"
+
+
+def test_current_native_recovery_contract_validates(sbom):
+    sbom.validate_native_runtime_docker_contract((ROOT / "Dockerfile").read_text(), "Dockerfile")
+
+
+@pytest.mark.parametrize("before,after", [
+    ("--network=none ", ""),
+    ("--require-hashes", ""),
+    ("--runtime-inventory /proof/runtime-inventory.json", "--runtime-inventory /tmp/stale.json"),
+    ("COPY --from=gnu-sources / /usr/share/ecm/sources/wheel-gnu/\n", ""),
+    ("python:3.12-alpine3.24@sha256:", "python:3.12-alpine@sha256:"),
+    ("install_alpine_native.py", "echo install_alpine_native.py"),
+    ("'busybox>=1.37.0-r35' busybox-binsh", "busybox busybox-binsh"),
+])
+def test_recovery_does_not_relax_exact_native_docker_contract(sbom, before, after):
+    original = (ROOT / "Dockerfile").read_text()
+    mutant = original.replace(before, after)
+    assert mutant != original, "the dangerous mutant must actually change the recipe"
+    with pytest.raises(sbom.SbomError):
+        sbom.validate_native_runtime_docker_contract(mutant, "Dockerfile")
 
 
 def test_a_dockerfile_without_a_from_is_rejected(sbom):
@@ -701,6 +1447,35 @@ def test_audit_catches_an_index_rehashed_to_match_a_forged_document(sbom, genera
     assert any("package count" in problem for problem in sbom.audit(generated))
 
 
+@pytest.mark.parametrize("mutation", ["omit-package", "omit-edge", "reverse-edge"])
+def test_audit_rejects_rehashed_historical_native_graph_mutants(sbom, generated, mutation):
+    target = generated / "ecm.spdx.json"
+    document = json.loads(target.read_text(encoding="utf-8"))
+    if mutation == "omit-package":
+        package_id = "SPDXRef-Package-native-kissfft-131.1.0"
+        document["packages"] = [item for item in document["packages"] if item["SPDXID"] != package_id]
+        document["relationships"] = [
+            item for item in document["relationships"]
+            if item["spdxElementId"] != package_id and item["relatedSpdxElement"] != package_id
+        ]
+    else:
+        edge = next(item for item in document["relationships"] if item["relationshipType"] == "STATIC_LINK")
+        if mutation == "omit-edge":
+            document["relationships"].remove(edge)
+        else:
+            edge["spdxElementId"], edge["relatedSpdxElement"] = edge["relatedSpdxElement"], edge["spdxElementId"]
+    payload = json.dumps(document, indent=2, ensure_ascii=False) + "\n"
+    target.write_text(payload, encoding="utf-8")
+    index_path = generated / "index.json"
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    entry = next(item for item in index["documents"] if item["path"] == "ecm.spdx.json")
+    entry["sha256"] = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    entry["packages"] = len(document["packages"])
+    entry["relationships"] = len(document["relationships"])
+    index_path.write_text(json.dumps(index, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    assert any("native graph" in problem for problem in sbom.audit(generated))
+
+
 def test_audit_catches_an_unlisted_file(sbom, generated):
     (generated / "smuggled.spdx.json").write_text("{}", encoding="utf-8")
     assert any("not listed in the index" in problem for problem in sbom.audit(generated))
@@ -817,7 +1592,9 @@ def test_committed_directories_finds_both_kinds(sbom, dev_tree):
 
 
 def _committed_directories() -> list[Path]:
-    return _SBOM.committed_directories(ROOT)
+    directories = _SBOM.committed_directories(ROOT)
+    assert directories, "committed SBOM discovery derived no cases"
+    return directories
 
 
 def test_the_repository_carries_at_least_one_sbom(sbom):
@@ -887,6 +1664,18 @@ def test_the_sbom_for_the_current_version_matches_the_current_tree(sbom):
         assert sbom.verify(ROOT, directory, version) == []
     else:
         assert _committed_directories()
+
+
+def test_current_ecm_sbom_inventories_the_source_built_resdet_stack(sbom):
+    version = sbom.read_version(ROOT)
+    directory = sbom.directory_for(ROOT, version)
+    document = json.loads((directory / "ecm.spdx.json").read_text(encoding="utf-8"))
+    packages = {package["name"]: package for package in document["packages"]}
+
+    assert packages["resdet"]["versionInfo"] == "2.4.3"
+    assert packages["resdet"]["licenseDeclared"] == "MIT AND LGPL-2.1-only"
+    assert packages["KISS FFT"]["versionInfo"] == "131.1.0"
+    assert packages["KISS FFT"]["licenseDeclared"] == "BSD-3-Clause"
 
 
 def test_no_committed_directory_is_a_dev_snapshot_in_the_release_namespace(sbom):

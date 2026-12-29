@@ -317,6 +317,15 @@ describe('planLedgerRestore rejects operations whose referenced ids have moved',
     expect(plan.dropped[0].description).toBe('Renumber "Gone HD"');
   });
 
+  it('describes a missing channel with no recorded name in words, never an id number', () => {
+    const plan = planLedgerRestore(
+      [op({ type: 'updateChannel', channelId: 404, data: { channel_number: 9 } }, 'Renumber')],
+      context(),
+    );
+    expect(plan.dropped[0].detail).toBe('A channel whose name ECM could not read no longer exists.');
+    expect(plan.dropped[0].detail).not.toMatch(/\d/);
+  });
+
   it('drops an operation whose channel group was deleted while the session was dead', () => {
     const plan = planLedgerRestore(
       [op({ type: 'renameChannelGroup', groupId: 909, newName: 'Whatever' }, 'Rename group')],
@@ -324,7 +333,7 @@ describe('planLedgerRestore rejects operations whose referenced ids have moved',
     );
     expect(plan.restorable).toEqual([]);
     expect(plan.dropped[0].reason).toBe('group-missing');
-    expect(plan.dropped[0].detail).toContain('909');
+    expect(plan.dropped[0].detail).toBe('The channel group no longer exists.');
   });
 
   it('drops a move into a channel group that no longer exists', () => {
@@ -343,6 +352,8 @@ describe('planLedgerRestore rejects operations whose referenced ids have moved',
     );
     expect(plan.restorable).toEqual([]);
     expect(plan.dropped[0].reason).toBe('stream-detached');
+    expect(plan.dropped[0].detail).toBe('That stream is no longer assigned to channel "Channel 5".');
+    expect(plan.dropped[0].detail).not.toMatch(/\b99\b/);
   });
 
   it('keeps a stream removal for a stream an EARLIER staged operation adds', () => {
@@ -384,6 +395,7 @@ describe('planLedgerRestore rejects operations whose referenced ids have moved',
     );
     expect(plan.restorable).toEqual([]);
     expect(plan.dropped[0].reason).toBe('profile-missing');
+    expect(plan.dropped[0].detail).toBe('The channel profile no longer exists.');
   });
 });
 
@@ -575,5 +587,61 @@ describe('planLedgerRestore withdraws an acknowledgement the lineup outgrew', ()
     );
     const plan = planLedgerRestore([vacate, staged], lineup(channel(5), channel(6)));
     expect(plan.withdrawnAcknowledgements).toEqual([]);
+  });
+});
+
+describe('a staged create carries its profile intent through the ledger', () => {
+  const DEST_A = 'a'.repeat(64);
+  const DEST_B = 'b'.repeat(64);
+  const SCOPE = { operator: OPERATOR_A, destination: DEST_A };
+  const created = (profileIntent?: { profileIds: number[]; operator: string; destination?: string }) =>
+    createChannelOp(-1, { type: 'createChannel', name: 'New', ...(profileIntent && { profileIntent }) });
+
+  it('round-trips the intent, including an explicit empty selection', () => {
+    const operations = [created({ profileIds: [], operator: OPERATOR_A, destination: DEST_A })];
+    saveStagedLedger({ operatorKey: OPERATOR_A, operations, undoGroups: [['op-1']], now: NOW });
+    const restored = readStagedLedger(OPERATOR_A, NOW + 1000)!;
+    expect(restored.operations[0].apiCall).toMatchObject({
+      profileIntent: { profileIds: [], operator: OPERATOR_A, destination: DEST_A },
+    });
+  });
+
+  it('accepts a record written before intents were persisted', () => {
+    saveStagedLedger({ operatorKey: OPERATOR_A, operations: [created()], undoGroups: [['op-1']], now: NOW });
+    const record = JSON.parse(window.sessionStorage.getItem(STAGED_LEDGER_STORAGE_KEY)!);
+    expect(record.version).toBe(STAGED_LEDGER_FORMAT_VERSION);
+    const restored = readStagedLedger(OPERATOR_A, NOW + 1000)!;
+    expect(restored.operations[0].apiCall).not.toHaveProperty('profileIntent');
+    const plan = planLedgerRestore(restored.operations, { channels: [], channelGroups: GROUPS, profileScope: SCOPE });
+    expect(plan.restorable).toHaveLength(1);
+    expect(plan.withdrawnProfileIntents).toEqual([]);
+  });
+
+  it('refuses a ledger whose intent is malformed', () => {
+    const bad = created({ profileIds: ['6'] as unknown as number[], operator: OPERATOR_A, destination: DEST_A });
+    saveStagedLedger({ operatorKey: OPERATOR_A, operations: [bad], undoGroups: [['op-1']], now: NOW });
+    expect(readStagedLedger(OPERATOR_A, NOW + 1000)).toBeNull();
+    expect(window.sessionStorage.getItem(STAGED_LEDGER_STORAGE_KEY)).toBeNull();
+  });
+
+  it('keeps an intent bound to the current operator and destination', () => {
+    const plan = planLedgerRestore([created({ profileIds: [9], ...SCOPE })], {
+      channels: [], channelGroups: GROUPS, profileScope: SCOPE,
+    });
+    expect(plan.restorable[0].apiCall).toMatchObject({ profileIntent: { profileIds: [9], ...SCOPE } });
+    expect(plan.withdrawnProfileIntents).toEqual([]);
+  });
+
+  it.each([
+    ['another operator', { operator: OPERATOR_B, destination: DEST_A }],
+    ['another destination', { operator: OPERATOR_A, destination: DEST_B }],
+    ['an unknown destination', { operator: OPERATOR_A }],
+  ])('withdraws an intent bound to %s but keeps the create', (_label, scope) => {
+    const staged = created({ profileIds: [9], ...scope });
+    const plan = planLedgerRestore([staged], { channels: [], channelGroups: GROUPS, profileScope: SCOPE });
+    expect(plan.restorable).toHaveLength(1);
+    expect(plan.restorable[0].apiCall).toMatchObject({ type: 'createChannel', name: 'New' });
+    expect((plan.restorable[0].apiCall as { profileIntent?: unknown }).profileIntent).toBeUndefined();
+    expect(plan.withdrawnProfileIntents.map(entry => entry.id)).toEqual([staged.id]);
   });
 });

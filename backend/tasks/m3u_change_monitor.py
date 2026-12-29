@@ -5,16 +5,42 @@ Background task to detect M3U playlist changes made outside of ECM
 (e.g., refreshes triggered directly in Dispatcharr).
 """
 import logging
+import time
 from datetime import datetime
 from typing import Optional
 
 from dispatcharr_client import get_client
+from log_utils import redact_exception, redact_exception_text, stored_exception_text
 from task_scheduler import TaskScheduler, TaskResult, ScheduleConfig, ScheduleType
 from task_registry import register_task
 from database import get_session
 from models import M3USnapshot
 
 logger = logging.getLogger(__name__)
+
+#: Capture backoff (bead hjtln.18; a trade-off). After the k-th
+#: consecutive failed capture of an account, the monitor skips its next
+#: ``2**(k-1) - 1`` polls, capped here: the first failure is retried on the
+#: next poll as before, then 1, 3, 7 and at most 12 polls are skipped (about an
+#: hour at the default 300s interval). Every capture is a full bulk stream
+#: pull, which a persistent failure used to repeat on every poll.
+CAPTURE_BACKOFF_MAX_SKIPPED_POLLS = 12
+
+#: Repeated discards (bead hjtln.18; a trade-off): warn, and count a
+#: task warning, once this many captures of an account in a row recorded
+#: nothing because the inventory was unsafe to diff (discarded after the pull,
+#: or deferred for an ``error`` status). Covers a Dispatcharr refresh interval
+#: shorter than the pull and an account stuck in ``error``.
+UNCAPTURED_STREAK_WARN_LIMIT = 6
+
+
+def _clock() -> float:
+    """Monotonic seconds; a seam so a test can move time without sleeping."""
+    return time.monotonic()
+
+
+def _polls_to_skip(consecutive_failures: int) -> int:
+    return min(2 ** (consecutive_failures - 1) - 1, CAPTURE_BACKOFF_MAX_SKIPPED_POLLS)
 
 
 @register_task
@@ -48,6 +74,13 @@ class M3UChangeMonitorTask(TaskScheduler):
         self.account_ids: list[int] = []  # Empty = all accounts
         self.skip_inactive: bool = True
 
+        # Per-account state across polls (bead hjtln.18). The registry keeps
+        # one instance of this task, so it lives as long as the process; a
+        # restart simply starts every account fresh.
+        self._consecutive_capture_failures: dict[int, int] = {}
+        self._capture_polls_to_skip: dict[int, int] = {}
+        self._refreshing_since: dict[int, float] = {}
+
     def get_config(self) -> dict:
         """Get M3U change monitor configuration."""
         return {
@@ -64,7 +97,13 @@ class M3UChangeMonitorTask(TaskScheduler):
 
     async def execute(self) -> TaskResult:
         """Execute the M3U change monitor check."""
-        from tasks.m3u_refresh import capture_m3u_changes
+        from tasks.m3u_refresh import (
+            M3U_REFRESH_MAX_WAIT_SECONDS,
+            account_display_name,
+            capture_m3u_changes,
+            refresh_is_running,
+            uncaptured_streak,
+        )
         from tasks.m3u_digest import send_immediate_digest
 
         client = get_client()
@@ -82,7 +121,8 @@ class M3UChangeMonitorTask(TaskScheduler):
             accounts_to_check = []
             for account in all_accounts:
                 # Skip the "Custom" account
-                if account.get("name", "").lower() == "custom":
+                # ``or ""``: a null name must not crash the poll.
+                if (account.get("name") or "").lower() == "custom":
                     continue
 
                 # Skip inactive accounts if configured
@@ -110,7 +150,11 @@ class M3UChangeMonitorTask(TaskScheduler):
             changes_detected = 0
             accounts_checked = 0
             capture_failures = 0  # Honesty finding (B2): counted as task warnings
+            captures_backing_off = 0  # hjtln.18: still failing, attempt skipped
+            stuck_refreshing = 0  # hjtln.18: fetching/parsing past the bound
+            repeatedly_uncaptured = 0  # hjtln.18 F-B: discards/error deferrals
             changed_accounts = []
+            now = _clock()
 
             db = get_session()
             try:
@@ -119,13 +163,30 @@ class M3UChangeMonitorTask(TaskScheduler):
                         break
 
                     account_id = account["id"]
-                    account_name = account.get("name", f"Account {account_id}")
+                    account_name = account_display_name(account)
                     current_updated_at = account.get("updated_at") or account.get("last_refresh")
 
                     self._set_progress(
                         current=i + 1,
                         current_item=f"Checking {account_name}...",
                     )
+
+                    # A refresh that never leaves fetching/parsing defers
+                    # capture on every poll (bead hjtln.18). Past the bound
+                    # a refresh is given to finish, say so at WARNING.
+                    if refresh_is_running(account):
+                        since = self._refreshing_since.setdefault(account_id, now)
+                        if now - since >= M3U_REFRESH_MAX_WAIT_SECONDS:
+                            stuck_refreshing += 1
+                            logger.warning(
+                                "[%s] %s refresh looks stuck: status %s for %.0fs, longer than a "
+                                "refresh is given to finish (%ss); its changes cannot be "
+                                "captured until it does. Check the account in Dispatcharr.",
+                                self.task_id, account_name, account.get("status"),
+                                now - since, M3U_REFRESH_MAX_WAIT_SECONDS,
+                            )
+                    else:
+                        self._refreshing_since.pop(account_id, None)
 
                     # Get the latest snapshot for this account
                     latest_snapshot = db.query(M3USnapshot).filter(
@@ -150,7 +211,23 @@ class M3UChangeMonitorTask(TaskScheduler):
                         should_capture = True
                         reason = f"updated_at changed ({latest_snapshot.dispatcharr_updated_at} -> {current_updated_at})"
 
-                    if should_capture:
+                    if not should_capture:
+                        # Captured (by any path): nothing is failing any more.
+                        self._consecutive_capture_failures.pop(account_id, None)
+                        self._capture_polls_to_skip.pop(account_id, None)
+                    elif self._capture_polls_to_skip.get(account_id, 0) > 0:
+                        # Backing off (bead hjtln.18). Still counted, so the
+                        # task keeps reporting the account as not captured.
+                        self._capture_polls_to_skip[account_id] -= 1
+                        captures_backing_off += 1
+                        logger.info(
+                            "[%s] %s: change capture backing off after %s consecutive "
+                            "failure(s); %s more poll(s) to skip",
+                            self.task_id, account_name,
+                            self._consecutive_capture_failures.get(account_id, 0),
+                            self._capture_polls_to_skip[account_id],
+                        )
+                    else:
                         logger.info("[%s] %s: %s - capturing changes", self.task_id, account_name, reason)
                         self._set_progress(current_item=f"Capturing changes for {account_name}...")
 
@@ -161,6 +238,21 @@ class M3UChangeMonitorTask(TaskScheduler):
                                 account_name,
                                 dispatcharr_updated_at=current_updated_at,
                             )
+                            self._consecutive_capture_failures.pop(account_id, None)
+                            self._capture_polls_to_skip.pop(account_id, None)
+
+                            # Review F-B: a discard or an ``error`` deferral
+                            # is right once, silent if it never ends.
+                            streak = uncaptured_streak(account_id)
+                            if streak >= UNCAPTURED_STREAK_WARN_LIMIT:
+                                repeatedly_uncaptured += 1
+                                logger.warning(
+                                    "[%s] %s: changes not captured %s consecutive times "
+                                    "(the account was in error, or a refresh overlapped "
+                                    "the stream pull each time); check the account and its "
+                                    "refresh interval in Dispatcharr",
+                                    self.task_id, account_name, streak,
+                                )
 
                             if change_set:
                                 changes_detected += 1
@@ -172,16 +264,25 @@ class M3UChangeMonitorTask(TaskScheduler):
                                     await send_immediate_digest(account_id)
                                 except Exception as e:
                                     logger.warning("[%s] Failed to send immediate digest for %s: %s", self.task_id, account_name, e)
-                            else:
-                                # No actual content changes, but update the snapshot's dispatcharr timestamp
-                                if latest_snapshot and current_updated_at:
-                                    latest_snapshot.dispatcharr_updated_at = current_updated_at
-                                    db.commit()
-                                    logger.debug("[%s] %s: no changes, updated timestamp", self.task_id, account_name)
+                            # No else (bead hjtln.13): a capture that ran wrote
+                            # a snapshot carrying current_updated_at. None can
+                            # also mean the capture was deferred (a refresh
+                            # running or in error); stamping the old snapshot
+                            # then would mark this refresh captured and lose
+                            # it. A failed capture raises (bead hjtln.18).
 
                         except Exception as e:
-                            logger.error("[%s] Failed to capture changes for %s: %s", self.task_id, account_name, e)
                             capture_failures += 1  # B2: surfaced as a task warning
+                            failures = self._consecutive_capture_failures.get(account_id, 0) + 1
+                            self._consecutive_capture_failures[account_id] = failures
+                            skip = _polls_to_skip(failures)
+                            self._capture_polls_to_skip[account_id] = skip
+                            logger.warning(
+                                "[%s] Failed to capture changes for %s (%s consecutive "
+                                "failure(s); skipping the next %s poll(s)): %s",
+                                self.task_id, account_name, failures, skip,
+                                redact_exception_text(e),
+                            )
 
                     accounts_checked += 1
 
@@ -278,8 +379,12 @@ class M3UChangeMonitorTask(TaskScheduler):
             # B2: account-capture exceptions are account-domain failures too.
             # Finding 3: a deferred (coalesced) reconcile is a warning too — it
             # did not run this pass, so the task is NOT a clean success.
+            # hjtln.18: an account in capture backoff and an account stuck
+            # refreshing are both accounts whose changes are not being
+            # captured, so they read as warnings too.
             failed_count = (
                 reconcile_warnings + normalize_failed + capture_failures
+                + captures_backing_off + stuck_refreshing + repeatedly_uncaptured
                 + (1 if reconcile_deferred else 0)
             )
             # The deferred sweep is itself a unit of work accounted for this pass,
@@ -302,6 +407,14 @@ class M3UChangeMonitorTask(TaskScheduler):
                 warn_bits.append(f"{normalize_failed} account(s) not normalized")
             if capture_failures:
                 warn_bits.append(f"{capture_failures} account(s) failed change capture")
+            if captures_backing_off:
+                warn_bits.append(
+                    f"{captures_backing_off} account(s) backing off change capture after repeated failures"
+                )
+            if stuck_refreshing:
+                warn_bits.append(f"{stuck_refreshing} account(s) stuck refreshing in Dispatcharr")
+            if repeatedly_uncaptured:
+                warn_bits.append(f"{repeatedly_uncaptured} account(s) repeatedly not captured")
             if reconcile_deferred:
                 warn_bits.append("profile reconcile deferred (another sweep in progress)")
             recon_suffix = f" ({', '.join(warn_bits)})" if warn_bits else ""
@@ -338,11 +451,13 @@ class M3UChangeMonitorTask(TaskScheduler):
             )
 
         except Exception as e:
-            logger.exception("[%s] M3U change monitor failed: %s", self.task_id, e)
+            logger.error(
+                "[%s] M3U change monitor failed: %s", self.task_id, redact_exception(e)
+            )
             return TaskResult(
                 success=False,
-                message=f"M3U change monitor failed: {str(e)}",
-                error=str(e),
+                message=f"M3U change monitor failed: {stored_exception_text(e)}",
+                error=stored_exception_text(e),
                 started_at=started_at,
                 completed_at=datetime.utcnow(),
             )

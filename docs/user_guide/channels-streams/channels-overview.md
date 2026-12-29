@@ -20,7 +20,7 @@ Almost everything in Edit Mode is now staged, including setting logos in bulk, c
 ### Create a channel (a staged change)
 
 1. With Edit Mode on, click **Create new channel** (the + icon).
-2. Enter a **Channel Name** and, optionally, a **Starting Channel Number**, **Channel Group**, and channel profiles.
+2. Enter a **Channel Name** and, optionally, a **Starting Channel Number**, **Channel Group**, and channel profiles. **Channel Profiles** opens with your default profiles ticked. If you leave it as it is, the channel gets the default profiles. If you change it, the channel gets exactly the profiles you ticked. If you clear it, the channel is hidden from every profile. With no default profiles configured, the picker opens empty: leave it as it is and ECM sets no profile visibility, so Dispatcharr decides which profiles show the channel; tick a profile and clear it again to hide the channel from every profile. The bulk create dialog works the same way.
 3. Expand **Normalization Rules** if you want your normalization rules applied to the name you typed. The panel previews what the rules will make of the name as you type it. Leave the toggle off to create the channel under the literal text you entered. Its starting position comes from **Settings → Channel Normalization → "Apply normalization by default when creating channels"**.
 4. Click **Create Channel**.
 
@@ -64,6 +64,13 @@ Clearing is only available from the inline channel-number editor. In the **Edit 
 4. Click **Apply All**.
 
 **Result:** ECM commits every staged change to Dispatcharr in one batch, the dialog closes, and Edit Mode turns off. Open **Guide** or a media client pointed at ECM/Dispatcharr to confirm the change is live.
+
+Channel creation can succeed while its profile visibility updates remain
+unverified. If **Profile assignments unresolved** appears, use
+[Profile Assignment Recovery](profile-assignment-recovery.md) to retry membership
+only; do not create the channels again.
+
+**If Apply stops partway.** Apply sends its work to Dispatcharr in several requests, and channel creation goes first. If a later request fails, the changes that already landed leave your staged list, so a retry sends only what is left and does not mistake your own earlier changes for someone else's. Edit Mode stays open with the changes that did not apply still staged, and the **Some Changes Were Not Applied** dialog says how many applied and which failed; choose **Close** (you stay in Edit Mode, even if you had started to leave the page or sign out), check the channel list, then Apply again. If Dispatcharr answered with an error, Apply again sends only what did not land. If Apply stopped before Dispatcharr answered (it could not be reached, or the request timed out), the dialog says the outcome of the last request is unknown: some of the changes still staged may already have landed, so check the channel list and Dispatcharr before you Apply again. A channel Apply has already created is treated as an existing channel when you retry, on the number it was created on. Your staged changes to it are applied against that number. If someone else moves it before you retry, you get the same **Channel Numbers Changed While You Were Editing** prompt as for any other channel.
 
 ![Exit Edit Mode dialog listing one pending change ("1 new channel created") with Keep Editing, Discard, and Apply All buttons](../../images/user_guide/channels-streams/3-exit-edit-mode-summary.png)
 
@@ -123,7 +130,15 @@ While Edit Mode is on:
 
 ![Create Checkpoint dialog with a pre-filled "Checkpoint 1" name field and Cancel/Create buttons](../../images/user_guide/channels-streams/4-create-checkpoint.png)
 
+- **Revert** (in the **Checkpoints** list, next to each checkpoint) takes back what you staged or undid since that checkpoint. Like Undo, it changes only your staged work: nothing is sent to Dispatcharr until you click **Apply All**, and **Cancel** still throws everything away. It puts back a channel's number, name, group and streams, and only the ones you changed since the checkpoint; a value you did not touch is never rewritten. Work the checkpoint never saw is left alone: a channel you created afterwards stays, and so do staged profile, group and stream-stat changes. The revert is one step in your change count, so **Undo** takes it back if it was the wrong checkpoint. ECM tells you what it could not put back: a channel staged for deletion since the checkpoint, or removed on the server (Undo a staged deletion first, then revert again); a new channel the checkpoint held whose creation you undid afterwards (Redo the creation, then revert again, or create the channel again if Redo is no longer available); a channel that was staged for deletion at the checkpoint and whose deletion you undid afterwards, which stays in the lineup until you Redo or stage the deletion again; and a channel whose checkpoint group is now staged for deletion or no longer staged, which stays in its current group.
+- When a revert puts back a channel's streams, it puts back the whole stream list as the checkpoint saw it: any stream it has to take off or add, then the checkpoint order. That happens even when your edits cancelled out, for example when you took a stream off and added it back, which leaves the order different. If a stream was added to that channel outside ECM in the meantime, for example by an M3U refresh or another operator, **Apply All** refuses that channel's stream order, because the list it sends no longer matches the streams the channel now has, and the Apply lands only in part (see below). Set that channel's stream order again from the streams it now has.
+- Checkpoints belong to the session. Leaving Edit Mode, discarding, or an Apply that completes clears them. They are also cleared, with a message saying so, whenever your staged changes are checked against the server again: after you answer a channel-number conflict at Apply, or when an Apply lands only in part and leaves you in Edit Mode with the rest. A checkpoint from before that point could hold values the server has since changed, so reverting to it could overwrite somebody else's work. Your staged changes are kept; create a new checkpoint if you want one.
+
 **Result:** Undo, redo, and checkpoints all operate on the current staged batch only. Once you click **Apply All**, that batch is committed and there's nothing left in the undo stack to step through. A fresh Edit Mode session starts with a clean history.
+
+### Outside Edit Mode
+
+With Edit Mode off there is no undo history, and **Cmd+Z** / **Ctrl+Z** does nothing. In the Channel Manager, channel edits (inline name and number edits, drag reorders, and the **Edit Channel** dialog) are only available in Edit Mode. The Guide tab's edit dialog is the exception: it writes to Dispatcharr straight away, after checking the channel number the Guide showed, and records no undo history. Ending Edit Mode closes an **Edit Channel** dialog or a channel-number warning that was still open, so a save from it cannot reach Dispatcharr outside the session.
 
 ## Going deeper
 

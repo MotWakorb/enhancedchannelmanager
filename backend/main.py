@@ -1,14 +1,30 @@
-from fastapi import FastAPI, HTTPException, Request
+# First, before any heavy import: a crash while importing the rest of this
+# module would otherwise reach Python's default sys.excepthook and print the
+# raw traceback, exception text included, to the container log
+# (enhancedchannelmanager-f88y3.36). ``exit_diagnostics`` imports only the
+# standard library and imports the scrubber lazily, failing closed to the
+# exception type when it cannot. Installing it must never stop startup, so a
+# failure here is ignored; the call further down retries.
+import exit_diagnostics
+
+try:
+    exit_diagnostics.install()
+except Exception:  # noqa: BLE001 - never let the crash hook itself break startup
+    pass
+
+from fastapi import FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 import asyncio
 import hmac
 from fastapi.exceptions import RequestValidationError
+from pydantic import TypeAdapter, ValidationError
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 import os
 import logging
+import re
 import time
 from collections import defaultdict
 from datetime import datetime
@@ -30,8 +46,10 @@ from config import (
     get_log_level_from_env,
     set_log_level,
     sweep_orphaned_settings_temporaries,
+    stream_sort_point_rules_for_evaluator,
 )
 from database import init_db, get_session
+from route_resolution import resolve_route, resolve_route_template
 from bandwidth_tracker import BandwidthTracker, set_tracker, get_tracker
 from stream_prober import StreamProber, set_prober, get_prober
 from services.notification_service import (
@@ -41,8 +59,10 @@ from services.notification_service import (
 )
 # Import alert method implementations to register their handlers (side-effect imports)
 import alert_methods_discord  # noqa: F401
+import alert_methods_ntfy  # noqa: F401
 import alert_methods_smtp  # noqa: F401
 import alert_methods_telegram  # noqa: F401
+import alert_methods_webhook  # noqa: F401
 
 # Configure logging
 # Start with environment variable, will be updated from settings in startup
@@ -54,11 +74,18 @@ logging.basicConfig(
 # Keep noisy third-party loggers quiet regardless of app log level
 logging.getLogger("sqlalchemy").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
+# HTTPX INFO request logs include reusable provider path/query credentials.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 # Sanitize all log arguments to prevent log injection (CWE-117)
 from log_utils import (  # noqa: E402
+    install_http_client_log_redaction,
+    install_log_redaction,
     install_persistent_json_logging,
     install_ring_buffer,
     install_safe_logging,
+    redact_exception,
+    redact_exception_text,
+    redact_stored_credentials,
     register_sensitive_values_from_object,
 )
 install_safe_logging()
@@ -70,7 +97,6 @@ install_ring_buffer()
 from observability import (  # noqa: E402
     install_observability,
     get_metric,
-    get_trace_id,
     set_trace_id,
     reset_trace_id,
     generate_trace_id,
@@ -79,14 +105,25 @@ from observability import (  # noqa: E402
 )
 
 install_observability(level=getattr(logging, initial_log_level))
+# Scrub credentials from every handler present now, uvicorn's own included
+# (it configures them before importing the app and they do not propagate to
+# root), the same way ecm.log does (enhancedchannelmanager-f88y3.29).
+install_log_redaction()
+# httpx and httpcore records name only a URL's origin, whatever their level
+# (enhancedchannelmanager-evoj1); the WARNING pin above is no longer the only guard.
+install_http_client_log_redaction()
+# warnings.warn() would print its text raw to stderr; route it through the
+# scrubbed handlers instead (enhancedchannelmanager-f88y3.31).
+logging.captureWarnings(True)
 
 # Exit-path diagnostics (bd-0gt2i / GH #546): make any silent process death
 # self-diagnosing from docker logs. atexit + sys.excepthook +
-# threading.excepthook are installed here at import time; the asyncio loop
+# threading.excepthook are installed at the top of this module (f88y3.36);
+# this call is a no-op unless that one failed. The line saying they are
+# installed is logged here, now that logging is configured. The asyncio loop
 # exception handler needs a running loop and is installed in startup_event.
-import exit_diagnostics  # noqa: E402
-
 exit_diagnostics.install()
+exit_diagnostics.log_installed()
 
 logger = logging.getLogger(__name__)
 
@@ -105,7 +142,7 @@ tags_metadata = [
     {"name": "Providers", "description": "Stream providers (M3U accounts)"},
     {"name": "Tasks", "description": "Scheduled tasks and task execution"},
     {"name": "Notifications", "description": "System notifications"},
-    {"name": "Alert Methods", "description": "Alert delivery methods (Discord, Email, Telegram)"},
+    {"name": "Alert Methods", "description": "Alert delivery methods (Discord, Email, Telegram, ntfy)"},
     {"name": "Journal", "description": "Activity journal and audit log"},
     {"name": "Stats", "description": "Statistics and analytics"},
     {"name": "Stream Stats", "description": "Stream health monitoring and statistics"},
@@ -145,7 +182,7 @@ M3U playlists, EPG data, and more.
 - **EPG Support**: Manage Electronic Program Guide data sources
 - **Stream Monitoring**: Track stream health and statistics
 - **Scheduled Tasks**: Automate refresh and maintenance tasks
-- **Notifications**: Get alerts via Discord, Email, or Telegram
+- **Notifications**: Get alerts via Discord, Email, Telegram, or ntfy
 
 ## Authentication
 All API endpoints require JWT authentication. Obtain a token via `POST /api/auth/login`
@@ -156,7 +193,7 @@ handle authentication automatically when accessed through the web UI.
 Login endpoints are rate-limited to 5 requests per minute per IP address.
     """,
 
-    version="0.18.1",
+    version="0.18.2",
     openapi_tags=tags_metadata,
     docs_url="/api/docs",
     redoc_url="/api/redoc",
@@ -232,7 +269,7 @@ app.add_middleware(
 # ONLY, forward the profile-mutating route allowlist to the main process so
 # channel-profile writes + reconcile execute only there (the in-process lock is
 # authoritative). No-op in the main process. See tls/subprocess_proxy.py.
-from tls.subprocess_proxy import subprocess_proxy_middleware  # noqa: E402
+from tls.subprocess_proxy import MCP_SIDECAR_SCOPE_KEY, subprocess_proxy_middleware  # noqa: E402
 app.middleware("http")(subprocess_proxy_middleware)
 
 
@@ -355,7 +392,9 @@ async def observability_middleware(request: Request, call_next):
                         endpoint=path_label, granularity=granularity
                     ).observe(duration)
             except Exception as metric_exc:  # pragma: no cover — never block requests
-                logger.warning("[OBSERVABILITY] Metric emit failed: %s", metric_exc)
+                logger.warning(
+                    "[OBSERVABILITY] Metric emit failed: %s", redact_exception_text(metric_exc)
+                )
             # Emit one structured line per request while the trace id is
             # still bound. This is the log line operators grep for when
             # they have a user report of "this failed" — the trace id on
@@ -395,7 +434,18 @@ def _metric_path_label(request: Request) -> str:
     route = request.scope.get("route")
     pattern = getattr(route, "path", None)
     if pattern:
-        return pattern
+        # From fastapi 0.137 scope["route"] is the route as declared on its
+        # router, so for include_router(prefix=...) its path lacks the prefix.
+        # A route whose own regex does not match the request path is such a
+        # route; resolve its full template instead, keeping the bare pattern
+        # only if that finds nothing.
+        path_regex = getattr(route, "path_regex", None)
+        path = request.scope["path"]
+        if path_regex is None or path_regex.fullmatch(path):
+            return pattern
+        return resolve_route_template(
+            request.app.routes, request.method, path
+        ) or pattern
     # Strip query string just in case — request.url.path already excludes it
     # but this is defensive for any caller that reconstructs a URL.
     raw = request.url.path or "/"
@@ -477,6 +527,78 @@ _TIMEOUT_EXEMPT_PREFIXES = (
     # under the timeout — every CRUD and the now-fast enqueue must respect
     # the budget.
 )
+# Single routes exempt by (method, full-path pattern), for long work under a
+# prefix that otherwise stays on the budget.
+_TIMEOUT_EXEMPT_ROUTES = (
+    # Rollback and snapshot restore of a Channel Pipeline execution (bead
+    # hjtln.24), on both mounts of channel_pipeline_router. They write
+    # Dispatcharr channel by channel and can run past the budget; cancelled
+    # part-way, a revert has applied only some writes and never commits its
+    # number_restored marks (bead hjtln.17). The id segment is [^/]+,
+    # Starlette's own match for a {param}, because FastAPI reads "+12",
+    # "12.0", "1_2" and " 12" as the int 12 (bead hjtln.20, DI20-7). The
+    # HTTPS subprocess runs this same app and forwards these routes to main
+    # (tls/subprocess_proxy.py _FORWARD_ALLOWLIST), so main's budget is the
+    # one that matters.
+    ("POST", re.compile(
+        r"^/api/(?:channel-pipeline|auto-creation)/executions/[^/]+/"
+        r"(?:rollback|restore-snapshot)$"
+    )),
+    # The planned-run commit (bead hjtln.25), on both mounts. It replays every
+    # planned Dispatcharr write in the request (and its refresh phase runs an
+    # M3U refresh). Cancelled mid-replay by the budget, it had applied part of
+    # the plan, and its run row stayed 'running', which no rollback can touch
+    # (bead hjtln.22). The handler also fails the run on any other
+    # cancellation, after the replay's compensation. On this uvicorn/Starlette
+    # stack a client disconnect does not cancel a handler; event-loop teardown
+    # at shutdown does, and before this exemption the budget did.
+    ("POST", re.compile(r"^/api/(?:channel-pipeline|auto-creation)/run/commit$")),
+)
+# The normalization apply execute (bead sn3la): POST
+# /api/normalization/apply-to-channels with dry_run false renames and merges
+# channels in Dispatcharr one by one inside the request. Cut off by the budget,
+# it had renamed or merged some channels and not the rest, and never wrote its
+# audit summary. A dry run of the same route only reads, so it stays on the
+# budget. The HTTPS subprocess forwards this route to main (bead hjtln.28).
+_NORMALIZATION_APPLY_PATH = "/api/normalization/apply-to-channels"
+# FastAPI's own reading of a bool query parameter, so the exemption and the
+# handler always agree on which requests are executes.
+_QUERY_BOOL = TypeAdapter(bool)
+
+
+def _is_normalization_apply_execute(method: str, path: str, query_params) -> bool:
+    if method != "POST" or path != _NORMALIZATION_APPLY_PATH or query_params is None:
+        return False
+    # The handler's default is a dry run. With the parameter repeated, both
+    # Starlette's get() and FastAPI take the last value.
+    raw = query_params.get("dry_run")
+    if raw is None:
+        return False
+    try:
+        return _QUERY_BOOL.validate_python(raw) is False
+    except ValidationError:
+        # FastAPI answers 422 before the handler runs.
+        return False
+
+
+def _is_timeout_exempt(method: str, path: str, query_params=None) -> bool:
+    """True when the request-timeout middleware must not cut ``path`` off.
+
+    Args:
+        method: The request method.
+        path: The decoded request path.
+        query_params: The request's query parameters, for the one route whose
+            exemption depends on them. ``None`` treats the query as empty.
+    """
+    if not path.startswith("/api/"):
+        return True
+    if any(path.startswith(p) for p in _TIMEOUT_EXEMPT_PREFIXES):
+        return True
+    if _is_normalization_apply_execute(method, path, query_params):
+        return True
+    return any(
+        method == m and pattern.match(path) for m, pattern in _TIMEOUT_EXEMPT_ROUTES
+    )
 
 
 @app.middleware("http")
@@ -484,9 +606,7 @@ async def request_timeout_middleware(request: Request, call_next):
     """Enforce a per-request timeout; return 504 on exceed."""
     path = request.url.path
     # Skip timeout for streaming / long-running endpoints + non-api requests
-    if not path.startswith("/api/") or any(
-        path.startswith(p) for p in _TIMEOUT_EXEMPT_PREFIXES
-    ):
+    if _is_timeout_exempt(request.method, path, request.query_params):
         return await call_next(request)
     try:
         return await asyncio.wait_for(
@@ -543,7 +663,13 @@ AUTH_EXEMPT_PATHS = {
     "/api/auth/reset-password",
     "/api/auth/providers",
     "/api/auth/dispatcharr/login",
-    "/api/auth/admin/settings",
+    # NOTE: /api/auth/admin/settings was listed here from the middleware's
+    # introduction until bead enhancedchannelmanager-04c0u.15. Its route
+    # dependency (auth.routes.require_admin) always demanded a token, so the
+    # exemption granted no human caller anything, but it did skip the MCP
+    # capability check below, which let the sidecar credential read the auth
+    # settings and turn require_auth off. The sidecar check below now runs
+    # ahead of the exemption, in every posture.
     # NOTE: /api/backup/restore-initial was listed here until bead
     # enhancedchannelmanager-lf29s. It rewrites journal.db wholesale — the
     # users table, admin password hashes included — and carried no auth
@@ -569,15 +695,49 @@ AUTH_EXEMPT_PATHS = {
     "/api/openapi.json",
 }
 
+# Dispatcharr fetches generated XMLTV without a human ECM session (GH #1000).
+# Only GET is registered by these handlers. Match numeric profile IDs and at
+# most one trailing slash for FastAPI's redirect, never the whole router.
+_AUTH_EXEMPT_XMLTV_RE = re.compile(r"/api/dummy-epg/xmltv(?:/[0-9]+)?/?")
+
+
+def _is_auth_exempt_request(method: str, path: str) -> bool:
+    return path in AUTH_EXEMPT_PATHS or (
+        method == "GET" and _AUTH_EXEMPT_XMLTV_RE.fullmatch(path) is not None
+    )
+
+
 from auth.settings import get_auth_settings
 from auth.dependencies import (
     get_token_from_request,
     decode_token_safe,
+    mcp_refusal_detail_for_route,
+    require_admin_for,
     token_matches_user_auth_epoch,
 )
 from auth.mcp_capabilities import is_mcp_route_allowed
 from auth.mcp_service import load_mcp_service_credentials, verify_mcp_service_claim
 from models import User
+
+# Request body limits (bead enhancedchannelmanager-d5ck7). Two instances of one
+# pure-ASGI middleware bracket auth_middleware (add_middleware prepends, so a
+# registration BEFORE auth is INSIDE it and one AFTER auth is OUTSIDE it):
+#
+# * This inner instance is registered first. Auth runs before it, so an
+#   unauthenticated request gets auth's 401 without a body byte read. For an
+#   authenticated request it refuses an over-limit Content-Length with 413
+#   before any inner layer, the subprocess proxy, FastAPI's body parsing or a
+#   handler runs, and it cuts a streamed body off past the limit.
+# * The outer instance below auth never refuses on Content-Length up front; it
+#   only bounds the bytes auth itself reads (the MCP service-claim check reads
+#   the body to verify its signature), refusing at auth's first read.
+#
+# Limits live in request_body_limit.ROUTE_BODY_LIMITS, filled after the routers
+# are imported (search "ROUTE_BODY_LIMITS.update").
+from request_body_limit import RequestBodyLimitMiddleware  # noqa: E402
+import request_body_limit  # noqa: E402
+
+app.add_middleware(RequestBodyLimitMiddleware, refuse_declared_length=True)
 
 
 @app.middleware("http")
@@ -588,7 +748,9 @@ from models import User
 # bead enhancedchannelmanager-17v07.
 async def auth_middleware(request: Request, call_next):
     """Reject unauthenticated requests to /api/* unless path is exempt."""
-    path = request.url.path
+    # URL reparsing can strip decoded control characters or treat an encoded
+    # '?' as a query delimiter. Authorize the actual ASGI path used by routing.
+    path = request.scope["path"]
 
     # Only gate /api/ paths — static files, SPA routes pass through
     if path.startswith("/api/"):
@@ -613,63 +775,54 @@ async def auth_middleware(request: Request, call_next):
                 },
             )
 
+        # The sidecar's private backend credential is default-deny in every
+        # posture: refused on every route off MCP_ALLOWED_ROUTES whether or not
+        # require_auth and setup_complete hold, and on exempt paths too. A new
+        # or unregistered route fails closed. Never raises: this runs on every
+        # /api request, so a projection directory ECM cannot write must degrade
+        # the MCP principal, not 500 every request (…-04c0u.8). ``None`` means
+        # no sidecar principal exists, so the token is treated as any other.
+        credentials = load_mcp_service_credentials(MCP_SERVICE_FILE)
+        # Constant-time compare to avoid a timing oracle on the static key
+        # (bd-1wq7z.24 (a)); the truthiness guards keep compare_digest from
+        # ever seeing None (it raises on None) and reject an empty key.
+        is_sidecar = bool(
+            credentials is not None
+            and credentials.backend_key
+            and presented_token
+            and hmac.compare_digest(presented_token, credentials.backend_key)
+        )
+        if is_sidecar:
+            # Match the concrete URL to FastAPI's registered route so path
+            # parameters cannot evade the list. Routing has not run yet (this
+            # is middleware), so the route is resolved by walking the route
+            # tree, included routers expanded.
+            route = resolve_route(app.routes, request.method, path)
+            route_template = None if route is None else route.path
+            if not is_mcp_route_allowed(request.method, route_template):
+                logger.warning(
+                    "[AUTH] MCP service principal denied: %s %s",
+                    request.method,
+                    path,
+                )
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": mcp_refusal_detail_for_route(route)},
+                )
+            # In the HTTPS subprocess the proxy middleware, which runs inside
+            # this one, forwards every sidecar request to main, so main's
+            # single-use claim ledger decides for both listeners (bead kx1z3).
+            request.scope[MCP_SIDECAR_SCOPE_KEY] = True
+
         # Skip auth when it's not required or setup isn't complete
         if auth_settings.require_auth and auth_settings.setup_complete:
-            # Check if path is exempt
-            if path not in AUTH_EXEMPT_PATHS:
+            # Classify the same decoded path the router receives.
+            if not _is_auth_exempt_request(request.method, path):
                 token = presented_token
-                # Allow MCP API key as alternative to JWT. Constant-time compare
-                # to avoid a timing oracle on the static key (bd-1wq7z.24 (a));
-                # the truthiness guards on both operands keep compare_digest from
-                # ever seeing None (it raises on None) and reject an empty key.
-                # Never raises: this runs on every non-exempt request, so a
-                # projection directory ECM cannot write must degrade the MCP
-                # principal, not 500 every authenticated request
-                # (…-04c0u.8). ``None`` means no sidecar principal exists, so
-                # the branch below is skipped and the request falls through to
-                # ordinary JWT handling — fail-closed.
-                credentials = load_mcp_service_credentials(MCP_SERVICE_FILE)
-                # The operator-disclosed key authenticates only the MCP
-                # listener. Return an explicit refusal (rather than treating it
-                # as a malformed JWT) so upgrades fail closed and are easy to
-                # diagnose without granting any backend principal.
-                if (
-                    credentials is not None
-                    and credentials.backend_key
-                    and token
-                    and hmac.compare_digest(token, credentials.backend_key)
-                ):
-                    # The static key authenticates a service principal; it
-                    # does not confer blanket /api authority. Match the
-                    # concrete URL to FastAPI's registered route template so
-                    # path parameters cannot evade the explicit matrix. A new
-                    # or unregistered route fails closed.
-                    route_template = None
-                    for route in app.routes:
-                        path_regex = getattr(route, "path_regex", None)
-                        methods = getattr(route, "methods", set()) or set()
-                        if (
-                            request.method in methods
-                            and path_regex is not None
-                            and path_regex.fullmatch(path)
-                        ):
-                            route_template = route.path
-                            break
-                    if not is_mcp_route_allowed(request.method, route_template):
-                        logger.warning(
-                            "[AUTH] MCP service principal denied: %s %s",
-                            request.method,
-                            path,
-                        )
-                        return JSONResponse(
-                            status_code=403,
-                            content={
-                                "detail": (
-                                    "The MCP service principal is not authorized "
-                                    "for this operation; a human operator admin is required"
-                                )
-                            },
-                        )
+                if is_sidecar:
+                    # The static key authenticates a service principal; the
+                    # allow-list above already admitted this route. Its signed
+                    # claim binds the request to the sidecar.
                     try:
                         await verify_mcp_service_claim(request, credentials)
                     except HTTPException as exc:
@@ -699,6 +852,10 @@ async def auth_middleware(request: Request, call_next):
                     )
 
     return await call_next(request)
+
+
+# Outer body-limit instance (bead d5ck7): bounds auth_middleware's own body read.
+app.add_middleware(RequestBodyLimitMiddleware, refuse_declared_length=False)
 
 
 _DEPRECATED_ADMIN_ROUTER_PREFIX = "/api/admin"
@@ -810,8 +967,11 @@ async def actor_source_middleware(request: Request, call_next):
             raw_batch = request.headers.get("X-ECM-Batch-Id")
             if raw_batch:
                 batch_token = _journal.set_request_batch_id(raw_batch[:50])
-        except Exception:  # never let attribution break the request
-            logger.warning("[JOURNAL] Failed to resolve request mutation source", exc_info=True)
+        except Exception as attribution_err:  # never let attribution break the request
+            logger.warning(
+                "[JOURNAL] Failed to resolve request mutation source: %s",
+                redact_exception(attribution_err),
+            )
     try:
         return await call_next(request)
     finally:
@@ -836,9 +996,19 @@ from tls.routes import router as tls_router
 app.include_router(tls_router)
 
 # Include domain routers
-from routers import all_routers
+from routers import ADMIN_WRITE_ROUTERS, all_routers
+from routers.backup import (
+    LEGACY_RESTORE_FAILED_DETAIL,
+    LEGACY_RESTORE_RECOVERY_FAILED_DETAIL,
+    LEGACY_RESTORE_UNSUPPORTED_VERSION_DETAIL,
+    LegacyRestoreFailed,
+)
 for _router in all_routers:
     app.include_router(_router)
+# Admin-only write routers, each mounted behind a gate whose non-admin 403
+# names the action (bead suwcv). See ``routers.ADMIN_WRITE_ROUTERS``.
+for _router, _action in ADMIN_WRITE_ROUTERS:
+    app.include_router(_router, dependencies=[require_admin_for(_action)])
 
 # Channel Pipeline router: mounted explicitly (not via the generic all_routers
 # loop) because it needs TWO prefixes during the phase 3/4 migration window —
@@ -852,6 +1022,54 @@ app.include_router(
     tags=["Channel Pipeline (deprecated alias)"],
     include_in_schema=False,
 )
+
+
+def _request_body_route_limits() -> dict[str, int]:
+    """Per-route body limits, each derived from the handler cap it mirrors (d5ck7).
+
+    Upload routes get their in-handler file cap plus the multipart envelope, so
+    the handler's own, more specific refusal still decides a file at its cap.
+    Every other path gets ``request_body_limit.DEFAULT_BODY_LIMIT_BYTES``.
+    """
+    from dbas.importers.logos import MAX_LOGO_BYTES
+    from routers.backup import _LEGACY_YAML_MAX_UPLOAD_BYTES, _RESTORE_MAX_UPLOAD_BYTES
+    from routers.channel_pipeline import _BUNDLE_MAX_UPLOAD_BYTES
+
+    envelope = request_body_limit.MULTIPART_ENVELOPE_BYTES
+    restore = _RESTORE_MAX_UPLOAD_BYTES + envelope
+    legacy_yaml = _LEGACY_YAML_MAX_UPLOAD_BYTES + envelope
+    bundle = _BUNDLE_MAX_UPLOAD_BYTES + envelope
+    # Derived from AUTH_EXEMPT_PATHS itself, so a newly exempted path is
+    # tight by default (a test pins every entry).
+    unauthenticated = {
+        path: request_body_limit.UNAUTHENTICATED_BODY_LIMIT_BYTES
+        for path in AUTH_EXEMPT_PATHS
+    }
+    unauthenticated["/api/session-start"] = request_body_limit.SESSION_START_BODY_LIMIT_BYTES
+    return {
+        **unauthenticated,
+        "/api/backup/restore": restore,
+        "/api/backup/restore-initial": restore,
+        "/api/backup/restore-dbas": restore,
+        "/api/backup/validate": legacy_yaml,
+        "/api/backup/restore-yaml": legacy_yaml,
+        "/api/channel-pipeline/rules/analyze/from-bundle": bundle,
+        "/api/auto-creation/rules/analyze/from-bundle": bundle,
+        # The logo handler reads the whole file; MAX_LOGO_BYTES is the size
+        # ECM already accepts for one logo elsewhere (DBAS logo import).
+        "/api/channels/logos/upload": MAX_LOGO_BYTES + envelope,
+        # Trade-off: the M3U upload handler has no cap of its
+        # own. Provider playlists with VOD run to hundreds of MiB, so this is
+        # well above the 32 MiB default while still bounding the spool.
+        "/api/m3u/upload": 512 * 1024 * 1024,
+        # Bead 73cht: neither handler has a cap of its own, so each keeps the
+        # default it already had. Listed so every upload route is named here.
+        "/api/channels/import-csv": request_body_limit.DEFAULT_BODY_LIMIT_BYTES,
+        "/api/tls/upload-cert": request_body_limit.DEFAULT_BODY_LIMIT_BYTES,
+    }
+
+
+request_body_limit.ROUTE_BODY_LIMITS.update(_request_body_route_limits())
 
 
 # Request Timing and Rate Tracking Middleware (for CPU diagnostics)
@@ -1060,21 +1278,19 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     }
     logger.error("[VALIDATION-ERROR] Request headers: %s", safe_headers)
 
-    # Body SHAPE only: how many bytes arrived and what the client said they
-    # were. Never the bytes themselves. This is what distinguishes "the client
-    # sent nothing" from "the client sent something we could not parse", which
-    # is the part of the raw-body log line that had real diagnostic value; the
-    # ``loc`` of each error below covers the rest.
-    try:
-        body = await request.body()
-        logger.error(
-            "[VALIDATION-ERROR] Request body: %s (%d bytes, content-type: %s)",
-            _BODY_REDACTED,
-            len(body),
-            request.headers.get("content-type", "unset"),
-        )
-    except Exception as e:
-        logger.error("[VALIDATION-ERROR] Could not read body: %s", e)
+    # Body SHAPE only: the size and type the client declared. Never the bytes,
+    # and never a read of the body (beads 73cht, lz2ef): an upload route reads
+    # its own body after its dependencies, so a 422 on a query parameter
+    # arrives here with the stream unread, and reading it to measure it would
+    # buffer up to the route's body limit (2 GiB on a restore) in memory. The
+    # declared length still tells "sent nothing" from "sent something we could
+    # not parse"; the ``loc`` of each error below covers the rest.
+    logger.error(
+        "[VALIDATION-ERROR] Request body: %s (content-length: %s, content-type: %s)",
+        _BODY_REDACTED,
+        request.headers.get("content-length", "unset"),
+        request.headers.get("content-type", "unset"),
+    )
 
     logged_errors = _redact_validation_errors(exc.errors())
     logger.error("[VALIDATION-ERROR] Validation errors: %s", logged_errors)
@@ -1139,6 +1355,27 @@ async def mcp_api_key_storage_error_handler(
     )
 
 
+@app.exception_handler(LegacyRestoreFailed)
+async def legacy_restore_failed_handler(request: Request, exc: LegacyRestoreFailed):
+    """Answer a failed legacy restore with its fixed operator text (bead lqfds.1).
+
+    This handler bypasses the app-wide 500 detail scrub, so it checks the detail
+    itself: only the three constants in ``routers.backup`` are sent (the third,
+    for a backup too old to restore, is bead lqfds.8). The
+    constructor refuses anything else too, but a subclass or a later
+    assignment to ``.detail`` would get past it. The restore path has already
+    logged the scrubbed cause.
+    """
+    detail = getattr(exc, "detail", None)
+    if detail not in (
+        LEGACY_RESTORE_FAILED_DETAIL,
+        LEGACY_RESTORE_RECOVERY_FAILED_DETAIL,
+        LEGACY_RESTORE_UNSUPPORTED_VERSION_DETAIL,
+    ):
+        detail = "Internal server error"
+    return JSONResponse(status_code=500, content={"detail": detail})
+
+
 @app.exception_handler(HTTPException)
 async def sanitized_http_exception_handler(request: Request, exc: HTTPException):
     """Scrub internal details from 500 responses to prevent information leakage."""
@@ -1152,6 +1389,40 @@ async def sanitized_http_exception_handler(request: Request, exc: HTTPException)
         content={"detail": exc.detail},
         headers=exc.headers,
     )
+
+
+def _log_public_base_url() -> None:
+    """Surface the public-base-URL posture at boot (bead ...-qsqfv).
+
+    The call itself is what warns: config.get_public_base_url() logs once per
+    process when the value is unset or unusable, so making it here puts the
+    warning near the top of the container log instead of leaving it to appear
+    only after somebody happens to request a password reset. Never raises.
+    The value is logged without credentials, keeping the host (f88y3.16).
+    """
+    try:
+        from config import get_public_base_url
+        public_base_url = get_public_base_url()
+        if public_base_url:
+            logger.info(
+                "[MAIN] Public base URL for outbound links: %s",
+                redact_stored_credentials(public_base_url),
+            )
+    except Exception as public_base_url_err:
+        logger.warning(
+            "[MAIN] Could not resolve the public base URL at startup: %s",
+            redact_exception_text(public_base_url_err),
+        )
+
+
+def _log_dispatcharr_url(url) -> None:
+    """Log the configured Dispatcharr URL at boot, without credentials.
+
+    The URL can carry userinfo or a registered secret; the host stays
+    visible (f88y3.16).
+    """
+    if url:
+        logger.info("[MAIN] Dispatcharr URL: %s", redact_stored_credentials(url))
 
 
 @app.on_event("startup")
@@ -1190,6 +1461,18 @@ async def startup_event():
     logger.info("=" * 60)
     logger.info("[MAIN] Enhanced Channel Manager starting up%s", " (HTTPS subprocess)" if _is_https_subprocess else "")
     logger.info("[MAIN] Initial log level from environment: %s", initial_log_level)
+
+    # Remove the journal.db scrub copies and other temp files a killed backup or
+    # restore left in the temp directories (bead 4khr9). Runs before the task
+    # engine can start a backup in this process; a backup in another process
+    # (the HTTPS subprocess runs this startup too) holds a lock on each of its
+    # files, and the sweep skips anything locked. Never raises.
+    from routers.backup import sweep_stale_backup_temps
+    sweep_stale_backup_temps()
+    # Debug-bundle artifacts a killed process left in the temp directory
+    # (bead pdkke). Only files older than any live job's; never raises.
+    from routers.channel_pipeline import sweep_orphaned_debug_bundles
+    sweep_orphaned_debug_bundles()
 
     # Materialize the private sidecar projection before the backend becomes
     # healthy. The MCP container waits on that health check, so its very first
@@ -1270,7 +1553,10 @@ async def startup_event():
         from observability import update_task_schedule_null_count
         update_task_schedule_null_count()
     except Exception as _null_count_err:  # pragma: no cover — best-effort
-        logger.debug("[MAIN] task_schedule null-count publish failed: %s", _null_count_err)
+        logger.debug(
+            "[MAIN] task_schedule null-count publish failed: %s",
+            redact_exception_text(_null_count_err),
+        )
 
     # bd-ygoqr: publish the DB file size onto the ecm_database_size_bytes /
     # ecm_database_wal_size_bytes gauges so operators see a value as soon as
@@ -1279,7 +1565,9 @@ async def startup_event():
         from observability import update_database_size_metrics
         update_database_size_metrics()
     except Exception as _db_size_err:  # pragma: no cover — best-effort
-        logger.debug("[MAIN] DB size metric publish failed: %s", _db_size_err)
+        logger.debug(
+            "[MAIN] DB size metric publish failed: %s", redact_exception_text(_db_size_err)
+        )
 
     # Seed the ecm_pending_merges_queue_depth gauge on startup (bd-wvr1d).
     # This ensures the gauge reflects the actual queue depth immediately
@@ -1294,7 +1582,10 @@ async def startup_event():
         finally:
             _gauge_seed_sess.close()
     except Exception as _gauge_seed_err:
-        logger.warning("[MAIN] Failed to seed pending_merges queue-depth gauge: %s", _gauge_seed_err)
+        logger.warning(
+            "[MAIN] Failed to seed pending_merges queue-depth gauge: %s",
+            redact_exception_text(_gauge_seed_err),
+        )
 
     # Probe the credential-bearing config files' integrity at startup (bead
     # m40pn for the cloud-backup Fernet key, extended by bead 2owpi to
@@ -1314,23 +1605,25 @@ async def startup_event():
     except Exception as _key_probe_err:
         logger.error(
             "[MAIN] Config secret-file integrity startup probe crashed: %s",
-            _key_probe_err,
+            redact_exception_text(_key_probe_err),
         )
 
-    # Surface the public-base-URL posture at boot (bead ...-qsqfv). The call
-    # itself is what warns: config.get_public_base_url() logs once per process
-    # when the value is unset or unusable, so making it here puts the warning
-    # near the top of the container log instead of leaving it to appear only
-    # after somebody happens to request a password reset. Never raises.
+    _log_public_base_url()
+
+    # Bead c6e0u: log ECM accounts still holding the pre-v0.16.0-0037
+    # Dispatcharr id "dispatcharr:<name>". Read-only; the owner's next
+    # Dispatcharr login moves a lone one, and a duplicate pair needs an admin.
     try:
-        from config import get_public_base_url
-        _public_base_url = get_public_base_url()
-        if _public_base_url:
-            logger.info("[MAIN] Public base URL for outbound links: %s", _public_base_url)
-    except Exception as _public_base_url_err:
+        from auth.routes import audit_legacy_dispatcharr_accounts
+        _legacy_audit_sess = get_session()
+        try:
+            audit_legacy_dispatcharr_accounts(_legacy_audit_sess)
+        finally:
+            _legacy_audit_sess.close()
+    except Exception as _legacy_audit_err:
         logger.warning(
-            "[MAIN] Could not resolve the public base URL at startup: %s",
-            _public_base_url_err,
+            "[MAIN] Legacy Dispatcharr account audit failed: %s",
+            redact_exception_text(_legacy_audit_err),
         )
 
     # Purge all expired user sessions
@@ -1347,7 +1640,7 @@ async def startup_event():
         finally:
             sess.close()
     except Exception as e:
-        logger.warning("[MAIN] Failed to purge expired sessions: %s", e)
+        logger.warning("[MAIN] Failed to purge expired sessions: %s", redact_exception_text(e))
 
     # Remove directional suffixes from Timezone Tags (East/West affect EPG timing)
     try:
@@ -1360,7 +1653,7 @@ async def startup_event():
         finally:
             session.close()
     except Exception as e:
-        logger.warning("[MAIN] Could not apply timezone tags fix: %s", e)
+        logger.warning("[MAIN] Could not apply timezone tags fix: %s", redact_exception_text(e))
 
     # Ensure Provider Tags normalization rule exists for existing installations
     try:
@@ -1373,7 +1666,7 @@ async def startup_event():
         finally:
             session.close()
     except Exception as e:
-        logger.warning("[MAIN] Could not ensure Provider Tags rule: %s", e)
+        logger.warning("[MAIN] Could not ensure Provider Tags rule: %s", redact_exception_text(e))
 
     # Ensure State/Province Tags normalization rule exists for existing installations
     try:
@@ -1386,7 +1679,9 @@ async def startup_event():
         finally:
             session.close()
     except Exception as e:
-        logger.warning("[MAIN] Could not ensure Strip State/Province Tags rule: %s", e)
+        logger.warning(
+            "[MAIN] Could not ensure Strip State/Province Tags rule: %s", redact_exception_text(e)
+        )
 
     # Ensure Title Case normalization rule exists for existing installations
     try:
@@ -1399,7 +1694,7 @@ async def startup_event():
         finally:
             session.close()
     except Exception as e:
-        logger.warning("[MAIN] Could not ensure Title Case rule: %s", e)
+        logger.warning("[MAIN] Could not ensure Title Case rule: %s", redact_exception_text(e))
 
     # Backfill tag_group_id on strip rules that were never wired (znc76.3).
     # Pre-existing installs have tag_group rules with NULL tag_group_id, so the
@@ -1418,7 +1713,9 @@ async def startup_event():
         finally:
             session.close()
     except Exception as e:
-        logger.warning("[MAIN] Could not backfill tag_group rule ids: %s", e)
+        logger.warning(
+            "[MAIN] Could not backfill tag_group rule ids: %s", redact_exception_text(e)
+        )
 
     # Require a strong delimiter on the league strip rule (bd-0emgo.2) so brands
     # like "NFL RedZone" / "NFL Network" are preserved while "NFL: Buffalo Bills"
@@ -1448,7 +1745,26 @@ async def startup_event():
                             heal["updated"],
                         )
     except Exception as e:
-        logger.warning("[MAIN] Could not apply league strip require_delimiter heal: %s", e)
+        logger.warning(
+            "[MAIN] Could not apply league strip require_delimiter heal: %s",
+            redact_exception_text(e),
+        )
+
+    # GH #1026: move the legacy shared Discord / Telegram settings into Alert
+    # Methods rows before the task engine starts, so the first alerts already
+    # route per destination. Rows are created even when settings.json cannot
+    # be written; only clearing the legacy fields waits for a writable file.
+    # Not an Alembic data migration for the same reason as the heal above.
+    try:
+        from notification_migration import migrate_legacy_notification_settings
+        migrate_legacy_notification_settings(
+            allow_settings_write=_settings_file_allows_startup_writes,
+        )
+    except Exception as e:
+        logger.warning(
+            "[MAIN] Could not migrate legacy Discord/Telegram settings: %s",
+            redact_exception_text(e),
+        )
 
     # Ensure US/UK/EU are in Abbreviation Tags so Title Case preserves them
     # (otherwise US -> Us). Companion repair to the tag_group_id backfill.
@@ -1465,7 +1781,9 @@ async def startup_event():
         finally:
             session.close()
     except Exception as e:
-        logger.warning("[MAIN] Could not ensure Abbreviation Tags acronyms: %s", e)
+        logger.warning(
+            "[MAIN] Could not ensure Abbreviation Tags acronyms: %s", redact_exception_text(e)
+        )
 
     # Repair duplicate auto-creation rule priorities
     try:
@@ -1484,7 +1802,30 @@ async def startup_event():
         finally:
             sess.close()
     except Exception as e:
-        logger.warning("[MAIN] Could not check auto-creation rule priorities: %s", e)
+        logger.warning(
+            "[MAIN] Could not check auto-creation rule priorities: %s", redact_exception_text(e)
+        )
+
+    # GH #1055: flatten Channel Pipeline actions stored with a nested
+    # ``params`` wrapper so the executor and editor see their real values.
+    # Every boot, not once behind a marker: it only rewrites rows that still
+    # carry a wrapper (flat rows are left byte-for-byte), so it is idempotent
+    # and also repairs rules brought back by a database restore. Not an
+    # Alembic data migration: smart-bootstrap stamps past data-only revisions
+    # when the schema already matches (bd-5w6jz). Runs before the regex scan
+    # below so that scan reads the repaired rows.
+    try:
+        from channel_pipeline_action_shape import repair_nested_action_params
+        sess = get_session()
+        try:
+            repair_nested_action_params(sess)
+        finally:
+            sess.close()
+    except Exception as e:
+        logger.warning(
+            "[MAIN] Could not flatten nested Channel Pipeline action params: %s",
+            redact_exception_text(e),
+        )
 
     # Scan existing rule rows for pathological regex patterns (bd-eio04.7).
     # Read-only diagnostic pass — findings are written to rule_lint_findings
@@ -1503,7 +1844,7 @@ async def startup_event():
         finally:
             sess.close()
     except Exception as e:
-        logger.warning("[MAIN] Rule lint scan failed (non-fatal): %s", e)
+        logger.warning("[MAIN] Rule lint scan failed (non-fatal): %s", redact_exception_text(e))
 
     logger.info("[MAIN] CONFIG_DIR: %s", CONFIG_DIR)
     logger.info("[MAIN] CONFIG_FILE: %s", CONFIG_FILE)
@@ -1515,13 +1856,12 @@ async def startup_event():
             contents = list(CONFIG_DIR.iterdir())
             logger.info("[MAIN] CONFIG_DIR contents: %s", [str(p) for p in contents])
         except Exception as e:
-            logger.exception("[MAIN] Failed to list CONFIG_DIR: %s", e)
+            logger.error("[MAIN] Failed to list CONFIG_DIR: %s", redact_exception(e))
 
     # Load settings to log status and apply log level from settings
     settings = get_settings()
     logger.info("[MAIN] Settings configured: %s", settings.is_configured())
-    if settings.url:
-        logger.info("[MAIN] Dispatcharr URL: %s", settings.url)
+    _log_dispatcharr_url(settings.url)
 
     # Apply log level from settings (overrides environment variable)
     if settings.backend_log_level:
@@ -1543,7 +1883,7 @@ async def startup_event():
             await tracker.start()
             logger.info("[MAIN] Bandwidth tracker started successfully")
         except Exception as e:
-            logger.error("[MAIN] Failed to start bandwidth tracker: %s", e, exc_info=True)
+            logger.error("[MAIN] Failed to start bandwidth tracker: %s", redact_exception(e))
 
         # Always create stream prober for on-demand probing support
         # Note: Scheduled probing is now controlled by the Task Engine (StreamProbeTask)
@@ -1555,10 +1895,12 @@ async def startup_event():
             prober = StreamProber(
                 get_client(),
                 probe_timeout=settings.stream_probe_timeout,
+                use_resdet_for_resolution=settings.use_resdet_for_resolution,
                 user_timezone=settings.user_timezone,
                 bitrate_sample_duration=settings.bitrate_sample_duration,
                 parallel_probing_enabled=settings.parallel_probing_enabled,
                 max_concurrent_probes=settings.max_concurrent_probes,
+                probe_capacity_wait_timeout=settings.probe_capacity_wait_timeout,
                 profile_distribution_strategy=settings.profile_distribution_strategy,
                 skip_recently_probed_hours=settings.skip_recently_probed_hours,
                 refresh_m3us_before_probe=settings.refresh_m3us_before_probe,
@@ -1568,13 +1910,23 @@ async def startup_event():
                 deprioritize_failed_streams=settings.deprioritize_failed_streams,
                 deprioritize_black_screen=settings.deprioritize_black_screen,
                 deprioritize_low_fps=settings.deprioritize_low_fps,
+                deprioritize_low_bitrate=settings.deprioritize_low_bitrate,
+                low_bitrate_threshold=settings.low_bitrate_threshold,
+                deprioritize_unstable=settings.deprioritize_unstable,
+                deprioritize_stalled=settings.deprioritize_stalled,
+                playback_reconnect_threshold=settings.playback_reconnect_threshold,
+                playback_start_failure_threshold=settings.playback_start_failure_threshold,
                 black_screen_detection_enabled=settings.black_screen_detection_enabled,
                 black_screen_sample_duration=settings.black_screen_sample_duration,
+                low_fps_threshold=settings.low_fps_threshold,
                 stream_sort_priority=settings.stream_sort_priority,
                 stream_sort_enabled=settings.stream_sort_enabled,
                 stream_fetch_page_limit=settings.stream_fetch_page_limit,
                 m3u_account_priorities=settings.m3u_account_priorities,
                 failed_stream_sort_order=settings.failed_stream_sort_order,
+                stream_sort_strategy=settings.stream_sort_strategy,
+                stream_sort_point_rules=stream_sort_point_rules_for_evaluator(settings),
+                stream_sort_tie_order=settings.stream_sort_tie_order,
             )
             prober.set_notification_callbacks(
                 create_callback=create_notification_internal,
@@ -1596,7 +1948,7 @@ async def startup_event():
 
             logger.info("[MAIN] Stream prober initialized (scheduled probing via Task Engine)")
         except Exception as e:
-            logger.error("[MAIN] Failed to initialize stream prober: %s", e, exc_info=True)
+            logger.error("[MAIN] Failed to initialize stream prober: %s", redact_exception(e))
             logger.error("[MAIN] Stream probing will not be available!")
 
     # Start the task execution engine
@@ -1641,6 +1993,13 @@ async def startup_event():
                 else:
                     logger.warning("[MAIN] StreamProbeTask not found in registry")
 
+                epg_event_probe_task = registry.get_task_instance("epg_event_probe")
+                if epg_event_probe_task:
+                    epg_event_probe_task.set_prober(prober)
+                    logger.info("[MAIN] Connected StreamProber to EPGEventProbeTask")
+                else:
+                    logger.warning("[MAIN] EPGEventProbeTask not found in registry")
+
                 failed_reprobe_task = registry.get_task_instance("failed_stream_reprobe")
                 if failed_reprobe_task:
                     failed_reprobe_task.set_prober(prober)
@@ -1654,10 +2013,19 @@ async def startup_event():
                     logger.info("[MAIN] Connected StreamProber to BlackScreenScanTask")
                 else:
                     logger.warning("[MAIN] BlackScreenScanTask not found in registry")
+
+                playback_probe_task = registry.get_task_instance("playback_probe")
+                if playback_probe_task:
+                    playback_probe_task.set_prober(prober)
+                    logger.info("[MAIN] Connected StreamProber to PlaybackProbeTask")
+                else:
+                    logger.warning("[MAIN] PlaybackProbeTask not found in registry")
             except Exception as e:
-                logger.warning("[MAIN] Failed to connect prober to task: %s", e)
+                logger.warning(
+                    "[MAIN] Failed to connect prober to task: %s", redact_exception_text(e)
+                )
     except Exception as e:
-        logger.error("[MAIN] Failed to start task engine: %s", e, exc_info=True)
+        logger.error("[MAIN] Failed to start task engine: %s", redact_exception(e))
         logger.error("[MAIN] Scheduled tasks will not be available!")
 
     # Schedule a background auto-sync for channel groups in probe schedules
@@ -1717,7 +2085,9 @@ async def startup_event():
             finally:
                 sess.close()
         except Exception as e:
-            logger.debug("[MAIN] Stale groups startup check skipped: %s", e)
+            logger.debug(
+                "[MAIN] Stale groups startup check skipped: %s", redact_exception_text(e)
+            )
 
     asyncio.create_task(_check_stale_groups_on_startup())
 
@@ -1732,7 +2102,9 @@ async def startup_event():
         start_version_check_loop()
         logger.info("[MAIN] Update-availability check scheduled (every 24 hours)")
     except Exception as e:
-        logger.warning("[MAIN] Failed to start update-availability check: %s", e)
+        logger.warning(
+            "[MAIN] Failed to start update-availability check: %s", redact_exception_text(e)
+        )
 
     # Break-glass visibility (bead 04c0u.9 remediation). The environment form
     # of the escape hatch is read on every cookie issue and was previously
@@ -1751,7 +2123,10 @@ async def startup_event():
                 "it and restart ECM once HTTPS is reachable."
             )
     except Exception as e:
-        logger.warning("[MAIN] Failed to check session-cookie break-glass state: %s", e)
+        logger.warning(
+            "[MAIN] Failed to check session-cookie break-glass state: %s",
+            redact_exception_text(e),
+        )
 
     # Start TLS certificate renewal manager
     try:
@@ -1764,14 +2139,14 @@ async def startup_event():
         else:
             logger.info("[MAIN] TLS auto-renewal not enabled, skipping renewal manager")
     except Exception as e:
-        logger.warning("[MAIN] Failed to start TLS renewal manager: %s", e)
+        logger.warning("[MAIN] Failed to start TLS renewal manager: %s", redact_exception_text(e))
 
     # Start HTTPS server if TLS is configured
     try:
         from tls.https_server import start_https_if_configured
         await start_https_if_configured()
     except Exception as e:
-        logger.warning("[MAIN] Failed to start HTTPS server: %s", e)
+        logger.warning("[MAIN] Failed to start HTTPS server: %s", redact_exception_text(e))
 
     logger.info("=" * 60)
 
@@ -1781,20 +2156,44 @@ async def shutdown_event():
     """Clean up on shutdown."""
     logger.info("[MAIN] Enhanced Channel Manager shutting down")
 
+    # First, before anything that can block: record in-flight Channel Pipeline
+    # runs as interrupted and write the clean-shutdown marker, so a stop
+    # timeout that kills ECM later in this hook is not mistaken for a crash at
+    # the next startup (GH #1206). stop_engine() below waits for active tasks.
+    try:
+        from task_engine import begin_engine_shutdown
+        await begin_engine_shutdown()
+    except Exception as e:
+        logger.error(
+            "[MAIN] Error recording clean shutdown: %s", redact_exception_text(e)
+        )
+
     # Stop HTTPS server
     try:
         from tls.https_server import stop_https_server
         await stop_https_server()
         logger.info("[MAIN] HTTPS server stopped")
     except Exception as e:
-        logger.error("[MAIN] Error stopping HTTPS server: %s", e)
+        logger.error("[MAIN] Error stopping HTTPS server: %s", redact_exception_text(e))
+
+    # Debug-bundle jobs live only in this process: delete their artifacts
+    # rather than leave them in the temp directory (bead pdkke).
+    try:
+        from routers.channel_pipeline import discard_debug_bundle_jobs
+        discard_debug_bundle_jobs()
+    except Exception as e:
+        logger.warning(
+            "[MAIN] Error discarding debug bundle jobs: %s", redact_exception_text(e)
+        )
 
     # Stop the update-availability check
     try:
         from services.version_check import stop_version_check_loop
         stop_version_check_loop()
     except Exception as e:
-        logger.warning("[MAIN] Error stopping update-availability check: %s", e)
+        logger.warning(
+            "[MAIN] Error stopping update-availability check: %s", redact_exception_text(e)
+        )
 
     # Stop TLS renewal manager
     try:
@@ -1802,7 +2201,7 @@ async def shutdown_event():
         renewal_manager.stop()
         logger.info("[MAIN] TLS renewal manager stopped")
     except Exception as e:
-        logger.error("[MAIN] Error stopping TLS renewal manager: %s", e)
+        logger.error("[MAIN] Error stopping TLS renewal manager: %s", redact_exception_text(e))
 
     # Stop task engine
     try:
@@ -1810,7 +2209,7 @@ async def shutdown_event():
         await stop_engine()
         logger.info("[MAIN] Task execution engine stopped")
     except Exception as e:
-        logger.error("[MAIN] Error stopping task engine: %s", e)
+        logger.error("[MAIN] Error stopping task engine: %s", redact_exception_text(e))
 
     # Stop bandwidth tracker
     tracker = get_tracker()
@@ -1822,13 +2221,21 @@ async def shutdown_event():
     if prober:
         await prober.stop()
 
+    # Deliver alerts still in the digest window (GH #1026). After the task
+    # engine and prober stop, so their final alerts are already queued.
+    try:
+        from alert_methods import flush_pending_alerts
+        await flush_pending_alerts()
+    except Exception as e:
+        logger.warning("[MAIN] Error flushing pending alerts: %s", redact_exception_text(e))
+
     # Shut down the CPU-bound thread pool (bd-w3z4h)
     try:
         from concurrency import shutdown_cpu_pool
         shutdown_cpu_pool(wait=False)
         logger.info("[MAIN] CPU-bound thread pool shut down")
     except Exception as e:
-        logger.warning("[MAIN] Error shutting down CPU pool: %s", e)
+        logger.warning("[MAIN] Error shutting down CPU pool: %s", redact_exception_text(e))
 
 
 # Serve static files in production
@@ -1927,6 +2334,7 @@ if os.path.exists(static_dir):
 
 if __name__ == "__main__":
     import uvicorn
+    from clean_shutdown import UVICORN_GRACEFUL_SHUTDOWN_SECONDS
     from tls.https_server import resolve_loop_choice
     # Support ECM_PORT for direct invocation consistency with entrypoint.sh
     # This is an app-level runtime configuration and is not persisted to settings.json.
@@ -1940,4 +2348,6 @@ if __name__ == "__main__":
         port=port,
         reload=True,
         loop=resolve_loop_choice(),
+        # GH #1206: bound the connection drain like every other launch point.
+        timeout_graceful_shutdown=UVICORN_GRACEFUL_SHUTDOWN_SECONDS,
     )

@@ -955,6 +955,66 @@ async def test_freshness_abort_bumps_failed_metric(_wire_db, _reset_metrics):
     assert _sync_counter_value("partial", target_id) == 0.0
 
 
+# --- A failed PREVIEW is 'failed', never 'partial' (bead szwux) -------------
+# 'partial' means a mixed / rolled-back APPLY. A preview that was refused by
+# pre-flight, or could not read the destination, wrote nothing and rolled
+# nothing back, so repeated debug previews must not inflate 'partial'.
+
+
+def _metric_task(target_id: int):
+    from tasks.dbas_sync import DbasSyncTask
+
+    task = DbasSyncTask()
+    task.update_config({"sync_target_id": target_id})
+    return task
+
+
+def _result_for(task, report):
+    from datetime import datetime, timezone
+
+    return task._result_from_report(datetime.now(timezone.utc), report)
+
+
+def test_refused_preview_bumps_failed_not_partial(_reset_metrics):
+    report = RestoreReport(is_dry_run=True)
+    report.preflight_refused = True
+    result = _result_for(_metric_task(7), report)
+
+    assert result.success is False
+    assert _sync_counter_value("failed", 7) == 1.0
+    assert _sync_counter_value("partial", 7) == 0.0
+    assert _sync_counter_value("success", 7) == 0.0
+
+
+def test_unreadable_destination_preview_bumps_failed_not_partial(_reset_metrics):
+    report = RestoreReport(is_dry_run=True)
+    report.destination_unreadable = "authentication to the destination was rejected (HTTP 401)"
+    result = _result_for(_metric_task(8), report)
+
+    assert result.success is False
+    assert _sync_counter_value("failed", 8) == 1.0
+    assert _sync_counter_value("partial", 8) == 0.0
+    assert _sync_counter_value("success", 8) == 0.0
+
+
+def test_mixed_apply_still_bumps_partial(_reset_metrics):
+    result = _result_for(_metric_task(9), _partial_report())
+
+    assert result.success is False
+    assert _sync_counter_value("partial", 9) == 1.0
+    assert _sync_counter_value("failed", 9) == 0.0
+    assert _sync_counter_value("success", 9) == 0.0
+
+
+def test_successful_preview_still_bumps_success(_reset_metrics):
+    result = _result_for(_metric_task(10), _dry_run_report())
+
+    assert result.success is True
+    assert _sync_counter_value("success", 10) == 1.0
+    assert _sync_counter_value("failed", 10) == 0.0
+    assert _sync_counter_value("partial", 10) == 0.0
+
+
 # ---------------------------------------------------------------------------
 # One-shot arming (bead 7ipq2.2 — live-validation finding): ad-hoc /run
 # parameters are merged into the SINGLETON task instance by the task engine

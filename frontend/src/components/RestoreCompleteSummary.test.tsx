@@ -169,6 +169,113 @@ describe('RestoreCompleteSummary — expandable reasons', () => {
     expect(within(details).queryByText('already_exists_identical')).not.toBeInTheDocument();
   });
 
+  it('labels a source-unavailable logo as an informational skip, not a failure (bead v4bh6)', () => {
+    const report = appliedReport({
+      logos_source_unavailable: 1,
+      categories: [
+        category({
+          entity_type: 'logo',
+          skipped: 1,
+          skip_details: [{ reason: 'logo_source_unavailable', label: 'Besiktas v Celtic' }],
+        }),
+      ],
+    });
+    render(<RestoreCompleteSummary report={report} />);
+    const row = screen.getByTestId('rcs-category-logo');
+    expect(within(row).queryByTestId('rcs-failure-toggle')).not.toBeInTheDocument();
+    fireEvent.click(within(row).getByTestId('rcs-skip-toggle'));
+    const details = within(row).getByTestId('rcs-skip-details');
+    expect(within(details).getByText('Besiktas v Celtic')).toBeInTheDocument();
+    expect(
+      within(details).getByText('Source logo unavailable (not served by Dispatcharr)'),
+    ).toBeInTheDocument();
+    expect(within(details).queryByText('logo_source_unavailable')).not.toBeInTheDocument();
+  });
+
+  it('names the channels that used a source-unavailable logo (bead 260mc)', () => {
+    const report = appliedReport({
+      logos_source_unavailable: 2,
+      categories: [
+        category({
+          entity_type: 'logo',
+          skipped: 2,
+          skip_details: [
+            {
+              reason: 'logo_source_unavailable',
+              label: 'Besiktas v Celtic',
+              channels: [
+                { channel_id: 505, name: 'UEFA 1' },
+                { channel_id: null, name: 'UEFA 2' },
+              ],
+            },
+            { reason: 'logo_source_unavailable', label: 'Unused', channels: [] },
+          ],
+        }),
+      ],
+    });
+    render(<RestoreCompleteSummary report={report} />);
+    const row = screen.getByTestId('rcs-category-logo');
+    fireEvent.click(within(row).getByTestId('rcs-skip-toggle'));
+    const channels = within(row).getAllByTestId('rcs-skip-channels');
+    // Only the row with channels names them.
+    expect(channels).toHaveLength(1);
+    expect(channels[0]).toHaveTextContent('Used by: UEFA 1, UEFA 2');
+  });
+
+  it('summarises a long channel list on a skip row (bead 260mc)', () => {
+    const channels = Array.from({ length: 8 }, (_, i) => ({ name: `Ch ${i + 1}` }));
+    const report = appliedReport({
+      logos_source_unavailable: 1,
+      categories: [
+        category({
+          entity_type: 'logo',
+          skipped: 1,
+          skip_details: [{ reason: 'logo_source_unavailable', label: 'Many', channels }],
+        }),
+      ],
+    });
+    render(<RestoreCompleteSummary report={report} />);
+    const row = screen.getByTestId('rcs-category-logo');
+    fireEvent.click(within(row).getByTestId('rcs-skip-toggle'));
+    expect(within(row).getByTestId('rcs-skip-channels')).toHaveTextContent(
+      'Used by: Ch 1, Ch 2, Ch 3, Ch 4, Ch 5 and 3 more',
+    );
+  });
+
+  it('notes logos treated as new because their match was ambiguous (bead 5j4sd)', () => {
+    const logoCategory = category({ entity_type: 'logo', created: 2, would_create: 2 });
+    const { unmount } = render(
+      <RestoreCompleteSummary
+        report={appliedReport({ logos_ambiguous_match: 2, categories: [logoCategory] })}
+      />,
+    );
+    const note = within(screen.getByTestId('rcs-category-logo')).getByTestId(
+      'rcs-logo-ambiguous-note',
+    );
+    expect(note).toHaveTextContent(
+      '2 logo(s) were not matched to an existing logo: several share their name or filename, so they were treated as new.',
+    );
+    unmount();
+
+    render(
+      <RestoreCompleteSummary
+        report={dryRunReport({ logos_ambiguous_match: 1, categories: [logoCategory] })}
+      />,
+    );
+    expect(screen.getByTestId('rcs-logo-ambiguous-note')).toHaveTextContent(
+      '1 logo(s) would not be matched to an existing logo: several share their name or filename, so they would be treated as new.',
+    );
+  });
+
+  it('shows no ambiguity note when every logo matched cleanly', () => {
+    render(
+      <RestoreCompleteSummary
+        report={appliedReport({ categories: [category({ entity_type: 'logo', skipped: 1 })] })}
+      />,
+    );
+    expect(screen.queryByTestId('rcs-logo-ambiguous-note')).not.toBeInTheDocument();
+  });
+
   it('expands failed to its reasons + sanitized messages', () => {
     const report = appliedReport({
       outcome: 'partial_failed_rolled_back',
@@ -277,7 +384,51 @@ describe('RestoreCompleteSummary — tri-state outcome banner', () => {
   it('renders no outcome banner on a dry-run (a plan has no realized outcome)', () => {
     render(<RestoreCompleteSummary report={dryRunReport()} mode="dry-run" />);
     expect(screen.queryByTestId('rcs-outcome-banner')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('rcs-preflight-refused')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('rcs-destination-unreadable')).not.toBeInTheDocument();
   });
+
+  it('explains an unreadable-destination preview and withholds the untrusted plan (bead lfv4g)', () => {
+    const report = dryRunReport({ destination_unreadable: 'HTTP 401 from the destination' });
+    render(<RestoreCompleteSummary report={report} mode="dry-run" />);
+
+    const banner = screen.getByTestId('rcs-destination-unreadable');
+    expect(banner).toHaveTextContent(/could not be read safely/i);
+    expect(banner).toHaveTextContent(/can.t be trusted/i);
+    expect(banner).toHaveTextContent(/Apply is unavailable/i);
+    expect(banner).toHaveTextContent(/reachable/i);
+    expect(banner).toHaveTextContent('HTTP 401 from the destination');
+    expect(screen.queryByTestId('rcs-preflight-refused')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('rcs-empty')).not.toBeInTheDocument();
+    expect(screen.queryByTestId(/^rcs-category-/)).not.toBeInTheDocument();
+  });
+
+  it.each(['dry-run', 'applied'] as const)(
+    'in %s mode, a pre-flight refusal says the run did not happen, and why (bead lfv4g)',
+    (mode) => {
+      // A refused report has no categories. Rendered like any other empty
+      // report, it reads as a preview that found nothing to change.
+      const refused = (mode === 'dry-run' ? dryRunReport : appliedReport)({
+        outcome: null,
+        categories: [],
+        preflight_refused: true,
+        notes: [
+          'apply not confirmed (confirm_apply=False) — produced a counts-only dry-run; no mutation performed.',
+        ],
+        preflight_refusal_reasons: [
+          "Duplicate channel_group name in archive: 'News'. Names must be unique within this category.",
+        ],
+      });
+      render(<RestoreCompleteSummary report={refused} mode={mode} />);
+
+      const banner = screen.getByTestId('rcs-preflight-refused');
+      expect(banner).toHaveTextContent(/pre-flight refused/i);
+      expect(banner).toHaveTextContent("Duplicate channel_group name in archive: 'News'.");
+      // Only the refusal reasons are listed, not unrelated run notes.
+      expect(banner.textContent ?? '').not.toMatch(/apply not confirmed/i);
+      expect(screen.queryByTestId('rcs-empty')).not.toBeInTheDocument();
+    },
+  );
 });
 
 describe('RestoreCompleteSummary — dry-run vs applied framing (shared shape)', () => {
@@ -536,6 +687,60 @@ describe('RestoreCompleteSummary — stream reattach', () => {
     fireEvent.click(screen.getByTestId('rcs-skip-toggle'));
     const details = screen.getByTestId('rcs-skip-details');
     expect(within(details).getByText('Already exists (matched by name)')).toBeInTheDocument();
+    expect(within(details).queryByText('Already exists (identical)')).not.toBeInTheDocument();
+  });
+
+  it('labels a channel whose archived streams could not all be resolved without calling it identical', () => {
+    render(
+      <RestoreCompleteSummary
+        report={appliedReport({
+          categories: [category({
+            entity_type: 'channel',
+            skipped: 1,
+            skip_details: [{ reason: 'stream_attachment_incomplete', label: 'Recorded lineup' }],
+          })],
+        })}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('rcs-skip-toggle'));
+    const details = screen.getByTestId('rcs-skip-details');
+    expect(within(details).getByText('Exists; stream list not fully restorable')).toBeInTheDocument();
+    expect(within(details).queryByText('Already exists (identical)')).not.toBeInTheDocument();
+  });
+
+  it('labels a channel whose stream rewrite failed without calling it identical', () => {
+    render(
+      <RestoreCompleteSummary
+        report={appliedReport({
+          categories: [category({
+            entity_type: 'channel',
+            skipped: 1,
+            skip_details: [{ reason: 'stream_attachment_rewrite_failed', label: 'Recorded lineup' }],
+          })],
+        })}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('rcs-skip-toggle'));
+    const details = screen.getByTestId('rcs-skip-details');
+    expect(within(details).getByText('Exists; stream list rewrite failed')).toBeInTheDocument();
+    expect(within(details).queryByText('Already exists (identical)')).not.toBeInTheDocument();
+  });
+
+  it('labels a reused stream without claiming identical fields or an update', () => {
+    render(
+      <RestoreCompleteSummary
+        report={appliedReport({
+          categories: [category({
+            entity_type: 'stream',
+            skipped: 1,
+            skip_details: [{ reason: 'existing_stream_reused', label: 'Matched stream' }],
+          })],
+        })}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('rcs-skip-toggle'));
+    const details = screen.getByTestId('rcs-skip-details');
+    expect(within(details).getByText('Reused existing stream (not updated)')).toBeInTheDocument();
     expect(within(details).queryByText('Already exists (identical)')).not.toBeInTheDocument();
   });
 

@@ -1,0 +1,141 @@
+name: Stable Alpine Native Build Evidence
+
+# Incremental migration evidence. Never substitutes for required production
+# compatibility/security contexts, and has no image publication permissions.
+#
+# Manual dispatch only. The pull_request trigger and the original-baseline
+# comparison (pinned original image artifacts listed in the former
+# docker/alpine-native/original-baselines.json) were retired on 2026-11-28 by
+# PO decision after those artifacts expired (enhancedchannelmanager-1bg2c).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Preserve immutable, in-flight native proofs when later migration work lands.
+  group: alpine-native-${{ github.ref }}-${{ github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  native-components:
+    name: Alpine native compilation (${{ matrix.arch }}, not final-image acceptance)
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            machine: x86_64
+            runner: ubuntu-24.04
+          - arch: arm64
+            machine: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+      - name: Require native host and prepare reviewed source inputs
+        env:
+          EXPECTED_MACHINE: ${{ matrix.machine }}
+        run: |
+          test "$(uname -m)" = "$EXPECTED_MACHINE"
+          mkdir "$RUNNER_TEMP/alpine-evidence"
+          python3 scripts/verify_alpine_application_source.py --output-file "$RUNNER_TEMP/alpine-evidence/application-source.json"
+          python3 scripts/prepare_alpine_native_cache.py --output-dir "$RUNNER_TEMP/alpine-inputs"
+          git rev-parse HEAD > "$RUNNER_TEMP/alpine-evidence/source-commit.txt"
+      - name: Build original resdet and bundled KISS FFT without network
+        run: |
+          docker buildx build --platform linux/${{ matrix.arch }} --progress plain \
+            --build-context resdet-cache="$RUNNER_TEMP/alpine-inputs" \
+            --file docker/alpine-native/Dockerfile.resdet \
+            --output type=local,dest="$RUNNER_TEMP/alpine-evidence/resdet" .
+      - name: Sign and install the exact native APK without changing runtime trust
+        run: |
+          docker buildx build --platform linux/${{ matrix.arch }} --progress plain \
+            --build-context resdet-evidence="$RUNNER_TEMP/alpine-evidence/resdet" \
+            --file docker/alpine-native/Dockerfile.packages \
+            --output type=local,dest="$RUNNER_TEMP/alpine-evidence/packages" .
+      - name: Prepare exact Python wheels and GNU sources
+        run: |
+          python3 scripts/prepare_musllinux_wheels.py --arch '${{ matrix.arch }}' --output-dir "$RUNNER_TEMP/application-wheels"
+          python3 scripts/prepare_musllinux_gnu_sources.py --work-dir "$RUNNER_TEMP/gnu-source-inputs" \
+            --output-dir "$RUNNER_TEMP/gnu-sources" --receipt-file "$RUNNER_TEMP/alpine-evidence/gnu-source-copy.json"
+      - name: Build the full application integration candidate without publication
+        id: application-candidate
+        run: |
+          mkdir "$RUNNER_TEMP/alpine-evidence/application"
+          docker buildx build --platform linux/${{ matrix.arch }} --progress plain \
+            --build-context native-packages="$RUNNER_TEMP/alpine-evidence/packages" \
+            --build-context proof-wheels="$RUNNER_TEMP/application-wheels" \
+            --build-context gnu-sources="$RUNNER_TEMP/gnu-sources" \
+            --build-arg GIT_COMMIT="$(git rev-parse HEAD)" \
+            --metadata-file "$RUNNER_TEMP/alpine-evidence/application/build-metadata.json" \
+            --file docker/alpine-native/Dockerfile.candidate --load \
+            --tag ecm-alpine-application-candidate:${{ matrix.arch }} .
+          docker image inspect ecm-alpine-application-candidate:${{ matrix.arch }} > "$RUNNER_TEMP/alpine-evidence/application/image-inspect.json"
+          image=$(docker image inspect --format '{{.Id}}' ecm-alpine-application-candidate:${{ matrix.arch }})
+          docker run --rm --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --entrypoint /usr/local/bin/python "$image" -I -c \
+            'import json,subprocess; from pathlib import Path; p=subprocess.run(["/sbin/apk","query","--from","installed","--format","json","--all-matches","*"],check=True,capture_output=True,text=True); print(json.dumps({"packages":json.loads(p.stdout),"installed_database":Path("/lib/apk/db/installed").read_text()},sort_keys=True,indent=2))' \
+             > "$RUNNER_TEMP/alpine-evidence/application/runtime-inventory.json"
+      - name: Verify delivered external APK sources against the immutable image live inventory
+        run: |
+          image=$(jq -er '.[0].Id' "$RUNNER_TEMP/alpine-evidence/application/image-inspect.json")
+          docker run --rm --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 \
+            --mount type=bind,src="$GITHUB_WORKSPACE/scripts",dst=/proof/scripts,readonly \
+            --entrypoint /usr/local/bin/python "$image" -B -I -c 'import sys;sys.path.insert(0,"/proof/scripts");from verify_alpine_owned_sources import main;main()' \
+            --arch ${{ matrix.arch }} > "$RUNNER_TEMP/alpine-evidence/application/owned-sources.json"
+          docker run --rm --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --user 1000:1000 --entrypoint /usr/local/bin/python "$image" -I -c \
+            'import json,subprocess,sys; from pathlib import Path; sys.path.insert(0,"/usr/share/ecm/sources/verification"); from verify_alpine_external_sources import verify; p=subprocess.run(["/sbin/apk","query","--from","installed","--format","json","--all-matches","*"],check=True,capture_output=True,text=True); capture={"packages":json.loads(p.stdout),"installed_database":Path("/lib/apk/db/installed").read_text()}; print(json.dumps(verify(Path("/usr/share/ecm/sources/apk"),capture),sort_keys=True,indent=2))' \
+            > "$RUNNER_TEMP/alpine-evidence/application/external-sources.json"
+      - name: Verify original Python base source and live installed-file correspondence
+        run: |
+          image=$(jq -er '.[0].Id' "$RUNNER_TEMP/alpine-evidence/application/image-inspect.json")
+          docker run --rm --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --user 1000:1000 --entrypoint /usr/local/bin/python "$image" -B -I -c \
+            'import json,sys; from pathlib import Path; sys.path.insert(0,"/usr/share/ecm/sources/verification"); from verify_alpine_python_base import verify; print(json.dumps(verify(Path("/usr/share/ecm/sources/python-base"),"${{ matrix.arch }}",Path("/")),sort_keys=True,indent=2))' \
+             > "$RUNNER_TEMP/alpine-evidence/application/python-base-sources.json"
+          docker run --rm --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 \
+            --mount type=bind,src="$GITHUB_WORKSPACE/scripts",dst=/proof/scripts,readonly \
+            --entrypoint /usr/local/bin/python "$image" -B -I -c 'import sys;sys.path.insert(0,"/proof/scripts");from verify_alpine_wheel_sources import main;main()' \
+            --arch ${{ matrix.arch }} > "$RUNNER_TEMP/alpine-evidence/application/wheel-sources.json"
+      - name: Verify delivered frozen Rust inputs and bounded live ELF joins
+        run: |
+          image=$(docker image inspect --format '{{.Id}}' ecm-alpine-application-candidate:${{ matrix.arch }})
+          docker run --rm --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --user 1000:1000 --entrypoint /usr/local/bin/python "$image" -B -I -c \
+            'import json,subprocess,sys; from pathlib import Path; sys.path.insert(0,"/usr/share/ecm/sources/verification"); from verify_alpine_rust_sources import verify; p=subprocess.run(["/sbin/apk","query","--from","installed","--format","json","--all-matches","*"],check=True,capture_output=True,text=True); capture={"packages":json.loads(p.stdout),"installed_database":Path("/lib/apk/db/installed").read_text()}; print(json.dumps(verify(Path("/usr/share/ecm/sources/rust"),Path("/usr/share/ecm/sources/apk"),capture,Path("/")),sort_keys=True,indent=2))' \
+            > "$RUNNER_TEMP/alpine-evidence/application/rust-sources.json"
+      - name: Exercise real application identities and persistence on the immutable candidate
+        run: |
+          image=$(docker image inspect --format '{{.Id}}' ecm-alpine-application-candidate:${{ matrix.arch }})
+          python3 scripts/native_image_gate.py --image "$image" --phase bootstrap \
+            --report "$RUNNER_TEMP/alpine-evidence/application/bootstrap.json"
+      - name: Exercise the complete existing runtime gate and retain incompatibilities
+        if: always() && steps.application-candidate.outcome == 'success'
+        run: |
+          image=$(docker image inspect --format '{{.Id}}' ecm-alpine-application-candidate:${{ matrix.arch }})
+          python3 scripts/native_image_gate.py --image "$image" --phase runtime \
+            --report "$RUNNER_TEMP/alpine-evidence/application/runtime.json"
+      - name: Preserve file modes and symlinks in the evidence archive
+        if: always()
+        run: |
+          tar -C "$RUNNER_TEMP/alpine-evidence" -czf "$RUNNER_TEMP/alpine-native-${{ matrix.arch }}.tar.gz" .
+      - name: Retain native component receipts, products and matching sources
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: alpine-native-build-only-${{ matrix.arch }}-${{ github.sha }}
+          path: ${{ runner.temp }}/alpine-native-${{ matrix.arch }}.tar.gz
+          retention-days: 7
+          if-no-files-found: error

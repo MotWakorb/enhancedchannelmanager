@@ -7,7 +7,7 @@ silent-upgrade gap: an operator upgrades Dispatcharr underneath ECM, CI stays
 green, and nothing says a word until something breaks.
 
 ``dispatcharr_version_advisory`` closes the gap with a WARNING, never a block
-(bead ``enhancedchannelmanager-ax0kf``, PO decision 2026-08-03: home-lab tier —
+(bead ``enhancedchannelmanager-ax0kf``, policy decision of 2026-08-03: home-lab tier —
 never lock the operator out of their own tool over a version tuple).
 """
 import pytest
@@ -63,6 +63,12 @@ def test_tested_series_constant_is_usable():
             f"{series!r} is not a MAJOR.MINOR series — the advisory compares series, "
             "not full versions, so a patch release never nags the operator."
         )
+
+
+@pytest.mark.parametrize("version", ["0.28.2", "0.35.0", "0.35.1"])
+def test_recorded_dispatcharr_versions_raise_no_advisory(version):
+    """Both recorded captures (0.28.2 and 0.35.1) are tested series (bead pge24)."""
+    assert dispatcharr_version_advisory(version) is None
 
 
 # ---------------------------------------------------------------------------

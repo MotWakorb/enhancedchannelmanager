@@ -25,7 +25,15 @@ import { logger } from '../../utils/logger';
 
 import './EventSyncTeamAliasesSection.css';
 
-export function EventSyncTeamAliasesSection() {
+interface EventSyncTeamAliasesSectionProps {
+  /**
+   * Show the dictionary without edit controls (bead suwcv). It is one
+   * install-wide setting, so the backend refuses a non-admin save.
+   */
+  readOnly?: boolean;
+}
+
+export function EventSyncTeamAliasesSection({ readOnly = false }: EventSyncTeamAliasesSectionProps = {}) {
   const notifications = useNotifications();
   const [groups, setGroups] = useState<EventSyncTeamAliasGroup[]>([]);
   const [termInputs, setTermInputs] = useState<Record<number, string>>({});
@@ -118,7 +126,7 @@ export function EventSyncTeamAliasesSection() {
         <h3>Event Sync Team Aliases</h3>
       </div>
       <div className="settings-group">
-        <span className="form-description">
+        <span className="form-description team-aliases-description">
           Known-equivalent team spellings for the Event Sync matcher — e.g.
           {' '}<em>Man Utd == Manchester United == MUFC</em>.
           Aliases raise recall on abbreviation-heavy providers without
@@ -126,7 +134,11 @@ export function EventSyncTeamAliasesSection() {
           journal evidence proves the equivalence: a wrong alias can attach
           the wrong event.
         </span>
+        {readOnly && (
+          <p className="field-hint" role="note">Only an administrator can change the team aliases.</p>
+        )}
 
+        <fieldset className="settings-load-fields" disabled={readOnly}>
         {loading ? (
           <p className="team-aliases-empty empty-inline">Loading...</p>
         ) : groups.length === 0 ? (
@@ -175,6 +187,7 @@ export function EventSyncTeamAliasesSection() {
               <div className="add-email-row">
                 <input
                   type="text"
+                  className="form-input"
                   placeholder="Add a spelling, e.g. MUFC"
                   value={termInputs[index] ?? ''}
                   onChange={(e) =>
@@ -195,7 +208,7 @@ export function EventSyncTeamAliasesSection() {
               </div>
               <input
                 type="text"
-                className="team-alias-note-input"
+                className="form-input team-alias-note-input"
                 placeholder="Evidence note (optional), e.g. corpus pair 2026-07-18"
                 value={group.note ?? ''}
                 onChange={(e) => setNote(index, e.target.value)}
@@ -217,6 +230,7 @@ export function EventSyncTeamAliasesSection() {
             {saving ? 'Saving…' : 'Save Team Aliases'}
           </button>
         </div>
+        </fieldset>
       </div>
     </div>
   );

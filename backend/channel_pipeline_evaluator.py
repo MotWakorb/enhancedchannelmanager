@@ -13,6 +13,7 @@ from dataclasses import dataclass
 import safe_regex
 from channel_pipeline_schema import Condition, ConditionType
 from date_placeholders import expand_date_placeholders
+from operator_names import usable_name
 
 
 logger = logging.getLogger(__name__)
@@ -52,6 +53,9 @@ class StreamContext:
     audio_codec: Optional[str] = None
     audio_tracks: int = 1
     bitrate: Optional[int] = None
+    video_bitrate: Optional[int] = None
+    # Media-time measured (StreamStats.bitrate_media_seconds set), GH-1029 P-3.
+    bitrate_measured: bool = False
 
     # Channel association
     channel_id: Optional[int] = None  # Existing channel this stream belongs to
@@ -109,6 +113,8 @@ class StreamContext:
             audio_codec=stream_stats.get("audio_codec") if stream_stats else None,
             audio_tracks=stream_stats.get("audio_channels", 1) if stream_stats else 1,
             bitrate=stream_stats.get("bitrate") if stream_stats else None,
+            video_bitrate=stream_stats.get("video_bitrate") if stream_stats else None,
+            bitrate_measured=bool(stream_stats) and stream_stats.get("bitrate_media_seconds") is not None,
             m3u_position=stream.get("id", 0),
             stream_chno=stream.get("stream_chno"),
         )
@@ -148,9 +154,13 @@ class ConditionEvaluator:
         self.existing_groups = existing_groups or []
         self._normalization_engine = normalization_engine
 
-        # Build lookup indices for performance
+        # Build lookup indices for performance. A channel Dispatcharr returns
+        # with a null or blank name matches no name condition, so the name
+        # indices leave it out (enhancedchannelmanager-nojvr).
         self._channel_by_id = {c["id"]: c for c in self.existing_channels}
-        self._channel_names = {c["name"].lower(): c for c in self.existing_channels}
+        self._channel_names = {
+            c["name"].lower(): c for c in self.existing_channels
+            if usable_name(c.get("name"))}
         self._channels_by_group = {}
         for channel in self.existing_channels:
             group_id = channel.get("channel_group_id") or channel.get("channel_group", {}).get("id")
@@ -167,7 +177,9 @@ class ConditionEvaluator:
         for gid, channels in self._channels_by_group.items():
             names: set[str] = set()
             for c in channels:
-                raw = c["name"]
+                raw = usable_name(c.get("name"))
+                if raw is None:
+                    continue
                 names.add(raw.lower())
                 # Strip "123 | " channel number prefixes
                 stripped = channel_number_prefix.sub('', raw)
@@ -620,7 +632,7 @@ class ConditionEvaluator:
             compiled = safe_regex.compile(pattern, flags=flags)
 
             for channel in self.existing_channels:
-                if safe_regex.search(compiled, channel.get("name", "")) is not None:
+                if safe_regex.search(compiled, channel.get("name") or "") is not None:
                     return EvaluationResult(
                         True, cond_type,
                         f"Channel '{channel['name']}' matches /{pattern}/"
@@ -689,15 +701,7 @@ class ConditionEvaluator:
 
         # Normalize the stream name
         stream_name = context.stream_name
-        if self._normalization_engine:
-            try:
-                result = self._normalization_engine.normalize(stream_name)
-                normalized = result.normalized
-            except Exception as e:
-                logger.warning("[AUTO-CREATE-EVAL] Normalization failed for '%s': %s", stream_name, e)
-                normalized = stream_name
-        else:
-            normalized = stream_name
+        normalized = self._normalize_stream_name(context)
 
         # Check if normalized name matches any channel in the group (case-insensitive)
         matched = normalized.lower() in group_names

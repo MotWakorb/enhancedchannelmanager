@@ -9,6 +9,7 @@ import { useState, useEffect, useCallback } from 'react';
 import * as api from '../../services/api';
 import type { User, UserUpdateRequest } from '../../types';
 import { useNotifications } from '../../contexts/NotificationContext';
+import { TypeToConfirmDialog } from '../TypeToConfirmDialog';
 import './UserManagementSection.css';
 
 interface Props {
@@ -33,6 +34,8 @@ export function UserManagementSection({ isAdmin, currentUserId }: Props) {
   const [editingUser, setEditingUser] = useState<EditingUser | null>(null);
   const [saving, setSaving] = useState(false);
   const [deletingUserId, setDeletingUserId] = useState<number | null>(null);
+  // The user awaiting a typed delete confirmation (the operator types the username).
+  const [confirmDeleteUser, setConfirmDeleteUser] = useState<User | null>(null);
 
   // Load users on mount
   useEffect(() => {
@@ -97,16 +100,21 @@ export function UserManagementSection({ isAdmin, currentUserId }: Props) {
     }
   }, [editingUser, notifications]);
 
+  const handleRequestDeleteUser = useCallback((user: User) => {
+    if (user.id === currentUserId) {
+      notifications.error('Cannot delete your own account');
+      return;
+    }
+    setConfirmDeleteUser(user);
+  }, [currentUserId, notifications]);
+
   const handleDeleteUser = useCallback(async (userId: number, username: string) => {
     if (userId === currentUserId) {
       notifications.error('Cannot delete your own account');
       return;
     }
 
-    if (!confirm(`Are you sure you want to delete user "${username}"? This action cannot be undone.`)) {
-      return;
-    }
-
+    setConfirmDeleteUser(null);
     setDeletingUserId(userId);
     try {
       await api.deleteUser(userId);
@@ -283,9 +291,10 @@ export function UserManagementSection({ isAdmin, currentUserId }: Props) {
                   </button>
                   <button
                     className="user-action-btn user-action-delete"
-                    onClick={() => handleDeleteUser(user.id, user.username)}
+                    onClick={() => handleRequestDeleteUser(user)}
                     disabled={user.id === currentUserId || deletingUserId === user.id}
                     title={user.id === currentUserId ? 'Cannot delete yourself' : 'Delete user'}
+                    aria-label={`Delete user ${user.username}`}
                   >
                     {deletingUserId === user.id ? 'Deleting...' : 'Delete'}
                   </button>
@@ -310,6 +319,22 @@ export function UserManagementSection({ isAdmin, currentUserId }: Props) {
           {users.filter(u => !u.is_active).length} inactive
         </span>
       </div>
+
+      {confirmDeleteUser && (
+        <TypeToConfirmDialog
+          title="Delete User"
+          message={
+            <>
+              This permanently deletes the account <strong>{confirmDeleteUser.username}</strong>.
+              They can no longer sign in, and this cannot be undone.
+            </>
+          }
+          confirmText={confirmDeleteUser.username}
+          confirmLabel="Delete user"
+          onCancel={() => setConfirmDeleteUser(null)}
+          onConfirm={() => handleDeleteUser(confirmDeleteUser.id, confirmDeleteUser.username)}
+        />
+      )}
     </div>
   );
 }

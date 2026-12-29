@@ -1,0 +1,23 @@
+HTTP/2.0 200 OK
+Content-Type: application/json; charset=utf-8
+Date: Sun, 13 Dec 2026 05:17:03 GMT
+X-Github-Request-Id: 9552:5573:2CE7C82:7D5DB8A:6B1E2A4F
+X-Ratelimit-Limit: 5000
+X-Ratelimit-Remaining: 4917
+X-Ratelimit-Reset: 1797139440
+X-Ratelimit-Resource: core
+X-Ratelimit-Used: 83
+
+{
+  "id": 46923705987,
+  "name": "Build and Push Docker Image",
+  "head_branch": "docs/node22-and-oauth-banner",
+  "head_sha": "e96485d8ea18b1fad7626ea92aadfbaf97d1a24a",
+  "event": "pull_request",
+  "status": "queued",
+  "conclusion": null,
+  "run_attempt": 1,
+  "html_url": "https://github.com/MotWakorb/enhancedchannelmanager/actions/runs/46923705987",
+  "created_at": "2026-12-02T16:14:37Z",
+  "updated_at": "2026-12-02T17:11:15Z"
+}

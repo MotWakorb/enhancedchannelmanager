@@ -15,7 +15,7 @@
   align-items: center;
   gap: 1rem;
   padding: 0.75rem;
-  background: var(--card-bg);
+  background: var(--bg-secondary);
   border: 1px solid var(--border-primary);
   border-radius: var(--radius-xl);
 }
@@ -76,7 +76,7 @@
 }
 
 .tag-group-wrapper .delete-group-btn:hover {
-  color: var(--error-text, #ef4444);
+  color: var(--danger-text);
 }
 
 /* Icon-only row action — the glyph IS the affordance, so --icon-action. It had
@@ -89,7 +89,7 @@
 /* Tag Group Card */
 .tag-group-card {
   flex: 1;
-  background: var(--card-bg);
+  background: var(--bg-secondary);
   border: 1px solid var(--border-primary);
   border-radius: var(--radius-xl);
   overflow: hidden;
@@ -161,7 +161,7 @@
 
 /* Section role. Card and panel titles across the product rendered at 14,
    15, 16 and 18px. They are all the same thing — a heading inside a page
-   — so they all take the 15px section role now (PO decision, bead
+   — so they all take the 15px section role now (policy decision, bead
    enhancedchannelmanager-6z299). */
 .tag-group-title h4 {
   margin: 0;
@@ -223,7 +223,7 @@
   padding: 0.5rem 0.75rem;
   background: var(--error-bg, rgba(239, 68, 68, 0.1));
   border-radius: var(--radius-md);
-  color: var(--error-text, #ef4444);
+  color: var(--danger-text);
   font-size: var(--type-body-size);
   font-weight: var(--type-body-weight);
   line-height: var(--type-body-line-height);
@@ -401,7 +401,7 @@
 }
 
 .tag-delete:hover {
-  color: var(--error-text, #ef4444);
+  color: var(--danger-text);
 }
 
 /* Add Tag Section */
@@ -447,7 +447,7 @@
   padding: 0.5rem;
   border: 1px solid var(--border-primary);
   border-radius: var(--radius-md);
-  background: var(--card-bg);
+  background: var(--input-bg);
   color: var(--text-primary);
   font-size: 0.8125rem;
   font-family: inherit;
@@ -504,7 +504,7 @@
 }
 
 :where(.tag-engine-group-modal) .modal-content {
-  background: var(--card-bg);
+  background: var(--bg-secondary);
   border: 1px solid var(--border-primary);
   border-radius: 12px;
   width: 100%;
@@ -618,7 +618,7 @@
 }
 
 /* Section role — this is the test panel's own title, the twin of
-   `.norm-engine-test-header h4` (PO decision, bead
+   `.norm-engine-test-header h4` (policy decision, bead
    enhancedchannelmanager-6z299). Was 14.4px. */
 .tag-test-header h5 {
   margin: 0;
@@ -656,7 +656,7 @@
 .tag-test-input-row input {
   flex: 1;
   padding: 0.5rem 0.75rem;
-  background: var(--card-bg);
+  background: var(--input-bg);
   border: 1px solid var(--border-primary);
   border-radius: var(--radius-lg);
   color: var(--text-primary);

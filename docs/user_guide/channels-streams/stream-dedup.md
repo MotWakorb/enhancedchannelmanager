@@ -24,7 +24,7 @@ This is the other half of the table, and it is the half that generates support q
 | A multi-stream selection or a multi-stream drop | The check runs on a single stream only. Bulk duplicate handling is the Pending Merges queue, which is fed by M3U refresh, not by the panel |
 | Dropping a stream onto an existing **channel row** | You have already told ECM which channel you mean, so there is nothing to disambiguate |
 | **Run Pipeline** and **Run Rule** (manual Channel Pipeline runs) | The dedup hook is gated to the M3U refresh trigger. A manual run reports itself as an API-triggered run, and the hook is bypassed for it entirely. Channels are created without a duplicate check |
-| CSV import (`POST /api/channels/import-csv`) | The import path never reaches the matcher |
+| **Import CSV** (in the Channel Manager menu) | The import path never reaches the matcher |
 
 The two interactive surfaces that *do* run the check now say so when the check did not produce a prompt. See [What ECM tells you when there is no prompt](#what-ecm-tells-you-when-there-is-no-prompt).
 
@@ -101,14 +101,33 @@ The same `(stream_name, candidate_channel)` pair can only appear once in the pen
 
 After the bulk M3U refresh completes, ECM shows a toast notification indicating how many pending merges were queued (e.g., "Auto-Creation: 0 created, 3 pending merges queued"). You can suppress this toast in Settings if you prefer to check the page on your own schedule. See [Settings](#settings-stream-deduplication).
 
+### Previewing what the next M3U refresh will defer
+
+A row already in the queue keeps blocking its stream: every later M3U refresh defers that stream again, and no channel is created for it until you resolve the row. To check this before a refresh runs, click **Dry Run as M3U Refresh** in the Channel Pipeline toolbar (on a narrow window it is in the **More Channel Pipeline actions** menu). Through the API, the same preview is `POST /api/channel-pipeline/run` (or `/run-selected`) with `{"dry_run": true, "preview_trigger": "m3u_refresh"}`.
+
+That preview makes the same create-or-defer decision the refresh makes, using the same matcher, the same threshold and the same queue lookup. For each stream the refresh would defer, it reports:
+
+- the stream as a **predicted** deferral rather than a predicted channel creation;
+- the id of the pending row it would stay blocked behind, the same row the refresh would collide with;
+- a predicted **new** row (counted, with no id yet) when the refresh would queue a fresh one, because no pending row exists for that stream and channel yet.
+
+The counts use the live run's units: streams, deferred create actions, and distinct rows. Every line is labeled **PREDICTED**. The execution's details (open an execution in the Channel Pipeline history) show a **Predicted: N streams would be deferred by pending merges** banner that lists the blocking row ids. The banner is where the full prediction appears in the UI. The toast shown when the preview finishes only says the result is a prediction and, if any streams would be deferred, how many.
+
+**The preview never touches the queue.** It does not insert, update, dismiss or resolve a pending merge, and it writes no journal row. A dismissed or merged row does not block, both in the preview and in a real refresh.
+
+Things to know:
+
+- **The plain toolbar Dry Run and the per-rule Test icon do not preview the refresh.** They run as API-triggered dry runs and never predict a deferral, which matches a live API run: a manual **Run** never defers to the queue (see the table above), so those previews correctly predict creation for these streams. Only **Dry Run as M3U Refresh** (or an API preview with `preview_trigger: "m3u_refresh"`) predicts what the unattended refresh will do. Its execution history row shows the trigger as `m3u_refresh` with mode **Dry Run**.
+- **It runs only the rules the refresh runs.** The refresh runs only enabled rules with **Run on M3U refresh** set (plus Event Sync rules opted into auto-run), each inside its active date window. The preview limits itself to those rules, so a rule that would not run on a refresh is not part of the prediction. If no rule qualifies, or the refresh would not run right now (task disabled, circuit breaker tripped), the preview is refused with an explanation instead of running every rule. A task limited to certain M3U accounts limits the preview to them.
+- `preview_trigger` is refused (HTTP 422) without `dry_run: true`. It cannot change what a live run does.
+
 ### Navigating to the Pending Merges page
 
 1. Under **Operations**, open **Channel Manager**.
 2. The subnav bar shows a **Pending Merges** item with a count badge next to it.
 3. Click **Pending Merges** to open the page.
 
-> **The subnav is not always there.** It renders only when the pending count is above zero, or when you are already on the Pending Merges page. With an empty queue there is no subnav bar at all, not a **Pending Merges** item showing zero, so "I cannot find the Pending Merges link" almost always means "there is nothing pending". The count polls every 30 seconds, so a queue filled by an M3U refresh that just finished can take up to that long to appear. Resolving the last row leaves the subnav on screen while you are still on the page, so you always have a way back to **Channels & Streams**. (`frontend/src/components/tabs/ChannelManagerTab.tsx`: the condition is at line 480 and gates the whole `<nav>` at line 517.)
-
+> **The subnav is not always there.** It renders only when the pending count is above zero, or when you are already on the Pending Merges page. With an empty queue there is no subnav bar at all, not a **Pending Merges** item showing zero, so "I cannot find the Pending Merges link" almost always means "there is nothing pending". The count polls every 30 seconds, so a queue filled by an M3U refresh that just finished can take up to that long to appear. Resolving the last row leaves the subnav on screen while you are still on the page, so you always have a way back to **Channels & Streams**.
 The page lists all pending rows with:
 
 - Stream name
@@ -248,7 +267,7 @@ If you use the ECM MCP server with an AI agent, the dedup surface is exposed thr
 
 MCP-driven accepts and dismisses are recorded in the audit log with `trigger_context='mcp_tool'` and attributed to the MCP token, so the journal distinguishes AI-agent decisions from operator decisions.
 
-**An agent has to read two more fields than it used to before reporting a merge as done.** `accept_channel_merge` returns `dispatcharr_updated` alongside the rest of the outcome, and `status` is no longer always `'merged'`. `status` describes the ECM queue row: `'merged'` when the merge applied and the row left the queue, `'pending'` when it did not and the row stayed, flagged. `dispatcharr_updated` is what says whether the stream actually reached the channel. It is `false` for the five unresolvable-name cases above, with `unapplied_reason` carrying the same operator-actionable sentence the notice shows, and `null` on a replay of a merge an earlier request already resolved. **A `'pending'` result is retryable**: calling `accept_channel_merge` on that id again once the cause has cleared is a fresh accept, not a no-op, and `list_pending_channel_merges` returns the row with its `unapplied_reason` set so an agent can find its own unfinished work. The tool's own docstring instructs the agent to relay the reason rather than report success, but an agent driving the REST API directly should check the fields itself. Field-by-field semantics are in [`docs/api.md`](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/docs/api.md#post-apichannel-mergesidaccept).
+**An agent has to read two more fields than it used to before reporting a merge as done.** `accept_channel_merge` returns `dispatcharr_updated` alongside the rest of the outcome, and `status` is no longer always `'merged'`. `status` describes the ECM queue row: `'merged'` when the merge applied and the row left the queue, `'pending'` when it did not and the row stayed, flagged. `dispatcharr_updated` is what says whether the stream actually reached the channel. It is `false` for the five unresolvable-name cases above, with `unapplied_reason` carrying the same operator-actionable sentence the notice shows, and `null` on a replay of a merge an earlier request already resolved. **A `'pending'` result is retryable**: calling `accept_channel_merge` on that id again once the cause has cleared is a fresh accept, not a no-op, and `list_pending_channel_merges` returns the row with its `unapplied_reason` set so an agent can find its own unfinished work. The tool's own description instructs the agent to relay the reason rather than report success, but an agent driving the REST API directly should check the fields itself. Field-by-field semantics are in [`docs/api.md`](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/docs/api.md#post-apichannel-mergesidaccept).
 
 ---
 
@@ -268,11 +287,11 @@ They are retained indefinitely in ECM's database as an audit trail; there is cur
 
 **Does the dedup feature affect the Channel Pipeline feature's own collision detection?**
 
-No. The Channel Pipeline feature has its own unattended collision detection (`match_scope_target_group` / separate-not-merge). The dedup feature described in this guide is the *attended* (operator-driven) path. The two systems are independent and do not share a matcher.
+No. The Channel Pipeline feature has its own unattended collision detection (the rule's **Scope merge lookups to a target group** option, and its separate-not-merge behavior). The dedup feature described in this guide is the *attended* (operator-driven) path. The two systems are independent and do not share a matcher.
 
 **What does the confidence score represent?**
 
-It is a fuzzy string similarity score (0–100%) computed by RapidFuzz `token_set_ratio` against the stream name and the candidate channel name. Higher is a closer match. The matcher cleans both names before scoring, so variations in spacing, letter case, and Dispatcharr's channel-number prefix are factored in. That cleaner is the matcher's own and is not the normalization engine; see the next question.
+It is a fuzzy string similarity score (0–100%) computed with RapidFuzz's token-set comparison against the stream name and the candidate channel name. Higher is a closer match. The matcher cleans both names before scoring, so variations in spacing, letter case, and Dispatcharr's channel-number prefix are factored in. That cleaner is the matcher's own and is not the normalization engine; see the next question.
 
 **Does turning off "Normalization Rules" weaken the duplicate check?**
 

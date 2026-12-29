@@ -33,10 +33,12 @@ import logging
 import re
 import ssl
 
+from safe_detail import log_safe_detail
 from security.ssrf import (
     SSRFError,
     ResolvedTarget,
     get_ssrf_mode,
+    refusal_operator_text,
     validate_outbound_url,
 )
 
@@ -89,9 +91,66 @@ _AMZ_SECURITY_TOKEN_RE = re.compile(r"(?i)(X-Amz-Security-Token=)([^&\s'\"]+)")
 # AWS access key IDs (AKIA…/ASIA… 16+ alnum) and secret-key-shaped material in
 # key=value or key: value form (access_key_id / secret_access_key / aws_secret…).
 _AWS_AKID_RE = re.compile(r"\b((?:AKIA|ASIA)[A-Z0-9]{8,})\b")
-_SECRET_KV_RE = re.compile(
-    r"(?i)((?:secret_access_key|aws_secret_access_key|access_key_id|client_secret|access_token|secret|password|passwd|api_key)\s*[:=]\s*)(['\"]?)([^'\"\s,}&]+)",
+#
+# The key may be followed by its own closing quote (optionally backslash-escaped)
+# so JSON and repr'd dict bodies (``"password": "x"``, ``{'token': 'x'}``,
+# ``{\"password\": \"x\"}``) mask like ``password=x`` does. ``token`` and the
+# API-key header spellings (``X-API-Key``, ``api-key``, ``apikey``) are keys too;
+# a word that merely contains one (``max_tokens``) is not followed by the
+# separator and is left alone.
+#
+# The VALUE is masked whole, at any length, but never past the end of its line.
+# A quoted value runs to its matching unescaped quote; a list value (the usual
+# DRF error shape, ``"password": ["x"]``) runs to its closing ``]``, quoted
+# elements and one level of nested lists included. An unclosed value stops at
+# the first newline, so the following log lines and traceback frames survive.
+# A secret that itself contains a literal newline is out of scope. In a
+# backslash-escaped JSON body the value ends only at its own escaped quote; a
+# bare quote of either kind, and a doubly escaped quote, stay inside it. Every
+# repetition after the opener is optional and its alternatives are disjoint,
+# so the scan never backtracks and stays linear. An unquoted value still stops
+# at whitespace, a quote, ``,``, ``}`` or ``&``. Lists nested more than one
+# level deep end the mask at the first inner ``]``.
+#
+# The SEPARATOR alone may span any whitespace, line breaks and non-breaking
+# spaces included, so pretty-printed JSON (``"password":\n  "x"``) is caught.
+# Accepted cost: a key with no value on its line masks the first word of the
+# next line (``password:\nChannel 100 moved`` loses ``Channel``); the value
+# branches still stop at ``\n``, so the rest of that line survives.
+#
+# Any ``X-...-Key`` header name is a key too (enhancedchannelmanager-f88y3.38):
+# ``X-Gotify-Key``, Azure Functions' ``x-functions-key`` and the like carry the
+# whole credential. Each name part is a bounded run without ``-``, so the
+# alternative cannot backtrack more than four parts deep.
+_KV_KEYS = (
+    r"secret_access_key|aws_secret_access_key|access_key_id|client_secret|"
+    r"access_token|secret|password|passwd|api_key|x(?:-[a-z0-9]{1,32}){1,4}-key|"
+    r"x-api-key|api-key|apikey|token"
 )
+_KV_DQ = r"\"(?:[^\"\\\n]|\\[^\n])*\"?"
+_KV_SQ = r"'(?:[^'\\\n]|\\[^\n])*'?"
+_KV_INNER_LIST = r"\[(?:[^\[\]\"'\\\n]|\\[^\n]|" + _KV_DQ + r"|" + _KV_SQ + r")*\]?"
+_SECRET_KV_RE = re.compile(
+    r"(?i)((?:" + _KV_KEYS + r")\\?['\"]?\s*[:=]\s*)"
+    r"(?:"
+    r"(?P<list>\[)(?:[^\[\]\"'\\\n]|\\[^\n]|" + _KV_DQ + r"|" + _KV_SQ + r"|"
+    + _KV_INNER_LIST + r")*(?P<list_end>\])?"
+    r"|(?P<esc>\\(?P<esc_q>[\"']))"
+    r"(?:[^\\\n]|\\\\\\(?P=esc_q)|\\(?!(?P=esc_q))[^\n])*(?P<esc_end>\\(?P=esc_q))?"
+    r"|(?P<dq>\")(?:[^\"\\\n]|\\[^\n])*(?P<dq_end>\")?"
+    r"|(?P<sq>')(?:[^'\\\n]|\\[^\n])*(?P<sq_end>')?"
+    r"|[^'\"\s,}&]+"
+    r")",
+)
+
+
+def _mask_kv_value(match: "re.Match[str]") -> str:
+    """Keep the key and the value's own delimiters; replace what they enclose."""
+    for opener, closer in (("list", "list_end"), ("esc", "esc_end"), ("dq", "dq_end"), ("sq", "sq_end")):
+        if match.group(opener) is not None:
+            return match.group(1) + match.group(opener) + _MASK + (match.group(closer) or "")
+    return match.group(1) + _MASK
+
 
 # Order is significant — signed-URL params and KV pairs first, then the broad
 # token sweeps, so a value matched by an earlier rule is not double-processed
@@ -105,6 +164,211 @@ _MASK_RULES = (
     _BEARER_RE,
     _AWS_AKID_RE,
 )
+
+
+# Bead 313r6: the fixed text for each failure category. ``{provider}`` is the
+# provider's display name and ``{missing}`` what it stores ("bucket or object").
+_FAILURE_TEXT = {
+    "auth": "{provider} did not accept the credentials; check them on the cloud target",
+    "permission": (
+        "{provider} refused access with these credentials; check the account's permissions"
+    ),
+    "not_found": "{provider} could not find the {missing}; check the cloud target settings",
+    "network": "ECM could not reach {provider}; check the network and the endpoint",
+    "timeout": "{provider} did not answer in time; try again later",
+    "provider": "{provider} request failed; see the server log for details",
+}
+
+# Exception class names, matched anywhere in the class's MRO. Recognised by
+# name, not by import: this module is the SSRF chokepoint, whose guard forbids
+# an outbound-client import, and the Google libraries are optional.
+_TIMEOUT_NAME_PARTS = ("Timeout", "timeout")
+_AUTH_ERROR_NAMES = frozenset({
+    "NoCredentialsError", "PartialCredentialsError", "CredentialRetrievalError",
+    "RefreshError", "DefaultCredentialsError",
+    # gdrive_adapter: a service-account key that cannot sign (bead 9buo8)
+    "ServiceAccountKeyError",
+    # dropbox.exceptions (bead uhk8o)
+    "AuthError",
+})
+_NETWORK_ERROR_NAMES = frozenset({
+    # botocore
+    "EndpointConnectionError", "ConnectionClosedError", "ProxyConnectionError",
+    # httpx (TransportError also names google.auth's own transport error)
+    "TransportError", "NetworkError", "ConnectError", "RemoteProtocolError",
+    "ProtocolError",
+    "ServerNotFoundError", "HttpLib2Error",
+    # the stdlib
+    "ConnectionError", "gaierror",
+})
+# S3 error codes (botocore ClientError ``Error.Code``).
+_S3_AUTH_CODES = frozenset({
+    "InvalidAccessKeyId", "SignatureDoesNotMatch", "AuthorizationHeaderMalformed",
+    "ExpiredToken", "InvalidToken", "TokenRefreshRequired", "InvalidSecurity",
+    "AuthFailure", "401",
+})
+_S3_PERMISSION_CODES = frozenset({"AccessDenied", "AllAccessDisabled", "AccountProblem", "403"})
+_S3_NOT_FOUND_CODES = frozenset({"NoSuchBucket", "NoSuchKey", "NotFound", "404"})
+
+
+# OAuth 2.0 token-endpoint error codes (RFC 6749 section 5.2) that mean the
+# client ID, secret or grant was refused. The endpoint answers them with HTTP
+# 400, not 401, so the status alone reads as a generic failure (bead 3nwcs).
+_OAUTH_REFUSED_CLIENT_ERRORS = frozenset({"invalid_client", "invalid_grant", "unauthorized_client"})
+
+
+def _oauth_error_code(response) -> str | None:
+    """The ``error`` string of an OAuth error body, or None. Never raises."""
+    try:
+        body = response.json()
+    except Exception:  # noqa: BLE001 - any unreadable body is simply not an OAuth error
+        return None
+    code = body.get("error") if isinstance(body, dict) else None
+    return code if isinstance(code, str) else None
+
+
+def _dropbox_path_not_found(response) -> bool:
+    """True when a Dropbox HTTP 409 body says a path was not found. Never raises.
+
+    Dropbox answers an endpoint error with HTTP 409 and an ``error_summary``
+    such as ``path/not_found/..`` or ``path_lookup/not_found/..`` (bead
+    nponj). Only the summary's ``/``-separated tags are read; the text is
+    never shown.
+    """
+    try:
+        body = response.json()
+    except Exception:  # noqa: BLE001 - any unreadable body is simply not a Dropbox error
+        return False
+    summary = body.get("error_summary") if isinstance(body, dict) else None
+    return isinstance(summary, str) and "not_found" in summary.split("/")
+
+
+def _failure_category(error: BaseException) -> str:
+    """One of the :data:`_FAILURE_TEXT` keys for ``error`` (may raise)."""
+    names = {cls.__name__ for cls in type(error).__mro__}
+    if any(part in name for name in names for part in _TIMEOUT_NAME_PARTS):
+        return "timeout"
+
+    status = None
+    response = getattr(error, "response", None)
+    if isinstance(response, dict):  # botocore ClientError
+        code = str((response.get("Error") or {}).get("Code") or "")
+        if code in _S3_AUTH_CODES:
+            return "auth"
+        if code in _S3_PERMISSION_CODES:
+            return "permission"
+        if code in _S3_NOT_FOUND_CODES:
+            return "not_found"
+        status = (response.get("ResponseMetadata") or {}).get("HTTPStatusCode")
+    elif "HTTPStatusError" in names:  # httpx
+        status = getattr(response, "status_code", None)
+        if status == 400 and _oauth_error_code(response) in _OAUTH_REFUSED_CLIENT_ERRORS:
+            return "auth"
+        if status == 409 and _dropbox_path_not_found(response):
+            return "not_found"
+    elif "HttpError" in names:
+        status = getattr(getattr(error, "resp", None), "status", None)
+        if status is None:
+            status = getattr(error, "status_code", None)
+    if isinstance(status, str) and status.isdigit():
+        status = int(status)
+    if status == 401:
+        return "auth"
+    if status == 403:
+        return "permission"
+    if status == 404:
+        return "not_found"
+    if isinstance(status, int):
+        return "provider"
+
+    if names & _AUTH_ERROR_NAMES:
+        return "auth"
+    if names & _NETWORK_ERROR_NAMES:
+        return "network"
+    return "provider"
+
+
+def provider_failure_text(provider: str, error: BaseException, missing: str) -> str:
+    """Fixed operator text for a failed cloud-provider call (beads 313r6, uhk8o).
+
+    Every adapter uses it: S3, WebDAV, Google Drive, Dropbox and OneDrive.
+
+    For an ``UploadResult.error`` or ``ConnectionTestResult.message``, which
+    a connection test shows and the DBAS backup task stores in its journal
+    row and notification. ``str(error)`` can carry the bucket, the endpoint
+    host, a path or the provider's own message, so the text is one of six
+    fixed categories: the credentials, permission, not found, the network, a
+    timeout, or another provider error. The caller logs
+    :func:`exception_log_text` for the detail. Never raises.
+
+    Args:
+        provider: the provider's display name, such as ``"S3"``.
+        error: the exception the SDK or the HTTP client raised.
+        missing: what the not-found text names, such as ``"bucket or object"``.
+
+    Returns:
+        One clause, without a final full stop.
+    """
+    try:
+        category = _failure_category(error)
+    except Exception:  # noqa: BLE001 - fail closed to fixed text
+        category = "provider"
+    return _FAILURE_TEXT[category].format(provider=provider, missing=missing)
+
+
+def failure_log_text(
+    provider: str, error: BaseException, missing: str, *, detail: bool = True,
+) -> str:
+    """The log text for a failed call whose result carries no message (bead uhk8o).
+
+    For ``delete`` and ``list_files``, which return only a bool or names: the
+    :func:`provider_failure_text` category, then the exception type and, when
+    ``detail`` is True, :func:`exception_log_text`. Google Drive passes False,
+    as its upload path logs the type only. Never raises.
+    """
+    text = provider_failure_text(provider, error, missing)
+    name = type(error).__name__
+    if not detail:
+        return f"{text} ({name})"
+    return f"{text} ({name}: {exception_log_text(error)})"
+
+
+def exception_log_text(error: BaseException) -> str:
+    """An adapter exception's message for the ECM log, scrubbed, never raising.
+
+    :func:`redact_secrets` over ``str(error)``, with control characters
+    replaced so one exception is one log line; the type name when the
+    message cannot be rendered or is empty. Kept here, not in ``log_utils``,
+    so the adapters add no import into the ``log_utils`` cycle. ECM's log
+    handlers scrub the record again.
+    """
+    try:
+        text = str(error)
+    except Exception:  # noqa: BLE001 - an unprintable exception must not abort the log line
+        return type(error).__name__
+    text = "".join(char if char.isprintable() else " " for char in text).strip()
+    return redact_secrets(text) if text else type(error).__name__
+
+
+def refused_destination_text(subject: str, error: SSRFError) -> str:
+    """Operator-safe text for a refused cloud endpoint; the detail goes to the log.
+
+    Bead 54kos. For an ``UploadResult.error`` or ``ConnectionTestResult.message``:
+    a base :class:`SSRFError` message names the endpoint host and the address it
+    resolved to, so the result carries
+    :func:`security.ssrf.refusal_operator_text` and only the log carries the
+    reason (``safe_detail.log_safe_detail``).
+
+    Args:
+        subject: the endpoint as the operator knows it, e.g. ``"The S3 endpoint"``.
+        error: the refusal from :func:`preresolve_endpoint`.
+    """
+    logger.warning(
+        "[CLOUD] %s refused by the outbound address policy: %s",
+        subject,
+        redact_secrets(log_safe_detail(error) or type(error).__name__),
+    )
+    return refusal_operator_text(subject, error)
 
 
 def redact_secrets(text: str) -> str:
@@ -150,8 +414,10 @@ def redact_secrets(text: str) -> str:
         for rule in _MASK_RULES:
             if rule is _AWS_AKID_RE:
                 out = rule.sub(_MASK, out)
-            elif rule in (_AUTH_HEADER_RE, _SECRET_KV_RE):
-                # Keep the header/key name + any opening quote; redact the value.
+            elif rule is _SECRET_KV_RE:
+                out = rule.sub(_mask_kv_value, out)
+            elif rule is _AUTH_HEADER_RE:
+                # Keep the header name + any opening quote; redact the value.
                 out = rule.sub(lambda m: m.group(1) + (m.group(2) or "") + _MASK, out)
             else:
                 out = rule.sub(lambda m: m.group(1) + _MASK, out)

@@ -920,6 +920,7 @@ async def _build_artifact_with_source_logos(
     source_epg_data=None,
     epg_data_error=None,
     client_out=None,
+    source_epg_sources=None,
 ):
     """Build a real artifact whose SOURCE Dispatcharr logos are ``source_logos``.
 
@@ -932,6 +933,8 @@ async def _build_artifact_with_source_logos(
     ``epg_data_error`` makes that fetch raise, exercising the fail-soft path.
     ``client_out`` is an out-list the SOURCE client mock is appended to, so a
     caller can assert on the upstream calls the producer actually made.
+    ``source_epg_sources`` is the SOURCE instance's EPG source list, which the
+    producer reads to name the source each linked guide row belongs to.
     """
     config_dir = tmp_path
     journal = config_dir / "journal.db"
@@ -945,7 +948,7 @@ async def _build_artifact_with_source_logos(
 
     client = MagicMock()
     client.get_m3u_accounts = AsyncMock(return_value=[])
-    client.get_epg_sources = AsyncMock(return_value=[])
+    client.get_epg_sources = AsyncMock(return_value=list(source_epg_sources or []))
     client.get_channel_groups = AsyncMock(return_value=[])
     client.get_channel_profiles = AsyncMock(return_value=[])
     client.get_stream_profiles = AsyncMock(return_value=[])
@@ -1283,6 +1286,7 @@ async def test_channel_ends_up_on_the_dispatcharr_bytes_not_a_stale_local_copy(t
         # Predates the mode: no population information, so nothing
         # is preserved and the pass behaves as it always did.
         created_source_ids=None,
+        matched_existing_channels=None,
         client=client, report=report, remap=remap,
         archive_channels=archive_channels,
     )
@@ -1400,6 +1404,7 @@ async def test_epg_link_round_trips_when_the_channel_carries_no_tvg_id(tmp_path)
         # Predates the mode: no population information, so nothing
         # is preserved and the pass behaves as it always did.
         created_source_ids=None,
+        matched_existing_channels=None,
         client=client, report=report, remap=remap,
         archive_channels=archive_channels,
     )
@@ -1455,6 +1460,7 @@ async def test_unresolvable_epg_row_degrades_to_a_counted_named_miss(tmp_path):
         # Predates the mode: no population information, so nothing
         # is preserved and the pass behaves as it always did.
         created_source_ids=None,
+        matched_existing_channels=None,
         client=client, report=report, remap=remap,
         archive_channels=archive_channels,
     )
@@ -1571,6 +1577,11 @@ def _live_destination_client(existing_channels, epg_rows):
     client.update_channel = AsyncMock(return_value={})
     client.update_profile_channel = AsyncMock(return_value={})
     client.create_channel = AsyncMock(return_value={"id": 999})
+    # The re-read an OVERWRITE write makes before it PATCHes (bead …-zyp63),
+    # answered from the same rows the channel list returns: nobody else has
+    # touched these channels since the plan read them.
+    rows_by_id = {row["id"]: dict(row) for row in existing_channels}
+    client.get_channel = AsyncMock(side_effect=lambda cid: dict(rows_by_id[cid]))
     return client
 
 
@@ -1812,6 +1823,7 @@ async def test_resolved_key_matches_the_destination_case_insensitively(tmp_path)
         archive_channels=archive_channels,
         mode=ChannelReattachMode.OVERWRITE,
         created_source_ids={101},
+        matched_existing_channels=None,
     )
 
     assert relinked == 1
@@ -2230,14 +2242,18 @@ async def test_an_importer_skipped_channel_is_not_a_would_replace():
 
 @pytest.mark.asyncio
 async def test_an_importer_skipped_channel_is_never_named_as_a_would_replace():
-    """Under PRESERVE too, nothing is reported as a destructive replacement.
+    """Under PRESERVE too, the skipped channel is in neither half of the split.
 
-    This channel IS counted in ``preserved_channels``, deliberately: the restore
-    leaves it exactly as it is, the partition runs before any resolution so the
-    apply reaches the same number, and the reassuring half over-counting by one
-    is harmless. What must never happen is the DESTRUCTIVE half claiming it, or
-    the operator seeing one of their channel names in a list of channels this
-    restore would overwrite. That is what this pins.
+    What must never happen is the DESTRUCTIVE half claiming it, or the operator
+    seeing one of their channel names in a list of channels this restore would
+    overwrite.
+
+    This channel used to be counted in ``preserved_channels`` and named there,
+    as one of the operator's own channels "left alone", although the importer
+    had declined to identify it with any destination channel. OVERWRITE already
+    kept it out. Bead ``…-o742t`` (PO: make both modes count the same way)
+    resolves the CHANNEL remap before deciding "preserved", so the reassuring
+    half no longer counts it either: 1 became 0, by decision.
     """
     from dbas.restore_contracts import ChannelReattachMode
     from dbas.restore_orchestrator import run_dry_run
@@ -2255,6 +2271,6 @@ async def test_an_importer_skipped_channel_is_never_named_as_a_would_replace():
     assert pop.existing_channels_named == []
     assert pop.created_channels == 0
     assert dry.epg_links_unrestored == 0
-    # And the reassuring half, pinned as documented above rather than left to
-    # drift: 1, not 0. Changing this to 0 is a real product decision, not a fix.
-    assert pop.preserved_channels == 1
+    # And the reassuring half, pinned as documented above (bead …-o742t).
+    assert pop.preserved_channels == 0
+    assert pop.preserved_channels_named == []

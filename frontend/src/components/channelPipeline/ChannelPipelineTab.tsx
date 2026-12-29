@@ -7,22 +7,42 @@ import type {
   ChannelPipelineExecution,
   CreateRuleData,
   ExecutionLogEntry,
-  ActionLogEntry,
+  ExecutionLogFilterCategory,
   BulkUpdateRulesPatch,
   RestoreSnapshotResponse,
   FailedChannel,
+  SkippedChannel,
+  DroppedReference,
   EventSyncExecutionSummary,
+  SelectedRuleOutcome,
+  SkippedNumberRestore,
+  OverwrittenFieldChange,
+  SkippedFieldRestore,
+  NumberCollision,
+  StreamListChange,
+  StreamNotRestored,
+  UncertainReason,
+  EntityNotReverted,
+  RollbackResponse,
+  RollbackNotReverted,
 } from '../../types/channelPipeline';
 import {
   isNormalizationWarning,
   isNonReversibleProfileChangesWarning,
+  isPendingMergeDeferralPredictedWarning,
 } from '../../types/channelPipeline';
 import type { CircuitBreakerState } from '../../services/channelPipelineApi';
 import { useAuth } from '../../hooks/useAuth';
 import { useChannelPipelineRules } from '../../hooks/useChannelPipelineRules';
-import { useChannelPipelineExecution } from '../../hooks/useChannelPipelineExecution';
+import {
+  LEGACY_ROLLBACK_STATUSES,
+  REVERTIBLE_EXECUTION_STATUSES,
+  useChannelPipelineExecution,
+} from '../../hooks/useChannelPipelineExecution';
 import { RuleBuilder } from './RuleBuilder';
+import { PipelineYamlEditor } from './PipelineYamlEditor';
 import { EventSyncRuleEditor } from './EventSyncRuleEditor';
+import { EventSyncCleanupResults } from './EventSyncPreviewPanel';
 import { EventSyncReviewQueue } from './EventSyncReviewQueue';
 import { EventSyncExclusionsPanel } from './EventSyncExclusionsPanel';
 import { BulkRuleSettingsModal } from './BulkRuleSettingsModal';
@@ -33,19 +53,386 @@ import { copyToClipboard } from '../../utils/clipboard';
 import { getDateLocale } from '../../utils/formatting';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { ModalOverlay } from '../ModalOverlay';
+import { RollbackConfirmDialog } from './RollbackConfirmDialog';
+import { RollbackFieldsResultDialog } from './RollbackFieldsResultDialog';
+import { resultSummary } from './rollbackFieldText';
 import { RouteHeaderSlot } from '../RouteHeaderSlots';
 import { OverflowMenu } from '../OverflowMenu';
+import {
+  msUntilNextOperatorMidnight,
+  operatorToday,
+  operatorZoneLabel,
+  resolveOperatorTimeZone,
+} from '../../utils/operatorTime';
 import '../ModalBase.css';
 import './ChannelPipelineTab.css';
 
 type FilterMode = 'all' | 'enabled' | 'disabled';
 
+const numberText = (n: number | null | undefined) => (n == null ? 'no number' : String(n));
+
+/** How the Undo this run result names each kind of dropped reference (bead hjtln.38). */
+const DROPPED_REFERENCE_LABELS: Record<string, string> = {
+  streams: 'stream',
+  channel_group_id: 'group',
+  epg_data_id: 'EPG entry',
+};
+
+/** What the channel got in place of a dropped reference (bead hjtln.38). */
+const DROPPED_REFERENCE_RESULTS: Record<string, string> = {
+  removed: ' removed',
+  kept_current: ' kept as current',
+  set_to_none: ' set to none',
+};
+
+/**
+ * The notice for channel numbers a rollback left as found (bead wbqlf): one
+ * sentence per channel, saying what it is on now and what was not put back.
+ */
+const describeSkippedNumberRestores = (
+  skipped: SkippedNumberRestore[],
+  rolledBack = true,
+): string => {
+  const count = skipped.length;
+  const lines = skipped.map((s) => {
+    const name = s.channelName || `Channel ${s.channelId}`;
+    if (s.reason === 'unreadable') {
+      return `${name} could not be read, so it was not put back to ${numberText(s.previousNumber)}.`;
+    }
+    if (s.reason === 'channel_deleted') {
+      return `${name} no longer exists in Dispatcharr, so it was not put back to ${numberText(s.previousNumber)}.`;
+    }
+    if (s.reason === 'rejected') {
+      return (
+        `Dispatcharr refused the write (HTTP ${s.statusCode}), so ${name} was not put back ` +
+        `to ${numberText(s.previousNumber)}.`
+      );
+    }
+    if (s.reason === 'restore_failed') {
+      return (
+        `The write to put ${name} back to ${numberText(s.previousNumber)} failed, so it is ` +
+        `still where the run left it (${numberText(s.baselineNumber)}).`
+      );
+    }
+    if (s.reason === 'not_restored_merge_rollback') {
+      return (
+        `${name} was not put back to ${numberText(s.previousNumber)}, because rolling back ` +
+        'a run that merged streams restores only the streams.'
+      );
+    }
+    return (
+      `${name} is now on ${numberText(s.serverNumber)}, not ${numberText(s.baselineNumber)} ` +
+      `as the run left it, so it was not put back to ${numberText(s.previousNumber)}: ` +
+      'somebody else changed it.'
+    );
+  });
+  return (
+    // Each line gives its own reason: a merge rollback skip is not about
+    // somebody else's change (review S2). An incomplete rollback was not
+    // marked rolled back, so it does not say so (bead hjtln.17).
+    `${rolledBack ? 'Rolled back. ' : ''}` +
+    `${count} channel number${count === 1 ? ' was' : 's were'} left as found: ` +
+    lines.join(' ')
+  );
+};
+
+/**
+ * The sentences for streams the run removed that the rollback could not put
+ * back (bead hjtln.9): one sentence per stream, with the reason.
+ */
+const describeStreamsNotRestored = (items: StreamNotRestored[]): string => {
+  const count = items.length;
+  const lines = items.map((s) => {
+    const name = s.channelName || `Channel ${s.channelId}`;
+    if (s.reason === 'stream_deleted') {
+      return `Stream ${s.streamId} no longer exists in Dispatcharr, so it was not put back on ${name}.`;
+    }
+    if (s.reason === 'stream_lookup_failed') {
+      return `Stream ${s.streamId} could not be checked in Dispatcharr, so it was not put back on ${name}.`;
+    }
+    if (s.reason === 'channel_deleted') {
+      return `${name} no longer exists in Dispatcharr, so stream ${s.streamId} was not put back on it.`;
+    }
+    if (s.reason === 'rejected') {
+      return `Dispatcharr refused the write (HTTP ${s.statusCode}), so stream ${s.streamId} was not put back on ${name}.`;
+    }
+    return `Stream ${s.streamId} could not be written back to ${name}.`;
+  });
+  return (
+    `${count} stream${count === 1 ? '' : 's'} the run removed ` +
+    `${count === 1 ? 'was' : 'were'} not put back: ` +
+    lines.join(' ')
+  );
+};
+
+/**
+ * The sentences for streams the run added that the rollback could not take
+ * off (bead hjtln.17).
+ */
+const describeStreamsNotRemoved = (items: StreamNotRestored[]): string => {
+  const count = items.length;
+  const lines = items.map((s) => {
+    const name = s.channelName || `Channel ${s.channelId}`;
+    return s.reason === 'remove_rejected'
+      ? `Dispatcharr refused the write (HTTP ${s.statusCode}), so stream ${s.streamId} is still on ${name}.`
+      : `Stream ${s.streamId} is still on ${name}.`;
+  });
+  return (
+    `${count} stream${count === 1 ? '' : 's'} the run added ` +
+    `${count === 1 ? 'was' : 'were'} not taken off: ` +
+    lines.join(' ')
+  );
+};
+
+/** The sentence for one channel or group a rollback did not revert. */
+const describeEntityNotReverted = (e: EntityNotReverted): string => {
+  const label = `The ${e.entityType} ${e.entityName || `#${e.entityId}`}`;
+  if (e.reason === 'delete_failed') return `${label} could not be deleted.`;
+  if (e.reason === 'channel_deleted') return `${label} no longer exists in Dispatcharr.`;
+  if (e.reason === 'rejected') {
+    const target = `${label.charAt(0).toLowerCase()}${label.slice(1)}`;
+    if (e.refusal === 'm3u_account_linked') {
+      return `Dispatcharr refused to delete ${target} because it is linked to an M3U account (HTTP ${e.statusCode}).`;
+    }
+    return `Dispatcharr refused the change to ${target} (HTTP ${e.statusCode}).`;
+  }
+  return `${label} could not be put back to its earlier state.`;
+};
+
+/**
+ * The sentence for one run-created channel or group a snapshot restore left
+ * in place: every such entry is a delete Dispatcharr refused for good (beads
+ * ew4p6 and 9bnrd).
+ */
+const describeLeftInPlace = (e: EntityNotReverted): string => {
+  if (e.refusal === 'm3u_account_linked') return describeEntityNotReverted(e);
+  return `Dispatcharr refused to delete the ${e.entityType} ${e.entityName || `#${e.entityId}`} (HTTP ${e.statusCode}).`;
+};
+
+/**
+ * The sentences for channels or groups the rollback did not revert (bead
+ * hjtln.17).
+ */
+const describeEntitiesNotReverted = (items: EntityNotReverted[]): string => {
+  const count = items.length;
+  const lines = items.map(describeEntityNotReverted);
+  return (
+    `${count} channel${count === 1 ? ' or group was' : 's or groups were'} not reverted: ` +
+    lines.join(' ')
+  );
+};
+
+/**
+ * The notice for everything a rollback did not revert. A rollback left
+ * `retryable` was not marked rolled back (bead hjtln.17), so it says so and
+ * asks for a retry instead of saying "Rolled back".
+ */
+/**
+ * The sentences for channels a snapshot restore did not restore or delete
+ * (bead hjtln.19).
+ */
+const describeFailedChannels = (items: FailedChannel[]): string => {
+  const count = items.length;
+  const lines = items.map((c) => `${c.name || `Channel ${c.id}`} could not be restored: ${c.error}.`);
+  return (
+    `${count} channel${count === 1 ? ' was' : 's were'} not restored: ` + lines.join(' ')
+  );
+};
+
+/**
+ * Reasons after which a retry of the rollback would stop at the same
+ * uncertain change (bead dhjgy); after the others a retry can resolve it.
+ */
+const RETRY_STOPS_AGAIN: ReadonlySet<UncertainReason> = new Set<UncertainReason>([
+  'identity_changed', 'native_protected', 'change_pending', 'unresolvable',
+]);
+
+/** Why the rollback could not resolve an uncertain change (bead i98yv). */
+const UNCERTAIN_WHY: Record<UncertainReason, string> = {
+  fresh_read_failed: 'the channel or stream could not be read from Dispatcharr',
+  verification_mismatch:
+    'after the rollback wrote it, the channel did not read back as it was before the run',
+  write_failed: 'the write to Dispatcharr or to the journal failed',
+  identity_changed:
+    'it is no longer the channel the run changed, or the stream is gone or on another account',
+  native_protected: "taking the stream off would detach a stream Dispatcharr's auto-sync put there",
+  change_pending:
+    'another Event Sync change on that channel is still unconfirmed; roll back the run that made it first',
+  unresolvable: 'its journal record does not describe a change the rollback can undo',
+};
+
+const isAddedStream = (s: StreamNotRestored) =>
+  s.reason === 'remove_failed' || s.reason === 'remove_rejected';
+
+/** A listed uncertain change that a retry would stop at again (bead i98yv). */
+const stopsRetry = (s: StreamNotRestored) =>
+  !!s.uncertain && !!s.uncertainReason && RETRY_STOPS_AGAIN.has(s.uncertainReason);
+
+/**
+ * The sentence for one Event Sync change whose outcome the run could not
+ * confirm (beads hjtln.34 and i98yv): what it was, why the rollback has not
+ * resolved it, and whether a retry can.
+ */
+const describeUncertainChange = (s: StreamNotRestored): string => {
+  const name = s.channelName || `Channel ${s.channelId}`;
+  const what = isAddedStream(s)
+    ? `added stream ${s.streamId} to ${name}`
+    : `removed stream ${s.streamId} from ${name}`;
+  const head = `The run could not confirm whether it ${what}`;
+  const blocked = `Event Sync cleanup on ${name} stays blocked until it is resolved.`;
+  if (!s.uncertainReason) {
+    return (
+      `${head}. A retry restores the stream as it was before the run and ` +
+      `checks the channel. ${blocked}`
+    );
+  }
+  const why = UNCERTAIN_WHY[s.uncertainReason] ?? 'the rollback could not confirm it';
+  const next = RETRY_STOPS_AGAIN.has(s.uncertainReason)
+    ? 'A retry would stop at the same change.'
+    : 'It is still unconfirmed; a retry tries again.';
+  return `${head}: ${why}. ${next} ${blocked}`;
+};
+
+/** The sentences for every uncertain change a rollback listed (bead i98yv). */
+const describeUncertainChanges = (items: StreamNotRestored[]): string => {
+  const count = items.length;
+  return (
+    `${count} change${count === 1 ? '' : 's'} the run could not confirm: ` +
+    items.map(describeUncertainChange).join(' ')
+  );
+};
+
+/** One sentence group per kind of change a rollback did not revert. */
+const rollbackLeftoverParts = (
+  streams: StreamNotRestored[],
+  entities: EntityNotReverted[],
+  failedChannels: FailedChannel[] = [],
+): string[] => {
+  const uncertain = streams.filter((s) => s.uncertain);
+  const settled = streams.filter((s) => !s.uncertain);
+  const notRemoved = settled.filter(isAddedStream);
+  const notRestored = settled.filter((s) => !isAddedStream(s));
+  return [
+    uncertain.length > 0 ? describeUncertainChanges(uncertain) : null,
+    notRestored.length > 0 ? describeStreamsNotRestored(notRestored) : null,
+    notRemoved.length > 0 ? describeStreamsNotRemoved(notRemoved) : null,
+    entities.length > 0 ? describeEntitiesNotReverted(entities) : null,
+    failedChannels.length > 0 ? describeFailedChannels(failedChannels) : null,
+  ].filter((part): part is string => part !== null);
+};
+
+const describeRollbackLeftovers = (response: RollbackResponse): string | null => {
+  const parts = rollbackLeftoverParts(
+    response.streams_not_restored ?? [],
+    response.entities_not_reverted ?? [],
+  );
+  if (response.retryable) {
+    return [
+      'Rollback incomplete: some changes could not be reverted, so the run was ' +
+        'not marked rolled back. Run Rollback again to retry.',
+      ...parts,
+    ].join(' ');
+  }
+  return parts.length > 0 ? `Rolled back. ${parts.join(' ')}` : null;
+};
+
+/**
+ * How an incomplete rollback of this run is retried (bead hjtln.19).
+ *
+ * - `rollback`: a run with no snapshot; the list's Rollback button.
+ * - `surgical`: a snapshot run whose record came from the journal-driven
+ *   surgical Event Sync revert (streams or entities, no failed channels).
+ *   The retry is the same confirmed `/rollback`, which removes only what the
+ *   run added; the snapshot restore would overwrite changes made since
+ *   (review F2). Offered as Retry rollback in the run details.
+ * - `restore`: any other snapshot run; the list's Undo this run, or Recover
+ *   from snapshot on a failed, abandoned or interrupted run (review F6).
+ */
+type RollbackRetry = { route: 'rollback' | 'surgical' | 'restore'; label: string };
+
+/** A run that stopped before it finished: offered "Recover from snapshot". */
+const isCutOffRun = (status: string) =>
+  status === 'failed' || status === 'abandoned' || status === 'interrupted';
+
+const rollbackRetry = (execution: ChannelPipelineExecution): RollbackRetry => {
+  if (!execution.has_snapshot) return { route: 'rollback', label: 'Rollback' };
+  const left = execution.rollback_not_reverted;
+  const fromJournal =
+    !!left &&
+    (left.failed_channels ?? []).length === 0 &&
+    (left.streams_not_restored ?? []).length + (left.entities_not_reverted ?? []).length > 0;
+  if (fromJournal) return { route: 'surgical', label: 'Retry rollback' };
+  return {
+    route: 'restore',
+    label:
+      isCutOffRun(execution.status)
+        ? 'Recover from snapshot'
+        : 'Undo this run',
+  };
+};
+
+/** Leftovers shown per incomplete rollback; the record keeps all (review F4). */
+const MAX_SHOWN_LEFTOVERS = 20;
+
+/**
+ * What an incomplete rollback left, as the execution records it (bead
+ * hjtln.19): the marker's tooltip and the run details say the same thing.
+ * Returns the headline and the sentences that follow it.
+ */
+const describeIncompleteRollback = (
+  execution: ChannelPipelineExecution,
+): { headline: string; parts: string[] } => {
+  const left: RollbackNotReverted = {
+    streams_not_restored: execution.rollback_not_reverted?.streams_not_restored ?? [],
+    entities_not_reverted: execution.rollback_not_reverted?.entities_not_reverted ?? [],
+    failed_channels: execution.rollback_not_reverted?.failed_channels ?? [],
+  };
+  const count =
+    left.streams_not_restored.length +
+    left.entities_not_reverted.length +
+    left.failed_channels.length;
+  const what =
+    count > 0
+      ? `${count} change${count === 1 ? ' was' : 's were'} not reverted`
+      : 'some changes were not reverted';
+  const retry = rollbackRetry(execution);
+  // Bead i98yv: a retry would stop at the same uncertain change.
+  const stopped = left.streams_not_restored.some(stopsRetry);
+  const how = stopped
+    ? 'A retry would stop at the same change.'
+    : retry.route === 'surgical'
+      ? 'Retry it with Retry rollback in the run details.'
+      : `Run ${retry.label} again to retry.`;
+  // Show the first MAX_SHOWN_LEFTOVERS, in list order, and count the rest.
+  let room = MAX_SHOWN_LEFTOVERS;
+  const take = <T,>(items: T[]): T[] => {
+    const shown = items.slice(0, Math.max(room, 0));
+    room -= shown.length;
+    return shown;
+  };
+  const streams = take(left.streams_not_restored);
+  const entities = take(left.entities_not_reverted);
+  const failed = take(left.failed_channels);
+  const hidden = count - streams.length - entities.length - failed.length;
+  const parts = rollbackLeftoverParts(streams, entities, failed);
+  if (hidden > 0) parts.push(`And ${hidden} more not shown.`);
+  return {
+    headline:
+      `Rollback ${stopped ? 'stopped' : 'incomplete'}: ${what}, so the run was ` +
+      `not marked rolled back. ${how}`,
+    parts,
+  };
+};
+
 const getStatusBadgeClass = (status: string) => {
   const map: Record<string, string> = {
     enabled: 'badge-success', completed: 'badge-success',
     disabled: '', failed: 'badge-error',
+    inactive: 'badge-warning',
     running: 'badge-info', rolled_back: 'badge-warning',
     capped: 'badge-warning', abandoned: 'badge-error',
+    // GH #1206: a clean stop cut the run off; amber, not the crash red.
+    interrupted: 'badge-warning',
     // y3m6o.1 (0152): a run in which an action failed is amber/warning — some
     // channels may have succeeded, so it is not a full error, but it is
     // clearly distinct from green ``completed``.
@@ -54,12 +441,47 @@ const getStatusBadgeClass = (status: string) => {
   return `badge badge-sm badge-uppercase ${map[status] || ''}`;
 };
 
+const isOutsideActiveWindow = (rule: ChannelPipelineRule, today: string) =>
+  Boolean(
+    (rule.active_from && rule.active_from > today) ||
+    (rule.active_until && rule.active_until < today),
+  );
+
+const getRuleStatus = (rule: ChannelPipelineRule, today: string) =>
+  !rule.enabled ? 'disabled' : isOutsideActiveWindow(rule, today) ? 'inactive' : 'enabled';
+
 /** Human-readable label for execution statuses that need one (others are fine as-is). */
 const EXECUTION_STATUS_LABEL: Partial<Record<string, string>> = {
   rolled_back: 'Rolled Back',
   capped: 'Capped',
   abandoned: 'Abandoned',
+  interrupted: 'Interrupted',
   completed_with_errors: 'Completed with Errors',
+};
+
+const selectedOutcomeSummary = (outcome: SelectedRuleOutcome) => {
+  const status = EXECUTION_STATUS_LABEL[outcome.status] ?? outcome.status.replace(/_/g, ' ');
+  const count = outcome.rule_kind === 'event_sync'
+    ? `${outcome.attach_count ?? 0} attached`
+    : `${outcome.match_count ?? 0} matched`;
+  const errors = `${outcome.error_count ?? 0} error${outcome.error_count === 1 ? '' : 's'}`;
+  return `${outcome.rule_name}: ${status}, ${count}, ${errors}`;
+};
+
+const executionRuleScope = (execution: ChannelPipelineExecution) => {
+  if (execution.run_scope === 'selected') {
+    if (execution.selected_rule_integrity === 'corrupt') {
+      return 'Selected Rules (data corrupt)';
+    }
+    const names = (execution.selected_rule_outcomes ?? []).map(outcome => outcome.rule_name);
+    return names.length > 0
+      ? `Selected Rules: ${names.join(', ')}`
+      : `Selected Rules (${execution.selected_rule_ids?.length ?? 0})`;
+  }
+  if (execution.run_scope === 'single' || execution.rule_name) {
+    return execution.rule_name || 'Rule no longer exists';
+  }
+  return 'Full Pipeline (all enabled rules)';
 };
 
 /**
@@ -79,6 +501,45 @@ interface EventSyncTotals {
   cap_overage: number;
   capped: boolean;
 }
+
+/**
+ * enhancedchannelmanager-dpwds: help text for the toolbar "Dry Run as M3U
+ * Refresh" control. States how it differs from the plain Dry Run.
+ */
+const DRY_RUN_REFRESH_HELP =
+  'Predicts what the automatic run after an M3U refresh would do. It runs only the rules ' +
+  'set to run on refresh (plus Event Sync auto-run rules), and shows streams that would be ' +
+  'held back by a pending merge instead of creating a channel. The plain Dry Run previews a ' +
+  'manual run of every enabled rule, which never waits on pending merges. A dry run never changes anything.';
+
+/**
+ * enhancedchannelmanager-du3pj: result wording per run mode for the standard
+ * (non-Event-Sync) history row and Execution Details. A dry run changes
+ * nothing, so every outcome count reads as a prediction ("would create");
+ * a live run states what actually happened. "Streams Evaluated" is a real
+ * count in both modes and is not listed here. Mirrors the mode-keyed
+ * COUNT_LABELS pattern in RestoreCompleteSummary.tsx.
+ */
+type StandardResultMode = 'dry_run' | 'execute';
+const STANDARD_RESULT_WORDS: Record<StandardResultMode, {
+  matched: string; merged: string; created: string; skipped: string; excluded: string;
+}> = {
+  execute: { matched: 'matched', merged: 'merged', created: 'created', skipped: 'skipped', excluded: 'excluded' },
+  dry_run: { matched: 'would match', merged: 'would merge', created: 'would create', skipped: 'would skip', excluded: 'would exclude' },
+};
+const STANDARD_DETAIL_LABELS: Record<StandardResultMode, {
+  matched: string; created: string; updated: string; groups: string; skipped: string; excluded: string;
+}> = {
+  execute: {
+    matched: 'Streams Matched:', created: 'Channels Created:', updated: 'Channels Updated:',
+    groups: 'Groups Created:', skipped: 'Streams Skipped:', excluded: 'Streams Excluded:',
+  },
+  dry_run: {
+    matched: 'Streams That Would Match:', created: 'Channels That Would Be Created:',
+    updated: 'Channels That Would Be Updated:', groups: 'Groups That Would Be Created:',
+    skipped: 'Streams That Would Be Skipped:', excluded: 'Streams That Would Be Excluded:',
+  },
+};
 
 /** Sum the per-rule event_sync summaries; null when there is no event_sync activity. */
 function aggregateEventSyncSummary(
@@ -209,31 +670,17 @@ function EventSyncSummaryDetails(
   );
 }
 
-/** Categorize a log action into a filter bucket. */
-function getActionCategory(action: ActionLogEntry): string | null {
-  const desc = action.description?.toLowerCase() || '';
-  if (action.type === 'create_channel' || action.type === 'create_group') {
-    return 'created';
-  } else if (action.type === 'merge_streams' || action.type === 'merge_stream') {
-    return desc.includes('no existing channel found') || desc.includes('stream skipped')
-      ? 'skipped' : 'merged';
-  } else if (action.type === 'skip' || desc.includes('skipped')) {
-    return 'skipped';
-  } else if (action.type === 'update_channel') {
-    return 'updated';
-  } else if (action.type === 'remove_from_channel') {
-    return 'removed';
-  } else if (action.type === 'set_stream_priority') {
-    return 'updated';
-  } else if ((action as ActionLogEntry & { action?: string }).action === 'excluded' || desc.includes('excluded:')) {
-    return 'excluded';
-  } else if (['assign_logo', 'assign_tvg_id', 'assign_epg', 'assign_profile', 'set_channel_number'].includes(action.type)) {
-    return 'assigned';
-  }
-  return null;
+export interface ChannelPipelineTabProps {
+  /**
+   * Settings `user_timezone` (IANA name; empty means UTC). Rule active dates
+   * are calendar days in this zone (bead oo2mx): the status badge and the
+   * Run Selected eligibility use today's date there, and roll over at its
+   * midnight.
+   */
+  userTimezone?: string;
 }
 
-export function ChannelPipelineTab() {
+export function ChannelPipelineTab({ userTimezone = '' }: ChannelPipelineTabProps = {}) {
   const dialogId = useId();
   const { user } = useAuth();
   const isAdmin = Boolean(user?.is_admin);
@@ -269,6 +716,8 @@ export function ChannelPipelineTab() {
 
   // Local state
   const [search, setSearch] = useState('');
+  const [showYaml, setShowYaml] = useState(false);
+  const [yamlOpened, setYamlOpened] = useState(false);
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
   const [showFilterMenu, setShowFilterMenu] = useState(false);
   const [runningSingleRule, setRunningSingleRule] = useState<number | null>(null);
@@ -281,6 +730,15 @@ export function ChannelPipelineTab() {
   const [createRuleKind, setCreateRuleKind] = useState<'standard' | 'event_sync' | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState<ChannelPipelineRule | null>(null);
   const [showRollbackConfirm, setShowRollbackConfirm] = useState<ChannelPipelineExecution | null>(null);
+  // Bead hjtln.30: the field lists of the last rollback, shown until closed.
+  const [rollbackFieldResult, setRollbackFieldResult] = useState<{
+    overwritten: OverwrittenFieldChange[];
+    skipped: SkippedFieldRestore[];
+    streamLists: StreamListChange[];
+    collisions: NumberCollision[];
+    collisionsUnchecked: boolean;
+    rolledBack: boolean;
+  } | null>(null);
   // Run/Test confirm for event_sync rules (utswf + bead y8yby). The per-rule
   // Run on an event_sync row WRITES (attaches streams), unlike the in-editor
   // Preview which is dry-run only — so the live run gets a one-step "this will
@@ -299,9 +757,11 @@ export function ChannelPipelineTab() {
   const [showExecutionDetails, setShowExecutionDetails] = useState<ChannelPipelineExecution | null>(null);
   const [executionDetails, setExecutionDetails] = useState<ChannelPipelineExecution | null>(null);
   const [executionDetailsLoading, setExecutionDetailsLoading] = useState(false);
+  const [executionDetailsError, setExecutionDetailsError] = useState<string | null>(null);
   const [logSearch, setLogSearch] = useState('');
-  const [logFilters, setLogFilters] = useState<Set<string>>(new Set());
+  const [logFilters, setLogFilters] = useState<Set<ExecutionLogFilterCategory>>(new Set());
   const [expandedLogEntries, setExpandedLogEntries] = useState<Set<number>>(new Set());
+  const initializeLogFiltersRef = useRef(false);
 
   // Import/Export state
   const [importYaml, setImportYaml] = useState('');
@@ -316,6 +776,8 @@ export function ChannelPipelineTab() {
   /** Multi-select rules for bulk settings edit */
   const [selectedRuleIds, setSelectedRuleIds] = useState<Set<number>>(new Set());
   const [showBulkRuleModal, setShowBulkRuleModal] = useState(false);
+  const [showSelectedRunConfirm, setShowSelectedRunConfirm] = useState(false);
+  const [runningSelectedCount, setRunningSelectedCount] = useState(0);
 
   // Drag-and-drop state for rule reordering
   const dragRuleId = useRef<number | null>(null);
@@ -392,6 +854,60 @@ export function ChannelPipelineTab() {
     () => Array.from(selectedRuleIds).sort((a, b) => a - b),
     [selectedRuleIds],
   );
+
+  const selectedRules = useMemo(
+    () => rules
+      .filter(rule => selectedRuleIds.has(rule.id))
+      .sort((a, b) => a.priority - b.priority || a.id - b.id),
+    [rules, selectedRuleIds],
+  );
+
+  const missingSelectedRuleIds = useMemo(
+    () => Array.from(selectedRuleIds)
+      .filter(id => !rules.some(rule => rule.id === id))
+      .sort((a, b) => a - b),
+    [rules, selectedRuleIds],
+  );
+
+  const windowZone = resolveOperatorTimeZone(userTimezone);
+  const [today, setToday] = useState(() => operatorToday(windowZone));
+  useEffect(() => {
+    let timeoutId: number;
+    // Re-read today at once (the zone may have just changed), then again at
+    // each local midnight in the operator's zone.
+    setToday(operatorToday(windowZone));
+    const scheduleNextLocalDay = () => {
+      timeoutId = window.setTimeout(() => {
+        setToday(operatorToday(windowZone));
+        scheduleNextLocalDay();
+      }, msUntilNextOperatorMidnight(windowZone));
+    };
+    scheduleNextLocalDay();
+    // Timers are throttled or frozen while a laptop sleeps or the tab is in
+    // the background; re-read the day (and re-arm) when the tab is shown again.
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      setToday(operatorToday(windowZone));
+      window.clearTimeout(timeoutId);
+      scheduleNextLocalDay();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.clearTimeout(timeoutId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [windowZone]);
+
+  const selectedRuleEligibility = useMemo(() => {
+    return selectedRules.map(rule => ({
+      rule,
+      reason: !rule.enabled
+        ? 'Disabled rules cannot run.'
+        : isOutsideActiveWindow(rule, today)
+          ? 'This rule is outside its active date window.'
+          : null,
+    }));
+  }, [selectedRules, today]);
 
   // Handlers
   const handleCreateRule = useCallback(() => {
@@ -585,7 +1101,12 @@ export function ChannelPipelineTab() {
     }
   }, [filteredRules, reorderRules, notifications]);
 
-  const handleRun = useCallback(async (dryRun: boolean = false, ruleIds?: number[]) => {
+  const handleRun = useCallback(async (
+    dryRun: boolean = false,
+    ruleIds?: number[],
+    selected: boolean = false,
+    previewTrigger?: 'm3u_refresh',
+  ): Promise<boolean> => {
     try {
       // bd-enfsy: runPipelineApi now polls the backend until the execution
       // reaches a terminal status, then resolves with the ChannelPipelineExecution
@@ -594,7 +1115,7 @@ export function ChannelPipelineTab() {
       // so the success message only quotes the persisted channels_created
       // figure now. Detail-level orphan counts are still visible via the
       // Execution History pane (which fetches the full execution).
-      const response = await runPipelineApi({ dryRun, ruleIds });
+      const response = await runPipelineApi({ dryRun, ruleIds, selected, previewTrigger });
 
       if (response) {
         const created = response.channels_created ?? 0;
@@ -618,8 +1139,19 @@ export function ChannelPipelineTab() {
           ruleIds !== undefined &&
           targetedRules.length > 0 &&
           targetedRules.every(r => r.event_sync_config);
+        // dpwds: a refresh-trigger preview reports a PREDICTION of the
+        // unattended refresh, never a count of channels it would create.
+        const predictedDeferrals = (response.warnings ?? [])
+          .filter(isPendingMergeDeferralPredictedWarning)
+          .reduce((n, w) => n + w.stream_count, 0);
         const msg = succeeded
-          ? (isEventSyncRun
+          ? (previewTrigger === 'm3u_refresh'
+            ? `Dry run as M3U refresh complete - Predicted only, nothing was changed${
+              predictedDeferrals > 0
+                ? `; ${predictedDeferrals} stream${predictedDeferrals !== 1 ? 's' : ''} would be deferred by pending merges`
+                : ''
+            }. See Execution History for details`
+            : isEventSyncRun
             ? (dryRun
               ? 'Event Sync dry run complete — see Execution History for match details'
               : 'Event Sync run complete — streams attached where matched; see Execution History for attach details')
@@ -687,10 +1219,13 @@ export function ChannelPipelineTab() {
         if (!dryRun && (succeeded || completedWithErrors)) {
           window.dispatchEvent(new CustomEvent('channels-changed'));
         }
+        return true;
       }
       // If response is undefined, the hook caught an error and set executionsError
+      return false;
     } catch (err) {
       notifications.error(err instanceof Error ? err.message : 'Pipeline failed', 'Channel Pipeline');
+      return false;
     }
   }, [runPipelineApi, fetchExecutions, fetchRules, notifications, rules]);
 
@@ -702,6 +1237,26 @@ export function ChannelPipelineTab() {
       setRunningSingleRule(null);
     }
   }, [handleRun]);
+
+  const handleConfirmSelectedRun = useCallback(async () => {
+    if (
+      selectedRuleEligibility.some(item => item.reason) ||
+      missingSelectedRuleIds.length > 0 ||
+      selectedRules.length === 0
+    ) {
+      return;
+    }
+    const ids = selectedRules.map(rule => rule.id);
+    setShowSelectedRunConfirm(false);
+    setRunningSelectedCount(ids.length);
+    try {
+      if (await handleRun(false, ids, true)) {
+        setSelectedRuleIds(new Set());
+      }
+    } finally {
+      setRunningSelectedCount(0);
+    }
+  }, [handleRun, missingSelectedRuleIds, selectedRuleEligibility, selectedRules]);
 
   // Live-run confirm (utswf): an event_sync live run attaches streams, so the
   // row Run icon routes through a confirm. Reuses handleRunSingleRule — the
@@ -720,9 +1275,54 @@ export function ChannelPipelineTab() {
   const handleConfirmRollback = useCallback(async () => {
     if (showRollbackConfirm) {
       try {
-        await rollback(showRollbackConfirm.id);
+        // A snapshot run reaches this dialog only to retry an incomplete
+        // surgical revert, which needs the confirmed /rollback (hjtln.19).
+        const response = await rollback(showRollbackConfirm.id, Boolean(showRollbackConfirm.has_snapshot));
         setShowRollbackConfirm(null);
-        await fetchExecutions();
+        // Bead wbqlf review W1: name every channel number the rollback left
+        // as found, so nobody assumes the old number came back.
+        const skipped = response?.skipped_number_restores ?? [];
+        if (skipped.length > 0) {
+          notifications.warning(
+            describeSkippedNumberRestores(skipped, !response?.retryable),
+            'Channel Pipeline',
+          );
+        }
+        // Bead hjtln.30: fields restored over a later change, and fields not
+        // restored, stay on screen in a results dialog until closed; the
+        // toast is only a one-line summary of it.
+        const overwritten = response?.overwritten_field_changes ?? [];
+        const skippedFields = response?.skipped_field_restores ?? [];
+        // Bead 96wbv: restored numbers another channel uses are listed too.
+        const collisions = response?.number_collisions ?? [];
+        // Review round 1: replaced stream lists (M1), and a duplicate-number
+        // check that could not run, even when nothing else is listed (UX1).
+        const streamLists = response?.stream_list_changes ?? [];
+        const collisionsUnchecked = response?.number_collisions_checked === false;
+        const fieldSummary = resultSummary(
+          overwritten, skippedFields, collisions, streamLists, collisionsUnchecked,
+        );
+        if (fieldSummary) {
+          notifications.warning(fieldSummary, 'Channel Pipeline');
+          setRollbackFieldResult({
+            overwritten,
+            skipped: skippedFields,
+            streamLists,
+            collisions,
+            collisionsUnchecked,
+            rolledBack: !response?.retryable,
+          });
+        }
+        // Beads hjtln.9 and hjtln.17: name every stream, channel or group
+        // that was not reverted, and say when the rollback must be retried.
+        const leftovers = response ? describeRollbackLeftovers(response) : null;
+        if (leftovers) {
+          notifications.warning(leftovers, 'Channel Pipeline');
+        }
+        // A refused rollback (no response) was refreshed by the hook, which
+        // then set its error; refreshing again would clear that error before
+        // it is shown (bead i98yv).
+        if (response) await fetchExecutions();
       } catch (err) {
         notifications.error(err instanceof Error ? err.message : 'Failed to rollback', 'Channel Pipeline');
       }
@@ -753,33 +1353,58 @@ export function ChannelPipelineTab() {
     }
   }, [showRevertConfirm, fetchExecutions, notifications]);
 
-  const handleViewDetails = useCallback(async (execution: ChannelPipelineExecution) => {
+  const handleViewDetails = useCallback((execution: ChannelPipelineExecution) => {
     setShowExecutionDetails(execution);
     setExecutionDetails(null);
+    setExecutionDetailsError(null);
     setLogSearch('');
     setLogFilters(new Set());
     setExpandedLogEntries(new Set());
-    setExecutionDetailsLoading(true);
-    try {
-      const details = await channelPipelineApi.getExecutionDetails(execution.id);
-      setExecutionDetails(details);
-      // Pre-select all filter categories so user clicks to *remove*
-      const allCats = new Set<string>();
-      for (const entry of (details.execution_log || [])) {
-        for (const action of entry.actions_executed) {
-          if (!action.success) allCats.add('errors');
-          const cat = getActionCategory(action);
-          if (cat) allCats.add(cat);
-        }
-      }
-      if (allCats.size > 1) setLogFilters(allCats);
-    } catch {
-      // Fall back to the basic execution data we already have
-      setExecutionDetails(null);
-    } finally {
-      setExecutionDetailsLoading(false);
-    }
+    initializeLogFiltersRef.current = true;
   }, []);
+
+  useEffect(() => {
+    if (!showExecutionDetails) return;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(async () => {
+      setExecutionDetailsLoading(true);
+      setExecutionDetailsError(null);
+      try {
+        const details = await channelPipelineApi.getExecutionDetails(
+          showExecutionDetails.id,
+          {
+            search: logSearch,
+            categories: [...logFilters],
+            limit: 500,
+            offset: 0,
+          },
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        setExecutionDetails(details);
+        if (initializeLogFiltersRef.current) {
+          initializeLogFiltersRef.current = false;
+          const categories = Object.entries(details.execution_log_filter_counts ?? {})
+            .filter(([, count]) => (count ?? 0) > 0)
+            .map(([category]) => category as ExecutionLogFilterCategory);
+          if (categories.length > 1) setLogFilters(new Set(categories));
+        }
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setExecutionDetails(null);
+        setExecutionDetailsError(
+          error instanceof Error ? error.message : 'Failed to load execution log',
+        );
+      } finally {
+        if (!controller.signal.aborted) setExecutionDetailsLoading(false);
+      }
+    }, logSearch || logFilters.size > 0 ? 200 : 0);
+
+    return () => {
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [showExecutionDetails, logSearch, logFilters]);
 
   const handleExport = useCallback(async () => {
     try {
@@ -938,6 +1563,18 @@ export function ChannelPipelineTab() {
           </button>
           <button
             className="btn-secondary channel-pipeline-secondary-action"
+            onClick={() => handleRun(true, undefined, false, 'm3u_refresh')}
+            disabled={!hasEnabledRules || runningPipeline}
+            aria-label="Dry Run as M3U Refresh"
+            aria-describedby="dry-run-refresh-help"
+            title={DRY_RUN_REFRESH_HELP}
+          >
+            <span className="material-icons">update</span>
+            Dry Run as M3U Refresh
+          </button>
+          <span id="dry-run-refresh-help" className="sr-only">{DRY_RUN_REFRESH_HELP}</span>
+          <button
+            className="btn-secondary channel-pipeline-secondary-action"
             onClick={() => setShowImportDialog(true)}
             aria-label="Import"
           >
@@ -971,6 +1608,13 @@ export function ChannelPipelineTab() {
                   icon: 'visibility',
                   onClick: () => handleRun(true),
                   disabled: !hasEnabledRules || runningPipeline,
+                },
+                {
+                  label: 'Dry Run as M3U Refresh',
+                  icon: 'update',
+                  onClick: () => handleRun(true, undefined, false, 'm3u_refresh'),
+                  disabled: !hasEnabledRules || runningPipeline,
+                  title: DRY_RUN_REFRESH_HELP,
                 },
                 {
                   label: 'Import',
@@ -1024,6 +1668,14 @@ export function ChannelPipelineTab() {
         </div>
       </div></RouteHeaderSlot>
 
+      <nav className="pipeline-rule-views" aria-label="Rule views">
+        <button className={showYaml ? 'btn-secondary' : 'btn-primary'} aria-pressed={!showYaml} onClick={() => setShowYaml(false)}>Rule list</button>
+        <button className={showYaml ? 'btn-primary' : 'btn-secondary'} aria-pressed={showYaml} onClick={() => { setYamlOpened(true); setShowYaml(true); }}>YAML</button>
+      </nav>
+      {yamlOpened && <div hidden={!showYaml}>
+        <PipelineYamlEditor onSaved={fetchRules} />
+      </div>}
+      <div hidden={showYaml}>
       {/* Event Sync review queue (ti939.3.2) — only meaningful when an
           event_sync rule exists; the component self-fetches its rows. */}
       {rules.some(r => r.event_sync_config) && (
@@ -1052,6 +1704,18 @@ export function ChannelPipelineTab() {
               >
                 <span className="material-icons">tune</span>
                 Bulk edit
+                {selectedRuleIds.size > 0 ? ` (${selectedRuleIds.size})` : ''}
+              </button>
+              <button
+                type="button"
+                className="btn-secondary rules-run-selected-btn"
+                disabled={selectedRuleIds.size === 0 || rulesLoading || runningPipeline}
+                onClick={() => setShowSelectedRunConfirm(true)}
+                title={selectedRuleIds.size === 0 ? 'Select one or more rules' : 'Run exactly the selected rules'}
+                aria-label="Run selected rules"
+              >
+                <span className="material-icons">play_arrow</span>
+                Run selected
                 {selectedRuleIds.size > 0 ? ` (${selectedRuleIds.size})` : ''}
               </button>
               <input
@@ -1202,8 +1866,17 @@ export function ChannelPipelineTab() {
                       </td>
                       <td className="col-priority">{index + 1}</td>
                       <td className="col-status">
-                        <span className={getStatusBadgeClass(rule.enabled ? 'enabled' : 'disabled')}>
-                          {rule.enabled ? 'Enabled' : 'Disabled'}
+                        <span
+                          className={getStatusBadgeClass(getRuleStatus(rule, today))}
+                        >
+                          {getRuleStatus(rule, today) === 'inactive'
+                            ? 'Inactive'
+                            : rule.enabled ? 'Enabled' : 'Disabled'}
+                          {getRuleStatus(rule, today) === 'inactive' && (
+                            <span className="visually-hidden">
+                              : enabled, but outside its active date window in {operatorZoneLabel(userTimezone)}
+                            </span>
+                          )}
                         </span>
                       </td>
                       <td className="col-matches">{rule.match_count || 0}</td>
@@ -1322,7 +1995,11 @@ export function ChannelPipelineTab() {
                       Running
                     </span>
                     <span className="execution-mode">
-                      {runningSingleRule ? 'Single Rule' : 'Pipeline'}
+                      {runningSingleRule
+                        ? 'Single Rule'
+                        : runningSelectedCount > 0
+                          ? `Selected Rules (${runningSelectedCount})`
+                          : 'Pipeline'}
                     </span>
                     <span className="execution-date">
                       {new Date().toLocaleString(getDateLocale())}
@@ -1339,8 +2016,27 @@ export function ChannelPipelineTab() {
                     <span className={getStatusBadgeClass(execution.status)}>
                       {EXECUTION_STATUS_LABEL[execution.status] ?? execution.status}
                     </span>
+                    {/* hjtln.19: the last rollback left changes a retry can
+                        revert. The status is unchanged; this marker outlives
+                        the rollback notice. Details list what was left. */}
+                    {execution.rollback_incomplete && (() => {
+                      const { headline, parts } = describeIncompleteRollback(execution);
+                      return (
+                        <span
+                          className="badge badge-sm badge-uppercase badge-warning"
+                          title={[headline, ...parts].join(' ')}
+                          data-testid="rollback-incomplete-marker"
+                        >
+                          Rollback incomplete
+                        </span>
+                      );
+                    })()}
                     <span className="execution-mode">
-                      {execution.mode === 'dry_run' ? 'Dry Run' : 'Execute'}
+                      {execution.run_scope === 'selected'
+                        ? execution.selected_rule_integrity === 'corrupt'
+                          ? 'Selected Rules (data corrupt)'
+                          : `${execution.triggered_by === 'scheduled_selected' ? 'Scheduled' : 'Selected'} Rules (${execution.selected_rule_ids?.length ?? 0})${execution.schedule_id ? ` · Schedule #${execution.schedule_id}` : ''}`
+                        : execution.mode === 'dry_run' ? 'Dry Run' : 'Execute'}
                     </span>
                     <span className="execution-date">
                       {new Date(execution.started_at).toLocaleString(getDateLocale())}
@@ -1351,6 +2047,14 @@ export function ChannelPipelineTab() {
                         // standard counters are structurally 0 ("0 matched" is
                         // the bug); show event_sync counts instead.
                         const esTotals = aggregateEventSyncSummary(execution.event_sync_summary);
+                        if (execution.run_scope === 'selected') {
+                          if (execution.selected_rule_integrity === 'corrupt') {
+                            return 'Selected rule outcome data is unavailable or corrupt';
+                          }
+                          return (execution.selected_rule_outcomes ?? [])
+                            .map(selectedOutcomeSummary)
+                            .join(' | ');
+                        }
                         if (execution.is_event_sync && esTotals) {
                           const attachWord = execution.mode === 'dry_run' ? 'would attach' : 'attached';
                           const parts = [`${esTotals.attached} ${attachWord}`];
@@ -1360,13 +2064,16 @@ export function ChannelPipelineTab() {
                           if (esTotals.parse_failed > 0) parts.push(`${esTotals.parse_failed} parse failed`);
                           return parts.join(', ');
                         }
+                        // enhancedchannelmanager-du3pj: a dry run performed none
+                        // of this work, so every count reads as a prediction.
+                        const w = STANDARD_RESULT_WORDS[execution.mode === 'dry_run' ? 'dry_run' : 'execute'];
                         return (
                           <>
-                            {execution.streams_matched} matched
-                            {execution.channels_updated > 0 && `, ${execution.channels_updated} merged`}
-                            {execution.channels_created > 0 && `, ${execution.channels_created} created`}
-                            {execution.streams_skipped > 0 && `, ${execution.streams_skipped} skipped`}
-                            {execution.streams_excluded > 0 && `, ${execution.streams_excluded} excluded`}
+                            {execution.streams_matched} {w.matched}
+                            {execution.channels_updated > 0 && `, ${execution.channels_updated} ${w.merged}`}
+                            {execution.channels_created > 0 && `, ${execution.channels_created} ${w.created}`}
+                            {execution.streams_skipped > 0 && `, ${execution.streams_skipped} ${w.skipped}`}
+                            {execution.streams_excluded > 0 && `, ${execution.streams_excluded} ${w.excluded}`}
                           </>
                         );
                       })()}
@@ -1386,7 +2093,10 @@ export function ChannelPipelineTab() {
                         runs the backend requires confirm=true and 409s, so hide
                         Rollback there and leave only "Undo this run", the correct
                         full-restore action for those runs. */}
-                    {!execution.has_snapshot && (execution.status === 'completed' || execution.status === 'completed_with_errors') && execution.mode === 'execute' && (
+                    {/* hjtln.25 DI25-4: no legacy Rollback for an abandoned
+                        run — it never recorded entities, so it would only be
+                        refused. A snapshot-backed one gets "Recover" below. */}
+                    {!execution.has_snapshot && LEGACY_ROLLBACK_STATUSES.includes(execution.status) && execution.mode === 'execute' && (
                       <button
                         className="action-btn danger"
                         onClick={() => handleRollbackClick(execution)}
@@ -1408,15 +2118,19 @@ export function ChannelPipelineTab() {
                         when has_snapshot=true; hidden for dry runs, legacy runs,
                         and already-reverted executions so the operator always
                         knows what will happen. */}
-                    {execution.has_snapshot && (execution.status === 'completed' || execution.status === 'completed_with_errors' || execution.status === 'failed') && execution.mode === 'execute' && (
+                    {execution.has_snapshot && (REVERTIBLE_EXECUTION_STATUSES.includes(execution.status) || execution.status === 'failed') && execution.mode === 'execute' && (
                       <button
                         className="action-btn action-btn-revert"
                         onClick={() => handleRevertClick(execution)}
-                        aria-label={execution.status === 'failed' ? 'Recover from snapshot' : 'Undo this run'}
+                        aria-label={isCutOffRun(execution.status) ? 'Recover from snapshot' : 'Undo this run'}
                         title={
                           (execution.status === 'failed'
                             ? 'Recover from snapshot — this failed run may have applied some changes before it stopped. '
-                            : 'Undo this run — ') +
+                            : execution.status === 'abandoned'
+                              ? 'Recover from snapshot — this run was interrupted (abandoned at restart) and may have applied some changes before it stopped. '
+                              : execution.status === 'interrupted'
+                                ? 'Recover from snapshot — this run was interrupted by an ECM shutdown and may have applied some changes before it stopped. '
+                                : 'Undo this run — ') +
                           'Restores affected channels to their exact stream state ' +
                           'from the pre-run snapshot, overwriting any changes made since ' +
                           '(including edits made after this run). Unlike Rollback, this is a ' +
@@ -1435,7 +2149,7 @@ export function ChannelPipelineTab() {
                         Failed after some changes may have been applied; snapshot recovery is available.
                       </span>
                     )}
-                    {!execution.has_snapshot && execution.mode === 'execute' && (execution.status === 'completed' || execution.status === 'completed_with_errors') && (
+                    {!execution.has_snapshot && execution.mode === 'execute' && LEGACY_ROLLBACK_STATUSES.includes(execution.status) && (
                       <span
                         className="execution-no-snapshot"
                         title="No pre-run snapshot — only legacy rollback is available for this run"
@@ -1452,6 +2166,8 @@ export function ChannelPipelineTab() {
         </section>
       </div>
 
+      </div>
+
       {/* Bulk rule settings */}
       <BulkRuleSettingsModal
         isOpen={showBulkRuleModal}
@@ -1460,6 +2176,71 @@ export function ChannelPipelineTab() {
         rules={rules}
         onApply={handleBulkRuleSettingsApply}
       />
+
+      {showSelectedRunConfirm && (
+        <ModalOverlay
+          onClose={() => setShowSelectedRunConfirm(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={`${dialogId}-selected-run-title`}
+        >
+          <div className="modal-container modal-sm selected-run-confirm">
+            <div className="modal-header">
+              <h2 id={`${dialogId}-selected-run-title`}>
+                Run {selectedRuleIds.size} selected rule{selectedRuleIds.size === 1 ? '' : 's'}
+              </h2>
+            </div>
+            <div className="modal-body">
+              <p>
+                One pipeline execution will run exactly these rules in displayed
+                priority order:
+              </p>
+              <ol className="selected-run-rule-list">
+                {selectedRuleEligibility.map(({ rule, reason }) => (
+                  <li key={rule.id}>
+                    <span>{rule.name}</span>
+                    {reason && <span className="selected-run-ineligible" role="alert">{reason}</span>}
+                  </li>
+                ))}
+                {missingSelectedRuleIds.map(ruleId => (
+                  <li key={ruleId}>
+                    <span>Rule {ruleId}</span>
+                    <span className="selected-run-ineligible" role="alert">
+                      This rule no longer exists.
+                    </span>
+                  </li>
+                ))}
+              </ol>
+              {(selectedRuleEligibility.some(item => item.reason) || missingSelectedRuleIds.length > 0) && (
+                <p className="selected-run-blocked" role="alert">
+                  Nothing will run until every selected rule is eligible. Adjust
+                  the selection or rule settings and try again.
+                </p>
+              )}
+            </div>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setShowSelectedRunConfirm(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={handleConfirmSelectedRun}
+                disabled={
+                  selectedRuleEligibility.some(item => item.reason) ||
+                  missingSelectedRuleIds.length > 0
+                }
+              >
+                Run selected
+              </button>
+            </div>
+          </div>
+        </ModalOverlay>
+      )}
 
       {/* Rule Builder Modal */}
       {showRuleBuilder && (() => {
@@ -1536,6 +2317,7 @@ export function ChannelPipelineTab() {
                   onSave={handleSaveRule}
                   onCancel={handleCancelRuleBuilder}
                   onRegisterClose={registerEventSyncClose}
+                  userTimezone={userTimezone}
                 />
               ) : (
                 <RuleBuilder
@@ -1543,6 +2325,7 @@ export function ChannelPipelineTab() {
                   onSave={handleSaveRule}
                   onCancel={handleCancelRuleBuilder}
                   onRegisterClose={registerStandardClose}
+                  userTimezone={userTimezone}
                 />
               )}
             </div>
@@ -1624,6 +2407,10 @@ export function ChannelPipelineTab() {
                     where they match. Attaches are journaled and reversible via
                     rollback.
                   </p>
+                  {showEventSyncRunConfirm.rule.event_sync_config?.detach_stale_streams && (
+                    <p>This rule also removes proven stale cross-account attachments made by this rule,
+                      even without replacements. Same-account and uncertain attachments are preserved.</p>
+                  )}
                   {showEventSyncRunConfirm.rule.event_sync_config
                     ?.refresh_providers_before_run && (
                     <p data-testid="event-sync-run-refresh-note">
@@ -1659,51 +2446,28 @@ export function ChannelPipelineTab() {
         </ModalOverlay>
       )}
 
-      {/* Rollback Confirmation Dialog */}
+      {/* Rollback Confirmation Dialog (bead hjtln.30: warns of later changes it overwrites) */}
       {showRollbackConfirm && (
-        <ModalOverlay onClose={() => setShowRollbackConfirm(null)} role="dialog" aria-modal="true" aria-labelledby={`${dialogId}-rollback-title`}>
-          <div className="modal-container modal-sm pipeline-rollback-confirm">
-            <div className="modal-header">
-              <h2 id={`${dialogId}-rollback-title`}>Confirm Rollback</h2>
-            </div>
-            <div className="modal-body">
-              <p>
-                This is the legacy per-run undo: it deletes the{' '}
-                <strong>{showRollbackConfirm.channels_created}</strong> channel(s) this run
-                created and reverts any channels it modified, using this run's own recorded
-                changes.
-              </p>
-              <p className="revert-warning-detail">
-                This run has <strong>no pre-run snapshot</strong>, so this legacy rollback is
-                the only restore available for it.
-              </p>
-              {showRollbackConfirm.has_non_reversible_profile_changes && (
-                <p className="revert-warning-detail" data-testid="rollback-profile-disclosure">
-                  <span className="material-icons revert-warning-icon">warning</span>{' '}
-                  This run changed <strong>channel-profile membership</strong>, which has no
-                  reversible previous state. Rollback will <strong>not</strong> restore it —
-                  only the stream and field changes this run made are reverted. Profile
-                  membership must be corrected manually.
-                </p>
-              )}
-            </div>
-            <div className="modal-footer">
-              <button
-                className="btn-secondary"
-                onClick={() => setShowRollbackConfirm(null)}
-              >
-                Cancel
-              </button>
-              <button
-                className="btn-danger"
-                onClick={handleConfirmRollback}
-                aria-label="Confirm"
-              >
-                Rollback
-              </button>
-            </div>
-          </div>
-        </ModalOverlay>
+        <RollbackConfirmDialog
+          execution={showRollbackConfirm}
+          // A snapshot run reaches Rollback only to retry an incomplete
+          // surgical revert (bead hjtln.19, review F2).
+          surgicalRetry={Boolean(showRollbackConfirm.has_snapshot)}
+          onCancel={() => setShowRollbackConfirm(null)}
+          onConfirm={handleConfirmRollback}
+        />
+      )}
+
+      {rollbackFieldResult && (
+        <RollbackFieldsResultDialog
+          overwritten={rollbackFieldResult.overwritten}
+          skipped={rollbackFieldResult.skipped}
+          streamLists={rollbackFieldResult.streamLists}
+          collisions={rollbackFieldResult.collisions}
+          collisionsUnchecked={rollbackFieldResult.collisionsUnchecked}
+          rolledBack={rollbackFieldResult.rolledBack}
+          onClose={() => setRollbackFieldResult(null)}
+        />
       )}
 
       {/* Snapshot-Restore Confirmation Dialog (ADR-010 §D5 mandatory warning, uc51o.7) */}
@@ -1808,6 +2572,30 @@ export function ChannelPipelineTab() {
                     <span data-testid="revert-removed-count">{revertResult.removed_channels}</span>
                   </div>
                 )}
+                {(revertResult.skipped_channels ?? []).length > 0 && (
+                  <div className="detail-row">
+                    <span className="detail-label">Skipped (not found in Dispatcharr):</span>
+                    <span data-testid="revert-skipped-count">
+                      {(revertResult.skipped_channels ?? []).length}
+                    </span>
+                  </div>
+                )}
+                {(revertResult.dropped_references ?? []).length > 0 && (
+                  <div className="detail-row">
+                    <span className="detail-label">No longer in Dispatcharr:</span>
+                    <span data-testid="revert-dropped-count">
+                      {(revertResult.dropped_references ?? []).length}
+                    </span>
+                  </div>
+                )}
+                {(revertResult.entities_not_reverted ?? []).length > 0 && (
+                  <div className="detail-row">
+                    <span className="detail-label">Left in place:</span>
+                    <span data-testid="revert-left-in-place-count">
+                      {(revertResult.entities_not_reverted ?? []).length}
+                    </span>
+                  </div>
+                )}
                 {revertResult.failed_channels.length > 0 && (
                   <div className="detail-row">
                     <span className="detail-label">Failed:</span>
@@ -1825,6 +2613,57 @@ export function ChannelPipelineTab() {
                       <li key={ch.id} className="revert-failed-item">
                         <span className="revert-failed-name">{ch.name}</span>
                         <span className="revert-failed-error">{ch.error}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {/* Bead hjtln.36: a channel Dispatcharr reports as not found
+                  (deleted since the run) has nothing left to restore. Named
+                  here, but not counted as a failure. */}
+              {(revertResult.skipped_channels ?? []).length > 0 && (
+                <div className="revert-failed-channels" data-testid="revert-skipped-channels">
+                  <h4 className="revert-failed-title">Skipped (not found in Dispatcharr)</h4>
+                  <ul className="revert-failed-list">
+                    {(revertResult.skipped_channels ?? []).map((ch: SkippedChannel) => (
+                      <li key={ch.id} className="revert-failed-item">
+                        <span className="revert-failed-name">{ch.name}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {/* Bead hjtln.38: a stream, group or EPG entry Dispatcharr no
+                  longer has could not be restored; each line says what the
+                  channel got instead (stream removed, group kept as current,
+                  EPG entry set to none). Named, not a failure. */}
+              {(revertResult.dropped_references ?? []).length > 0 && (
+                <div className="revert-failed-channels" data-testid="revert-dropped-references">
+                  <h4 className="revert-failed-title">No longer in Dispatcharr</h4>
+                  <ul className="revert-failed-list">
+                    {(revertResult.dropped_references ?? []).map((ref: DroppedReference) => (
+                      <li key={`${ref.id}-${ref.field}-${ref.referenceId}`} className="revert-failed-item">
+                        <span className="revert-failed-name">
+                          {`${ref.name}: ${DROPPED_REFERENCE_LABELS[ref.field] ?? 'reference'} ${ref.referenceId}${
+                            (ref.result && DROPPED_REFERENCE_RESULTS[ref.result]) ?? ''
+                          }`}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {/* Beads ew4p6 and 9bnrd: a channel or group the run created
+                  whose delete Dispatcharr refused for good (such as a group
+                  an M3U account links). No retry can change that, so it is
+                  named, not counted as a failure. */}
+              {(revertResult.entities_not_reverted ?? []).length > 0 && (
+                <div className="revert-failed-channels" data-testid="revert-left-in-place">
+                  <h4 className="revert-failed-title">Left in place</h4>
+                  <ul className="revert-failed-list">
+                    {(revertResult.entities_not_reverted ?? []).map((e: EntityNotReverted) => (
+                      <li key={`${e.entityType}-${e.entityId}`} className="revert-failed-item">
+                        <span className="revert-failed-name">{describeLeftInPlace(e)}</span>
                       </li>
                     ))}
                   </ul>
@@ -1850,26 +2689,13 @@ export function ChannelPipelineTab() {
         // enhancedchannelmanager-7wuhd: run-level event_sync totals drive the
         // event_sync-aware summary block (null for a standard-only run).
         const eventSyncTotals = aggregateEventSyncSummary(details.event_sync_summary);
+        const dl = STANDARD_DETAIL_LABELS[details.mode === 'dry_run' ? 'dry_run' : 'execute'];
 
-        // Categorize each entry by its action types for filtering
-        const getEntryCategories = (entry: ExecutionLogEntry): Set<string> => {
-          const cats = new Set<string>();
-          for (const action of entry.actions_executed) {
-            if (!action.success) cats.add('errors');
-            const cat = getActionCategory(action);
-            if (cat) cats.add(cat);
-          }
-          return cats;
-        };
+        const logTotal = details.execution_log_total ?? log.length;
+        const filteredLogTotal = details.execution_log_filtered_total ?? log.length;
+        const filterCounts = details.execution_log_filter_counts ?? {};
 
-        // Count entries per filter category
-        const filterCounts: Record<string, number> = {};
-        for (const entry of log) {
-          const cats = getEntryCategories(entry);
-          cats.forEach(c => { filterCounts[c] = (filterCounts[c] || 0) + 1; });
-        }
-
-        const filterDefs: { key: string; label: string; icon: string }[] = [
+        const filterDefs: { key: ExecutionLogFilterCategory; label: string; icon: string }[] = [
           { key: 'created', label: 'Created', icon: 'add_circle' },
           { key: 'merged', label: 'Merged', icon: 'merge' },
           { key: 'updated', label: 'Updated', icon: 'edit' },
@@ -1880,9 +2706,9 @@ export function ChannelPipelineTab() {
           { key: 'errors', label: 'Errors', icon: 'error' },
         ];
 
-        const activeFilters = filterDefs.filter(f => filterCounts[f.key] > 0);
+        const activeFilters = filterDefs.filter(f => (filterCounts[f.key] ?? 0) > 0);
 
-        const toggleFilter = (key: string) => {
+        const toggleFilter = (key: ExecutionLogFilterCategory) => {
           setLogFilters(prev => {
             const next = new Set(prev);
             if (next.has(key)) next.delete(key);
@@ -1890,21 +2716,6 @@ export function ChannelPipelineTab() {
             return next;
           });
         };
-
-        const filteredLog = log.filter((entry: ExecutionLogEntry) => {
-          // Text search filter
-          if (logSearch && !entry.stream_name.toLowerCase().includes(logSearch.toLowerCase())) {
-            return false;
-          }
-          // Action type filters (OR logic: show if entry matches any active filter)
-          if (logFilters.size > 0) {
-            const cats = getEntryCategories(entry);
-            let matchesFilter = false;
-            logFilters.forEach(f => { if (cats.has(f)) matchesFilter = true; });
-            if (!matchesFilter) return false;
-          }
-          return true;
-        });
 
         const toggleLogEntry = (streamId: number) => {
           setExpandedLogEntries(prev => {
@@ -1930,15 +2741,67 @@ export function ChannelPipelineTab() {
             </div>
             <div className="modal-body">
               {/* Summary Section */}
+              {(details.event_sync_summary ?? []).map(summary => summary.cleanup &&
+                <EventSyncCleanupResults key={summary.rule_id} cleanup={summary.cleanup} />)}
               <div className="detail-row">
                 <span className="detail-label">Status:</span>
                 <span className={getStatusBadgeClass(details.status)}>
                   {details.status}
                 </span>
               </div>
+              {details.rollback_incomplete && (() => {
+                // hjtln.19: what the last rollback left, and the retry. The
+                // retry opens the same confirmation as the list's button.
+                const { headline, parts } = describeIncompleteRollback(details);
+                const retry = rollbackRetry(details);
+                // Bead i98yv: no retry when it would stop at the same
+                // uncertain change.
+                const canRetry =
+                  details.mode === 'execute' &&
+                  !(details.rollback_not_reverted?.streams_not_restored ?? []).some(stopsRetry) &&
+                  (details.has_snapshot
+                    ? REVERTIBLE_EXECUTION_STATUSES.includes(details.status) || details.status === 'failed'
+                    : LEGACY_ROLLBACK_STATUSES.includes(details.status));
+                return (
+                  <section aria-label="Rollback incomplete" data-testid="rollback-incomplete-details">
+                    <div className="detail-row">
+                      <span className="detail-label">Rollback:</span>
+                      <span className="badge badge-sm badge-uppercase badge-warning">
+                        Rollback incomplete
+                      </span>
+                    </div>
+                    <p role="status">{headline}</p>
+                    {parts.length > 0 && (
+                      <ul>
+                        {parts.map((part) => <li key={part}>{part}</li>)}
+                      </ul>
+                    )}
+                    {canRetry && (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => {
+                          setShowExecutionDetails(null);
+                          // The surgical retry goes through the Rollback
+                          // confirmation (review F2), the rest through the
+                          // list's own button.
+                          if (retry.route === 'restore') handleRevertClick(details);
+                          else handleRollbackClick(details);
+                        }}
+                      >
+                        Retry rollback
+                      </button>
+                    )}
+                  </section>
+                );
+              })()}
               <div className="detail-row">
                 <span className="detail-label">Mode:</span>
                 <span>{details.mode === 'dry_run' ? 'Dry Run' : 'Execute'}</span>
+              </div>
+              <div className="detail-row">
+                <span className="detail-label">Rule Name:</span>
+                <span>{executionRuleScope(details)}</span>
               </div>
               <div className="detail-row">
                 <span className="detail-label">Started:</span>
@@ -1968,28 +2831,34 @@ export function ChannelPipelineTab() {
                     <span>{details.streams_evaluated}</span>
                   </div>
                   <div className="detail-row">
-                    <span className="detail-label">Streams Matched:</span>
+                    <span className="detail-label">{dl.matched}</span>
                     <span>{details.streams_matched}</span>
                   </div>
                   <div className="detail-row">
-                    <span className="detail-label">Channels Created:</span>
+                    <span className="detail-label">{dl.created}</span>
                     <span>{details.channels_created}</span>
                   </div>
                   {details.channels_updated > 0 && (
                     <div className="detail-row">
-                      <span className="detail-label">Channels Updated:</span>
+                      <span className="detail-label">{dl.updated}</span>
                       <span>{details.channels_updated}</span>
                     </div>
                   )}
                   {details.groups_created > 0 && (
                     <div className="detail-row">
-                      <span className="detail-label">Groups Created:</span>
+                      <span className="detail-label">{dl.groups}</span>
                       <span>{details.groups_created}</span>
+                    </div>
+                  )}
+                  {details.streams_skipped > 0 && (
+                    <div className="detail-row">
+                      <span className="detail-label">{dl.skipped}</span>
+                      <span>{details.streams_skipped}</span>
                     </div>
                   )}
                   {details.streams_excluded > 0 && (
                     <div className="detail-row">
-                      <span className="detail-label">Streams Excluded:</span>
+                      <span className="detail-label">{dl.excluded}</span>
                       <span>{details.streams_excluded}</span>
                     </div>
                   )}
@@ -2000,6 +2869,26 @@ export function ChannelPipelineTab() {
                   totals={eventSyncTotals}
                   isDryRun={details.mode === 'dry_run'}
                 />
+              )}
+              {details.run_scope === 'selected' && (
+                <section className="selected-outcomes" aria-label="Selected rule outcomes">
+                  <h3>Selected Rule Outcomes</h3>
+                  {details.selected_rule_integrity === 'corrupt' ? (
+                    <p className="selected-outcomes-corrupt" role="alert">
+                      Selected rule outcome data is unavailable or corrupt.
+                    </p>
+                  ) : (
+                    <ul>
+                      {(details.selected_rule_outcomes ?? []).map(outcome => (
+                        <li key={outcome.rule_id}>
+                          <span>{selectedOutcomeSummary(outcome)}</span>
+                          {outcome.skip_reason && <small>{outcome.skip_reason}</small>}
+                          {outcome.cap_reason && <small>{outcome.cap_reason}</small>}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
               )}
               {details.error_message && (
                 <div className="detail-row error">
@@ -2018,8 +2907,34 @@ export function ChannelPipelineTab() {
                 const nonReversible = warns.filter(
                   isNonReversibleProfileChangesWarning,
                 );
+                const predictedDeferrals = warns.filter(
+                  isPendingMergeDeferralPredictedWarning,
+                );
                 return (
                   <>
+                    {/* GH #1018: predicted (dry-run) pending-merge deferrals.
+                        Worded as a prediction — nothing was queued. */}
+                    {predictedDeferrals.map((w, i) => (
+                      <div
+                        className="norm-warning-banner"
+                        role="status"
+                        key={`predicted-deferral-${i}`}
+                      >
+                        <span className="material-icons norm-warning-icon" aria-hidden="true">schedule</span>
+                        <div className="norm-warning-content">
+                          <p className="norm-warning-title">
+                            Predicted: {w.stream_count} stream{w.stream_count !== 1 ? 's' : ''}{' '}
+                            would be deferred by pending merges
+                          </p>
+                          <p className="norm-warning-detail">{w.message}</p>
+                          {w.pending_merge_ids.length > 0 && (
+                            <p className="norm-warning-detail">
+                              Blocking pending-merge rows: {w.pending_merge_ids.join(', ')}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    ))}
                     {/* Disabled-normalization-group warning
                         (enhancedchannelmanager-e8p1h). Surfaced prominently
                         because these rules silently normalize nothing — the run
@@ -2085,70 +3000,80 @@ export function ChannelPipelineTab() {
               <div className="execution-log-section">
                 <div className="execution-log-header">
                   <h3>Execution Log</h3>
-                  {log.length > 0 && (
+                  {logTotal > 0 && (
                     <span className="log-count">
-                      {filteredLog.length === log.length
-                        ? `${log.length} matched streams`
-                        : `${filteredLog.length} of ${log.length} matched streams`}
+                      {filteredLogTotal === logTotal
+                        ? `${logTotal} matched streams`
+                        : `${filteredLogTotal} of ${logTotal} matched streams`}
                     </span>
                   )}
                 </div>
 
+                {logTotal > 3 && (
+                  <div className="log-search-bar">
+                    <span className="material-icons">search</span>
+                    <input
+                      type="text"
+                      placeholder="Search streams..."
+                      value={logSearch}
+                      onChange={e => setLogSearch(e.target.value)}
+                      className="log-search-input"
+                      maxLength={200}
+                    />
+                    {logSearch && (
+                      <button className="log-search-clear" onClick={() => setLogSearch('')} aria-label="Clear search" title="Clear search">
+                        <span className="material-icons" aria-hidden="true">close</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {activeFilters.length > 1 && (
+                  <div className="log-filter-chips">
+                    {activeFilters.map(f => (
+                      <button
+                        key={f.key}
+                        className={`log-filter-chip ${logFilters.has(f.key) ? 'active' : ''} ${f.key === 'errors' ? 'chip-errors' : ''}`}
+                        onClick={() => toggleFilter(f.key)}
+                      >
+                        <span className="material-icons">{f.icon}</span>
+                        {f.label}
+                        <span className="log-filter-count">{filterCounts[f.key]}</span>
+                      </button>
+                    ))}
+                    {logFilters.size > 0 && (
+                      <button
+                        className="log-filter-clear"
+                        onClick={() => setLogFilters(new Set())}
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {executionDetailsLoading ? (
                   <div className="log-loading">
                     <span className="material-icons spinning">sync</span>
-                    Loading execution log...
+                    {logSearch || logFilters.size > 0
+                      ? 'Filtering execution log...'
+                      : 'Loading execution log...'}
                   </div>
-                ) : log.length === 0 ? (
+                ) : executionDetailsError ? (
+                  <div className="log-empty" role="alert">
+                    {executionDetailsError}
+                  </div>
+                ) : logTotal === 0 ? (
                   <div className="log-empty">
                     No execution log available for this run.
                   </div>
+                ) : filteredLogTotal === 0 ? (
+                  <div className="log-empty">
+                    No execution log entries match these filters.
+                  </div>
                 ) : (
-                  <>
-                    {log.length > 3 && (
-                      <div className="log-search-bar">
-                        <span className="material-icons">search</span>
-                        <input
-                          type="text"
-                          placeholder="Search streams..."
-                          value={logSearch}
-                          onChange={e => setLogSearch(e.target.value)}
-                          className="log-search-input"
-                        />
-                        {logSearch && (
-                          <button className="log-search-clear" onClick={() => setLogSearch('')} aria-label="Clear search" title="Clear search">
-                            <span className="material-icons" aria-hidden="true">close</span>
-                          </button>
-                        )}
-                      </div>
-                    )}
-
-                    {activeFilters.length > 1 && (
-                      <div className="log-filter-chips">
-                        {activeFilters.map(f => (
-                          <button
-                            key={f.key}
-                            className={`log-filter-chip ${logFilters.has(f.key) ? 'active' : ''} ${f.key === 'errors' ? 'chip-errors' : ''}`}
-                            onClick={() => toggleFilter(f.key)}
-                          >
-                            <span className="material-icons">{f.icon}</span>
-                            {f.label}
-                            <span className="log-filter-count">{filterCounts[f.key]}</span>
-                          </button>
-                        ))}
-                        {logFilters.size > 0 && (
-                          <button
-                            className="log-filter-clear"
-                            onClick={() => setLogFilters(new Set())}
-                          >
-                            Clear
-                          </button>
-                        )}
-                      </div>
-                    )}
-
-                    <div className="log-entries">
-                      {filteredLog.map((entry: ExecutionLogEntry) => {
+                  <div className="log-entries">
+                      {log.map((entry: ExecutionLogEntry) => {
                         const isExpanded = expandedLogEntries.has(entry.stream_id);
                         const rulesEvaluated = entry.rules_evaluated ?? [];
                         const actionsExecuted = entry.actions_executed ?? [];
@@ -2268,8 +3193,7 @@ export function ChannelPipelineTab() {
                           </div>
                         );
                       })}
-                    </div>
-                  </>
+                  </div>
                 )}
               </div>
             </div>

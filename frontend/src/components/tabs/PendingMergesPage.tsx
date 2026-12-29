@@ -19,7 +19,7 @@
  *     list. When ECM could not apply it upstream the backend deliberately
  *     leaves the row in `pending` with an `unapplied_reason`, so the row stays
  *     here too, flagged in place and retryable (bead
- *     enhancedchannelmanager-i5ic0, PO decision 2026-08-16). Removing it would
+ *     enhancedchannelmanager-i5ic0, policy decision of 2026-08-16). Removing it would
  *     put this list out of step with the queue and take the retry away.
  *   - "Create New" — dismiss the candidate (the actual channel-creation path
  *     is the operator's next trigger — drag-drop, Add Stream, or the next
@@ -98,7 +98,7 @@ interface BulkProgress {
  * the notice is the only place its explanation can live.
  *
  * `kind: 'unapplied'` also keeps its notice, but it is no longer the only
- * signal: since the PO decision of 2026-08-16 that row STAYS in the queue
+ * signal: since the policy decision of 2026-08-16 that row STAYS in the queue
  * carrying `unapplied_reason`, flagged in place and retryable (bead
  * enhancedchannelmanager-i5ic0). The notice is the summary of what a click or
  * a bulk run just did; the row badge is where the operator finds it afterwards.
@@ -318,7 +318,7 @@ export function PendingMergesPage({ groupId }: PendingMergesPageProps = {}) {
    * Apply one accept outcome to the list.
    *
    * `unapplied` is the one outcome that KEEPS its row. The row never left
-   * `pending` server-side — that is the PO decision this implements — so
+   * `pending` server-side — that is the policy decision this implements — so
    * removing it here would put the list out of step with the queue and lose
    * the retry affordance the decision exists to provide. It is flagged in
    * place with the reason the backend just gave, which is also what a reload

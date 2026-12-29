@@ -71,10 +71,15 @@ import { ChannelsPane } from '../components/ChannelsPane'
 import { SettingsTab } from '../components/tabs/SettingsTab'
 import { CircuitBreakerBanner } from '../components/channelPipeline/CircuitBreakerBanner'
 import { EventSyncAutoSyncFixDialog } from '../components/channelPipeline/EventSyncAutoSyncFixDialog'
+import { EventSyncReviewQueue } from '../components/channelPipeline/EventSyncReviewQueue'
 import { EventSyncRuleEditor } from '../components/channelPipeline/EventSyncRuleEditor'
+import { RollbackFieldsResultDialog } from '../components/channelPipeline/RollbackFieldsResultDialog'
 import { RuleBuilder } from '../components/channelPipeline/RuleBuilder'
+import { DigestGroupPickerModal } from '../components/settings/DigestGroupPickerModal'
+import { AlertMethodModal } from '../components/settings/AlertMethodModal'
 import { CloudTargetEditor } from '../components/settings/CloudTargetEditor'
 import { CloudTargetsCard } from '../components/settings/CloudTargetsCard'
+import { SyncTargetsCard } from '../components/settings/SyncTargetsCard'
 import { LinkedAccountsSection } from '../components/settings/LinkedAccountsSection'
 import { NormalizationEngineSection } from '../components/settings/NormalizationEngineSection'
 import { TagEngineSection } from '../components/settings/TagEngineSection'
@@ -583,6 +588,23 @@ const RENDERERS = {
     ),
   },
 
+  'alert-method-editor': {
+    render: () => <AlertMethodModal method={null} onClose={stub.noop} onSaved={stub.noop} />,
+  },
+
+  'digest-group-picker': {
+    render: () => (
+      <DigestGroupPickerModal
+        title="Pick groups: Group Include Patterns"
+        patterns={[]}
+        accountNames={{}}
+        onAdd={stub.noop}
+        onRemove={stub.noop}
+        onClose={stub.noop}
+      />
+    ),
+  },
+
   'cloud-target-editor': {
     render: () => <CloudTargetEditor target={null} onClose={stub.noop} onSaved={stub.noop} />,
   },
@@ -649,6 +671,31 @@ const RENDERERS = {
     expect: '.event-sync-editor, .rule-builder, form, .modal-container, .form-group',
   },
 
+  'cp-rollback-field-result': {
+    render: () => (
+      <RollbackFieldsResultDialog
+        rolledBack
+        overwritten={[{
+          channelId: 101, channelName: 'ESPN', field: 'tvg_id',
+          replacedValue: 'espn.manual', restoredValue: 'espn.us', runValue: 'espn.run',
+          reason: 'changed_since_run',
+        }]}
+        skipped={[{
+          channelId: 102, channelName: 'CNN', field: 'epg_data_id', previousValue: 17,
+          reason: 'rejected', statusCode: 400,
+        }]}
+        streamLists={[{
+          channelId: 101, channelName: 'ESPN', removedStreams: [], restoredStreams: [], orderOnly: true,
+        }]}
+        collisions={[{
+          channelId: 101, channelName: 'ESPN', number: 105,
+          otherChannelId: 103, otherChannelName: 'TNT',
+        }]}
+        onClose={stub.noop}
+      />
+    ),
+  },
+
   'cp-rule-builder': {
     render: () => <RuleBuilder onSave={stub.asyncNoop} onCancel={stub.noop} />,
     expect: '.rule-builder, form, .modal-container, .form-group',
@@ -680,6 +727,11 @@ const RENDERERS = {
   'cloud-targets-card-delete': {
     render: () => <CloudTargetsCard />,
     open: [click('', { selector: 'button[aria-label="Delete cloud target"]' })],
+  },
+
+  'sync-targets-card-delete': {
+    render: () => <SyncTargetsCard />,
+    open: [click('', { selector: 'button[aria-label="Delete sync target"]' })],
   },
 
   'dummy-epg-delete-confirm': {
@@ -720,7 +772,6 @@ const RENDERERS = {
         canRedo
         undoCount={3}
         redoCount={1}
-        lastChange={null}
         savePoints={[]}
         hasUnsavedChanges
         isOperationPending={false}
@@ -729,7 +780,6 @@ const RENDERERS = {
         onCreateSavePoint={stub.noop}
         onRevertToSavePoint={stub.noop}
         onDeleteSavePoint={stub.noop}
-        isEditMode
       />
     ),
     open: [click('Create checkpoint')],
@@ -865,6 +915,17 @@ const RENDERERS = {
     expect: '[data-testid="event-sync-run-confirm"]',
   },
 
+  'cp-event-sync-review-discard': {
+    render: () => <EventSyncReviewQueue />,
+    open: [
+      click('', { selector: '.event-sync-review-selector' }),
+      click('Discard selected'),
+    ],
+    // A ModalOverlay-owned role="dialog" since 888b9a9d2 (rtst2.6), which moved
+    // the role off the inner alertdialog container; see modalOverlayManifest.
+    expect: '[role="dialog"][aria-modal="true"]',
+  },
+
   'cp-rollback-confirm': {
     render: () => <ChannelPipelineTab />,
     // Rollback is only offered on the execution WITHOUT a pre-run snapshot.
@@ -904,11 +965,8 @@ const RENDERERS = {
         providers={stub.m3uAccounts}
         selectedChannelId={null}
         onChannelSelect={stub.noop}
-        onChannelUpdate={stub.noop}
         onChannelDrop={stub.noop}
         onBulkStreamDrop={stub.noop}
-        onChannelReorder={stub.noop}
-        onCreateChannel={async () => stub.channels[0]}
         onDeleteChannel={stub.asyncNoop}
         searchTerm=""
         onSearchChange={stub.noop}

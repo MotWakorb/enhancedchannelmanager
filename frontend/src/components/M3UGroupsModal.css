@@ -271,7 +271,7 @@
    moved it into the EAGER bundle, which loads BEFORE the lazy M3U chunk, so
    this bare `.toggle` started winning: those action buttons measured 40x22
    live at 1600x1000, next to plain `.action-btn` siblings still at 32x32.
-   Scoping restores the PO-approved 32x32 (decision 4). It is the corollary the
+   Scoping restores the approved 32x32 (decision 4). It is the corollary the
    spec's § 2 load-order model did not state: hoisting moves a rule EARLIER,
    which can expose an unrelated bare rule in a lazy chunk that was previously
    losing to the page copy (bead enhancedchannelmanager-6z299.2).

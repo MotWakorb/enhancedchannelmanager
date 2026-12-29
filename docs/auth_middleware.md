@@ -1,6 +1,6 @@
 # Global Auth Middleware
 
-All /api/* endpoints are secure-by-default via middleware; new endpoints must be added to AUTH_EXEMPT_PATHS to be public.
+All /api/* endpoints are secure-by-default via middleware. Public access is classified by `main._is_auth_exempt_request`.
 
 ECM uses a global auth middleware in `main.py` that blocks unauthenticated requests to all `/api/*` paths unless explicitly exempted.
 
@@ -8,14 +8,16 @@ ECM uses a global auth middleware in `main.py` that blocks unauthenticated reque
 
 **How to apply:**
 - New endpoints are automatically protected: no auth dependency needed
-- To make an endpoint public, add its path to `AUTH_EXEMPT_PATHS` in `main.py`
+- Method-independent public paths live in `AUTH_EXEMPT_PATHS` in `main.py`. The classifier also permits GET-only generated XMLTV feeds, described below.
 - The middleware respects `RequireAuthIfEnabled` semantics: skips enforcement when `auth.require_auth=False` or `auth.setup_complete=False`
 - Token validation uses `decode_token_safe()` from `auth/dependencies.py` (non-raising, returns payload or None)
-- Per-endpoint `RequireAuthIfEnabled` / `RequireAdminIfEnabled` DI dependencies still exist for role-based checks (e.g., admin-only routes in `backup.py`)
+- Only an access token authenticates a request. `decode_token_safe()` and `get_current_user` both decode through `auth.tokens.decode_access_token`, which refuses any JWT whose `type` claim is not `"access"`. A refresh token is signed with the same key and lives for days, so before bead uwwtp it could be sent as a Bearer token or `access_token` cookie, and it kept working after logout. The bare `decode_token` is for the refresh route only; its callers are an allow-list in `backend/tests/unit/test_uwwtp_decode_token_call_sites.py`
+- Refresh tokens carry `auth_epoch`, and `/api/auth/refresh` refuses one whose epoch is not the account's current epoch. A token minted before the claim existed is read as epoch 0
+- Per-endpoint `RequireAuthIfEnabled` / `RequireAdminIfEnabled` DI dependencies still exist for role-based checks (e.g., admin-only routes in `backup.py`). A new write route also needs a role decision; see "Roles on write routes" below.
 
-**The exempt set is pinned by a test.** `AUTH_EXEMPT_PATHS` is the entire
-authentication gate for `/api/*`: an exact string match, no prefix logic, no
-second layer behind it for routers that carry no dependency of their own. Its
+**The exempt set is pinned by a test.** `AUTH_EXEMPT_PATHS` uses an exact
+string match, with no prefix logic and no second layer behind it for routers
+that carry no dependency of their own. Its
 contents are snapshotted in
 `backend/tests/test_auth_exempt_paths_snapshot.py`, so adding a path requires
 editing that file in the same commit. The failure message is the review
@@ -25,10 +27,207 @@ one-line, silent, total-exposure change that shipped with green CI, and because
 hashes included) really was in that set until bead
 `enhancedchannelmanager-lf29s`.
 
-Note that middleware exemption is not the same as anonymity: `GET` and `PUT
-/api/auth/admin/settings` are exempt from the middleware but carry
-`auth.routes.require_admin`, which chains `get_current_user` and validates a
-token in every mode. That is pinned too.
+Exemption never skips the MCP sidecar check described below: it runs ahead of
+the exemption. A route that can authenticate must still not be exempt. `GET` and `PUT
+/api/auth/admin/settings` were exempt until bead
+`enhancedchannelmanager-04c0u.15` even though their `auth.routes.require_admin`
+dependency always demanded a token, and the exemption let the MCP sidecar's
+backend credential read the authentication settings and turn `require_auth`
+off. `test_no_exempt_route_consults_a_token` in the same file now fails if an
+exempt route depends on `get_current_user`.
+
+## The MCP service principal: default-deny allow-list
+
+The MCP sidecar authenticates to the backend with a private backend key (not
+the operator-facing MCP API key, which the middleware refuses outright). That
+key resolves to a transient, admin-equivalent service principal, restricted by
+the method and route-template allow-list in `auth/mcp_capabilities.py`:
+`MCP_ALLOWED_ROUTES` is every route the sidecar may call, and every other route
+refuses it. A route added to the backend is refused to the sidecar until it is
+allow-listed. `MCP_REFUSED_TOOL_ROUTES` records the routes an MCP tool calls
+that are deliberately refused anyway (backups, outbound destinations and
+source credentials, one-shot pipeline runs), so the tool can explain the
+refusal.
+
+The allow-list is enforced at two layers, and either alone refuses every route
+off it:
+
+- `auth_middleware` checks every `/api/` request that presents the sidecar key,
+  before the `require_auth` branch and before the exemption check. It applies
+  in every mode: authentication required, authentication off, first run, and
+  on exempt paths. While authentication is required it also verifies the
+  sidecar's signed request claim for an allow-listed route.
+- `auth.dependencies.get_current_user`, the only place the service principal
+  is created, checks the allow-list again with the middleware's own route
+  resolver, so both layers classify a request identically.
+
+A refusal is `403` with the body
+`{"detail": "The MCP service principal is not authorized for this operation; a human operator admin is required"}`,
+unless the route's gate already refuses the MCP principal with a message naming
+its own surface (`reject_mcp_service_principal=True` on
+`require_admin_if_enabled`, and `require_authenticated_human_admin`). Then the
+refusal carries that message in every mode, so the operator learns which
+surface refused.
+
+`POST /api/channels/bulk-commit` is allow-listed, but each of its operation
+types makes the same change as one direct route, so it is also checked per
+operation. `MCP_BULK_COMMIT_OPERATION_ROUTES` maps each operation type to that
+route, and the sidecar may apply an operation type only when the route is on
+`MCP_ALLOWED_ROUTES`. A batch with any other operation type, or a type with no
+entry, is refused whole with a `403` that names the refused types, before any
+work and in every mode. Today that refuses `setProfileMembership`,
+`restoreChannelGroup` and `clearStreamStats` (bead
+`enhancedchannelmanager-dfq2g`). Human callers are unaffected.
+
+`PATCH /api/channel-groups/{group_id}` is allow-listed for the MCP
+`rename_channel_group` tool, which also allows bulk commit's
+`renameChannelGroup` (bead `enhancedchannelmanager-spdn1`). The route forwards
+its whole body to Dispatcharr's channel group PATCH, which can change more than
+the name, so the sidecar may send only the fields in
+`MCP_CHANNEL_GROUP_UPDATE_FIELDS` (`name`). A request from it with any other
+field is refused whole with a `403` naming those fields, before Dispatcharr is
+called and in every mode. Human callers are unaffected.
+
+The task routes get the same check per task: running, cancelling and
+scheduling (`POST /api/tasks/{task_id}/run`, `/cancel`, `/schedules`, and
+`DELETE /api/tasks/{task_id}/schedules/{schedule_id}`). `MCP_TASK_ROUTES` maps
+each task to the direct routes whose change it makes, and the sidecar may use a
+task only when every one of those routes is on `MCP_ALLOWED_ROUTES`. A task
+with no entry, an unknown task id included, is refused. The refusal is a `403`
+naming the task and the route, before any work and in every mode. Today that
+refuses `auto_creation` (the one-shot pipeline run; MCP runs the pipeline
+through prepare and commit), `yaml_backup`, `journal_noise_purge` and
+`m3u_digest`, besides the privileged cleanup and DBAS tasks (bead
+`enhancedchannelmanager-8mijk`).
+`backend/tests/routers/test_8mijk_mcp_task_scope.py` fails until a newly
+registered task is classified. The MCP `run_task`, `cancel_task`,
+`create_task_schedule` and `delete_task_schedule` tool descriptions list the
+refused tasks, and
+`backend/tests/routers/test_oqda9_mcp_task_tool_refusals.py` fails when a
+list differs from the set the server refuses, computed from these tables (beads
+`enhancedchannelmanager-oqda9` and `enhancedchannelmanager-jzy5y`). Allowing a
+task back therefore means updating all four tool descriptions too.
+
+A task's run and schedule parameters overlay its stored configuration for that
+run, so the sidecar may pass each task only the parameters
+`MCP_TASK_PARAMETERS` names for it (bead `enhancedchannelmanager-spdn1`). A task
+with no entry there is refused even when its routes are allowed, so allowing a
+task also takes a parameter decision, and
+`backend/tests/routers/test_spdn1_mcp_task_parameters.py` fails until it has
+one. `MCP_STORED_CONFIG_TASKS` (`popularity_calculation` and `stats_v2_rollup`)
+are allowed although no route the sidecar may call makes their change, and take
+no parameters: `stats_v2_rollup`'s `raw_retention_days`, `max_days_per_run` and
+`prune_batch_size` would let a caller prune raw telemetry. A run
+(`POST /api/tasks/{task_id}/run`) or a new schedule
+(`POST /api/tasks/{task_id}/schedules`) from the sidecar with any other
+parameter is refused whole with a `403` naming those parameters, before any
+work and in every mode. Running a stored schedule by `schedule_id` stays
+allowed, since a human wrote its parameters. Human callers are unaffected.
+
+`PUT /api/m3u/digest/settings` is allow-listed, but the sidecar may not send a
+digest (the `m3u_digest` task and `POST /api/m3u/digest/test` refuse it), and an
+M3U refresh it may start sends the digest at once when the frequency is
+`immediate`. So the sidecar may not change the delivery settings listed in
+`MCP_REFUSED_M3U_DIGEST_SETTINGS_FIELDS` (`enabled`, `frequency`,
+`email_recipients`, `send_to_discord`, `send_to_webhook`): otherwise it could
+pick the recipients, switch immediate delivery on, and refresh an account. A
+request that changes any of them is refused whole with a `403` naming them,
+before any write and in every mode. A field sent with its stored value is not
+a change. The content settings (which changes a digest reports, its threshold
+and its account scope) stay open to it, and human callers are unaffected (bead
+`enhancedchannelmanager-0wttx`).
+
+With authentication off this refuses the sidecar on routes an anonymous caller
+may still use. That is deliberate: the key is an automation credential for the
+MCP tools, and default-deny means it reaches those tools' routes and nothing
+else, whatever the human-auth mode allows anyone else.
+
+Two tests keep the list honest. `backend/tests/unit/test_mcp_sidecar_allow_list.py`
+derives the routes the MCP server calls from its source and fails when a tool
+calls a route on neither list, when an entry on either list is no longer
+called, or when an entry matches no registered route.
+`backend/tests/routers/test_mcp_sidecar_default_deny.py` sweeps every registered
+`/api/` route in every mode with the handler stubbed out, and fails if the
+sidecar credential is admitted off the allow-list, or if a human admin or an
+anonymous caller meets the sidecar refusal.
+
+## Roles on write routes: install-wide writes are admin-only
+
+The middleware checks authentication, not role. A write route with no admin
+dependency is open to every signed-in user. The policy since 2026-12-25 is
+that non-admins don't use ECM, so a write that changes something every user
+shares is admin-only when authentication is on (beads
+`enhancedchannelmanager-69z37`, `-suwcv`, `-vrjwg`).
+
+**How to gate a write route.** Use `auth.require_admin_for(action)`:
+
+```python
+_ADMIN_GROUP_WRITE = require_admin_for("change channel groups")
+
+@router.post("", dependencies=[_ADMIN_GROUP_WRITE])
+```
+
+It is `RequireAdminIfEnabled` with a non-admin `403` that names what was
+refused: "Only an administrator can change channel groups. Nothing was
+changed. Ask an ECM administrator to do it." Name the thing in words an
+operator recognises, never a record id. Like `RequireAdminIfEnabled`, it no-ops
+with authentication off and admits the MCP service principal. The principal's
+effective authority stays with `auth.mcp_capabilities`, so gating a route this
+way never breaks an MCP tool that the capability matrix allows.
+
+A router module that does not already import `auth` must not start: every
+router is in an import cycle with `auth` through the `routers` registry, and a
+new import edge is a new CodeQL cyclic-import alert. Put its writes on a
+separate `APIRouter` and list it in `routers.ADMIN_WRITE_ROUTERS` with its
+action. `main` mounts each entry with `require_admin_for(action)`. The Event
+Sync team aliases and the stream and channel profile writes work this way.
+
+**Every write route has a recorded role.**
+`backend/tests/test_write_route_roles_inventory.py` walks the live app and
+fails when a `POST`, `PUT`, `PATCH` or `DELETE` route is neither admin-gated nor
+listed in `OPEN_WRITES` with a category and reason:
+
+| Category | Meaning | Examples |
+|-|-|-|
+| `per_user` | Changes only the caller's own account or session | change password, `PUT /api/auth/me`, link or unlink an identity, logout, token refresh, the client-error and session-start beacons |
+| `public_flow` | Runs before there is a session, with its own guard | login, setup, forgot and reset password, first-run restore |
+| `no_stored_write` | A POST that computes or reads and stores nothing | rule analyze and validate, previews, `POST /api/epg/match`, `by-ids` reads |
+| `handler_gated` | Refuses a non-admin change in the handler | `POST /api/settings` (field-level, bead 69z37) |
+
+No category leaves an install-wide write open. The sixteen that bead vrjwg
+parked as follow-ups (the stream probe controls, dismissing probe failures,
+popularity recalculation, cache invalidation, and notification create, delete
+and read state) are admin-only since bead 5k016. Notification read state is
+stored once for the install, not per user. The cache and notification writes
+are on their own routers in `routers.ADMIN_WRITE_ROUTERS`.
+
+`tests/test_admin_gate_inventory.py` still records the MCP verdict of every
+admin-gated route. A newly gated route goes in both files.
+
+## Generated XMLTV feeds
+
+Dispatcharr and other XMLTV consumers can fetch these read-only feeds without
+an ECM session even when `require_auth` and `setup_complete` are both true:
+
+- `GET /api/dummy-epg/xmltv`: combined output for enabled profiles.
+- `GET /api/dummy-epg/xmltv/{profile_id}`: output for one profile, with an ASCII
+  numeric ID.
+
+A single trailing slash is permitted so FastAPI can redirect to the canonical
+URL. Matching uses the decoded ASGI scope path, as routing does; query strings
+do not change the grant. There are no filename or gzip feed routes. HEAD and other
+methods do not receive this exemption. Profile listing/configuration, preview,
+generation commands and `/api/epg/*` retain their existing authentication rules.
+The MCP client-key refusal still runs before public-request classification.
+
+These URLs expose generated channel names and programme listings to anyone
+who can reach ECM. They carry no session credential or feed token. The UI's
+copy-URL and Add to Dispatcharr actions use these paths directly.
+
+The method-specific route inventory is pinned in
+`backend/tests/test_auth_exempt_paths_snapshot.py`; auth-enabled middleware and
+handler behavior is covered by
+`backend/tests/integration/test_dummy_epg_feed_auth.py`.
 
 ## What `require_auth: false` permits
 
@@ -48,8 +247,9 @@ Effectively the whole API. `GET`/`POST /api/settings`, `/api/channels`,
 `/api/streams`, `/api/journal`, `POST /api/backup/restore` (a wholesale config
 write), `GET /api/backup/create` and `/export` (which emit an archive
 containing your stored settings), `POST /api/settings/reset-stats`, the cloud-
-and sync-target CRUD, the alert-method CRUD, and the two TLS status reads are
-all reachable **without any credential** while the mode is on. Assume that
+and sync-target CRUD, most alert-method CRUD, and the two TLS status reads are
+reachable **without any credential** while the mode is on. Creating or updating
+an ntfy destination is an exception on an owned instance, described below. Assume that
 anything the API can read, an anonymous caller on the same network can read,
 and anything it can change, they can change.
 
@@ -84,6 +284,12 @@ had to learn and read an in-band port scan off the reply:
 | Alert methods and the M3U digest | `POST /api/alert-methods/{id}/test`, `POST /api/m3u/digest/test` |
 | Backup upload targets | `POST /api/cloud-targets/test`, `POST /api/cloud-targets/{id}/test` |
 | DNS provider | `POST /api/tls/test-dns-provider` |
+
+**ntfy destination writes.** Creating or updating an ntfy alert method on an
+owned instance requires a signed-in human admin because the topic and optional
+token grant delivery capability. This applies even when `require_auth` is
+false. A genuine first-run instance with no operator identity retains anonymous
+setup access.
 
 **Diagnostic artifacts.** `POST /api/channel-pipeline/debug-bundle` and `GET
 /api/channel-pipeline/debug-bundle/{job_id}` always require an authenticated

@@ -34,7 +34,7 @@ with it. The snapshot is a recoverable convenience artifact (Dispatcharr is
 the source of truth — §D8), so the FK delete-cascade and the downgrade DROP
 are both acceptable losses.
 
-Why a new table, not a reuse of ``m3u_snapshots`` (PO decision (f), §D6):
+Why a new table, not a reuse of ``m3u_snapshots`` (policy decision (f), §D6):
 ``M3USnapshot`` is a per-M3U-account playlist-change-detection artifact with
 entirely different semantics, lifecycle, and FK. Reusing it would be a
 naming/semantic collision. ``M3USnapshot`` is the structural precedent for

@@ -236,7 +236,7 @@ async def test_the_operators_line_repeats_the_clause_on_the_second_cycle(tmp_pat
     second = await harness.run(confirm_apply=True, ledger_dir=tmp_path)
     message = DbasSyncTask._summary_message(second, False, second.outcome.value)
 
-    assert "3 stream(s) restored without a playable URL" in message
+    assert "3 streams restored without a playable URL" in message
 
 
 @pytest.mark.asyncio

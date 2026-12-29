@@ -51,7 +51,7 @@
  * Tests: `channelNumberPlan.test.ts`.
  */
 
-import { isValidChannelNumber } from './channelNumber';
+import { channelNumberTicks, isValidChannelNumber } from './channelNumber';
 import { computeAutoRename } from './channelRename';
 import type {
   StagedOperation,
@@ -94,11 +94,16 @@ const TENTHS = 10;
  * A string rather than a number so the two regimes cannot collide: below the
  * floor a tick index, at or above it the float's own identity, and the `t`/`x`
  * prefixes keep one from ever being read as the other.
+ *
+ * The tick is {@link channelNumberTicks}, which rounds an exact half tick to
+ * even exactly as the server does (bead `enhancedchannelmanager-0l16v`), so
+ * `8.25` shares a slot with `8.2` here and in `backend/channel_number_apply.py`.
+ * The `+ 0` folds `-0` into `0`, so `-0.05` and `0` share a key.
  */
 function slotKey(value: number): string {
   if (!Number.isFinite(value)) return `n${String(value)}`;
   if (Math.abs(value) >= EXACT_INTEGER_FLOOR) return `x${value}`;
-  return `t${Math.round(value * TENTHS)}`;
+  return `t${channelNumberTicks(value) + 0}`;
 }
 
 /**
@@ -133,6 +138,78 @@ export function channelsHoldingNumber<T extends NumberedChannel>(
   return channels.filter(
     (channel) => !excluded.has(channel.id) && sameChannelNumber(channel.channel_number, value),
   );
+}
+
+/**
+ * The channels effectively holding ANY of `values`, ignoring `excludeIds`.
+ *
+ * {@link channelsHoldingNumber} for a whole run at once, on the same canonical
+ * slots. A raw `>= start && <= end` range test is what this replaces in
+ * Renumber's conflict check (review N1 on bead `enhancedchannelmanager-v3wr1`):
+ * a lineup value set outside ECM such as `31.04` or `30.96` shares the slot of
+ * `31` but falls outside `[31, 32]` as a float, so it was never displaced and
+ * the renumbered channel landed on top of it.
+ */
+export function channelsHoldingAnyNumber<T extends NumberedChannel>(
+  channels: readonly T[],
+  values: Iterable<number>,
+  excludeIds: Iterable<number> = [],
+): T[] {
+  const slots = new Set<string>();
+  for (const value of values) {
+    if (Number.isFinite(value)) slots.add(slotKey(value));
+  }
+  const excluded = new Set(excludeIds);
+  return channels.filter((channel) => {
+    const value = channel.channel_number;
+    return !excluded.has(channel.id)
+      && typeof value === 'number'
+      && Number.isFinite(value)
+      && slots.has(slotKey(value));
+  });
+}
+
+/**
+ * The first `count` whole numbers from `from` upward that no channel holds,
+ * ignoring the channels in `movingIds`, or `null` when they cannot all be
+ * valid, distinct channel numbers.
+ *
+ * Asked by a staging path that has to put channels SOMEWHERE rather than at a
+ * number the operator typed — Shift & Renumber's displaced channels (bead
+ * `enhancedchannelmanager-v3wr1`). That path used to take `from, from + 1, ...`
+ * blind, so a routine renumber could manufacture a duplicate that the final-
+ * state preflight then refused at Apply. `movingIds` names every channel the
+ * same action is moving: a number one of them holds now is vacated in the
+ * final state, so it is free.
+ *
+ * Occupancy is the canonical slot comparison {@link channelsHoldingNumber}
+ * uses, and the whole span the walk covers is held to
+ * {@link channelNumberRangeError}, so no magnitude can return a number that is
+ * not distinct from its neighbours.
+ */
+export function freeChannelNumbersFrom<T extends NumberedChannel>(
+  channels: readonly T[],
+  from: number,
+  count: number,
+  movingIds: Iterable<number> = [],
+): number[] | null {
+  if (count < 1) return [];
+  const moving = new Set(movingIds);
+  const held = new Set<string>();
+  for (const channel of channels) {
+    if (moving.has(channel.id)) continue;
+    const value = channel.channel_number;
+    if (typeof value !== 'number' || !Number.isFinite(value)) continue;
+    held.add(slotKey(value));
+  }
+  const free: number[] = [];
+  // Terminates: every step either takes a number or passes one of the
+  // finitely many held slots, and the range check keeps steps distinct.
+  for (let candidate = from; free.length < count; candidate += 1) {
+    if (channelNumberRangeError(from, candidate - from + 1) !== null) return null;
+    if (!held.has(slotKey(candidate))) free.push(candidate);
+  }
+  return free;
 }
 
 /**
@@ -545,8 +622,8 @@ export function channelNumberRangeError(
 
   // Walk in ticks so the arithmetic is exact, then read the answer back once.
   if (start >= EXACT_INTEGER_FLOOR) return CHANNEL_NUMBER_RANGE_RULE_MESSAGE;
-  const startTicks = Math.round(start * TENTHS);
-  const stepTicks = Math.round(step * TENTHS);
+  const startTicks = channelNumberTicks(start);
+  const stepTicks = channelNumberTicks(step);
   const lastTicks = startTicks + (count - 1) * stepTicks;
   if (!Number.isSafeInteger(lastTicks)) return CHANNEL_NUMBER_RANGE_RULE_MESSAGE;
 

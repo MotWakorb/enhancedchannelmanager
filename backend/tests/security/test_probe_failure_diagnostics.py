@@ -36,26 +36,49 @@ import ipaddress
 import logging
 import socket
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from tests.conftest import (
+    unlimited_probe_stream as accountless_probe_stream,  # legacy call-site alias; real unlimited admission
+)
 
-from security import ssrf
+pytestmark = pytest.mark.usefixtures("vlc_stream_user_agent")
+
+from security import ssrf, stream_outbound
 from security.ssrf import (
     MAX_REDIRECTS,
+    InvalidRedirectError,
+    PublicToLanRedirectError,
+    RedirectLimitError,
+    SchemeDowngradeError,
     SSRFError,
+    DNSResolutionError,
     SSRFMode,
     SchemeDowngrade,
     check_redirect_depth,
     validate_outbound_url,
     validate_redirect,
 )
-from security.stream_outbound import _LocalStreamRelay, validate_stream_subprocess_url
+from security.stream_outbound import (
+    _LocalStreamRelay,
+    _refuse_local_socket_options,
+    _url_with_query_timeout,
+    input_io_timeout,
+    validate_stream_subprocess_url,
+)
+from stream_user_agent import StreamUserAgentError
 from stream_prober import (
     OPERATOR_SAFE_EXCEPTION_TYPES,
     PROBE_NETWORK_ROUTE_GUIDANCE,
     ProbeNetworkRouteError,
+    ProbeRelayPolicyError,
+    ProbeStreamContentError,
+    ResolutionDetectionError,
+    SSRF_REFUSAL_OPERATOR_TEXT,
     StreamProber,
+    log_safe_detail,
     operator_safe_detail,
 )
 
@@ -67,6 +90,18 @@ BACKEND = Path(__file__).resolve().parents[2]
 USER = "xcuser7391"
 PASSWORD = "xcpass8137"
 CRED_URL = f"https://{USER}:{PASSWORD}@provider.example/live/{USER}/{PASSWORD}/13365.ts"
+
+
+def _fixed_text_refusal_types():
+    """Every FixedTextRefusalError subclass the two guard modules define (bead sfmql)."""
+    return {
+        value
+        for module in (ssrf, stream_outbound)
+        for value in vars(module).values()
+        if isinstance(value, type)
+        and issubclass(value, ssrf.FixedTextRefusalError)
+        and value is not ssrf.FixedTextRefusalError
+    }
 
 
 def _patch_dns(*ips: str):
@@ -84,8 +119,10 @@ def _raise_gaierror(host, port):
 # ---------------------------------------------------------------------------
 
 class TestExceptionOriginClassification:
-    def test_ssrf_guard_message_is_operator_safe(self):
-        assert operator_safe_detail(SSRFError("Refusing redirect")) == "Refusing redirect"
+    def test_ssrf_guard_message_is_logged_and_reported_as_fixed_text(self):
+        """Bead sfmql: a base SSRFError message may name a host and address."""
+        assert log_safe_detail(SSRFError("Refusing redirect")) == "Refusing redirect"
+        assert operator_safe_detail(SSRFError("Refusing redirect")) == SSRF_REFUSAL_OPERATOR_TEXT
 
     def test_probe_network_route_error_is_operator_safe(self):
         assert (
@@ -121,10 +158,45 @@ class TestExceptionOriginClassification:
         assert operator_safe_detail(RuntimeError("ffprobe failed: secret")) is None
 
     def test_allowlist_holds_only_types_ecm_raises_itself(self):
-        assert set(OPERATOR_SAFE_EXCEPTION_TYPES) == {SSRFError, ProbeNetworkRouteError}
+        assert set(OPERATOR_SAFE_EXCEPTION_TYPES) == {
+            SSRFError,
+            ProbeNetworkRouteError,
+            ProbeRelayPolicyError,
+            ProbeStreamContentError,
+            ResolutionDetectionError,
+            DNSResolutionError,
+            PublicToLanRedirectError,
+            ssrf.PublicAccountLanStreamError,  # bead cwa39, fixed text
+            RedirectLimitError,
+            SchemeDowngradeError,
+            InvalidRedirectError,
+            StreamUserAgentError,
+            # Bead sfmql: every fixed-text refusal, each by its exact type.
+            *_fixed_text_refusal_types(),
+        }
+
+    # Bead 6u5la: nhwb1's redirect refusals, raised from their real sites.
+    @pytest.mark.parametrize("raise_it,expected", [
+        (lambda: check_redirect_depth(MAX_REDIRECTS + 1),
+         f"Redirect chain exceeded cap ({MAX_REDIRECTS})"),
+        (lambda: validate_redirect(
+            CRED_URL, CRED_URL.replace("https://", "http://"), SSRFMode.LAN_FRIENDLY),
+         "Refusing redirect that downgrades https → http"),
+        (lambda: stream_outbound._redirect_target(CRED_URL, "file:///etc/passwd"),
+         "Refusing redirect to a URL that is not http or https"),
+        (lambda: stream_outbound._redirect_target(CRED_URL, "http://[::1"),
+         "Refusing redirect to an unparsable Location"),
+    ], ids=["depth", "downgrade", "not-http", "unparsable"])
+    def test_redirect_refusals_are_named_without_a_url(self, raise_it, expected):
+        with pytest.raises(SSRFError) as refused:
+            raise_it()
+        detail = operator_safe_detail(refused.value)
+        assert detail == expected
+        assert USER not in detail and PASSWORD not in detail and "provider.example" not in detail
 
     def test_empty_message_reports_no_detail(self):
-        assert operator_safe_detail(SSRFError("   ")) is None
+        assert log_safe_detail(SSRFError("   ")) is None
+        assert operator_safe_detail(ProbeNetworkRouteError("   ")) is None
 
 
 # ---------------------------------------------------------------------------
@@ -147,13 +219,26 @@ class TestProbeFailureLogging:
     async def test_guard_rejection_logs_its_reason(self, caplog):
         prober = _prober()
         reason = "Refusing redirect that downgrades https → http"
+        with patch.object(prober, "_run_ffprobe", side_effect=SchemeDowngradeError(reason)):
+            with caplog.at_level(logging.ERROR, logger="stream_prober"):
+                result = await prober.probe_stream(228547, CRED_URL, "BBC One", stream=accountless_probe_stream(prober, 228547, CRED_URL))
+
+        assert reason in caplog.text
+        assert "SchemeDowngradeError" in caplog.text
+        assert result["error_message"] == reason
+
+    @pytest.mark.asyncio
+    async def test_base_guard_rejection_logs_its_reason_and_reports_fixed_text(self, caplog):
+        """Bead sfmql: the base class's reason reaches the log, not the report."""
+        prober = _prober()
+        reason = "Cross-origin request requires an isolated transport"
         with patch.object(prober, "_run_ffprobe", side_effect=SSRFError(reason)):
             with caplog.at_level(logging.ERROR, logger="stream_prober"):
-                result = await prober.probe_stream(228547, CRED_URL, "BBC One")
+                result = await prober.probe_stream(228547, CRED_URL, "BBC One", stream=accountless_probe_stream(prober, 228547, CRED_URL))
 
         assert reason in caplog.text
         assert "SSRFError" in caplog.text
-        assert result["error_message"] == reason
+        assert result["error_message"] == SSRF_REFUSAL_OPERATOR_TEXT
 
     @pytest.mark.asyncio
     async def test_subprocess_text_is_still_suppressed(self, caplog):
@@ -164,7 +249,7 @@ class TestProbeFailureLogging:
             side_effect=RuntimeError(f"ffprobe failed on {CRED_URL}"),
         ):
             with caplog.at_level(logging.ERROR, logger="stream_prober"):
-                result = await prober.probe_stream(228547, CRED_URL, "BBC One")
+                result = await prober.probe_stream(228547, CRED_URL, "BBC One", stream=accountless_probe_stream(prober, 228547, CRED_URL))
 
         assert "RuntimeError" in caplog.text
         assert USER not in caplog.text
@@ -180,7 +265,7 @@ class TestProbeFailureLogging:
             side_effect=ProbeNetworkRouteError("Provider connection failed"),
         ):
             with caplog.at_level(logging.ERROR, logger="stream_prober"):
-                result = await prober.probe_stream(228547, CRED_URL, "BBC One")
+                result = await prober.probe_stream(228547, CRED_URL, "BBC One", stream=accountless_probe_stream(prober, 228547, CRED_URL))
 
         assert result["error_message"] == PROBE_NETWORK_ROUTE_GUIDANCE
         assert "Provider connection failed" in caplog.text
@@ -198,7 +283,7 @@ class TestProbeFailureLogging:
         with caplog.at_level(logging.ERROR, logger="stream_prober"):
             for failure in failures:
                 with patch.object(prober, "_run_ffprobe", side_effect=failure):
-                    await prober.probe_stream(228547, CRED_URL, "BBC One")
+                    await prober.probe_stream(228547, CRED_URL, "BBC One", stream=accountless_probe_stream(prober, 228547, CRED_URL))
 
         assert USER not in caplog.text
         assert PASSWORD not in caplog.text
@@ -223,7 +308,34 @@ def _guard_rejections():
         for index in range(2000):
             relay._register(f"{CRED_URL}?segment={index}")
 
+    def relay_playlist_refused():
+        relay = _LocalStreamRelay(CRED_URL, None, None)
+        request = SimpleNamespace(scheme="http", host="127.0.0.1:9")
+        relay._rewrite_hls(request, f"#EXTM3U\n#EXTINF:1,\x00{CRED_URL}\n".encode(), CRED_URL)
+
+    rtp = f"rtp://{USER}:{PASSWORD}@192.0.2.7:5000"
+    udp = f"udp://{USER}:{PASSWORD}@192.0.2.7:1234"
+
     return [
+        (
+            "rtp-fragment-refused",
+            lambda: input_io_timeout(f"{rtp}?sources=192.0.2.8#frag", 3_000_000),
+        ),
+        (
+            # The post-rewrite re-check: input_io_timeout only ever passes a
+            # validated int, so the private builder is given a value that
+            # changes the URL's shape (a fragment) to reach it.
+            "rtp-timeout-rewrite-recheck",
+            lambda: _url_with_query_timeout(rtp, "3000000#frag"),
+        ),
+        (
+            "udp-fragment-refused",
+            lambda: input_io_timeout(f"{udp}?sources=192.0.2.8#frag", 3_000_000),
+        ),
+        (
+            "udp-timeout-rewrite-recheck",
+            lambda: _url_with_query_timeout(udp, "3000000#frag"),
+        ),
         (
             "downgrade-refused",
             lambda: validate_redirect(CRED_URL, edge, SSRFMode.LAN_FRIENDLY),
@@ -293,7 +405,26 @@ def _guard_rejections():
                 f"udp://{USER}:{PASSWORD}@provider.example:not-a-port"
             ),
         ),
+        (
+            "subprocess-control-character",
+            lambda: validate_stream_subprocess_url(f"udp://{USER}:{PASSWORD}@192.0.2.7\t:1234"),
+        ),
+        (
+            "subprocess-not-strict-utf8",
+            lambda: validate_stream_subprocess_url(
+                f"udp://{USER}:{PASSWORD}@192.0.2.7:1234?localaddr%00" + "\udc80" * 40 + "=0"
+            ),
+        ),
+        (
+            "subprocess-local-socket-option",
+            lambda: _refuse_local_socket_options(f"{udp}?local%61ddr=0.0.0.0"),
+        ),
+        (
+            "subprocess-source-filter",
+            lambda: _refuse_local_socket_options(f"{rtp}?sources=192.0.2.8%26localaddr%3D0"),
+        ),
         ("relay-resource-cap", relay_over_cap),
+        ("relay-playlist-refused", relay_playlist_refused),
     ]
 
 
@@ -329,6 +460,56 @@ def test_guard_messages_never_contain_credentials(case_id, provoke):
     assert message, f"{case_id}: guard raised an empty message"
     assert USER not in message, f"{case_id}: guard message leaked the username"
     assert PASSWORD not in message, f"{case_id}: guard message leaked the password"
+
+
+# Bead sfmql: what the probe report shows for each rejection raised from its
+# real site. A fixed-text refusal by name; a base SSRFError (its message names
+# a value) as the generic text.
+_REPORTED_AS = {
+    "rtp-fragment-refused": stream_outbound.StreamURLFragmentError,
+    "rtp-timeout-rewrite-recheck": stream_outbound.StreamURLTimeoutRewriteError,
+    "udp-fragment-refused": stream_outbound.StreamURLFragmentError,
+    "udp-timeout-rewrite-recheck": stream_outbound.StreamURLTimeoutRewriteError,
+    "downgrade-refused": SchemeDowngradeError,
+    "redirect-to-denied-ip": SSRFError,
+    "denied-literal-ip": SSRFError,
+    "denied-mode-band": SSRFError,
+    "disallowed-scheme": SSRFError,
+    "missing-hostname": ssrf.MissingHostnameError,
+    "invalid-port": SSRFError,
+    "unparseable-url": SSRFError,
+    "depth-cap": RedirectLimitError,
+    "subprocess-disallowed-scheme": SSRFError,
+    "subprocess-missing-hostname": stream_outbound.StreamURLMissingHostnameError,
+    "subprocess-invalid-port": SSRFError,
+    "subprocess-control-character": stream_outbound.StreamURLControlCharacterError,
+    "subprocess-not-strict-utf8": stream_outbound.StreamURLEncodingError,
+    "subprocess-local-socket-option": stream_outbound.LocalSocketOptionError,
+    "subprocess-source-filter": stream_outbound.SourceFilterError,
+    "relay-resource-cap": stream_outbound.RelayResourceLimitError,
+    "relay-playlist-refused": stream_outbound.RelayPlaylistRefusedError,
+}
+
+
+def test_every_guard_rejection_has_an_expected_report_type():
+    assert set(_REPORTED_AS) == {case_id for case_id, _ in _guard_rejections()}
+
+
+@pytest.mark.parametrize(
+    "case_id,provoke", _guard_rejections(), ids=[c[0] for c in _guard_rejections()]
+)
+def test_guard_rejections_report_their_fixed_text_or_the_generic_text(case_id, provoke):
+    with pytest.raises(SSRFError) as excinfo:
+        provoke()
+
+    exc = excinfo.value
+    assert type(exc) is _REPORTED_AS[case_id]
+    detail = operator_safe_detail(exc)
+    if type(exc) is SSRFError:
+        assert detail == SSRF_REFUSAL_OPERATOR_TEXT
+    else:
+        assert detail == str(exc)
+        assert detail != SSRF_REFUSAL_OPERATOR_TEXT
 
 
 @pytest.mark.parametrize(

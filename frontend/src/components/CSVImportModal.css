@@ -168,7 +168,7 @@
   align-items: center;
   gap: 0.5rem;
   padding: 0.75rem 1rem;
-  color: var(--error-color, #ef4444);
+  color: var(--danger-text);
   font-weight: 500;
   border-bottom: 1px solid rgba(239, 68, 68, 0.2);
 }
@@ -194,7 +194,7 @@
 }
 
 .errors-list li strong {
-  color: var(--error-color, #ef4444);
+  color: var(--danger-text);
 }
 
 .errors-list .more-errors {

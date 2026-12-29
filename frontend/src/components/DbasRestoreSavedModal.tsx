@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useId, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { ModalOverlay } from './ModalOverlay';
 import { RestoreProgress } from './RestoreProgress';
 import { RestoreCompleteSummary } from './RestoreCompleteSummary';
@@ -7,8 +7,10 @@ import { TypeToConfirmDialog } from './TypeToConfirmDialog';
 import { ChannelReattachModeField } from './ChannelReattachModeField';
 import { useRestoreProgress } from '../hooks/useRestoreProgress';
 import { useNavigateAwayGuard } from '../hooks/useNavigateAwayGuard';
+import { useOwnedDialog } from '../hooks/useOwnedDialog';
 import * as api from '../services/api';
 import { isTerminalExecutionStatus } from '../utils/taskExecutionStatus';
+import { canApplyRestorePreview } from '../utils/restorePreview';
 import { invalidateServerData } from '../hooks/useServerDataInvalidation';
 import type { ChannelReattachMode, RestoreReport } from '../services/api';
 import './ModalBase.css';
@@ -39,7 +41,9 @@ export function DbasRestoreSavedModal({
   filename: string;
   onClose: () => void;
 }) {
-  const titleId = useId();
+  // Focus moves into the dialog on open, Tab stays inside it, and focus
+  // returns to the row action that opened it on close.
+  const { titleId, containerRef } = useOwnedDialog();
   const [step, setStep] = useState<Step>('configure');
   const [isEncrypted, setIsEncrypted] = useState(false);
   const [passphrase, setPassphrase] = useState('');
@@ -47,6 +51,7 @@ export function DbasRestoreSavedModal({
   const [reattachMode, setReattachMode] = useState<ChannelReattachMode>('preserve');
   const [runningApply, setRunningApply] = useState(false);
   const [restoreTaskId, setRestoreTaskId] = useState<string | null>(null);
+  const [restoreRunId, setRestoreRunId] = useState<string | null>(null);
   const [restoreReport, setRestoreReport] = useState<RestoreReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -66,7 +71,7 @@ export function DbasRestoreSavedModal({
     return () => { active = false; };
   }, []);
 
-  const progress = useRestoreProgress({ taskId: restoreTaskId, runKey });
+  const progress = useRestoreProgress({ taskId: restoreTaskId, runId: restoreRunId, runKey });
   // True when the progress hook synthesised a terminal ERROR because no new run
   // ever appeared, as opposed to the backend genuinely reporting one. Only the
   // synthesised view has a null payload.
@@ -105,6 +110,7 @@ export function DbasRestoreSavedModal({
       // in this same batch.
       setRunKey((n) => n + 1);
       setRestoreTaskId(res.task_id);
+      setRestoreRunId(res.run_id || null);
       setStep('restoring');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Restore failed');
@@ -122,9 +128,8 @@ export function DbasRestoreSavedModal({
     if (finalizedRef.current) return;
     finalizedRef.current = true;
 
-    // The hook gave up waiting for the run to start (it never saw a new
-    // `started_at`). There is NO result for this run, and task history is
-    // unversioned — `?limit=1` still holds the PREVIOUS run's row, so reading it
+    // The hook gave up waiting for the initiated run's identity. There is NO
+    // result for this run; `?limit=1` can still hold the PREVIOUS run's row, so reading it
     // here would render that run's report as this one's, which is the whole
     // defect this machinery exists to prevent. `progress.progress === null` is
     // what tells the two apart: a real backend terminal state always arrives
@@ -150,7 +155,7 @@ export function DbasRestoreSavedModal({
           // Any terminal status, not just completed/failed: a degraded run
           // reports `completed_with_warnings` (bead fexq1) and its report is
           // just as readable as a clean one's.
-          if (exec && isTerminalExecutionStatus(exec.status)) {
+          if (restoreRunId && exec?.details?.run_id === restoreRunId && isTerminalExecutionStatus(exec.status)) {
             const rep = exec.details?.restore_report as RestoreReport | undefined;
             if (rep) { report = rep; break; }
             failMsg = exec.error || exec.message || 'Restore failed';
@@ -186,7 +191,7 @@ export function DbasRestoreSavedModal({
       }
     })();
     return () => { cancelled = true; };
-  }, [step, restoreTaskId, progress.isComplete, progress.isError, runDidNotStart, progress.error]);
+  }, [step, restoreTaskId, restoreRunId, progress.isComplete, progress.isError, runDidNotStart, progress.error]);
 
   const canClose = step !== 'restoring';
   const canStart = (!isEncrypted || passphrase.length > 0) && !busy;
@@ -198,7 +203,7 @@ export function DbasRestoreSavedModal({
       aria-modal="true"
       aria-labelledby={titleId}
     >
-      <div className="modal-container modal-md backup-restore-modal-container">
+      <div ref={containerRef} className="modal-container modal-md backup-restore-modal-container">
         <div className="modal-header">
           <h3 id={titleId} className="modal-title">Restore Saved DBAS Backup</h3>
           {canClose && (
@@ -210,8 +215,8 @@ export function DbasRestoreSavedModal({
 
         <div className="modal-body">
           {error && (
-            <div className="modal-error-banner">
-              <span className="material-icons">error</span>
+            <div className="modal-error-banner" role="alert">
+              <span className="material-icons" aria-hidden="true">error</span>
               {error}
             </div>
           )}
@@ -219,7 +224,7 @@ export function DbasRestoreSavedModal({
           {step === 'configure' && (
             <>
               <div className="brm-file-info">
-                <span className="material-icons">folder_zip</span>
+                <span className="material-icons" aria-hidden="true">folder_zip</span>
                 <div>
                   <div className="brm-file-name">{filename}</div>
                   <div className="brm-file-meta">Saved backup artifact</div>
@@ -306,13 +311,20 @@ export function DbasRestoreSavedModal({
                   >
                     Back to options
                   </button>
-                  <button
-                    className="modal-btn modal-btn-primary"
-                    disabled={busy}
-                    onClick={() => setShowApplyConfirm(true)}
-                  >
-                    Apply these changes
-                  </button>
+                  {/*
+                    Only a preview that produced a plan can be applied. A
+                    refused or unread preview still lands here, so the operator
+                    can go back, but it offers nothing to apply (bead lfv4g).
+                  */}
+                  {canApplyRestorePreview(restoreReport) && (
+                    <button
+                      className="modal-btn modal-btn-primary"
+                      disabled={busy}
+                      onClick={() => setShowApplyConfirm(true)}
+                    >
+                      Apply these changes
+                    </button>
+                  )}
                 </>
               )}
               <button className="modal-btn modal-btn-secondary" onClick={onClose}>Done</button>

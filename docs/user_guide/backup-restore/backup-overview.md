@@ -10,7 +10,7 @@ Backups are built by the `dbas_backup` task (scheduled or on-demand) and stored 
 
 ---
 
-## What a backup contains (13 categories)
+## What a backup contains (14 categories)
 
 A backup covers the following configuration categories. All are included by default; a selective restore can opt individual categories out.
 
@@ -23,6 +23,7 @@ A backup covers the following configuration categories. All are included by defa
 | **Stream profiles** | All stream profile definitions. |
 | **User agents** | Configured user-agent strings. |
 | **Core settings** | ECM settings (`settings.json`). |
+| **Alert methods** | ECM's notification destinations: every Discord, Telegram, email, ntfy and generic webhook destination, with its severities, alert categories and enabled state. A standard backup removes the secret and identity values inside them (webhook URL, bot token and chat ID, SMTP username and password, ntfy topic and access token, the Discord **Post as** name, a generic webhook's header values); an encrypted backup with **Include credentials** carries them. See [Alert methods on restore](#alert-methods-on-restore). |
 | **DVR rules** | Any configured recurring DVR recording rules. |
 | **Upcoming recordings** | Recordings that are scheduled but have not started yet, so a restored instance still records them. Two kinds of recording are deliberately left out — see [Which recordings are backed up](#which-recordings-are-backed-up) below. |
 | **Comskip config** | Comskip commercial-detection configuration. |
@@ -65,9 +66,19 @@ A **standard** backup is the default artifact: unencrypted, and the one the `dba
 
 Three rules do the work, and it takes all three because none of them alone is complete:
 
-1. **Credential-class field names.** Any field named like a secret (`password`, `api_key`, `smtp_password`, `plex_token`, `emby_api_key`, `jellyfin_api_key`, `telegram_bot_token`, and the rest of the same class) becomes `***REDACTED***`.
+1. **Credential-class field names.** Any field named like a secret (`password`, `api_key`, `smtp_password`, `plex_token`, `emby_api_key`, `jellyfin_api_key`, `telegram_bot_token`, a Dispatcharr user's `xc_password`, and the rest of the same class) becomes `***REDACTED***`.
 2. **Provider identity, not just provider secrets.** `username` is removed too, everywhere it appears: on the M3U account row, inside `profiles[].custom_properties.user_info`, on EPG sources, and in core settings. For an Xtream Codes provider the username is half the credential pair and the half that names your subscription, so a backup that kept it was not a redacted backup. The one deliberate exception is the **Dispatcharr users** category, which lists your own Dispatcharr accounts rather than a third party's. The restore creates each of those accounts by username and checks for collisions on it, so replacing it would break the restore rather than protect anything.
 3. **Credentials hidden inside URLs.** A URL that carries a credential in its userinfo (`https://<username>:<password>@host/...`) or in a query parameter (`get.php?username=...&password=...`) is caught by its *value*, not by the name of the field holding it. A URL that carries no credential is left alone, because the restore needs the address.
+
+**M3U account profile patterns.** An M3U account profile's search and replace patterns can contain the account's own login, for example a profile that swaps the account's username and password for a second login in each stream URL. In a standard backup, each place a pattern holds the account's own username or password (as typed, regex-escaped, or percent-encoded) is replaced with a placeholder such as `__ECM_M3U_PASSWORD_RAW__`. For an account with no **Username** or **Password**, which is usual for a plain M3U playlist, ECM uses the login in its server URL instead: the same parts of the URL that ECM masks when it shows you the account, such as `?username=...&password=...` or `?u=...&p=...`. If replacing the login would leave the search pattern unreadable as a regex, the whole pattern is replaced with `__ECM_M3U_PATTERN_WITHHELD__` instead. That also happens when a pattern holds a login from the server URL that no placeholder can stand for, such as a second secret like `token=...`, or a URL login that differs from the account's own **Username** or **Password**.
+
+!!! warning "Other logins in a pattern stay in the backup"
+    ECM can only recognize the login stored in the M3U account's own **Username** and **Password** fields or in its server URL, and only when it is at least 4 characters long. Any other login typed into a pattern, such as the second login a profile switches to, stays in a standard backup exactly as you typed it, because ECM cannot tell it apart from the rest of the regex. If your profiles hold other logins, treat standard backups as containing them, or use an encrypted backup.
+
+ECM never writes a placeholder into Dispatcharr. The DBAS restore and the YAML restore bring each account's profiles back, and put the account's login back into a pattern only from the login the backup itself carries. When the backup does not carry it, the profile is named in the restore report, by account and profile, for you to set up again, and nothing is sent. See [M3U account profiles](restore-a-backup.md#m3u-account-profiles). An encrypted backup with **Include credentials** keeps every pattern exactly as it was, and restores it. A backup taken before this change still holds the account's login in its patterns.
+
+!!! warning "Older backups carry your Dispatcharr users' XC passwords"
+    Every backup includes the **Dispatcharr Users** category. Before ECM 0.18.2-0284, the XC password on each Dispatcharr user (the **XC Password** field of Dispatcharr's user form, which lets that user sign in to the Xtream Codes player API) was not on the list in rule 1. Every backup taken before then, standard or encrypted, holds each user's XC password in its `categories/dispatcharr_users.yaml`; in a standard backup it is in clear. ECM does not rewrite a backup it has already written, because the backup's checksum seals its bytes. If any of your Dispatcharr users has an XC password, either change those XC passwords in Dispatcharr, or delete the older standard backups from the **Saved Backups** card on **Settings → Backup & Restore** and from every cloud target they were uploaded to. The older backups still restore, and restoring one brings the XC passwords back as they were.
 
 On top of that, the copy of ECM's own database (`journal.db`) inside the artifact is reduced to a fixed list of tables that hold configuration a restore needs. Everything else is dropped outright rather than filtered. So a standard artifact carries **none** of the following:
 
@@ -77,7 +88,26 @@ On top of that, the copy of ECM's own database (`journal.db`) inside the artifac
 - **Notification and storage targets that hold credentials.** Cloud storage targets and sync targets are dropped whole, even though their stored credentials are already encrypted at rest.
 - **Personal data belonging to other people.** M3U digest settings are dropped because they hold an email recipient list.
 
-Alert methods themselves are kept, because they are configuration you authored, but the credential and identity values inside them (SMTP username and password, Telegram bot token and chat ID, webhook URLs) are removed.
+Alert methods themselves are kept, because they are configuration you authored, but the credential and identity values inside them (SMTP username and password, Telegram bot token and chat ID, webhook URLs, and ntfy topic and access token) are removed.
+
+### Alert methods on restore
+
+A restore of this artifact applies the **Alert methods** category to ECM's own database. It merges rather than replaces:
+
+- A destination in the backup with the same type and name as one on this instance updates it (settings, severities, categories, enabled state). Others are created. Destinations on this instance that the backup does not name are left alone.
+- A value the backup carries as `***REDACTED***` is never written. It is taken from the matching destination on this instance when that one has it. For ntfy the topic and token are reused only when the server is the same and either the topic matches or the destination has no token, because a redacted backup cannot prove which ntfy topic it meant. For a generic webhook, header values are reused only when the backup's URL is redacted or equal to this destination's URL, so a header is never paired with a different URL; a webhook whose headers cannot be restored is created or updated switched off, with `headers.<Name>` listed for re-entry.
+- A destination the backup cannot complete is created switched off, with its severities and categories intact, and the restore result lists the fields to re-enter under **Settings > Notification Settings > Alert Methods**. If this instance already has a complete destination of that type and name, it is left exactly as it was instead.
+- A destination that fails the same checks an API write applies, for example a Discord webhook that is not on a Discord host, is not restored and is reported as a failure.
+
+An encrypted backup with **Include credentials** carries every value, so a migration to a new install brings each destination back working. A backup taken before this category existed has no alert methods in it, and its restore leaves this instance's destinations unchanged. Cross-instance sync does not carry alert methods: it writes to another Dispatcharr, which has none, the same as ECM's own settings.
+
+A standard backup exports no credential-verifiable marker for an ntfy
+destination. When a Full Backup restore replaces `journal.db`, an authenticated
+ntfy target therefore requires the operator to re-enter both its topic and
+token. A same-instance unauthenticated target may retain only its local topic,
+and only when the restored row has the same ID, method type, and server and the
+local target has no token. These checks prevent an unrelated restored row from
+inheriting a local ntfy publishing capability.
 
 !!! warning "A backup now fails rather than shipping an unscrubbed database"
     If ECM cannot open, read, or rewrite its copy of `journal.db` while removing this data, the whole backup **fails** and no artifact is written. That is deliberate. The alternative, which is what earlier builds did, was to fall back to shipping the database as-is behind a successful-looking result. A failed backup is a problem to investigate; an artifact you believed was redacted and was not is worse. See [If a backup fails while removing sensitive data](take-a-backup.md#if-a-backup-fails-while-removing-sensitive-data).
@@ -132,7 +162,7 @@ A standard backup replaces recognized provider and notification credential field
 
 Two consequences follow, and both are expected behaviour rather than faults. Both concern `journal.db`, so they apply to a **Full Backup (legacy `.zip`)** restore and to the first-run "restore from backup" path. The **Restore DBAS Backup** flow never writes `journal.db` at all, so it does not touch your ECM accounts in either direction.
 
-- **Restoring onto an instance with no accounts leaves you at first-run setup**, because the artifact carries no accounts to restore. Create your admin account, then sign in. To carry accounts between instances instead, use an encrypted backup with **Include credentials** enabled.
+- **Restoring onto an instance with no accounts leaves you at first-run setup**, because a current artifact carries no accounts to restore. Create your admin account, then sign in. The exception is a Full Backup ZIP from an older ECM build that still carried accounts: restored onto an instance with none, it installs them. An encrypted backup with **Include credentials** enabled does keep account data in the archive's `journal.db`, but no current restore path applies it, so accounts are not restored either way. To keep your accounts, copy the whole `/config` directory instead.
 - **Restoring onto an instance that already has accounts leaves those accounts alone.** ECM snapshots the destination's own accounts before it replaces the database and puts them back afterwards, so restoring a backup never signs you out of the instance you are restoring.
 
 The restore response carries a **notice** for each of these when it applies, and ECM shows it after the restore finishes. The notices are read from your instance after the restore rather than predicted from the artifact, so they name only what this instance actually lost. If you never configured a cloud storage target, you are not told to go re-establish one.
@@ -154,9 +184,27 @@ A `.sha256` sidecar file is written alongside the ZIP, containing the SHA-256 of
 
 ### Where an uploaded logo's bytes actually live
 
-A logo uploaded through ECM's Logo Manager (`POST /api/channels/logos/upload`) is written to **Dispatcharr's** `/data/logos/<filename>` inside the Dispatcharr container, not to ECM's own `/config/uploads/logos/`. ECM's own upload directory stays empty even when uploaded logos exist. Only uploaded logos get their bytes into the artifact's `binary/` subtree: for a source with one uploaded logo alongside ten remote-URL logos, `binary/metadata.json` records `logo_count: 1`. Remote CDN logos referenced by a URL are restored from that URL at restore time and are never fetched into the artifact.
+A logo uploaded through ECM's Logo Manager is written to **Dispatcharr's** `/data/logos/<filename>` inside the Dispatcharr container, not to ECM's own `/config/uploads/logos/`. ECM's own upload directory stays empty even when uploaded logos exist. Only uploaded logos get their bytes into the artifact's `binary/` subtree: for a source with one uploaded logo alongside ten remote-URL logos, `binary/metadata.json` records `logo_count: 1`. Remote CDN logos referenced by a URL are restored from that URL at restore time and are never fetched into the artifact.
 
 This matters for operators: a logo uploaded through ECM will not be found anywhere under ECM's own config volume. Look in Dispatcharr's `/data/logos/` instead, or restore the backup to get it back.
+
+### Logos Dispatcharr cannot serve
+
+Dispatcharr can serve a logo image only when the logo's URL starts with `/data` (a file on its own volume) or is an absolute `http://` or `https://` address. A logo whose URL is anything else, typically a relative provider path such as `uefa.europa/Besiktas/Celtic/logo.png?style=1` copied from an EPG icon, has no image that Dispatcharr can serve, and it shows no image in Dispatcharr either.
+
+The backup keeps these logos in the logo list (`categories/logos.yaml`) and still asks Dispatcharr for each image, after every `/data` logo. If Dispatcharr does return an image, the backup stores it and a restore uploads it like any other logo. Only the logos Dispatcharr returns no image for are counted in the backup task's `logos_source_unavailable` detail, and the task message names the count. They don't mark the **Logos** category as degraded and don't make the run **Completed with Warnings**. A `/data` logo whose image can't be fetched is still a miss: it is counted in `unarchived_logo_bytes`, marks **Logos** as degraded, and makes the run **Completed with Warnings**. The exception is a logo whose image the backup found in ECM's own logo folder (see below): that image is stored and the restore uses it, so the logo isn't counted as a miss.
+
+### Files in ECM's own logo folder
+
+ECM's own `/config/uploads/logos/` is normally empty. It holds files only on an instance that used the Logo Manager before uploads moved to Dispatcharr (those files are named like `3f2a9c0e….png`), or where someone copied files there by hand. The backup archives every file in it and, where it can, records which Dispatcharr logo each file belongs to, so a restore gives that logo, and the channels that use it, the file's image.
+
+A file is linked to a logo only on clear evidence. Logo addresses are compared with any `?query` or `#fragment` removed. A web address (`http://` or `https://`) or a relative provider path is also percent-decoded, so `https://cdn.example/My%20Logo.png` matches the file `My Logo.png`. A Dispatcharr `/data` address is never decoded, because Dispatcharr reads it as a literal file path: `/data/logos/My%20Logo.png` matches only a file named `My%20Logo.png`. An encoded `/`, `\`, `..` or control character is never decoded, so an address can't point at a different folder than it names.
+
+1. **The old Logo Manager's name.** The logo's URL is `…/uploads/logos/<name>` and `<name>` is the 32-character random name the old Logo Manager gave the file. This links even if ECM's address has changed since, and even if another logo ends in the same name.
+2. **A Dispatcharr-hosted logo at the same path, with no rival.** The logo's URL is `/data/logos/<path>` matching the file's path in the folder, no other Dispatcharr logo ends in the same filename, and no other file in the folder has it. (Nothing copies Dispatcharr's files into this folder, so this match alone isn't enough.)
+3. **Same filename, and only one candidate.** Otherwise the filename is used, but only when exactly one Dispatcharr logo ends in that filename and only one file in the folder has it.
+
+When several logos share a filename (relative provider paths often all end in `logo.png`), or two files in the folder do, the file is linked to **no** logo rather than to a guessed one. It is still archived. Each of those logos keeps its usual treatment: restored from its URL, fetched from Dispatcharr, or counted as source unavailable. The backup task names the count in its `ambiguous_local_logo_files` detail and its message. Like source-unavailable logos, this is information only: it doesn't mark **Logos** as degraded or make the run **Completed with Warnings**. Cross-instance sync links the files the same way.
 
 ### Schema version and forward compatibility
 
@@ -173,7 +221,7 @@ When restoring a backup produced by an older ECM onto a newer ECM, the schema ve
 
     1. **You can be signed out of your own instance.** Older ECM has no step that preserves the destination's accounts across a restore, and a new artifact carries none of its own. Restoring a new artifact onto an older instance that *has* accounts can therefore leave it with none, dropping you at first-run setup on an instance you were administering.
     2. **Alert-method usernames and chat IDs are written as the literal text `***REDACTED***`.** Older ECM restores the password half of an alert method's configuration correctly but does not know the identity half was ever removed, so it writes the placeholder in as if it were the value.
-    3. **An alert method whose configuration could not be read at backup time is left as the literal text `***REDACTED***` in its entirety**, and stops sending notifications until you reconfigure it. Newer ECM recognises that case and keeps the destination's own configuration for that method instead.
+    3. **An alert method whose configuration could not be read at backup time is left as the literal text `***REDACTED***` in its entirety**, and stops sending notifications until you reconfigure it. Newer ECM normally preserves the destination's configuration instead. ntfy is intentionally excluded from this whole-config restoration: the sentinel remains unresolved, and you must re-enter the ntfy configuration. This whole-blob case is distinct from a parsed ntfy JSON config in a standard backup, where the topic and token are redacted. An authenticated target requires both values to be re-entered. A local topic may be retained only for an unauthenticated same-instance destination when the row ID, method type, and normalized server URL all match and the local row has no token. An encrypted backup with **Include credentials** preserves the ntfy config.
 
     If you need to roll ECM back, roll back to a backup taken **before** the upgrade rather than restoring a newer artifact onto the older build.
 
@@ -188,9 +236,9 @@ If you are migrating to a new install and want credentials to travel with the ba
 1. In **Settings → Backup & Restore**, open the **Encrypted Backup** card.
 2. Check the **"I understand a lost passphrase makes this artifact permanently unrecoverable"** acknowledgement.
 3. Set a passphrase of at least 12 characters. The passphrase is never stored, so keep it somewhere safe.
-4. Enable **Include credentials** to carry M3U/EPG passwords and alert-method credentials alongside the encrypted artifact.
+4. Enable **Include credentials** to carry M3U/EPG passwords and alert-method credentials, including ntfy topics and access tokens, inside the encrypted artifact.
 
-**A passphrase alone does not preserve the structured credentials.** The two settings are separate: encryption protects the artifact, and **Include credentials** is what preserves the recognized credential fields and credential-bearing URL values. An encrypted backup taken *without* **Include credentials** applies the same structured redaction rules as a standard one. With it enabled, the artifact carries everything a standard one removes, ECM's own accounts included, which is what makes it the migration path and also what makes it a file to guard.
+**A passphrase alone does not preserve the structured credentials.** The two settings are separate: encryption protects the artifact, and **Include credentials** is what preserves the recognized credential fields and credential-bearing URL values. An encrypted backup taken *without* **Include credentials** applies the same structured redaction rules as a standard one. With it enabled, the artifact carries everything a standard one removes, ECM's own accounts included. That is what makes it the credential migration path and also what makes it a file to guard. The account data sits in the archive's `journal.db`, but no current restore path applies it (the **Restore DBAS Backup** flow does not read `journal.db`, and the **Restore Full Backup** flow requires a legacy `ecm_backup.json` manifest that this artifact does not have), so your ECM accounts are not restored from it. The rules and schedules in that `journal.db` are not applied either, for the same reason.
 
 An encrypted backup uses scrypt (N=2¹⁵, r=8, p=1) for key derivation and ChaCha20-Poly1305 for authenticated encryption, applied as a chunked streaming pass over the whole artifact. Before scrypt runs, ECM requires the exact supported envelope version, KDF and AEAD identifiers and validates fixed bounds for the KDF parameters, salt, nonce, and chunk size. A malformed header is rejected without performing attacker-selected KDF work. The passphrase is never logged or stored.
 
@@ -202,12 +250,21 @@ Encrypted backups are manual-only, because a passphrase is never persisted in th
 
 ## Retention model
 
-ECM automatically prunes old local backups (and old off-host copies at each configured cloud destination) after each verified-successful backup run. The default policy is:
+Retention is **off by default**: ECM never deletes a backup until you turn it on. When it is on, ECM prunes old local backups (and old off-host copies at each configured cloud destination) after each verified-successful backup run.
 
-- **Keep the newest 7 backups**, regardless of age.
-- **Additionally prune** any backup beyond the newest 7 that is older than 30 days.
+To turn it on, open **Settings → Scheduled Tasks**, edit the **DBAS Backup** task, and find **Backup Retention**:
+
+| Field | Meaning | Default |
+|-|-|-|
+| **Prune old backups after each successful backup** | Master switch. Off means nothing is ever pruned. | Off |
+| **Keep the newest (backups)** | The floor. This many of the newest backups are always kept, regardless of age. Whole number, 1 or more. | 7 |
+| **Also prune older than (days)** | A backup beyond the newest set is deleted only when it is older than this. Whole number, 1 or more. | 30 |
+
+The editor spells out the rule it will apply (for example, "keeps the newest 7 backups and deletes older ones only when they are more than 30 days old"). An invalid number is flagged on the field and **Save Changes** stays disabled until it is fixed. With retention switched off the numbers are not checked.
 
 The newest-N floor is always respected: even if a backup is older than 30 days, it is kept if it is within the newest 7. A failed or partial backup run never prunes anything. Retention only runs when a verified-successful new backup has been written.
+
+A pruned backup's `.sha256` sidecar is deleted with it, locally and at each cloud destination. A kept backup keeps its sidecar. Earlier versions left the sidecars of pruned backups behind. ECM does not remove those leftovers, so if you want the space back, delete by hand any `.sha256` file whose `.zip` is gone.
 
 ---
 
