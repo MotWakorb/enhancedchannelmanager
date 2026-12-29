@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1310
+    assert len(manifest["files"]) == 1311
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -628,6 +628,60 @@ NON_ADMIN_LOGIN_NOTICE_SYNC_EXCLUSION_ROLLBACK_REFUSAL_AND_LOCKED_STREAM_PROFILE
 )
 
 
+IMAGE_TEST_EXCLUSION_AND_FIXTURE_SCRUB_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+IMAGE_TEST_EXCLUSION_AND_FIXTURE_SCRUB_ADDED_FILES = frozenset(
+    {
+        "mcp-server/.dockerignore",
+    }
+)
+
+
+def _before_image_test_exclusion_and_fixture_scrub(manifest):
+    key = "image_test_exclusion_and_fixture_scrub"
+    update = manifest[key]
+    assert update["base_commit"] == "3b640d4632a18def1d35e18c744b623bdbd1696b"
+    assert update["beads"] == ["enhancedchannelmanager-9naez"]
+    assert update["version"] == "0.18.2-0296"
+    assert update["previous_manifest_sha256"] == (
+        "ee187b5e5060984c448230b099ac7a1dac2436187736b6cbe62e003a9503ab07"
+    )
+    assert set(update["added_files"]) == IMAGE_TEST_EXCLUSION_AND_FIXTURE_SCRUB_ADDED_FILES
+    assert "changed_adaptation_reasons" not in update
+    assert (
+        set(update["changed_files"])
+        == IMAGE_TEST_EXCLUSION_AND_FIXTURE_SCRUB_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1310
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_image_test_exclusion_and_fixture_scrub_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_image_test_exclusion_and_fixture_scrub(manifest)
+    result = verifier.verify(ROOT, manifest)
+    key = "image_test_exclusion_and_fixture_scrub"
+    assert result[key] == manifest[key]
+
+
 CLEANUP_ALREADY_DETACHED_CANCELLED_ROLLBACK_AND_XC_ID_SEGMENT_TESTS_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -640,6 +694,7 @@ CLEANUP_ALREADY_DETACHED_CANCELLED_ROLLBACK_AND_XC_ID_SEGMENT_TESTS_CHANGED_FILE
 def _before_cleanup_already_detached_cancelled_rollback_and_xc_id_segment_tests(
     manifest,
 ):
+    manifest = _before_image_test_exclusion_and_fixture_scrub(manifest)
     key = "cleanup_already_detached_cancelled_rollback_and_xc_id_segment_tests"
     update = manifest[key]
     assert update["base_commit"] == "abcb8f4ccd19b7c2a0cfa93e0a0bbfca9cf21047"

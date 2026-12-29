@@ -523,7 +523,7 @@ async def test_xc_upstream_url_jellyfin_match_persisted_bd4w9w6(
     mock_client.get_streams_by_ids.return_value = [_stream_record()]
     ch_uuid = "ch-xc-upstream"
     specs = [{"ip": "172.18.0.1", "client_id": "browser-jf"}]
-    xc_url = "https://infinity.gives/live/mot/16118141/108495.ts"
+    xc_url = "https://provider.example.invalid/live/example-user/00000000/108495.ts"
     first = _channel(channel_uuid=ch_uuid, client_specs=specs,
                      total_bytes=1_000_000, url=xc_url)
     second = _channel(channel_uuid=ch_uuid, client_specs=specs,
@@ -573,9 +573,9 @@ async def test_nat_browser_direct_no_account_stays_eligible_persisted_bd_rools(
     # No user_id key → anonymous media-server pull (NAT'd browser-direct).
     specs = [{"ip": "172.18.0.1", "client_id": "browser-anon"}]
     first = _channel(channel_uuid=ch_uuid, client_specs=specs, total_bytes=1_000_000,
-                     url="https://infinity.gives/live/mot/16118141/108495.ts")
+                     url="https://provider.example.invalid/live/example-user/00000000/108495.ts")
     second = _channel(channel_uuid=ch_uuid, client_specs=specs, total_bytes=2_000_000,
-                      url="https://infinity.gives/live/mot/16118141/108495.ts")
+                      url="https://provider.example.invalid/live/example-user/00000000/108495.ts")
 
     viewers = [EmbyAttribution(user_id="uid-mw", user_name="MotWakorb")]
     with patch("bandwidth_tracker.resolve_emby_users", AsyncMock(return_value=viewers)), \
@@ -618,9 +618,9 @@ async def test_direct_subscriber_does_not_absorb_media_viewer_persisted_bd_rools
          "user_id": 3},
     ]
     first = _channel(channel_uuid=ch_uuid, client_specs=specs, total_bytes=1_000_000,
-                     url="https://infinity.gives/live/mot/16118141/108495.ts")
+                     url="https://provider.example.invalid/live/example-user/00000000/108495.ts")
     second = _channel(channel_uuid=ch_uuid, client_specs=specs, total_bytes=2_000_000,
-                      url="https://infinity.gives/live/mot/16118141/108495.ts")
+                      url="https://provider.example.invalid/live/example-user/00000000/108495.ts")
 
     # REALISTIC non-IP-gated resolver: returns MotWakorb for ANY ip.
     viewers = [EmbyAttribution(user_id="uid-mw", user_name="MotWakorb")]

@@ -114,12 +114,12 @@ class TestUrlIdentityDiscriminator:
     @pytest.mark.parametrize(
         "url",
         [
-            "http://provider.tv/live/mot/secretpw/85796.ts",
-            "http://provider.tv/movie/mot/secretpw/12345.mkv",
-            "http://provider.tv/mot/secretpw/85796",
-            "http://provider.tv/mot/secretpw/85796.ts",
-            "http://provider.tv/get.php?username=mot&password=pw&type=m3u_plus",
-            "http://provider.tv/player_api.php?username=mot&password=pw",
+            "http://provider.tv/live/example-user/secretpw/85796.ts",
+            "http://provider.tv/movie/example-user/secretpw/12345.mkv",
+            "http://provider.tv/example-user/secretpw/85796",
+            "http://provider.tv/example-user/secretpw/85796.ts",
+            "http://provider.tv/get.php?username=example-user&password=pw&type=m3u_plus",
+            "http://provider.tv/player_api.php?username=example-user&password=pw",
         ],
     )
     def test_xc_credentialed_urls_are_url_identity(self, url):
