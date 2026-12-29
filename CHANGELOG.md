@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Security
 
+- **Contributor guidance: no real credentials in test data, notes or reports (build 0.18.2-0297).** The repository's agent and contributor instructions (`CLAUDE.md`) now require made-up values in drills, fixtures and tests, and forbid copying any value read from a real or seeded system into notes, fixtures, logs, commit messages or reports; a real-looking credential is reported by its location, never its value. They also forbid storing a hash of a short or low-entropy secret, such as a PIN or an 8-digit password, as a guard, because trying every candidate reverses it. This follows the two provider logins removed from test sample data in build 0.18.2-0296. There is no change to the application.
+
 - **The ECM and MCP images no longer include their test suites (build 0.18.2-0296).** A real-looking M3U provider password, used as sample data in two backend test files, had shipped in every ECM image since August. It is being changed at the provider. The test files now use obviously fake values, and a test fails if the value ever reappears in the source.
 
 - **A second real-looking provider login no longer appears as sample data (build 0.18.2-0296).** Since May, an Xtream Codes stream URL with a real provider's host, username and password had been used as sample data in one changelog entry and in several backend test files, so it also shipped in every ECM image built since then. The changelog and the tests now use obviously fake values, and the login is being changed at the provider. Images from this build on no longer include the test suites.

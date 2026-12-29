@@ -1200,7 +1200,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "cb01566538dab2f3a0ef95f9408af840c194478cf516057b85f78b100884f790",
+      "sha256": "75661d5dcf3f10ab8e3ac023fcb214bf1381a168a718d29a62e4cae74de44006",
       "type": "file"
     },
     {
@@ -1374,7 +1374,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "5e7ed99fb65350a732f7b99d6d72d6ae3a5a863b4ec6ba786d93669de46d798d",
+      "sha256": "2d777c78675fbaefae3461b84066d69b121bd27d2390ca8543480d3ebef6f907",
       "type": "file"
     },
     {
@@ -2130,7 +2130,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "550348221c92fce57e27d10f119c349aa4a9a20611eb28606392da057252e59e",
+      "sha256": "e4d1821cc6c3b9c5d63779401d13dfb00f84236373cf7c03c2a22069343e02e2",
       "type": "file"
     },
     {
@@ -13832,5 +13832,20 @@
     "previous_manifest_sha256": "ee187b5e5060984c448230b099ac7a1dac2436187736b6cbe62e003a9503ab07",
     "scope": "The ECM and MCP images leaving out their test suites, and backend test fixtures carrying obviously fake M3U sample values with a guard test (bead 9naez; base 3b640d463, the 0295 merge). mcp-server/.dockerignore is added and keeps mcp-server/tests, .coveragerc and local caches out of the MCP image build context. The root .dockerignore now leaves out backend/tests, and docker/alpine-native/Dockerfile.backend-test.dockerignore keeps them for the Alpine backend test image; neither file is under backend, frontend or mcp-server, so neither is inventoried. The fixture, guard and contract test changes are under backend/tests, and the other changes are docs/testing.md and backend/tests/unit/bench_sort_key_safe_regex.py, none of which is inventoried. Inventoried source changes are the version touchpoints listed in changed_files (backend/main.py, backend/routers/backup.py and frontend/package.json). One inventoried file is added, mcp-server/.dockerignore; none is removed, and no adaptation note changes. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
     "version": "0.18.2-0296"
+  },
+  "contributor_guidance_test_data_rule": {
+    "added_files": [],
+    "base_commit": "8b807344eb776f524e664445658b4a54f8f042d4",
+    "beads": [
+      "enhancedchannelmanager-vc9zj"
+    ],
+    "changed_files": {
+      "backend/main.py": "cb01566538dab2f3a0ef95f9408af840c194478cf516057b85f78b100884f790",
+      "backend/routers/backup.py": "5e7ed99fb65350a732f7b99d6d72d6ae3a5a863b4ec6ba786d93669de46d798d",
+      "frontend/package.json": "550348221c92fce57e27d10f119c349aa4a9a20611eb28606392da057252e59e"
+    },
+    "previous_manifest_sha256": "4cc36343226ee9e193d77ccda6de4c78524d0334bb6b23829a771fb017b4b64f",
+    "scope": "Contributor guidance on test data and sample values (bead vc9zj; base 8b807344e, the 0296 merge). The root CLAUDE.md gains a section that limits drills, fixtures and tests to made-up values, keeps values read from real or seeded systems out of notes, fixtures, logs and reports, and refuses hashes of short or low-entropy secrets as guards. The root CLAUDE.md is not under backend, frontend or mcp-server, so it is not inventoried. Inventoried source changes are the version touchpoints listed in changed_files (backend/main.py, backend/routers/backup.py and frontend/package.json). No inventoried file is added or removed, and no adaptation note changes. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
+    "version": "0.18.2-0297"
   }
 }
