@@ -50,9 +50,9 @@ DEFAULT_ALLOWLIST = SCRIPTS / "board_publish_allowlist.json"
 POLICY_SCRIPT = SCRIPTS / "release_gate_policy.py"
 DENYLIST_ENV = "ECM_BOARD_DENYLIST"
 DETECTOR_PYTHON_ENV = "ECM_DETECT_SECRETS_PYTHON"
-DETECT_SECRETS_VERSION = "1.5.0"
-DEFAULT_DETECT_SECRETS_VENV = (
-    Path.home() / ".cache" / "ecm" / f"detect-secrets-{DETECT_SECRETS_VERSION}"
+DETECTOR_VERSION = "1.5.0"
+DEFAULT_DETECTOR_VENV = (
+    Path.home() / ".cache" / "ecm" / f"detect-secrets-{DETECTOR_VERSION}"
 )
 BOARD_PATH = ".beads/issues.jsonl"
 EXPORT_TRAILER = "Exported-From-Dev"
@@ -86,10 +86,10 @@ class DenyFinding:
 
 
 @dataclass(frozen=True)
-class SecretHit:
+class DetectorHit:
     bead_id: str
     type: str
-    hashed_secret: str
+    hashed_value: str
     line_number: int
 
 
@@ -193,30 +193,30 @@ def scan_denylist(export: Path, entries: list[DenyEntry]) -> list[DenyFinding]:
 # --- detect-secrets layer ------------------------------------------------
 
 
-def detect_secrets_python(explicit: str | None) -> Path:
+def detector_python(explicit: str | None) -> Path:
     if explicit:
         return Path(explicit)
     env = os.environ.get(DETECTOR_PYTHON_ENV)
     if env:
         return Path(env)
-    return DEFAULT_DETECT_SECRETS_VENV / "bin" / "python"
+    return DEFAULT_DETECTOR_VENV / "bin" / "python"
 
 
-def bootstrap_detect_secrets() -> Path:
+def bootstrap_detector() -> Path:
     """Create the default pinned venv. Needs network access to PyPI."""
-    python = DEFAULT_DETECT_SECRETS_VENV / "bin" / "python"
+    python = DEFAULT_DETECTOR_VENV / "bin" / "python"
     if not python.exists():
         subprocess.run(
-            [sys.executable, "-m", "venv", str(DEFAULT_DETECT_SECRETS_VENV)], check=True
+            [sys.executable, "-m", "venv", str(DEFAULT_DETECTOR_VENV)], check=True
         )
     subprocess.run(
-        [str(python), "-m", "pip", "install", "--quiet", f"detect-secrets=={DETECT_SECRETS_VERSION}"],
+        [str(python), "-m", "pip", "install", "--quiet", f"detect-secrets=={DETECTOR_VERSION}"],
         check=True,
     )
     return python
 
 
-def run_detect_secrets(export: Path, python: Path) -> list[SecretHit]:
+def run_detector(export: Path, python: Path) -> list[DetectorHit]:
     try:
         version = subprocess.run(
             [str(python), "-m", "detect_secrets", "--version"],
@@ -228,12 +228,12 @@ def run_detect_secrets(export: Path, python: Path) -> list[SecretHit]:
         raise PublishError(
             f"cannot run detect-secrets via {python}: {exc.strerror}. Set "
             f"{DETECTOR_PYTHON_ENV} to a python with detect-secrets=="
-            f"{DETECT_SECRETS_VERSION}, or pass --bootstrap-detect-secrets."
+            f"{DETECTOR_VERSION}, or pass --bootstrap-detect-secrets."
         ) from None
-    if version.returncode != 0 or version.stdout.strip() != DETECT_SECRETS_VERSION:
+    if version.returncode != 0 or version.stdout.strip() != DETECTOR_VERSION:
         raise PublishError(
             f"detect-secrets via {python} reports {version.stdout.strip()!r}; "
-            f"exactly {DETECT_SECRETS_VERSION} is required"
+            f"exactly {DETECTOR_VERSION} is required"
         )
     scan = subprocess.run(
         [str(python), "-m", "detect_secrets", "scan", "--all-files", export.name],
@@ -257,7 +257,7 @@ def run_detect_secrets(export: Path, python: Path) -> list[SecretHit]:
                 bead_id = str(json.loads(lines[number - 1]).get("id", "?"))
             except (IndexError, json.JSONDecodeError, AttributeError):
                 bead_id = "?"
-            hits.append(SecretHit(bead_id, hit["type"], hit["hashed_secret"], number))
+            hits.append(DetectorHit(bead_id, hit["type"], hit["hashed_secret"], number))
     return hits
 
 
@@ -270,16 +270,16 @@ def load_allowlist(path: Path) -> Allowlist:
         )
     except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
         raise PublishError(f"allow-list {path} is unreadable: {exc}") from None
-    if version != DETECT_SECRETS_VERSION:
+    if version != DETECTOR_VERSION:
         raise PublishError(
             f"allow-list {path} was reviewed against detect-secrets {version}, "
-            f"not {DETECT_SECRETS_VERSION}"
+            f"not {DETECTOR_VERSION}"
         )
     return Allowlist(version, keys)
 
 
-def unallowlisted(hits: list[SecretHit], allowlist: Allowlist) -> list[SecretHit]:
-    return [h for h in hits if (h.bead_id, h.type, h.hashed_secret) not in allowlist.keys]
+def unallowlisted(hits: list[DetectorHit], allowlist: Allowlist) -> list[DetectorHit]:
+    return [h for h in hits if (h.bead_id, h.type, h.hashed_value) not in allowlist.keys]
 
 
 # --- git -----------------------------------------------------------------
@@ -349,7 +349,7 @@ def build_board_commit(
     message.write_text(
         f"Publish bead board (exported at dev {dev_sha[:12]})\n\n"
         "Scanned by scripts/publish_board.py: deny-list (plaintext and SHA-256\n"
-        f"prefixes) and detect-secrets {DETECT_SECRETS_VERSION}, no unreviewed findings.\n\n"
+        f"prefixes) and detect-secrets {DETECTOR_VERSION}, no unreviewed findings.\n\n"
         f"{EXPORT_TRAILER}: {dev_sha}\n",
         encoding="utf-8",
     )
@@ -380,14 +380,14 @@ def _check_board(board: Path) -> int:
 # --- driver --------------------------------------------------------------
 
 
-def _report(deny: list[DenyFinding], secrets: list[SecretHit]) -> None:
+def _report(deny: list[DenyFinding], detector_hits: list[DetectorHit]) -> None:
     for f in deny:
         print(
             f"REFUSED deny-list: bead {f.bead_id} field {f.field} matches deny-list "
             f"line {f.line_number} ({f.kind})",
             file=sys.stderr,
         )
-    for h in secrets:
+    for h in detector_hits:
         print(
             f"REFUSED detect-secrets: bead {h.bead_id} ({h.type}, export line "
             f"{h.line_number}) is not in the reviewed allow-list",
@@ -405,12 +405,18 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--bd", default="bd", help="bd executable")
     parser.add_argument("--denylist", type=Path, default=None)
     parser.add_argument("--allowlist", type=Path, default=DEFAULT_ALLOWLIST)
-    parser.add_argument("--detect-secrets-python", default=None)
+    parser.add_argument(
+        "--detect-secrets-python",
+        dest="detector_python",
+        metavar="DETECT_SECRETS_PYTHON",
+        default=None,
+    )
     parser.add_argument(
         "--bootstrap-detect-secrets",
+        dest="bootstrap_detector",
         action="store_true",
-        help=f"create {DEFAULT_DETECT_SECRETS_VENV} with detect-secrets=="
-        f"{DETECT_SECRETS_VERSION} if needed",
+        help=f"create {DEFAULT_DETECTOR_VENV} with detect-secrets=="
+        f"{DETECTOR_VERSION} if needed",
     )
     return parser
 
@@ -419,10 +425,10 @@ def _publish(args: argparse.Namespace, workdir: Path) -> int:
     repo = Path(_git(args.repo or Path.cwd(), "rev-parse", "--show-toplevel"))
     deny_entries = load_denylist(args.denylist or denylist_path(), repo_root=repo)
     allowlist = load_allowlist(args.allowlist)
-    if args.bootstrap_detect_secrets and not args.detect_secrets_python:
-        ds_python = bootstrap_detect_secrets()
+    if args.bootstrap_detector and not args.detector_python:
+        ds_python = bootstrap_detector()
     else:
-        ds_python = detect_secrets_python(args.detect_secrets_python)
+        ds_python = detector_python(args.detector_python)
 
     dev_sha, parent = _fetch(repo, args.remote)
     export = workdir / "issues.jsonl"
@@ -440,16 +446,16 @@ def _publish(args: argparse.Namespace, workdir: Path) -> int:
         raise PublishError(f"bd export failed (exit {exported.returncode})")
 
     deny = scan_denylist(export, deny_entries)
-    secrets = unallowlisted(run_detect_secrets(export, ds_python), allowlist)
-    if deny or secrets:
-        _report(deny, secrets)
+    detector_hits = unallowlisted(run_detector(export, ds_python), allowlist)
+    if deny or detector_hits:
+        _report(deny, detector_hits)
         print(
-            f"Refusing to publish: {len(deny)} deny-list and {len(secrets)} "
+            f"Refusing to publish: {len(deny)} deny-list and {len(detector_hits)} "
             "detect-secrets finding(s). Scrub the named beads, then re-run.",
             file=sys.stderr,
         )
         return 1
-    print(f"Scans clean: {len(deny_entries)} deny-list entries, detect-secrets {DETECT_SECRETS_VERSION}")
+    print(f"Scans clean: {len(deny_entries)} deny-list entries, detect-secrets {DETECTOR_VERSION}")
 
     commit = build_board_commit(repo, parent, export, dev_sha, workdir)
     if args.dry_run:

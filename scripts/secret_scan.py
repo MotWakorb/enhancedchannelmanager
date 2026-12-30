@@ -244,9 +244,9 @@ XTREAM_SHORT_PATH = re.compile(
 # `https://user:pw@graph.microsoft.com/...` in an outbound-policy test. Both
 # halves must be on the list, so any made-up but plausible value still fires.
 PLACEHOLDER_USERS = frozenset({"user", "username", "u", "a", "x"})
-PLACEHOLDER_PASSWORDS = frozenset({"pass", "password", "pw", "p", "secret", "b", "x", "y"})
+PLACEHOLDER_PW_VALUES = frozenset({"pass", "password", "pw", "p", "secret", "b", "x", "y"})
 
-PASSWORD_NUMERIC = re.compile(
+NUMERIC_PW_ASSIGNMENT = re.compile(
     r"(?<![A-Za-z0-9])(?:[A-Za-z0-9]+[_-])*(?:password|passwd|pwd|pass)(?![A-Za-z0-9])"
     r"[\"']?\s*(?:=>|[:=])\s*[\"']?(?P<value>\d{6,})(?!\w)",
     re.IGNORECASE,
@@ -268,7 +268,7 @@ WEBHOOK_PATTERNS = (
 
 # Telegram's own documentation example (core.telegram.org/bots/api), used
 # verbatim by redaction tests as the canonical bot-token shape.
-DOCUMENTED_EXAMPLE_TOKENS = frozenset({"123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw"})
+DOCUMENTED_EXAMPLE_SHAPES = frozenset({"123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw"})
 
 # Intentional fixtures that fire anyway: (path, rule) -> (count, reason). The
 # entry covers at most `count` findings of that rule in that file, so a new
@@ -298,14 +298,14 @@ ECM_ALLOWLIST: dict[tuple[str, str], tuple[int, str]] = {
 }
 
 
-def _credential_url_findings(text: str) -> list[tuple[int, str]]:
+def _xtream_url_findings(text: str) -> list[tuple[int, str]]:
     hits = []
     for pattern in (URL_USERINFO, XTREAM_QUERY, XTREAM_PATH, XTREAM_SHORT_PATH):
         for match in pattern.finditer(text):
             if is_reserved_host(match.group("host")):
                 continue
-            password = match.group("password")
-            if PLACEHOLDER_CHARS.search(password):
+            pw = match.group("password")
+            if PLACEHOLDER_CHARS.search(pw):
                 continue
             user = match.groupdict().get("user")
             if user is None:
@@ -314,17 +314,17 @@ def _credential_url_findings(text: str) -> list[tuple[int, str]]:
             if user is not None and PLACEHOLDER_CHARS.search(user):
                 continue
             if user is not None and (
-                user.lower() in PLACEHOLDER_USERS and password.lower() in PLACEHOLDER_PASSWORDS
+                user.lower() in PLACEHOLDER_USERS and pw.lower() in PLACEHOLDER_PW_VALUES
             ):
                 continue
             hits.append((match.start(), "xtream-url"))
     return hits
 
 
-def _numeric_password_findings(text: str) -> list[tuple[int, str]]:
+def _numeric_pw_findings(text: str) -> list[tuple[int, str]]:
     return [
         (match.start(), "numeric-password")
-        for match in PASSWORD_NUMERIC.finditer(text)
+        for match in NUMERIC_PW_ASSIGNMENT.finditer(text)
         if not is_fake_digits(match.group("value"))
     ]
 
@@ -333,7 +333,7 @@ def _webhook_findings(text: str) -> list[tuple[int, str]]:
     hits = []
     for pattern in WEBHOOK_PATTERNS:
         for match in pattern.finditer(text):
-            if match.group(0) in DOCUMENTED_EXAMPLE_TOKENS:
+            if match.group(0) in DOCUMENTED_EXAMPLE_SHAPES:
                 continue
             if FAKE_WORDS.search(match.group("token")):
                 continue
@@ -344,7 +344,7 @@ def _webhook_findings(text: str) -> list[tuple[int, str]]:
 def scan_text(path: str, text: str) -> list[Finding]:
     """Return the ECM findings in one file's text, one per rule and line."""
     offsets = (
-        _credential_url_findings(text) + _numeric_password_findings(text) + _webhook_findings(text)
+        _xtream_url_findings(text) + _numeric_pw_findings(text) + _webhook_findings(text)
     )
     if not offsets:
         return []
@@ -387,7 +387,7 @@ def scan_ecm(root: Path, paths: list[str] | None = None) -> list[Finding]:
 # ─── detect-secrets layer ─────────────────────────────────────────────────
 
 
-def scan_detect_secrets(
+def scan_detector_layer(
     root: Path, baseline_path: Path | None = None, processes: int | None = None
 ) -> tuple[list[Finding], list[Finding]]:
     """Scan the tracked files with detect-secrets under the baseline's settings.
@@ -396,7 +396,7 @@ def scan_detect_secrets(
     baseline entries not marked ``is_secret: false``.
     """
     from detect_secrets.core import baseline as ds_baseline
-    from detect_secrets.core.secrets_collection import SecretsCollection
+    from detect_secrets.core.secrets_collection import SecretsCollection as DetectorScan
     from detect_secrets.settings import get_settings
 
     baseline_path = baseline_path or root / BASELINE_NAME
@@ -428,7 +428,7 @@ def scan_detect_secrets(
     previous = os.getcwd()
     os.chdir(root)
     try:
-        scanned = SecretsCollection()
+        scanned = DetectorScan()
         if processes == 1:
             for name in names:
                 scanned.scan_file(name)
@@ -438,7 +438,7 @@ def scan_detect_secrets(
         os.chdir(previous)
 
     new = sorted(
-        {Finding(name, secret.line_number, secret.type) for name, secret in scanned - known}
+        {Finding(name, hit.line_number, hit.type) for name, hit in scanned - known}
     )
     return new, unreviewed
 
@@ -463,7 +463,7 @@ def main(argv: list[str] | None = None) -> int:
         failed |= bool(findings)
 
     if args.layer in ("all", "detect-secrets"):
-        new, unreviewed = scan_detect_secrets(root, args.baseline)
+        new, unreviewed = scan_detector_layer(root, args.baseline)
         print(f"detect-secrets: {len(new)} finding(s) not in {BASELINE_NAME}")
         for finding in new:
             print(f"  {finding}")

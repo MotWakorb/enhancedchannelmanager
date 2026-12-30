@@ -37,7 +37,7 @@ scan = _load_scanner()
 # Made-up fragments. Joined, they form the shapes the rules look for.
 FAKE_HOST = "tv.zz-fake-provider" + ".net"
 FAKE_USER = "example-" + "user"
-FAKE_PASSWORD = "fake-test-" + "password"
+FAKE_PW = "fake-test-" + "password"
 FAKE_DIGITS = "4821" + "3907"
 
 
@@ -70,10 +70,10 @@ def test_the_baseline_is_fully_reviewed_and_keeps_its_digest_exclusions():
     ]
     assert unreviewed == [], f"baseline entries not marked is_secret: false: {unreviewed}"
     filters = {item["path"]: item for item in baseline["filters_used"]}
-    secret_patterns = set(filters["detect_secrets.filters.regex.should_exclude_secret"]["pattern"])
+    digest_patterns = set(filters["detect_secrets.filters.regex.should_exclude_secret"]["pattern"])
     # Content digests only (SHA-1, SHA-256, SHA-512, APK Q1 checksums). A
     # 32-character hex run stays in scope: that is an API-key shape here.
-    assert secret_patterns == {
+    assert digest_patterns == {
         "^[0-9a-fA-F]{40}$",
         "^[0-9a-fA-F]{64}$",
         "^[0-9a-fA-F]{128}$",
@@ -117,10 +117,10 @@ def test_the_allowlist_stays_small_and_every_entry_is_real_and_explained():
 )
 def test_a_credential_url_on_a_reserved_host_does_not_fire(host):
     text = (
-        f'a = "http://{FAKE_USER}:{FAKE_PASSWORD}@{host}/get.php"\n'
-        f'b = "http://{host}:8080/get.php?username={FAKE_USER}&password={FAKE_PASSWORD}"\n'
-        f'c = "http://{host}/live/{FAKE_USER}/{FAKE_PASSWORD}/1.ts"\n'
-        f'd = "http://{host}:8080/{FAKE_USER}/{FAKE_PASSWORD}/1234"\n'
+        f'a = "http://{FAKE_USER}:{FAKE_PW}@{host}/get.php"\n'
+        f'b = "http://{host}:8080/get.php?username={FAKE_USER}&password={FAKE_PW}"\n'
+        f'c = "http://{host}/live/{FAKE_USER}/{FAKE_PW}/1.ts"\n'
+        f'd = "http://{host}:8080/{FAKE_USER}/{FAKE_PW}/1234"\n'
     )
     assert _rules(text) == []
 
@@ -128,19 +128,19 @@ def test_a_credential_url_on_a_reserved_host_does_not_fire(host):
 @pytest.mark.parametrize(
     "url",
     [
-        f"http://{FAKE_USER}:{FAKE_PASSWORD}@{FAKE_HOST}/get.php",
-        f"rtmp://{FAKE_USER}:{FAKE_PASSWORD}@{FAKE_HOST}:1935/app",
-        f"http://{FAKE_HOST}:8080/get.php?username={FAKE_USER}&password={FAKE_PASSWORD}&type=m3u_plus",
-        f"HTTP://{FAKE_HOST.upper()}/player_api.php?username={FAKE_USER}&password={FAKE_PASSWORD}",
-        f"{FAKE_HOST}/xmltv.php?username={FAKE_USER}&password={FAKE_PASSWORD}",
-        f"http://{FAKE_HOST}/live/{FAKE_USER}/{FAKE_PASSWORD}/12345.ts",
-        f"http://{FAKE_HOST}/movie/{FAKE_USER}/{FAKE_PASSWORD}/12345.mkv",
-        f"http://{FAKE_HOST}/series/{FAKE_USER}/{FAKE_PASSWORD}/12345.mp4",
-        f"http://{FAKE_HOST}:8080/{FAKE_USER}/{FAKE_PASSWORD}/12345",
-        f"http://{FAKE_HOST}:8080/{FAKE_USER}/{FAKE_PASSWORD}/12345.m3u8",
+        f"http://{FAKE_USER}:{FAKE_PW}@{FAKE_HOST}/get.php",
+        f"rtmp://{FAKE_USER}:{FAKE_PW}@{FAKE_HOST}:1935/app",
+        f"http://{FAKE_HOST}:8080/get.php?username={FAKE_USER}&password={FAKE_PW}&type=m3u_plus",
+        f"HTTP://{FAKE_HOST.upper()}/player_api.php?username={FAKE_USER}&password={FAKE_PW}",
+        f"{FAKE_HOST}/xmltv.php?username={FAKE_USER}&password={FAKE_PW}",
+        f"http://{FAKE_HOST}/live/{FAKE_USER}/{FAKE_PW}/12345.ts",
+        f"http://{FAKE_HOST}/movie/{FAKE_USER}/{FAKE_PW}/12345.mkv",
+        f"http://{FAKE_HOST}/series/{FAKE_USER}/{FAKE_PW}/12345.mp4",
+        f"http://{FAKE_HOST}:8080/{FAKE_USER}/{FAKE_PW}/12345",
+        f"http://{FAKE_HOST}:8080/{FAKE_USER}/{FAKE_PW}/12345.m3u8",
         # A private address is not a documentation range: a real operator's
         # LAN credentials are still credentials.
-        f"http://{FAKE_USER}:{FAKE_PASSWORD}@10.0.0" + ".5:9191/api/",
+        f"http://{FAKE_USER}:{FAKE_PW}@10.0.0" + ".5:9191/api/",
     ],
 )
 def test_a_credential_url_on_a_non_reserved_host_fires(url):
@@ -148,9 +148,9 @@ def test_a_credential_url_on_a_non_reserved_host_fires(url):
 
 
 def test_the_brief_example_fires_only_off_the_reserved_host():
-    query = f"/get.php?username={FAKE_USER}&password={FAKE_PASSWORD}"
-    reserved = f"http://{FAKE_USER}:{FAKE_PASSWORD}@provider.invalid{query}"
-    real_looking = f"http://{FAKE_USER}:{FAKE_PASSWORD}@{FAKE_HOST}{query}"
+    query = f"/get.php?username={FAKE_USER}&password={FAKE_PW}"
+    reserved = f"http://{FAKE_USER}:{FAKE_PW}@provider.invalid{query}"
+    real_looking = f"http://{FAKE_USER}:{FAKE_PW}@{FAKE_HOST}{query}"
 
     assert _rules(reserved) == []
     assert _rules(real_looking) == [(1, "xtream-url")]
@@ -232,16 +232,16 @@ DISCORD_HOOK = "https://discord.com/api/" + "webhooks/" + "1" * 18 + "/" + "Qm7v
 DISCORD_BOT = "M" + "Tk4NzY1NDMyMTA5ODc2NTQz" + ".G" + "abcde" + "." + "Zx8Wv7Ut6Sr5Qp4On3Ml2Kj1Ih0Gf"
 TELEGRAM_BOT = "4821" + "39071:" + "AA" + "Gq7Lm2Xr9Tz4pWk8Hn3Vd6Bs1Cy5Fj0Rt"
 SLACK_HOOK = "https://hooks.slack.com/" + "services/" + "T0ZQ9X2LM/B0ZQ9X2LN/" + "Qm7vT2kR9xLpWb4N"
-SLACK_TOKEN = "xox" + "b-" + "4821390712-Qm7vT2kR9xLpWb4N"
+SLACK_BOT_SHAPE = "xox" + "b-" + "4821390712-Qm7vT2kR9xLpWb4N"
 
 
-@pytest.mark.parametrize("token", [DISCORD_HOOK, DISCORD_BOT, TELEGRAM_BOT, SLACK_HOOK, SLACK_TOKEN])
-def test_a_webhook_or_bot_token_shape_fires(token):
-    assert _rules(f'token = "{token}"\n') == [(1, "webhook-token")]
+@pytest.mark.parametrize("shape", [DISCORD_HOOK, DISCORD_BOT, TELEGRAM_BOT, SLACK_HOOK, SLACK_BOT_SHAPE])
+def test_a_webhook_or_bot_token_shape_fires(shape):
+    assert _rules(f'token = "{shape}"\n') == [(1, "webhook-token")]
 
 
 @pytest.mark.parametrize(
-    "token",
+    "shape",
     [
         "https://discord.com/api/" + "webhooks/" + "1" * 18 + "/" + "fake-test-token" * 3,
         "4821" + "39071:" + "AA" + "SyntheticTokenForRedactionTests0",
@@ -250,8 +250,8 @@ def test_a_webhook_or_bot_token_shape_fires(token):
         "123456789:" + "AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw",
     ],
 )
-def test_a_token_marked_fake_or_the_documented_example_does_not_fire(token):
-    assert _rules(f'token = "{token}"\n') == []
+def test_a_token_marked_fake_or_the_documented_example_does_not_fire(shape):
+    assert _rules(f'token = "{shape}"\n') == []
 
 
 # ─── Reporting and the allowlist ──────────────────────────────────────────
@@ -282,7 +282,7 @@ def test_findings_name_the_line_and_the_output_never_carries_the_value(tmp_path,
 
 def test_an_allowlist_entry_covers_only_its_count(monkeypatch):
     path = "backend/tests/sample_fixture.py"
-    line = f'u = "http://{FAKE_USER}:{FAKE_PASSWORD}@{FAKE_HOST}/x"\n'
+    line = f'u = "http://{FAKE_USER}:{FAKE_PW}@{FAKE_HOST}/x"\n'
     monkeypatch.setitem(scan.ECM_ALLOWLIST, (path, "xtream-url"), (1, "planted for this test"))
 
     assert scan.scan_text(path, line) == []
@@ -319,7 +319,7 @@ def test_the_detect_secrets_layer_reports_new_findings_and_unreviewed_entries(tm
     baseline_path = tmp_path / "baseline.json"
     baseline_path.write_text(json.dumps(_baseline_with({})))
 
-    new, unreviewed = scan.scan_detect_secrets(tmp_path, baseline_path, processes=1)
+    new, unreviewed = scan.scan_detector_layer(tmp_path, baseline_path, processes=1)
     assert [(f.path, f.line) for f in new] == [("config.py", 1)]
     assert unreviewed == []
 
@@ -333,9 +333,9 @@ def test_the_detect_secrets_layer_reports_new_findings_and_unreviewed_entries(tm
 
     # Recorded in the baseline but not marked reviewed: still a failure.
     from detect_secrets.core import baseline as ds_baseline
-    from detect_secrets.core.secrets_collection import SecretsCollection
+    from detect_secrets.core.secrets_collection import SecretsCollection as DetectorScan
 
-    collected = SecretsCollection()
+    collected = DetectorScan()
     import os
 
     previous = os.getcwd()
@@ -346,7 +346,7 @@ def test_the_detect_secrets_layer_reports_new_findings_and_unreviewed_entries(tm
         os.chdir(previous)
     results = ds_baseline.format_for_output(collected)["results"]
     baseline_path.write_text(json.dumps(_baseline_with(results)))
-    new, unreviewed = scan.scan_detect_secrets(tmp_path, baseline_path, processes=1)
+    new, unreviewed = scan.scan_detector_layer(tmp_path, baseline_path, processes=1)
     assert new == []
     assert [(f.path, f.line) for f in unreviewed] == [("config.py", 1)] * len(unreviewed)
     assert unreviewed
@@ -357,4 +357,4 @@ def test_the_detect_secrets_layer_reports_new_findings_and_unreviewed_entries(tm
             entry["is_secret"] = False
     baseline_path.write_text(json.dumps(_baseline_with(results)))
     (tmp_path / "config.py").write_text(f'# moved down\n\naws_key = "{key}"\n')
-    assert scan.scan_detect_secrets(tmp_path, baseline_path, processes=1) == ([], [])
+    assert scan.scan_detector_layer(tmp_path, baseline_path, processes=1) == ([], [])

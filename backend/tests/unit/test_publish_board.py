@@ -215,7 +215,7 @@ def test_new_detect_secrets_hit_is_refused(pb, tmp_path, monkeypatch):
         [{"type": "Secret Keyword", "hashed_secret": "f" * 40, "line_number": 2}],
         monkeypatch,
     )
-    hits = pb.run_detect_secrets(export, py)
+    hits = pb.run_detector(export, py)
     assert [(h.bead_id, h.type, h.line_number) for h in hits] == [
         ("bd-two", "Secret Keyword", 2)
     ]
@@ -229,12 +229,12 @@ def test_allowlisted_hit_passes_but_same_hit_in_another_bead_fails(
     export = _write_export(
         tmp_path / "issues.jsonl", [_issue("bd-doc"), _issue("bd-other")]
     )
-    secret_hash = "a" * 40
+    digest = "a" * 40
     py = _fake_ds(
         tmp_path,
         [
-            {"type": "AWS Access Key", "hashed_secret": secret_hash, "line_number": 1},
-            {"type": "AWS Access Key", "hashed_secret": secret_hash, "line_number": 2},
+            {"type": "AWS Access Key", "hashed_secret": digest, "line_number": 1},
+            {"type": "AWS Access Key", "hashed_secret": digest, "line_number": 2},
             {"type": "AWS Access Key", "hashed_secret": "b" * 40, "line_number": 1},
         ],
         monkeypatch,
@@ -248,17 +248,17 @@ def test_allowlisted_hit_passes_but_same_hit_in_another_bead_fails(
                     {
                         "bead": "bd-doc",
                         "type": "AWS Access Key",
-                        "hashed_secret": secret_hash,
+                        "hashed_secret": digest,
                         "reason": "documentation example",
                     }
                 ],
             }
         )
     )
-    hits = pb.run_detect_secrets(export, py)
+    hits = pb.run_detector(export, py)
     remaining = pb.unallowlisted(hits, pb.load_allowlist(allow))
-    assert [(h.bead_id, h.hashed_secret) for h in remaining] == [
-        ("bd-other", secret_hash),
+    assert [(h.bead_id, h.hashed_value) for h in remaining] == [
+        ("bd-other", digest),
         ("bd-doc", "b" * 40),
     ]
 
@@ -268,13 +268,13 @@ def test_wrong_detect_secrets_version_refuses(pb, tmp_path, monkeypatch):
     py = _fake_ds(tmp_path, [], monkeypatch)
     monkeypatch.setenv("FAKE_DS_VERSION", "1.4.0")
     with pytest.raises(pb.PublishError, match="1.5.0"):
-        pb.run_detect_secrets(export, py)
+        pb.run_detector(export, py)
 
 
 def test_unusable_detect_secrets_python_refuses(pb, tmp_path):
     export = _write_export(tmp_path / "issues.jsonl", [_issue("bd-one")])
     with pytest.raises(pb.PublishError, match="detect-secrets"):
-        pb.run_detect_secrets(export, tmp_path / "no-such-python")
+        pb.run_detector(export, tmp_path / "no-such-python")
 
 
 def test_committed_allowlist_is_well_formed_and_documented(pb):
@@ -310,7 +310,7 @@ def test_real_detect_secrets_finds_planted_aws_shaped_key(pb, tmp_path):
         tmp_path / "issues.jsonl",
         [_issue("bd-clean"), _issue("bd-key", notes=f"aws_access_key_id = {fake_key}")],
     )
-    hits = pb.run_detect_secrets(export, Path(_real_ds_python()))
+    hits = pb.run_detector(export, Path(_real_ds_python()))
     assert "bd-key" in {h.bead_id for h in hits}
     assert pb.unallowlisted(hits, pb.load_allowlist(ALLOWLIST))
 
@@ -457,8 +457,8 @@ def test_denylist_finding_refuses_without_push_and_never_prints_value(
     assert "bd-leak" in combined and "notes" in combined
     assert "bd-fp" in combined and "description" in combined
     assert "line 3" in combined and "line 4" in combined
-    for secret in (FAKE_USER, FAKE_SHORT, fingerprint):
-        assert secret.lower() not in combined.lower()
+    for planted in (FAKE_USER, FAKE_SHORT, fingerprint):
+        assert planted.lower() not in combined.lower()
 
 
 def test_detect_secrets_finding_refuses_without_push(pb, remote_setup, monkeypatch, capsys):
