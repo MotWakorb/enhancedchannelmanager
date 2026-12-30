@@ -1200,7 +1200,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "944f0e3f80e263807eae2cb71406ac54a95b785a5919e7a635aa508e47a71695",
+      "sha256": "72ae6b8047ebe64aee163a505946fd1b7de4c21868125048d90f459d917b3d2d",
       "type": "file"
     },
     {
@@ -1374,7 +1374,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "ff4723090316f50c713f83efb14655cc804c86128c6ad03842b8782aa4bec60c",
+      "sha256": "d7e005959c8a4c7ef85c57b5e881e5664732905bd767a5b3a5e5125f79295400",
       "type": "file"
     },
     {
@@ -2130,7 +2130,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "e7760efa89e9f64ee3f163c24292be7c27986b32a4cd85e7f5a8dbedd1c1a8c6",
+      "sha256": "2f4834d59389c2c0e208ba17890c0f312fe8aaea2cdd629fbaff5c929e2040ff",
       "type": "file"
     },
     {
@@ -13928,5 +13928,22 @@
     "previous_manifest_sha256": "a4429fcf5ebe9981b7dd830459945506f7d5e38da56433448292b01db8943027",
     "scope": "Scrub of the leaked provider hostname (beads ke3nf, 9w61z; base 9f7bd1e93, the 0.19.0-0001 merge). The hostname survived in code comments and frontend test sample data, outside the URLs the earlier guard scanned. Each occurrence is replaced one-for-one with provider.example.invalid: comments in backend/bandwidth_tracker.py, backend/routers/stats.py, frontend/src/components/tabs/StatsTab.tsx and frontend/src/types/index.ts, and sample values in frontend/src/components/M3UAccountModal.passwordHint.test.tsx and frontend/src/components/tabs/StatsTab.test.tsx. No behavior changes. The version touchpoints (backend/main.py, backend/routers/backup.py and frontend/package.json) move to 0.19.0-0002. The widened guard in backend/tests/security is not inventoried. No inventoried file is added or removed, and no adaptation note changes. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
     "version": "0.19.0-0002"
+  },
+  "board_publish_scan_and_pr_scan": {
+    "added_files": [],
+    "base_commit": "13f5a765a3fb82fdc61f2f4c610b50460be52379",
+    "beads": [
+      "enhancedchannelmanager-c0tw8",
+      "enhancedchannelmanager-103my",
+      "enhancedchannelmanager-f4ohc"
+    ],
+    "changed_files": {
+      "backend/main.py": "944f0e3f80e263807eae2cb71406ac54a95b785a5919e7a635aa508e47a71695",
+      "backend/routers/backup.py": "ff4723090316f50c713f83efb14655cc804c86128c6ad03842b8782aa4bec60c",
+      "frontend/package.json": "e7760efa89e9f64ee3f163c24292be7c27986b32a4cd85e7f5a8dbedd1c1a8c6"
+    },
+    "previous_manifest_sha256": "11c4589338d40432e00d00117bb11cc32aab2c9c29d979a6d81bd99ba25ad2b9",
+    "scope": "Bead board publish step and PR-blocking repository-wide scan (beads c0tw8, 103my, f4ohc; base 13f5a765a, the 0.19.0-0002 merge). The new board publish and scan scripts, their allow-list and reviewed baseline, the Release Cut Gate and Backend Tests workflow steps, their tests and docs are under scripts, .github, backend/tests, docs and the repository root, none of which is inventoried. Inventoried source changes are the version touchpoints listed in changed_files (backend/main.py, backend/routers/backup.py and frontend/package.json), which move to 0.19.0-0003. No inventoried file is added or removed, and no adaptation note changes. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
+    "version": "0.19.0-0003"
   }
 }
