@@ -23,14 +23,19 @@ name: Rebuild clean release image
 #   `.github/rebuild/promote.env` naming the phase-1 commit and the index
 #   digest. The pushed commit must be exactly that phase-1 commit plus this one
 #   file, and the phase-1 commit must still pass the phase-1 rule. The digest
-#   must be what rebuild-0.17.5-<sha7> points at, and both of its images
-#   must say they were built from the phase-1 commit. Only then is that exact
-#   index copied, digest preserved, to: 0.17.5 0.17.
+#   must be what rebuild-0.17.5-<sha7> points at, its two images must be
+#   the ones under rebuild-0.17.5-<sha7>-<arch>, and both must say they were
+#   built from the phase-1 commit. Only then is that exact index tagged,
+#   digest preserved, as: 0.17.5 0.17.
 #
 #   0.17 is included on purpose: 0.17.5 is the last 0.17 release, and the 0.17
 #   tag points at the same leaky 0.17.5 image, so leaving it would keep that
 #   image reachable after 0.17.5 moves. latest, 0.18 and every other tag are
 #   never touched.
+#
+# Every digest is computed from the manifest bytes the registry serves
+# (sha256 of `imagetools inspect --raw`) and compared as an exact
+# `sha256:<64 hex>` string; an empty or malformed value fails the job.
 #
 # Any other push to this branch fails in the guard job before anything is
 # built or pushed. The guard reads the branch's own files, so it stops an
@@ -84,10 +89,14 @@ jobs:
           EXPECTED_REF: refs/heads/hotfix/v0.17.5-clean-image
         run: |
           set -euo pipefail
-          fail() { echo "::error::$*"; exit 1; }
+          shopt -s inherit_errexit
+          fail() { echo "::error::$*" >&2; exit 1; }
 
           test "$GITHUB_REF" = "$EXPECTED_REF" || fail "ref $GITHUB_REF is not $EXPECTED_REF"
+          [[ "$PUSHED_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "github.sha is not a 40-hex commit id"
+          test "$(git rev-parse HEAD)" = "$PUSHED_SHA" || fail "checkout is not github.sha"
 
+          test -n "$PROMOTE_TAGS" || fail "PROMOTE_TAGS is empty"
           for tag in $PROMOTE_TAGS; do
             case " $ALLOWED_PROMOTE_TAGS " in
               *" $tag "*) ;;
@@ -96,6 +105,7 @@ jobs:
             case "$tag" in
               latest|dev|0.18|0.18-dev|"$RELEASE_VERSION-dev") fail "promotion tag $tag is never allowed here" ;;
             esac
+            [[ "$tag" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || fail "promotion tag $tag is not a version tag"
           done
 
           one_parent() {
@@ -116,6 +126,7 @@ jobs:
           check_phase1_commit() {
             local commit="$1" source
             git cat-file -e "$commit:$SOURCE_PIN" 2>/dev/null || fail "$commit has no $SOURCE_PIN"
+            test "$(git cat-file -s "$commit:$SOURCE_PIN")" -eq 41 || fail "$SOURCE_PIN must be exactly one 40-hex commit id and a newline"
             source=$(git show "$commit:$SOURCE_PIN")
             [[ "$source" =~ ^[0-9a-f]{40}$ ]] || fail "$SOURCE_PIN must hold one 40-hex commit id and nothing else"
             one_parent "$commit"
@@ -134,9 +145,10 @@ jobs:
 
           if git cat-file -e "$PUSHED_SHA:$PROMOTE_FILE" 2>/dev/null; then
             content=$(git show "$PUSHED_SHA:$PROMOTE_FILE")
+            test "$(git cat-file -s "$PUSHED_SHA:$PROMOTE_FILE")" -eq $(( ${#content} + 1 )) || fail "$PROMOTE_FILE must end in exactly one newline"
+            test "$(wc -l <<<"$content")" -eq 2 || fail "$PROMOTE_FILE must have exactly two lines"
             grep -Eqx 'PHASE1_COMMIT=[0-9a-f]{40}' <<<"$(sed -n 1p <<<"$content")" || fail "line 1 of $PROMOTE_FILE must be PHASE1_COMMIT=<40-hex>"
             grep -Eqx 'INDEX_DIGEST=sha256:[0-9a-f]{64}' <<<"$(sed -n 2p <<<"$content")" || fail "line 2 of $PROMOTE_FILE must be INDEX_DIGEST=sha256:<64-hex>"
-            test "$(wc -l <<<"$content")" -eq 2 || fail "$PROMOTE_FILE must have exactly two lines"
             phase1=$(sed -n 1p <<<"$content" | cut -d= -f2)
             digest=$(sed -n 2p <<<"$content" | cut -d= -f2)
             one_parent "$PUSHED_SHA"
@@ -160,6 +172,12 @@ jobs:
             echo "Build of $PUSHED_SHA (source $(git show "$PUSHED_SHA:$SOURCE_PIN")) authorized."
           fi
 
+      - name: Check the source tree for the leaked values
+        run: |
+          set -euo pipefail
+          python3 -I .github/rebuild/check_image.py self-test
+          python3 -I .github/rebuild/check_image.py scan-tree .
+
   build-amd64:
     name: Build, check and push candidate (AMD64)
     needs: [guard]
@@ -177,22 +195,24 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - name: Check the tree's version
+      - name: Check the tree's version and the tools
         run: |
           set -euo pipefail
           version=$(jq -r '.version' frontend/package.json)
           test "$version" = "$RELEASE_VERSION" || { echo "::error::frontend/package.json says $version, expected $RELEASE_VERSION"; exit 1; }
+          skopeo --version
+          jq --version
       - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
       - name: Build the candidate into an OCI archive
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
         with:
           context: .
-          platforms: linux/amd64
+          platforms: linux/${{ env.ARCH }}
           pull: true
           no-cache: true
           provenance: false
           sbom: false
-          outputs: type=oci,dest=/tmp/ecm-amd64.oci.tar
+          outputs: type=oci,dest=/tmp/ecm-${{ env.ARCH }}.oci.tar
           build-args: |
             GIT_COMMIT=${{ github.sha }}
             ECM_VERSION=${{ env.RELEASE_VERSION }}
@@ -202,9 +222,10 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I .github/rebuild/check_image.py self-test
-          digest=$(python3 -I .github/rebuild/check_image.py oci-digest "/tmp/ecm-$ARCH.oci.tar")
+          # Reads index.json and re-hashes the manifest blob it names.
+          digest=$(python3 -I .github/rebuild/check_image.py oci-digest "/tmp/ecm-$ARCH.oci.tar" --platform "linux/$ARCH")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::malformed candidate digest '$digest'"; exit 1; }
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          skopeo --version
           skopeo copy "oci-archive:/tmp/ecm-$ARCH.oci.tar" "docker-archive:/tmp/ecm-$ARCH.docker.tar:zz-rebuild-candidate:$ARCH"
           docker load --input "/tmp/ecm-$ARCH.docker.tar"
           docker image inspect "zz-rebuild-candidate:$ARCH" --format '{{json .Config.Env}}' \
@@ -259,14 +280,28 @@ jobs:
           DIGEST: ${{ steps.check.outputs.digest }}
         run: |
           set -euo pipefail
+          shopt -s inherit_errexit
+          fail() { echo "::error::$*" >&2; exit 1; }
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "malformed checked digest '$DIGEST'"
+          # The digest of the manifest bytes the registry serves for $1.
+          registry_digest() {
+            local raw=/tmp/manifest-raw.json hex
+            skopeo inspect --raw "docker://$1" > "$raw" || fail "cannot read the manifest of $1"
+            test -s "$raw" || fail "empty manifest for $1"
+            hex=$(sha256sum "$raw" | cut -d' ' -f1)
+            [[ "$hex" =~ ^[0-9a-f]{64}$ ]] || fail "could not hash the manifest of $1"
+            echo "sha256:$hex"
+          }
           image="$REGISTRY/${GITHUB_REPOSITORY,,}"
           echo "$REGISTRY_AUTH" | skopeo login "$REGISTRY" --username "$GITHUB_ACTOR" --password-stdin
-          skopeo copy --preserve-digests "oci-archive:/tmp/ecm-$ARCH.oci.tar" "docker://$image:$CANDIDATE_TAG-$ARCH"
-          actual=$(skopeo inspect --format '{{.Digest}}' "docker://$image:$CANDIDATE_TAG-$ARCH")
-          test "$actual" = "$DIGEST" || { echo "::error::$image:$CANDIDATE_TAG-$ARCH stores $actual, the checked candidate is $DIGEST"; exit 1; }
+          skopeo copy --preserve-digests --digestfile /tmp/pushed.digest \
+            "oci-archive:/tmp/ecm-$ARCH.oci.tar" "docker://$image:$CANDIDATE_TAG-$ARCH"
+          copied=$(cat /tmp/pushed.digest)
+          test "$copied" = "$DIGEST" || fail "skopeo copied $copied, the checked candidate is $DIGEST"
+          actual=$(registry_digest "$image:$CANDIDATE_TAG-$ARCH")
+          test "$actual" = "$DIGEST" || fail "$image:$CANDIDATE_TAG-$ARCH stores $actual, the checked candidate is $DIGEST"
           echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
           echo "- pushed: \`$image:$CANDIDATE_TAG-$ARCH\` = \`$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
-
 
   build-arm64:
     name: Build, check and push candidate (ARM64)
@@ -285,22 +320,24 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - name: Check the tree's version
+      - name: Check the tree's version and the tools
         run: |
           set -euo pipefail
           version=$(jq -r '.version' frontend/package.json)
           test "$version" = "$RELEASE_VERSION" || { echo "::error::frontend/package.json says $version, expected $RELEASE_VERSION"; exit 1; }
+          skopeo --version
+          jq --version
       - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
       - name: Build the candidate into an OCI archive
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
         with:
           context: .
-          platforms: linux/arm64
+          platforms: linux/${{ env.ARCH }}
           pull: true
           no-cache: true
           provenance: false
           sbom: false
-          outputs: type=oci,dest=/tmp/ecm-arm64.oci.tar
+          outputs: type=oci,dest=/tmp/ecm-${{ env.ARCH }}.oci.tar
           build-args: |
             GIT_COMMIT=${{ github.sha }}
             ECM_VERSION=${{ env.RELEASE_VERSION }}
@@ -310,9 +347,10 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I .github/rebuild/check_image.py self-test
-          digest=$(python3 -I .github/rebuild/check_image.py oci-digest "/tmp/ecm-$ARCH.oci.tar")
+          # Reads index.json and re-hashes the manifest blob it names.
+          digest=$(python3 -I .github/rebuild/check_image.py oci-digest "/tmp/ecm-$ARCH.oci.tar" --platform "linux/$ARCH")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::malformed candidate digest '$digest'"; exit 1; }
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          skopeo --version
           skopeo copy "oci-archive:/tmp/ecm-$ARCH.oci.tar" "docker-archive:/tmp/ecm-$ARCH.docker.tar:zz-rebuild-candidate:$ARCH"
           docker load --input "/tmp/ecm-$ARCH.docker.tar"
           docker image inspect "zz-rebuild-candidate:$ARCH" --format '{{json .Config.Env}}' \
@@ -367,11 +405,26 @@ jobs:
           DIGEST: ${{ steps.check.outputs.digest }}
         run: |
           set -euo pipefail
+          shopt -s inherit_errexit
+          fail() { echo "::error::$*" >&2; exit 1; }
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "malformed checked digest '$DIGEST'"
+          # The digest of the manifest bytes the registry serves for $1.
+          registry_digest() {
+            local raw=/tmp/manifest-raw.json hex
+            skopeo inspect --raw "docker://$1" > "$raw" || fail "cannot read the manifest of $1"
+            test -s "$raw" || fail "empty manifest for $1"
+            hex=$(sha256sum "$raw" | cut -d' ' -f1)
+            [[ "$hex" =~ ^[0-9a-f]{64}$ ]] || fail "could not hash the manifest of $1"
+            echo "sha256:$hex"
+          }
           image="$REGISTRY/${GITHUB_REPOSITORY,,}"
           echo "$REGISTRY_AUTH" | skopeo login "$REGISTRY" --username "$GITHUB_ACTOR" --password-stdin
-          skopeo copy --preserve-digests "oci-archive:/tmp/ecm-$ARCH.oci.tar" "docker://$image:$CANDIDATE_TAG-$ARCH"
-          actual=$(skopeo inspect --format '{{.Digest}}' "docker://$image:$CANDIDATE_TAG-$ARCH")
-          test "$actual" = "$DIGEST" || { echo "::error::$image:$CANDIDATE_TAG-$ARCH stores $actual, the checked candidate is $DIGEST"; exit 1; }
+          skopeo copy --preserve-digests --digestfile /tmp/pushed.digest \
+            "oci-archive:/tmp/ecm-$ARCH.oci.tar" "docker://$image:$CANDIDATE_TAG-$ARCH"
+          copied=$(cat /tmp/pushed.digest)
+          test "$copied" = "$DIGEST" || fail "skopeo copied $copied, the checked candidate is $DIGEST"
+          actual=$(registry_digest "$image:$CANDIDATE_TAG-$ARCH")
+          test "$actual" = "$DIGEST" || fail "$image:$CANDIDATE_TAG-$ARCH stores $actual, the checked candidate is $DIGEST"
           echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
           echo "- pushed: \`$image:$CANDIDATE_TAG-$ARCH\` = \`$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
 
@@ -397,14 +450,33 @@ jobs:
           ARM64: ${{ needs.build-arm64.outputs.digest }}
         run: |
           set -euo pipefail
-          [[ "$AMD64" =~ ^sha256:[0-9a-f]{64}$ && "$ARM64" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::missing per-arch digest"; exit 1; }
+          shopt -s inherit_errexit
+          fail() { echo "::error::$*" >&2; exit 1; }
+          # The digest of the manifest bytes the registry serves for $1,
+          # cross-checked against the digest buildx reports for it.
+          registry_digest() {
+            local raw="/tmp/manifest-raw-$RANDOM.json" hex reported
+            docker buildx imagetools inspect --raw "$1" > "$raw" || fail "cannot read the manifest of $1"
+            test -s "$raw" || fail "empty manifest for $1"
+            hex=$(sha256sum "$raw" | cut -d' ' -f1)
+            [[ "$hex" =~ ^[0-9a-f]{64}$ ]] || fail "could not hash the manifest of $1"
+            reported=$(docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -r '.digest // empty')
+            test "$reported" = "sha256:$hex" || fail "$1: buildx reports '$reported', manifest bytes hash to sha256:$hex"
+            echo "sha256:$hex"
+          }
+          [[ "$AMD64" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "missing or malformed amd64 digest '$AMD64'"
+          [[ "$ARM64" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "missing or malformed arm64 digest '$ARM64'"
+          test "$AMD64" != "$ARM64" || fail "amd64 and arm64 digests are identical"
           image="$REGISTRY/${GITHUB_REPOSITORY,,}"
+          # The per-arch tags must still hold the checked digests.
+          test "$(registry_digest "$image:$CANDIDATE_TAG-amd64")" = "$AMD64" || fail "$image:$CANDIDATE_TAG-amd64 no longer holds $AMD64"
+          test "$(registry_digest "$image:$CANDIDATE_TAG-arm64")" = "$ARM64" || fail "$image:$CANDIDATE_TAG-arm64 no longer holds $ARM64"
           docker buildx imagetools create --tag "$image:$CANDIDATE_TAG" "$image@$AMD64" "$image@$ARM64"
-          index_digest=$(docker buildx imagetools inspect "$image:$CANDIDATE_TAG" --format '{{json .Manifest}}' | jq -r .digest)
-          [[ "$index_digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::could not read the index digest"; exit 1; }
-          raw=$(docker buildx imagetools inspect --raw "$image@$index_digest")
-          listed=$(jq -r '[.manifests[] | "\(.platform.os)/\(.platform.architecture)=\(.digest)"] | sort | join(" ")' <<<"$raw")
-          test "$listed" = "linux/amd64=$AMD64 linux/arm64=$ARM64" || { echo "::error::index lists $listed"; exit 1; }
+          index_digest=$(registry_digest "$image:$CANDIDATE_TAG")
+          docker buildx imagetools inspect --raw "$image@$index_digest" > /tmp/index.json
+          test "sha256:$(sha256sum /tmp/index.json | cut -d' ' -f1)" = "$index_digest" || fail "$image@$index_digest does not hash to its digest"
+          listed=$(jq -r '[.manifests[] | "\(.platform.os)/\(.platform.architecture)=\(.digest)"] | sort | join(" ")' /tmp/index.json)
+          test "$listed" = "linux/amd64=$AMD64 linux/arm64=$ARM64" || fail "index lists '$listed'"
           {
             echo "### Candidate index"
             echo "- \`$image:$CANDIDATE_TAG\` = \`$index_digest\`"
@@ -421,7 +493,7 @@ jobs:
     name: Promote the reviewed index digest
     needs: [guard]
     if: needs.guard.outputs.phase == 'promote'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
@@ -432,36 +504,57 @@ jobs:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Verify the digest is the checked candidate index, then copy it by digest
+      - name: Verify the digest is the checked candidate index, then tag it by digest
         env:
-          REGISTRY_AUTH: ${{ github.token }}
           PHASE1_SHA: ${{ needs.guard.outputs.phase1_sha }}
           CANDIDATE_TAG: ${{ needs.guard.outputs.candidate_tag }}
           INDEX_DIGEST: ${{ needs.guard.outputs.index_digest }}
         run: |
           set -euo pipefail
-          fail() { echo "::error::$*"; exit 1; }
+          shopt -s inherit_errexit
+          fail() { echo "::error::$*" >&2; exit 1; }
+          # The digest of the manifest bytes the registry serves for $1,
+          # cross-checked against the digest buildx reports for it.
+          registry_digest() {
+            local raw="/tmp/manifest-raw-$RANDOM.json" hex reported
+            docker buildx imagetools inspect --raw "$1" > "$raw" || fail "cannot read the manifest of $1"
+            test -s "$raw" || fail "empty manifest for $1"
+            hex=$(sha256sum "$raw" | cut -d' ' -f1)
+            [[ "$hex" =~ ^[0-9a-f]{64}$ ]] || fail "could not hash the manifest of $1"
+            reported=$(docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -r '.digest // empty')
+            test "$reported" = "sha256:$hex" || fail "$1: buildx reports '$reported', manifest bytes hash to sha256:$hex"
+            echo "sha256:$hex"
+          }
+          [[ "$PHASE1_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "malformed phase-1 commit '$PHASE1_SHA'"
+          [[ "$INDEX_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "malformed index digest '$INDEX_DIGEST'"
+          test "$CANDIDATE_TAG" = "rebuild-$RELEASE_VERSION-${PHASE1_SHA:0:7}" || fail "unexpected candidate tag '$CANDIDATE_TAG'"
           image="$REGISTRY/${GITHUB_REPOSITORY,,}"
 
           # The digest must be what the phase-1 run published under the
           # candidate tag; that tag is only written after both architectures
-          # passed their checks.
-          digest_of() { docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -r .digest; }
-          tagged=$(digest_of "$image:$CANDIDATE_TAG")
+          # passed their checks and were pushed under <tag>-<arch>.
+          tagged=$(registry_digest "$image:$CANDIDATE_TAG")
           test "$tagged" = "$INDEX_DIGEST" || fail "$image:$CANDIDATE_TAG is $tagged, promote.env names $INDEX_DIGEST"
-          raw=$(docker buildx imagetools inspect --raw "$image@$INDEX_DIGEST")
-          test "$(jq -r '[.manifests[].platform.architecture] | sort | join(",")' <<<"$raw")" = "amd64,arm64" || fail "index is not exactly amd64+arm64"
+          docker buildx imagetools inspect --raw "$image@$INDEX_DIGEST" > /tmp/index.json
+          test "sha256:$(sha256sum /tmp/index.json | cut -d' ' -f1)" = "$INDEX_DIGEST" || fail "$image@$INDEX_DIGEST does not hash to its digest"
+          amd64=$(registry_digest "$image:$CANDIDATE_TAG-amd64")
+          arm64=$(registry_digest "$image:$CANDIDATE_TAG-arm64")
+          listed=$(jq -r '[.manifests[] | "\(.platform.os)/\(.platform.architecture)=\(.digest)"] | sort | join(" ")' /tmp/index.json)
+          test "$listed" = "linux/amd64=$amd64 linux/arm64=$arm64" || fail "index lists '$listed', the checked per-arch candidates are amd64=$amd64 arm64=$arm64"
           for arch in amd64 arm64; do
             env_json=$(docker buildx imagetools inspect "$image@$INDEX_DIGEST" --format "{{json (index .Image \"linux/$arch\").Config.Env}}")
             jq -e --arg c "GIT_COMMIT=$PHASE1_SHA" --arg v "ECM_VERSION=$RELEASE_VERSION" 'any(.[]; . == $c) and any(.[]; . == $v)' <<<"$env_json" >/dev/null \
               || fail "linux/$arch image was not built from $PHASE1_SHA as $RELEASE_VERSION"
           done
 
-          echo "$REGISTRY_AUTH" | skopeo login "$REGISTRY" --username "$GITHUB_ACTOR" --password-stdin
+          # A single index source is tagged as-is; the check below refuses the
+          # promotion if the tag ends up on any other digest.
           for tag in $PROMOTE_TAGS; do
-            before=$(digest_of "$image:$tag" 2>/dev/null || echo "none")
-            skopeo copy --all --preserve-digests "docker://$image@$INDEX_DIGEST" "docker://$image:$tag"
-            after=$(digest_of "$image:$tag")
+            # A tag that does not exist yet reads as "none"; the inner subshell keeps
+            # fail() from ending the step here.
+            before=$( (registry_digest "$image:$tag") 2>/dev/null || echo "none")
+            docker buildx imagetools create --tag "$image:$tag" "$image@$INDEX_DIGEST"
+            after=$(registry_digest "$image:$tag")
             test "$after" = "$INDEX_DIGEST" || fail "$image:$tag now stores $after, expected $INDEX_DIGEST"
             echo "- \`$image:$tag\`: previously \`$before\`, now \`$after\`" >> "$GITHUB_STEP_SUMMARY"
           done
