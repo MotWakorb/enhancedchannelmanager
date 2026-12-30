@@ -243,6 +243,22 @@ jobs:
         if: steps.shape.outputs.kind == 'release'
         run: python scripts/release_gate_policy.py check-board authoritative-board/.beads/issues.jsonl
 
+      # The P0/P1 check above is only as current as the board it reads. A board
+      # nobody republished passes it while judging months-old state (bead
+      # enhancedchannelmanager-103my), so the board commit must also be at least
+      # as new as the dev commit being cut. That commit is the merge-base of the
+      # PR head with origin/dev (fetch-depth: 0 above fetches every branch):
+      # not the release-prep commit on top of it, which is always made after
+      # the board is published, and not github.sha, the synthetic merge ref
+      # whose committer time is the moment this run started. Board commits
+      # come from scripts/publish_board.py, which writes the Exported-From-Dev
+      # trailer this step requires.
+      - name: G1a — Board published at or after the cut point
+        if: steps.shape.outputs.kind == 'release'
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python scripts/release_gate_policy.py check-board-freshness --board-checkout authoritative-board --head-sha "$HEAD_SHA" --dev-ref origin/dev
+
       # ─── G8: SBOM committed for this release, and current ─────────────
       # `sbom/vX.Y.Z/` is an artifact of record, so the gate's job is to make
       # sure it describes THIS tree rather than merely existing. `verify`
