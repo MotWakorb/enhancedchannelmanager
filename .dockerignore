@@ -1,0 +1,30 @@
+# Build-context exclusions for the one-off clean rebuild of this release image
+# (enhancedchannelmanager-ti8zp). This release shipped without a .dockerignore;
+# the list mirrors the one on hotfix/v0.18.1-clean-image.
+#
+# Everything listed here is either regenerated inside the image (node_modules,
+# dist, virtualenvs) or is not part of the application (VCS metadata, caches,
+# test artifacts).
+#
+# backend/tests is the one exclusion inside a directory the Dockerfile copies
+# (`COPY backend/ ./`). The application never imports it at runtime, and no CI
+# job runs tests inside the image (the normalization canary, the only script
+# that imports tests.fixtures, runs from a checkout), so shipping it only
+# shipped fixture data (enhancedchannelmanager-9naez, -9w61z).
+backend/tests
+.git
+.gitignore
+**/node_modules
+**/.venv
+**/venv
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+frontend/dist
+frontend/coverage
+frontend/playwright-report
+frontend/test-results
+.beads
+.vite-temp

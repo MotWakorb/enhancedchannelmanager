@@ -285,7 +285,7 @@ describe('StatsTab — Active Channels provider badge (bd-gy5nd)', () => {
         stream_name: 'TSN 5',
         m3u_account_id: 6,
         provider_name: 'Infinity TV',
-        provider_hostname: 'infinity.gives',
+        provider_hostname: 'provider.example.invalid',
         stream_id: 555,
       }),
     );
@@ -310,8 +310,8 @@ describe('StatsTab — Active Channels provider badge (bd-gy5nd)', () => {
       buildChannelStatsResponse({
         stream_name: 'TSN 5',  // Dispatcharr's stream label.
         m3u_account_id: null,  // No M3U account matched.
-        provider_name: 'infinity.gives',  // Bare hostname from URL.
-        provider_hostname: 'infinity.gives',
+        provider_name: 'provider.example.invalid',  // Bare hostname from URL.
+        provider_hostname: 'provider.example.invalid',
       }),
     );
 
@@ -321,7 +321,7 @@ describe('StatsTab — Active Channels provider badge (bd-gy5nd)', () => {
       // Badge shows the bare hostname as the bracketed provider
       // prefix — the PO's exact "provider should not be Unknown"
       // contract.
-      expect(screen.getByText('[infinity.gives] - TSN 5')).toBeInTheDocument();
+      expect(screen.getByText('[provider.example.invalid] - TSN 5')).toBeInTheDocument();
     });
   });
 
@@ -334,7 +334,7 @@ describe('StatsTab — Active Channels provider badge (bd-gy5nd)', () => {
         stream_name: 'Discovery',
         m3u_account_id: 6,
         provider_name: 'Infinity TV',
-        provider_hostname: 'infinity.gives',
+        provider_hostname: 'provider.example.invalid',
         stream_id: 200,
       }),
     );
