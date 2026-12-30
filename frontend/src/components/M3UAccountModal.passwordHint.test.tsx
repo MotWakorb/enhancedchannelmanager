@@ -36,7 +36,7 @@ function xcAccount(password: string | null): M3UAccount {
   return {
     id: 7,
     name: 'Infinity',
-    server_url: 'https://infinity.gives',
+    server_url: 'https://provider.example.invalid',
     file_path: null,
     server_group: null,
     max_streams: 0,

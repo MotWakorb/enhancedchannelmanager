@@ -377,7 +377,7 @@ class ProviderResolution(NamedTuple):
     and ``hostname``) populate from the bd-gy5nd URL-hostname-match
     path, which derives provider identity from the ``url`` field on the
     ``/proxy/ts/status`` snapshot — independent of stream-id
-    resolution, so a channel can carry ``hostname="infinity.gives"``
+    resolution, so a channel can carry ``hostname="provider.example.invalid"``
     even when ``stream_id``/``stream_name`` are NULL.
 
     * ``provider_id`` — the M3U-account id of the stream's upstream
@@ -394,7 +394,7 @@ class ProviderResolution(NamedTuple):
     * ``provider_name`` (bd-gy5nd) — operator-visible provider label.
       The M3U account ``name`` when the URL hostname matched one of
       Dispatcharr's configured M3U accounts; the bare hostname (e.g.
-      ``"infinity.gives"``) when the URL parses but no M3U match
+      ``"provider.example.invalid"``) when the URL parses but no M3U match
       exists; NULL when the URL itself is unparsable or absent.
     * ``hostname`` (bd-gy5nd) — the bare hostname parsed from the
       active stream URL. Populated whenever the URL parses to a
@@ -532,7 +532,7 @@ def _match_provider_from_url(
             # bare hostname so the operator always sees something concrete.
             return (provider_id, provider_name or hostname, hostname)
     # URL parsed but no M3U account hostname matched. Surface the bare
-    # hostname so the frontend renders ``infinity.gives`` instead of
+    # hostname so the frontend renders ``provider.example.invalid`` instead of
     # "Unknown" — the upstream provider is identified even when the
     # operator hasn't configured an M3U account for it.
     return (None, hostname, hostname)
@@ -782,7 +782,7 @@ async def resolve_active_channel_streams(
       ``/proxy/ts/status``. Resolved first when present; absence
       triggers the URL-derived fallbacks below.
     * ``url`` (str | None) — Active stream URL (e.g.
-      ``https://infinity.gives/live/.../<id>.ts``). Used for both the
+      ``https://provider.example.invalid/live/.../<id>.ts``). Used for both the
       URL-derived stream-id parse (bd-kbgey) and the bd-gy5nd URL
       hostname match against configured M3U accounts.
 
@@ -807,7 +807,7 @@ async def resolve_active_channel_streams(
        attributes the stream, derive provider identity from the URL
        hostname directly: match against each configured M3U account's
        ``server_url`` hostname; on no M3U match, surface the bare
-       hostname as the provider name so operators see ``infinity.gives``
+       hostname as the provider name so operators see ``provider.example.invalid``
        instead of "Unknown".
 
     The bd-5g7kx channel-streams fallback (which called
