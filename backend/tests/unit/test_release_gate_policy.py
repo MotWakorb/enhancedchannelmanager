@@ -427,3 +427,175 @@ def test_g1b_blocks_gating_alert_on_later_page_among_quality_alerts(
     assert "G1b FAIL: 1 open HIGH/CRITICAL CodeQL alert" in result.stdout
     assert f"Alert #205 ({severity}, py/example)" in result.stdout
     assert "G1b PASS" not in result.stdout
+
+
+# ─── G1a board freshness (bead enhancedchannelmanager-103my) ──────────────
+
+FRESH_GIT_ENV = {
+    "GIT_AUTHOR_NAME": "Test Author",
+    "GIT_AUTHOR_EMAIL": "author@example.invalid",
+    "GIT_COMMITTER_NAME": "Test Committer",
+    "GIT_COMMITTER_EMAIL": "committer@example.invalid",
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+}
+
+
+def _git_at(cwd: Path, when: int | None, *args: str) -> str:
+    env = os.environ | FRESH_GIT_ENV
+    if when is not None:
+        env = env | {
+            "GIT_AUTHOR_DATE": f"{when} +0000",
+            "GIT_COMMITTER_DATE": f"{when} +0000",
+        }
+    return subprocess.run(
+        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True, env=env
+    ).stdout.strip()
+
+
+DEV_TIME = 1_800_000_000
+RELEASE_TIME = DEV_TIME + 3_600
+
+
+@pytest.fixture
+def cut_repo(tmp_path):
+    """dev commit at DEV_TIME; release/vX commit on top at RELEASE_TIME."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git_at(repo, None, "init", "-q", "-b", "dev")
+    (repo / "f").write_text("a")
+    _git_at(repo, DEV_TIME - 100, "add", "f")
+    _git_at(repo, DEV_TIME - 100, "commit", "-q", "-m", "older")
+    (repo / "f").write_text("b")
+    _git_at(repo, DEV_TIME, "commit", "-q", "-am", "dev cut point")
+    dev_sha = _git_at(repo, None, "rev-parse", "HEAD")
+    _git_at(repo, None, "checkout", "-q", "-b", "release/v9.9.9")
+    (repo / "f").write_text("c")
+    _git_at(repo, RELEASE_TIME, "commit", "-q", "-am", "Release v9.9.9")
+    head_sha = _git_at(repo, None, "rev-parse", "HEAD")
+    _git_at(repo, None, "update-ref", "refs/remotes/origin/dev", dev_sha)
+    return {"repo": repo, "dev": dev_sha, "head": head_sha}
+
+
+def _board_checkout(tmp_path: Path, when: int, message: str) -> Path:
+    board = tmp_path / "board"
+    board.mkdir()
+    _git_at(board, None, "init", "-q", "-b", "beads")
+    (board / ".beads").mkdir()
+    (board / ".beads" / "issues.jsonl").write_text("{}\n")
+    _git_at(board, when, "add", ".beads")
+    _git_at(board, when, "commit", "-q", "-m", message)
+    return board
+
+
+def _freshness(policy, cut_repo, board):
+    return policy.main(
+        [
+            "check-board-freshness",
+            "--board-checkout",
+            str(board),
+            "--repo",
+            str(cut_repo["repo"]),
+            "--head-sha",
+            cut_repo["head"],
+            "--dev-ref",
+            "origin/dev",
+        ]
+    )
+
+
+@pytest.mark.parametrize("offset", [0, 60])
+def test_board_exported_at_or_after_cut_point_is_fresh(
+    policy, tmp_path, cut_repo, capsys, offset
+):
+    board = _board_checkout(
+        tmp_path,
+        DEV_TIME + offset,
+        f"Publish board\n\nExported-From-Dev: {cut_repo['dev']}\n",
+    )
+    assert _freshness(policy, cut_repo, board) == 0
+    out = capsys.readouterr().out
+    assert "G1a PASS" in out
+    assert cut_repo["dev"] in out
+
+
+def test_board_committed_before_cut_point_is_stale(policy, tmp_path, cut_repo, capsys):
+    board = _board_checkout(
+        tmp_path,
+        DEV_TIME - 1,
+        f"Publish board\n\nExported-From-Dev: {cut_repo['dev']}\n",
+    )
+    assert _freshness(policy, cut_repo, board) == 1
+    assert "G1a FAIL" in capsys.readouterr().err
+
+
+def test_cut_point_is_merge_base_not_release_prep_commit(policy, tmp_path, cut_repo):
+    # Published after the dev cut point but before the release-prep commit:
+    # fresh, because the board is judged against the dev commit being cut.
+    board = _board_checkout(
+        tmp_path,
+        RELEASE_TIME - 1,
+        f"Publish board\n\nExported-From-Dev: {cut_repo['dev']}\n",
+    )
+    assert _freshness(policy, cut_repo, board) == 0
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Publish board\n",
+        "Publish board\n\nExported-From-Dev: not-a-sha\n",
+        "Publish board\n\nExported-From-Dev: " + "a" * 39 + "\n",
+    ],
+)
+def test_missing_or_malformed_trailer_fails(policy, tmp_path, cut_repo, capsys, message):
+    board = _board_checkout(tmp_path, RELEASE_TIME + 10, message)
+    assert _freshness(policy, cut_repo, board) == 1
+    assert "Exported-From-Dev" in capsys.readouterr().err
+
+
+def test_two_trailers_fail(policy, tmp_path, cut_repo):
+    board = _board_checkout(
+        tmp_path,
+        RELEASE_TIME + 10,
+        "Publish board\n\nExported-From-Dev: "
+        + "a" * 40
+        + "\nExported-From-Dev: "
+        + "b" * 40
+        + "\n",
+    )
+    assert _freshness(policy, cut_repo, board) == 1
+
+
+def test_unresolvable_dev_ref_fails_closed(policy, tmp_path, cut_repo, capsys):
+    board = _board_checkout(
+        tmp_path, RELEASE_TIME + 10, f"Publish\n\nExported-From-Dev: {cut_repo['dev']}\n"
+    )
+    code = policy.main(
+        [
+            "check-board-freshness",
+            "--board-checkout",
+            str(board),
+            "--repo",
+            str(cut_repo["repo"]),
+            "--head-sha",
+            cut_repo["head"],
+            "--dev-ref",
+            "origin/no-such-branch",
+        ]
+    )
+    assert code == 2
+    assert "POLICY INPUT FAIL" in capsys.readouterr().err
+
+
+def test_workflow_runs_freshness_against_pr_head_not_merge_ref():
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["release-cut-gate"]["steps"]
+    step = next(s for s in steps if "check-board-freshness" in s.get("run", ""))
+    assert step["if"] == "steps.shape.outputs.kind == 'release'"
+    assert step["env"]["HEAD_SHA"] == "${{ github.event.pull_request.head.sha }}"
+    assert "--board-checkout authoritative-board" in step["run"]
+    assert "--dev-ref origin/dev" in step["run"]
+    assert "github.sha" not in step["run"]
+    # The existing P0/P1 check is kept alongside it.
+    assert any("check-board authoritative-board" in s.get("run", "") for s in steps)

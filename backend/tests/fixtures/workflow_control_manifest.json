@@ -582,6 +582,17 @@
         9,
         "if"
       ],
+      "value": "steps.shape.outputs.kind == 'release'"
+    },
+    {
+      "file": "release-cut-gate.yml",
+      "path": [
+        "jobs",
+        "release-cut-gate",
+        "steps",
+        10,
+        "if"
+      ],
       "value": "always()"
     },
     {

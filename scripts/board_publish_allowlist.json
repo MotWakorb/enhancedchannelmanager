@@ -1,0 +1,42 @@
+{
+  "_comment": "Reviewed detect-secrets hits that scripts/publish_board.py lets through. Each entry admits exactly one (bead, detector type, hashed secret) triple, so the same value in another bead, or any new value, still refuses the publish. hashed_secret is detect-secrets' own SHA-1 of the matched text; every value admitted here is a public placeholder or checksum that is already on the public beads branch in plaintext. Never add an entry for a real credential: scrub the bead instead. Reviewed for beads enhancedchannelmanager-c0tw8 and enhancedchannelmanager-103my, 2026-12-30.",
+  "detect_secrets_version": "1.5.0",
+  "entries": [
+    {
+      "bead": "enhancedchannelmanager-2owpi",
+      "type": "AWS Access Key",
+      "hashed_secret": "25910f981e85ca04baf359199dd0bd4a3ae738b6",
+      "reason": "The AWS documentation example access key, quoted as the only AKIA string in the repository's tests."
+    },
+    {
+      "bead": "enhancedchannelmanager-9kwzp.2",
+      "type": "Secret Keyword",
+      "hashed_secret": "959600349bf4b5de196fe1be43c8bde8c5f59e4a",
+      "reason": "An ATTACKER-prefixed placeholder API key in an attack write-up, not a credential."
+    },
+    {
+      "bead": "enhancedchannelmanager-0m06f.10",
+      "type": "Hex High Entropy String",
+      "hashed_secret": "043b26ec3254c609b21f9500040ecf7dfb8fd3a9",
+      "reason": "A roster SHA-256 checksum recorded in bead metadata; a content hash, not a secret."
+    },
+    {
+      "bead": "enhancedchannelmanager-0m06f.10",
+      "type": "Hex High Entropy String",
+      "hashed_secret": "c76df8254f6d6fed17e32ee299ae918588423b59",
+      "reason": "A second roster SHA-256 checksum in the same bead's metadata; a content hash, not a secret."
+    },
+    {
+      "bead": "enhancedchannelmanager-f88y3.26",
+      "type": "Basic Auth Credentials",
+      "hashed_secret": "1a91d62f7ca67399625a4368a6ab5d4a3baa6073",
+      "reason": "A made-up userinfo URL in a regex test case (fake login on a placeholder host)."
+    },
+    {
+      "bead": "enhancedchannelmanager-mqxyj",
+      "type": "Basic Auth Credentials",
+      "hashed_secret": "bd4a5e933048d0adfdb9e3fe7ee21d7cf597ba93",
+      "reason": "A made-up userinfo URL on an example.com media host in a redaction write-up."
+    }
+  ]
+}

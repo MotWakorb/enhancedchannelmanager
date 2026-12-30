@@ -614,6 +614,7 @@ gh api repos/:owner/:repo/code-scanning/alerts --paginate \
                                                    # G1b: must be 0 (or each formally waived)
 gh pr list --base main --state open --json number,title
                                                    # G7: must be empty (or only a hotfix PR with priority)
+python scripts/publish_board.py                    # G1a: publish the scrubbed board (see "Publishing the bead board")
 
 # 1. Cut the release branch from the chosen dev SHA
 git fetch origin
@@ -719,7 +720,7 @@ All eight items must pass before the release-cut PR can merge. Copy-paste this b
 
 | # | Gate | Enforcement | Cites |
 |---|---|---|---|
-| G1a | **Zero unresolved P0/P1 bugs in the current authoritative board** (all scopes and every unresolved status) | Mechanical: `Release Cut Gate` reads the export on the dedicated remote `beads` branch and `scripts/release_gate_policy.py` includes `open`, `in_progress`, `blocked`, and `deferred`. Missing, empty, malformed, or unknown-status input fails closed. PR-description justification remains reviewer-authorized. | `bd-vgm4l`; `bd-3d0tv`; `enhancedchannelmanager-04c0u.11` |
+| G1a | **Zero unresolved P0/P1 bugs in the current authoritative board** (all scopes and every unresolved status), **and that board is no older than the cut** | Mechanical: `Release Cut Gate` reads the export on the dedicated remote `beads` branch and `scripts/release_gate_policy.py` includes `open`, `in_progress`, `blocked`, and `deferred`. Missing, empty, malformed, or unknown-status input fails closed. A second step (`check-board-freshness`) fails unless the `beads` tip carries exactly one `Exported-From-Dev: <sha>` trailer and was committed at or after the dev commit being cut (the merge-base of the PR head with `origin/dev`). PR-description justification remains reviewer-authorized. | `bd-vgm4l`; `bd-3d0tv`; `enhancedchannelmanager-04c0u.11`; `enhancedchannelmanager-103my` |
 | G1b | **Zero open HIGH/CRITICAL security findings not formally waived** (GitHub Security tab + active advisories). This is distinct from G1a, so a mis-triaged finding cannot slip through "the bug board is clean" | Mechanical: `Release Cut Gate` workflow queries `code-scanning/alerts?state=open` and fails on any HIGH/CRITICAL. Dismissed-in-Security-tab alerts have `state=dismissed` and naturally pass. PR-description cross-reference (the second half of "formally waived" semantics) is human-verified | Complement to ADR-005 gate G4; `bd-3d0tv` automation |
 | G2 | `Backend Tests` green on the release branch | Branch protection required check | Existing `bd-8w33i` |
 | G3 | `Frontend Tests` green on the release branch | Branch protection required check | Existing `bd-8w33i` |
@@ -728,6 +729,56 @@ All eight items must pass before the release-cut PR can merge. Copy-paste this b
 | G6 | Version updated in `frontend/package.json` from the current `0.A.B-NNNN` dev build to the target release version `X.Y.Z`. The target is not necessarily `A.B` with the suffix stripped: a minor or patch bump is permitted (e.g., current dev tip `0.16.0-0041` → release `0.17.0`), but it must match the release-branch name (`release/vX.Y.Z`) | Mechanical: `Release Cut Gate` workflow extracts version from branch name and asserts `jq -r .version frontend/package.json` returns the same string | `shipping.md` §Increment the Version; `bd-3d0tv` automation |
 | G7 | **No other release-cut or hotfix PR targeting `main` is open at merge time.** If a hotfix PR and a release-cut PR contend simultaneously, the **hotfix has priority**: the release-cut PR rebases on the merged hotfix and re-runs the gate. Prevents live-lock during an incident. | Mechanical at PR-open/sync (steady-state catch): `Release Cut Gate` workflow lists open PRs against `main` and fails on any other release/hotfix branch. The merge-time race window between the last sync and the merge click is still author/reviewer-verified | PR #82 root cause; `bd-3d0tv` automation |
 | G8 | **`sbom/vX.Y.Z/` is committed and describes this tree.** Two SPDX 2.3 documents (`ecm`, `mcp`) plus an index recording the SHA-256 of every manifest they were derived from | Mechanical: `Release Cut Gate` runs `scripts/generate_sbom.py verify --version X.Y.Z`, which regenerates both documents from the release branch and byte-compares. A dependency bumped without regenerating, a hand-edited document, a deleted document, an extra file, and a wrong-version directory each fail; every one is red-proven in `backend/tests/unit/test_generate_sbom.py` | `sbom/README.md`; bead `enhancedchannelmanager-3t0ht` |
+
+#### Publishing the bead board
+
+G1a reads `.beads/issues.jsonl` from the remote `beads` branch, and nothing else
+writes that branch: `bd sync` is gone. Publish it with `scripts/publish_board.py`
+before every cut (step 0), after the dev commit you are cutting has merged. The
+branch is public and permanent, so the script refuses to publish anything a scan
+objects to:
+
+1. It fetches `origin/dev` and `origin/beads`, then runs `bd export`.
+2. **Deny-list scan.** Every value in the deny-list is matched in the export
+   case-insensitively as plaintext, and its SHA-256 is matched against every run
+   of 8 or more hex digits, so a published fingerprint of a short secret is
+   caught as well as the secret itself.
+3. **detect-secrets 1.5.0**, exactly. A hit is refused unless
+   `scripts/board_publish_allowlist.json` names the same bead, detector type and
+   hashed secret, so a new hit always fails. Only add an entry after reading the
+   hit and confirming it is a public placeholder or checksum already on the
+   board; never allow-list a real credential, scrub the bead instead. Get a
+   hit's `hashed_secret` by running detect-secrets on the export yourself; the
+   script deliberately does not print it.
+4. It commits only `.beads/issues.jsonl` on top of `origin/beads` with an
+   `Exported-From-Dev: <full origin/dev sha>` trailer, pushes without force,
+   re-fetches, and requires the remote blob to equal the export.
+5. It runs `release_gate_policy.py check-board` on the published file.
+
+Findings are reported as bead id, field and deny-list line number, never the
+value. Scrub the named beads (`bd update`) and re-run. `--dry-run` does
+everything except the push.
+
+**Where the deny-list lives.** `~/.config/ecm/board-denylist` on the machine
+that publishes, or the path in `ECM_BOARD_DENYLIST`. It holds one known real
+identifier per line (provider usernames, hosts, passwords that have leaked or
+could); `#` lines are comments. It must stay **outside the repository**:
+committing it would publish the values it protects, and the script refuses a
+deny-list inside the work tree. A missing or empty deny-list refuses the run.
+Add to it whenever a real identifier is found anywhere it should not be.
+
+**detect-secrets.** The script runs `<python> -m detect_secrets`, where
+`<python>` is `--detect-secrets-python`, else `ECM_DETECT_SECRETS_PYTHON`, else
+`~/.cache/ecm/detect-secrets-1.5.0/bin/python`. Pass
+`--bootstrap-detect-secrets` once to create that venv. Any version other than
+1.5.0 refuses the run, because the allow-list was reviewed against it.
+
+**Freshness.** `Release Cut Gate` fails G1a when the `beads` tip has no single
+`Exported-From-Dev` trailer, or was committed before the dev commit being cut.
+That commit is the merge-base of the PR head with `origin/dev`: not the
+release-prep commit (always made after the board is published) and not the PR
+merge ref (whose time is the moment the check ran). If the gate reports a stale
+board, republish and re-run the check.
 
 #### G8 coverage — read this before quoting an SBOM to anyone
 
