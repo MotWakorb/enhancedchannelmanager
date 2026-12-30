@@ -628,6 +628,56 @@ NON_ADMIN_LOGIN_NOTICE_SYNC_EXCLUSION_ROLLBACK_REFUSAL_AND_LOCKED_STREAM_PROFILE
 )
 
 
+BOARD_PUBLISH_SCAN_AND_PR_SCAN_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_board_publish_scan_and_pr_scan(manifest):
+    key = "board_publish_scan_and_pr_scan"
+    update = manifest[key]
+    assert update["base_commit"] == "13f5a765a3fb82fdc61f2f4c610b50460be52379"
+    assert update["beads"] == [
+        "enhancedchannelmanager-c0tw8",
+        "enhancedchannelmanager-103my",
+        "enhancedchannelmanager-f4ohc",
+    ]
+    assert update["version"] == "0.19.0-0003"
+    assert update["previous_manifest_sha256"] == (
+        "11c4589338d40432e00d00117bb11cc32aab2c9c29d979a6d81bd99ba25ad2b9"
+    )
+    assert update["added_files"] == []
+    assert "changed_adaptation_reasons" not in update
+    assert (
+        set(update["changed_files"])
+        == BOARD_PUBLISH_SCAN_AND_PR_SCAN_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1311
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_board_publish_scan_and_pr_scan_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_board_publish_scan_and_pr_scan(manifest)
+    result = verifier.verify(ROOT, manifest)
+    key = "board_publish_scan_and_pr_scan"
+    assert result[key] == manifest[key]
+
+
 PROVIDER_HOSTNAME_COMMENT_SCRUB_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS) | {
     "backend/bandwidth_tracker.py",
     "backend/routers/stats.py",
@@ -639,6 +689,7 @@ PROVIDER_HOSTNAME_COMMENT_SCRUB_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS) |
 
 
 def _before_provider_hostname_comment_scrub(manifest):
+    manifest = _before_board_publish_scan_and_pr_scan(manifest)
     key = "provider_hostname_comment_scrub"
     update = manifest[key]
     assert update["base_commit"] == "9f7bd1e938ebcbf3202d2ca311dba680c335c8fa"

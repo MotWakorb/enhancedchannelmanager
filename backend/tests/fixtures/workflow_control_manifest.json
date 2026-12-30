@@ -582,6 +582,17 @@
         9,
         "if"
       ],
+      "value": "steps.shape.outputs.kind == 'release'"
+    },
+    {
+      "file": "release-cut-gate.yml",
+      "path": [
+        "jobs",
+        "release-cut-gate",
+        "steps",
+        10,
+        "if"
+      ],
       "value": "always()"
     },
     {
@@ -603,28 +614,6 @@
         "if"
       ],
       "value": "needs.detect.outputs.code_paths_changed == 'false'"
-    },
-    {
-      "file": "test.yml",
-      "path": [
-        "jobs",
-        "backend",
-        "steps",
-        2,
-        "if"
-      ],
-      "value": "needs.detect.outputs.code_paths_changed != 'false' || needs.detect.outputs.docs_paths_changed != 'false'"
-    },
-    {
-      "file": "test.yml",
-      "path": [
-        "jobs",
-        "backend",
-        "steps",
-        3,
-        "if"
-      ],
-      "value": "needs.detect.outputs.code_paths_changed != 'false' || needs.detect.outputs.docs_paths_changed != 'false'"
     },
     {
       "file": "test.yml",
@@ -724,6 +713,17 @@
         "if"
       ],
       "value": "always() && needs.detect.outputs.code_paths_changed != 'false'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "backend",
+        "steps",
+        13,
+        "if"
+      ],
+      "value": "${{ !cancelled() }}"
     },
     {
       "file": "test.yml",

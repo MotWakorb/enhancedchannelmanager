@@ -38,6 +38,14 @@ The pinned base, trusted dependency installation and build inputs still matter;
 immutable candidate scans on both AMD64 and ARM64 remain blocking, and
 publication must promote those verified digests without rebuilding.
 
+`scripts/secret_scan.py` is the repository-wide secret scan (detect-secrets
+1.5.0 against `.secrets.baseline`, plus ECM's Xtream URL, numeric-password and
+webhook-token rules). It runs as the last step of `Backend Tests` on every
+change, docs-only and inert lanes included, and
+`backend/tests/security/test_f4ohc_secret_scan.py` proves its rules on planted
+made-up values. Updating the baseline or the allowlist:
+[`docs/security/secret-scanning.md`](security/secret-scanning.md).
+
 These focused contracts prove their named policy layers only. They do **not**
 establish full backend, frontend, browser, Windows-wrapper or image-gate
 completion. Full gate completion requires the unmodified gate's terminal
@@ -833,7 +841,8 @@ of trusting the aggregate.
 3. Every job whose name is a required context **always runs**, so the context
    is emitted exactly once, and gates its expensive **steps** on
    `needs.detect.outputs.code_paths_changed`. On an inert machine-state change the job
-   does a cheap no-op and passes honestly. On a docs-only change (see "The
+   runs no suite; `Backend Tests` still checks out the repository and runs
+   the secret scan (`scripts/secret_scan.py`), so it can fail there. On a docs-only change (see "The
    docs-only lane" below) `Backend Tests` runs only the doc-content tests.
 4. `docs-only-pass.yml` is deleted.
 
