@@ -36,7 +36,7 @@ function xcAccount(passwordConfigured: boolean): M3UAccount {
   return {
     id: 7,
     name: 'Infinity',
-    server_url: 'https://infinity.gives',
+    server_url: 'https://provider.example.invalid',
     file_path: null,
     server_group: null,
     max_streams: 0,
@@ -180,7 +180,7 @@ describe('M3UAccountModal — a new server URL needs the password again (bead ek
     });
   });
 
-  it.each(['https://infinity.gives', 'https://infinity.gives/', 'HTTPS://INFINITY.GIVES'])(
+  it.each(['https://provider.example.invalid', 'https://provider.example.invalid/', 'HTTPS://PROVIDER.EXAMPLE.INVALID'])(
     'the stored URL respelled as %s saves with no password',
     async (same) => {
       const api = await import('../services/api');
@@ -218,7 +218,7 @@ describe('M3UAccountModal — a new server URL needs the password again (bead ek
 
   it('a STD account switched to XtreamCodes with a stored password asks for it', async () => {
     const api = await import('../services/api');
-    const std = { ...xcAccount(true), account_type: 'STD' as const, server_url: 'https://infinity.gives/list.m3u' };
+    const std = { ...xcAccount(true), account_type: 'STD' as const, server_url: 'https://provider.example.invalid/list.m3u' };
     render(<M3UAccountModal {...BASE_PROPS} account={std} />);
 
     fireEvent.click(screen.getByLabelText('XtreamCodes'));

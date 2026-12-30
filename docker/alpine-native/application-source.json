@@ -669,7 +669,7 @@
     {
       "executable": false,
       "path": "backend/bandwidth_tracker.py",
-      "sha256": "480fb3c28890ded8cd9e403fd9308ef80c4d387d8e1daa2953f6cede08f310f5",
+      "sha256": "2d31bb78bb8e9b8d6682c17b29c5900425757fba63feaeb4e17231619bead060",
       "type": "file"
     },
     {
@@ -1200,7 +1200,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "6a6d1ac66a9232febfac2e9b2c541bf0934d1bfc50c1612399f51575b61d0199",
+      "sha256": "944f0e3f80e263807eae2cb71406ac54a95b785a5919e7a635aa508e47a71695",
       "type": "file"
     },
     {
@@ -1374,7 +1374,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "3f507d1ed2c1fb12a4a52c162eee9a18774ad191b635fb95834135a9688c7cc5",
+      "sha256": "ff4723090316f50c713f83efb14655cc804c86128c6ad03842b8782aa4bec60c",
       "type": "file"
     },
     {
@@ -1512,7 +1512,7 @@
     {
       "executable": false,
       "path": "backend/routers/stats.py",
-      "sha256": "86161a97d78d2c22f51bc8651a7aa26860a489d31743a108a0cf8eb98a110165",
+      "sha256": "0bc9c05d5de3e78dfed2144654a36f990c410b23e0d1c06fb5254f01ffbdf56b",
       "type": "file"
     },
     {
@@ -2130,7 +2130,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "7e29c8567c702ac10bf8d174d11e2497f6c92d6fd011e2432dfb47807ec96a28",
+      "sha256": "e7760efa89e9f64ee3f163c24292be7c27986b32a4cd85e7f5a8dbedd1c1a8c6",
       "type": "file"
     },
     {
@@ -3144,7 +3144,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/M3UAccountModal.passwordHint.test.tsx",
-      "sha256": "41d01bcb147d5d8203e4d6201a3bf142340348a4fc0c53ac397823e0f3bc88f1",
+      "sha256": "2a31af33bbe1d883692d96a729751e4c8ec073271074f462795d54e1f5a8f5b1",
       "type": "file"
     },
     {
@@ -5622,13 +5622,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/StatsTab.test.tsx",
-      "sha256": "bad814e079e83616c2d5b92e54cd12bb7144c62b8d2f74d9045e9c3e31a06442",
+      "sha256": "07be69e6d6c1831467e891f0fd90d01beba9c29be47d5c667803cc92d802fdff",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/tabs/StatsTab.tsx",
-      "sha256": "c8c619616ae15711dc24788d618c001036b78d65bd49253dc0f56118290a160d",
+      "sha256": "004cbf1a6d8055d9f8f14edfb503749c6277f6bfd2dbd14baf94faa0e590de38",
       "type": "file"
     },
     {
@@ -6522,7 +6522,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/index.ts",
-      "sha256": "4205426f774d25dddf280b1f6dd2fb9c15997b7edd91d4fc892219d16e9a295d",
+      "sha256": "4252fa47c44666335bb975c0d58039af069f0e368fcb92aba8d53beaf173ede7",
       "type": "file"
     },
     {
@@ -13907,5 +13907,26 @@
     "previous_manifest_sha256": "1773ccacbce66298f66f25be9b5bcc67f67bec8fcd2fdc3274cc3aca83b79439",
     "scope": "Primary-route accessibility spec routing the loads that raise error toasts (bead c4nd6; base 9496d2779, the post-release 0.19.0-0000 merge). e2e/operator-shell.spec.ts now routes the Stats Popularity, Bandwidth and Watch History loads, the Guide's EPG grid and channel profiles, and the EPG Manager's Dummy EPG profiles, and fails naming any error toast present before or during the axe scan. The spec is under e2e, so it is not inventoried. Inventoried source changes are the version touchpoints listed in changed_files (backend/main.py, backend/routers/backup.py and frontend/package.json). No inventoried file is added or removed, and no adaptation note changes. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
     "version": "0.19.0-0001"
+  },
+  "provider_hostname_comment_scrub": {
+    "added_files": [],
+    "base_commit": "9f7bd1e938ebcbf3202d2ca311dba680c335c8fa",
+    "beads": [
+      "enhancedchannelmanager-ke3nf"
+    ],
+    "changed_files": {
+      "backend/bandwidth_tracker.py": "480fb3c28890ded8cd9e403fd9308ef80c4d387d8e1daa2953f6cede08f310f5",
+      "backend/main.py": "6a6d1ac66a9232febfac2e9b2c541bf0934d1bfc50c1612399f51575b61d0199",
+      "backend/routers/backup.py": "3f507d1ed2c1fb12a4a52c162eee9a18774ad191b635fb95834135a9688c7cc5",
+      "backend/routers/stats.py": "86161a97d78d2c22f51bc8651a7aa26860a489d31743a108a0cf8eb98a110165",
+      "frontend/package.json": "7e29c8567c702ac10bf8d174d11e2497f6c92d6fd011e2432dfb47807ec96a28",
+      "frontend/src/components/M3UAccountModal.passwordHint.test.tsx": "41d01bcb147d5d8203e4d6201a3bf142340348a4fc0c53ac397823e0f3bc88f1",
+      "frontend/src/components/tabs/StatsTab.test.tsx": "bad814e079e83616c2d5b92e54cd12bb7144c62b8d2f74d9045e9c3e31a06442",
+      "frontend/src/components/tabs/StatsTab.tsx": "c8c619616ae15711dc24788d618c001036b78d65bd49253dc0f56118290a160d",
+      "frontend/src/types/index.ts": "4205426f774d25dddf280b1f6dd2fb9c15997b7edd91d4fc892219d16e9a295d"
+    },
+    "previous_manifest_sha256": "a4429fcf5ebe9981b7dd830459945506f7d5e38da56433448292b01db8943027",
+    "scope": "Scrub of the leaked provider hostname (beads ke3nf, 9w61z; base 9f7bd1e93, the 0.19.0-0001 merge). The hostname survived in code comments and frontend test sample data, outside the URLs the earlier guard scanned. Each occurrence is replaced one-for-one with provider.example.invalid: comments in backend/bandwidth_tracker.py, backend/routers/stats.py, frontend/src/components/tabs/StatsTab.tsx and frontend/src/types/index.ts, and sample values in frontend/src/components/M3UAccountModal.passwordHint.test.tsx and frontend/src/components/tabs/StatsTab.test.tsx. No behavior changes. The version touchpoints (backend/main.py, backend/routers/backup.py and frontend/package.json) move to 0.19.0-0002. The widened guard in backend/tests/security is not inventoried. No inventoried file is added or removed, and no adaptation note changes. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
+    "version": "0.19.0-0002"
   }
 }
