@@ -628,10 +628,64 @@ NON_ADMIN_LOGIN_NOTICE_SYNC_EXCLUSION_ROLLBACK_REFUSAL_AND_LOCKED_STREAM_PROFILE
 )
 
 
+PROVIDER_HOSTNAME_COMMENT_SCRUB_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS) | {
+    "backend/bandwidth_tracker.py",
+    "backend/routers/stats.py",
+    "frontend/src/components/M3UAccountModal.passwordHint.test.tsx",
+    "frontend/src/components/tabs/StatsTab.test.tsx",
+    "frontend/src/components/tabs/StatsTab.tsx",
+    "frontend/src/types/index.ts",
+}
+
+
+def _before_provider_hostname_comment_scrub(manifest):
+    key = "provider_hostname_comment_scrub"
+    update = manifest[key]
+    assert update["base_commit"] == "9f7bd1e938ebcbf3202d2ca311dba680c335c8fa"
+    assert update["beads"] == ["enhancedchannelmanager-ke3nf"]
+    assert update["version"] == "0.19.0-0002"
+    assert update["previous_manifest_sha256"] == (
+        "a4429fcf5ebe9981b7dd830459945506f7d5e38da56433448292b01db8943027"
+    )
+    assert update["added_files"] == []
+    assert "changed_adaptation_reasons" not in update
+    assert (
+        set(update["changed_files"])
+        == PROVIDER_HOSTNAME_COMMENT_SCRUB_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1311
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_provider_hostname_comment_scrub_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_provider_hostname_comment_scrub(manifest)
+    result = verifier.verify(ROOT, manifest)
+    key = "provider_hostname_comment_scrub"
+    assert result[key] == manifest[key]
+
+
 STATS_ROUTE_ERROR_TOAST_FIXTURE_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_stats_route_error_toast_fixture(manifest):
+    manifest = _before_provider_hostname_comment_scrub(manifest)
     key = "stats_route_error_toast_fixture"
     update = manifest[key]
     assert update["base_commit"] == "9496d27790359e3c9083bf8cd597568eb0068171"

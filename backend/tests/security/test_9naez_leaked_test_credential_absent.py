@@ -9,10 +9,16 @@ username and 8-digit password, was used as sample data in a CHANGELOG entry
 and in several backend test files.
 
 The fixtures now use obviously fake values. This guard keeps the leaked
-provider hostname out of every URL in the tree: each hostname written in a URL
-(``scheme://[userinfo@]host``) is lowercased, hashed and compared against the
-stored SHA-256 of the leaked one. The hostname is a provider's public domain,
-not a secret, so storing its digest reveals nothing new.
+provider hostname out of every tracked text file, in any form: inside a URL,
+in a comment, in a quoted string or as part of a longer name. Every
+domain-shaped token (two or more dot-separated labels) is lowercased, and every
+contiguous run of two or more of its labels is hashed and compared against the
+stored SHA-256 of the leaked hostname, the same matching the old-release clean
+rebuilds used (``.github/rebuild/check_image.py`` on the ``image-rebuild/*``
+tags). An earlier version of this guard looked only at URLs and so missed the
+hostname written bare in code comments (bead ke3nf). The hostname is a
+provider's public domain, not a secret, so storing its digest reveals nothing
+new.
 
 There is deliberately no password check: a hash of a short numeric secret is
 reversible by trying every candidate, so storing one in a public repository
@@ -37,23 +43,10 @@ LEAKED_HOSTNAME_SHA256S = frozenset(
     {"3f8e11a0293888fefdbfa0f9c471f9a2f5d4173deed4d3e6bded81a2e54b2cca"}
 )
 
-# Files under the reviewed release seal (backend/, frontend/ and mcp-server/
-# outside backend/tests) that still write the 9w61z hostname in a URL, with no
-# credentials. Changing them means re-sealing the release, so they are listed
-# here until that happens. The list may only shrink: the stale-entry test below
-# fails as soon as a file no longer carries the hostname.
-HOSTNAME_PENDING_RESEAL = frozenset(
-    {
-        "backend/bandwidth_tracker.py",
-        "frontend/src/components/M3UAccountModal.passwordHint.test.tsx",
-    }
-)
-
-# The host part of a URL: after ``scheme://`` and any ``userinfo@``, up to the
-# port, path, query, quote or whitespace.
-URL_HOSTNAME_TOKEN = re.compile(
-    rb"[A-Za-z][A-Za-z0-9+.-]*://(?:[^/?#@\s'\"`<>]*@)?([A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)"
-)
+# A dotted, domain-shaped token, matched in lowercased text. Every contiguous
+# run of two or more of its labels is hashed, so the hostname is found inside a
+# longer name (a subdomain, or a suffixed name) as well as on its own.
+DOMAIN_TOKEN = re.compile(rb"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+")
 
 # Used only where git is unavailable: the Alpine Python gate copies the
 # checkout into its image without ``.git``. These are the directories the build
@@ -99,13 +92,21 @@ def _tracked_files(root: Path) -> list[Path]:
     return files
 
 
+def _label_runs(token: bytes):
+    labels = token.split(b".")
+    for start in range(len(labels)):
+        for end in range(start + 2, len(labels) + 1):
+            yield b".".join(labels[start:end])
+
+
 def _matching_hostnames(
     data: bytes, digests: frozenset[str] = LEAKED_HOSTNAME_SHA256S
 ) -> set[bytes]:
     return {
-        host
-        for host in {match.lower() for match in URL_HOSTNAME_TOKEN.findall(data)}
-        if hashlib.sha256(host).hexdigest() in digests
+        run
+        for token in set(DOMAIN_TOKEN.findall(data.lower()))
+        for run in _label_runs(token)
+        if hashlib.sha256(run).hexdigest() in digests
     }
 
 
@@ -119,31 +120,24 @@ def _text_files(root: Path):
         yield path.relative_to(root).as_posix(), data
 
 
-def _files_containing_leaked_hostname(root: Path) -> list[str]:
-    return sorted(name for name, data in _text_files(root) if _matching_hostnames(data))
+def _files_containing_leaked_hostname(
+    root: Path, digests: frozenset[str] = LEAKED_HOSTNAME_SHA256S
+) -> list[str]:
+    return sorted(name for name, data in _text_files(root) if _matching_hostnames(data, digests))
 
 
 # Marked for the docs-only lane: a pull request that changes only documentation
 # runs nothing but ``pytest -m docs_content``, and docs are where pasted sample
 # data is likeliest to come back.
 @pytest.mark.docs_content
-def test_the_leaked_provider_hostname_is_absent_from_every_url_in_the_tree():
-    found = set(_files_containing_leaked_hostname(REPO_ROOT))
+def test_the_leaked_provider_hostname_is_absent_from_every_tracked_file():
+    found = _files_containing_leaked_hostname(REPO_ROOT)
 
-    unexpected = sorted(found - HOSTNAME_PENDING_RESEAL)
     # Paths only: the message never prints the hostname.
-    assert unexpected == [], f"leaked provider hostname (bead 9w61z) found in a URL in: {unexpected}"
+    assert found == [], f"leaked provider hostname (bead 9w61z) found in: {found}"
 
 
-@pytest.mark.docs_content
-def test_the_pending_reseal_list_only_names_files_that_still_need_scrubbing():
-    found = set(_files_containing_leaked_hostname(REPO_ROOT))
-
-    stale = sorted(HOSTNAME_PENDING_RESEAL - found)
-    assert stale == [], f"no longer carry the hostname; drop them from HOSTNAME_PENDING_RESEAL: {stale}"
-
-
-def test_the_hostname_matcher_finds_a_known_host_in_urls_only():
+def test_the_hostname_matcher_finds_a_known_host_in_any_domain_shaped_token():
     """The guard is only as good as its scan, so prove the scan on known input.
 
     The real hostname is not planted here, so the matcher is checked against
@@ -153,17 +147,36 @@ def test_the_hostname_matcher_finds_a_known_host_in_urls_only():
     fake_hash = frozenset({hashlib.sha256(fake).hexdigest()})
 
     match = _matching_hostnames
+    # In a URL: case-insensitive, and tolerant of a port, userinfo and a bare host.
     assert match(b'url = "https://provider.example.invalid/live/u/p/1.ts"', fake_hash) == {fake}
-    # Case-insensitive, and tolerant of a port, userinfo and a bare host.
     assert match(b"HTTPS://Provider.Example.INVALID:8080/get.php", fake_hash) == {fake}
     assert match(b"http://user:pw@provider.example.invalid/x", fake_hash) == {fake}
     assert match(b"'https://provider.example.invalid'", fake_hash) == {fake}
-    # A different host that merely contains or extends it is not a match.
-    assert match(b"https://sub.provider.example.invalid/x", fake_hash) == set()
-    assert match(b"https://provider.example.invalid.evil/x", fake_hash) == set()
-    # Outside a URL the hostname is not scanned.
-    assert match(b"hostname = provider.example.invalid", fake_hash) == set()
+    # Outside a URL: a comment, a reST literal, a quoted string, a log line.
+    assert match(b"# shows ``provider.example.invalid`` instead of Unknown", fake_hash) == {fake}
+    assert match(b'hostname="provider.example.invalid"', fake_hash) == {fake}
+    assert match(b"[PROVIDER.EXAMPLE.INVALID] - TSN 5", fake_hash) == {fake}
+    # Inside a longer name: a subdomain, a suffixed name, a sentence's full stop.
+    assert match(b"https://sub.provider.example.invalid/x", fake_hash) == {fake}
+    assert match(b"cdn.provider.example.invalid.evil", fake_hash) == {fake}
+    assert match(b"seen on provider.example.invalid.", fake_hash) == {fake}
+    # A label that merely contains one of its labels is a different host.
+    assert match(b"myprovider.example.invalid", fake_hash) == set()
+    assert match(b"my-provider.example.invalid", fake_hash) == set()
+    assert match(b"provider.example.invalidx", fake_hash) == set()
+    assert match(b"provider example invalid", fake_hash) == set()
+    # The real digest does not match the fake host.
     assert match(b"https://provider.example.invalid/x") == set()
+
+
+def test_the_scan_reports_a_planted_non_url_occurrence_by_path(tmp_path):
+    """End to end over a tree: a bare hostname in a comment is reported, by path only."""
+    fake_hash = frozenset({hashlib.sha256(b"provider.example.invalid").hexdigest()})
+    (tmp_path / "backend").mkdir()
+    (tmp_path / "backend" / "clean.py").write_text("# nothing to see at other.example.invalid\n")
+    (tmp_path / "backend" / "leaky.py").write_text("# renders ``provider.example.invalid`` here\n")
+
+    assert _files_containing_leaked_hostname(tmp_path, fake_hash) == ["backend/leaky.py"]
 
 
 def test_the_walk_fallback_covers_files_when_git_is_absent(tmp_path):

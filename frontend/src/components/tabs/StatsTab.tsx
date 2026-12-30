@@ -1082,7 +1082,7 @@ export function StatsTab({ canStopPlayback = true }: StatsTabProps = {}) {
               // bd-gy5nd: backend also surfaces ``provider_name`` —
               // the M3U source name when the URL hostname matched a
               // configured M3U account, or the bare URL hostname
-              // (e.g. ``"infinity.gives"``) when no M3U match exists.
+              // (e.g. ``"provider.example.invalid"``) when no M3U match exists.
               // Prefer the backend-derived ``provider_name`` so the
               // PO sees the actual upstream provider on the badge
               // instead of "Unknown". Fall back to the side-load

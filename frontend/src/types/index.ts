@@ -547,7 +547,7 @@ export interface ChannelStats {
 
   // bd-gy5nd: backend-derived operator-visible provider label. The M3U
   // source ``name`` when the URL hostname matched a configured M3U
-  // account, OR the bare URL hostname (e.g. ``"infinity.gives"``) when
+  // account, OR the bare URL hostname (e.g. ``"provider.example.invalid"``) when
   // no M3U account match exists. ``null`` only when the active URL
   // itself is absent/unparsable. The Stats Tab badge prefers this
   // string over the side-load ``m3uAccounts`` lookup so the PO sees
