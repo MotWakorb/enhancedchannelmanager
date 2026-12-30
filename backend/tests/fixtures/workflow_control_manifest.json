@@ -610,28 +610,6 @@
         "jobs",
         "backend",
         "steps",
-        2,
-        "if"
-      ],
-      "value": "needs.detect.outputs.code_paths_changed != 'false' || needs.detect.outputs.docs_paths_changed != 'false'"
-    },
-    {
-      "file": "test.yml",
-      "path": [
-        "jobs",
-        "backend",
-        "steps",
-        3,
-        "if"
-      ],
-      "value": "needs.detect.outputs.code_paths_changed != 'false' || needs.detect.outputs.docs_paths_changed != 'false'"
-    },
-    {
-      "file": "test.yml",
-      "path": [
-        "jobs",
-        "backend",
-        "steps",
         4,
         "if"
       ],
@@ -724,6 +702,17 @@
         "if"
       ],
       "value": "always() && needs.detect.outputs.code_paths_changed != 'false'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "backend",
+        "steps",
+        13,
+        "if"
+      ],
+      "value": "${{ !cancelled() }}"
     },
     {
       "file": "test.yml",
