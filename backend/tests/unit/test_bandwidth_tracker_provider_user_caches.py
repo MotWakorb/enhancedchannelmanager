@@ -88,7 +88,7 @@ async def test_cache_hit_serves_without_calling_get_streams_by_ids():
 
     client = _client_returning([])  # would explain a miss; must not be called
     snapshot = [{"channel_uuid": "u1", "stream_id": 85796, "url": None}]
-    accounts = [{"id": 6, "name": "Infinity TV", "server_url": "https://infinity.gives/x.m3u"}]
+    accounts = [{"id": 6, "name": "Infinity TV", "server_url": "https://provider.example.invalid/x.m3u"}]
 
     result = await resolve_active_channel_streams(
         client,
@@ -222,11 +222,11 @@ async def test_url_hostname_fallback_still_runs_with_cache_present():
         {
             "channel_uuid": "u1",
             "stream_id": None,
-            "url": "https://infinity.gives/live/mot/playlist.m3u8",
+            "url": "https://provider.example.invalid/live/example-user/playlist.m3u8",
         }
     ]
     accounts = [
-        {"id": 6, "name": "Infinity TV", "server_url": "https://infinity.gives/list.m3u"}
+        {"id": 6, "name": "Infinity TV", "server_url": "https://provider.example.invalid/list.m3u"}
     ]
 
     result = await resolve_active_channel_streams(
@@ -242,7 +242,7 @@ async def test_url_hostname_fallback_still_runs_with_cache_present():
     # The bd-gy5nd URL-hostname fallback attributed the provider.
     assert result["u1"].provider_id == 6
     assert result["u1"].provider_name == "Infinity TV"
-    assert result["u1"].hostname == "infinity.gives"
+    assert result["u1"].hostname == "provider.example.invalid"
     assert result["u1"].stream_id is None  # stream-row identity stays NULL
 
 
@@ -258,11 +258,11 @@ async def test_url_hostname_fallback_runs_when_cached_miss_then_by_ids_misses():
         {
             "channel_uuid": "u1",
             "stream_id": 10,
-            "url": "https://infinity.gives/live/x/y.ts",
+            "url": "https://provider.example.invalid/live/x/y.ts",
         }
     ]
     accounts = [
-        {"id": 6, "name": "Infinity TV", "server_url": "https://infinity.gives/list.m3u"}
+        {"id": 6, "name": "Infinity TV", "server_url": "https://provider.example.invalid/list.m3u"}
     ]
 
     result = await resolve_active_channel_streams(

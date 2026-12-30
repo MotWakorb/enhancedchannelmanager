@@ -962,7 +962,7 @@ async def get_channel_stats():
                 # active URL itself is absent/unparsable). The frontend
                 # surfaces this string verbatim in the per-channel
                 # badge so the PO sees ``"Infinity TV"`` or
-                # ``"infinity.gives"`` instead of "Unknown".
+                # ``"provider.example.invalid"`` instead of "Unknown".
                 ch["provider_name"] = resolution.provider_name
                 ch["provider_hostname"] = resolution.hostname
 

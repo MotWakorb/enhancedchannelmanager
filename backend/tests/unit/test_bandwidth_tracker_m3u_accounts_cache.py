@@ -112,11 +112,11 @@ async def test_resolver_uses_passed_in_accounts_without_fetch():
         {
             "channel_uuid": "u1",
             "stream_id": None,
-            "url": "https://infinity.gives/live/85796.ts",
+            "url": "https://provider.example.invalid/live/85796.ts",
         }
     ]
     accounts = [
-        {"id": 6, "name": "Infinity TV", "server_url": "https://infinity.gives/list.m3u"}
+        {"id": 6, "name": "Infinity TV", "server_url": "https://provider.example.invalid/list.m3u"}
     ]
 
     result = await resolve_active_channel_streams(
@@ -140,7 +140,7 @@ async def test_resolver_falls_back_to_fetch_when_accounts_none():
     client = AsyncMock()
     client.get_m3u_accounts = AsyncMock(
         return_value=[
-            {"id": 6, "name": "Infinity TV", "server_url": "https://infinity.gives/x.m3u"}
+            {"id": 6, "name": "Infinity TV", "server_url": "https://provider.example.invalid/x.m3u"}
         ]
     )
 
@@ -148,7 +148,7 @@ async def test_resolver_falls_back_to_fetch_when_accounts_none():
         {
             "channel_uuid": "u1",
             "stream_id": None,
-            "url": "https://infinity.gives/live/85796.ts",
+            "url": "https://provider.example.invalid/live/85796.ts",
         }
     ]
 
@@ -175,7 +175,7 @@ async def test_resolver_empty_passed_list_degrades_to_bare_hostname():
         {
             "channel_uuid": "u1",
             "stream_id": None,
-            "url": "https://infinity.gives/live/85796.ts",
+            "url": "https://provider.example.invalid/live/85796.ts",
         }
     ]
 
@@ -187,5 +187,5 @@ async def test_resolver_empty_passed_list_degrades_to_bare_hostname():
     )
 
     client.get_m3u_accounts.assert_not_awaited()
-    assert result["u1"].provider_name == "infinity.gives"
+    assert result["u1"].provider_name == "provider.example.invalid"
     assert result["u1"].provider_id is None
