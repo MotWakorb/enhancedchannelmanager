@@ -25,7 +25,6 @@ SCRIPT = ROOT / "scripts" / "publish_board.py"
 ALLOWLIST = ROOT / "scripts" / "board_publish_allowlist.json"
 
 FAKE_USER = "example-user"
-FAKE_PASSWORD = "fake-test-password"
 FAKE_HOST = "provider.example.invalid"
 FAKE_SHORT = "00000000"
 

@@ -841,7 +841,8 @@ of trusting the aggregate.
 3. Every job whose name is a required context **always runs**, so the context
    is emitted exactly once, and gates its expensive **steps** on
    `needs.detect.outputs.code_paths_changed`. On an inert machine-state change the job
-   does a cheap no-op and passes honestly. On a docs-only change (see "The
+   runs no suite; `Backend Tests` still checks out the repository and runs
+   the secret scan (`scripts/secret_scan.py`), so it can fail there. On a docs-only change (see "The
    docs-only lane" below) `Backend Tests` runs only the doc-content tests.
 4. `docs-only-pass.yml` is deleted.
 

@@ -49,7 +49,7 @@ SCRIPTS = Path(__file__).resolve().parent
 DEFAULT_ALLOWLIST = SCRIPTS / "board_publish_allowlist.json"
 POLICY_SCRIPT = SCRIPTS / "release_gate_policy.py"
 DENYLIST_ENV = "ECM_BOARD_DENYLIST"
-DETECT_SECRETS_PYTHON_ENV = "ECM_DETECT_SECRETS_PYTHON"
+DETECTOR_PYTHON_ENV = "ECM_DETECT_SECRETS_PYTHON"
 DETECT_SECRETS_VERSION = "1.5.0"
 DEFAULT_DETECT_SECRETS_VENV = (
     Path.home() / ".cache" / "ecm" / f"detect-secrets-{DETECT_SECRETS_VERSION}"
@@ -196,7 +196,7 @@ def scan_denylist(export: Path, entries: list[DenyEntry]) -> list[DenyFinding]:
 def detect_secrets_python(explicit: str | None) -> Path:
     if explicit:
         return Path(explicit)
-    env = os.environ.get(DETECT_SECRETS_PYTHON_ENV)
+    env = os.environ.get(DETECTOR_PYTHON_ENV)
     if env:
         return Path(env)
     return DEFAULT_DETECT_SECRETS_VENV / "bin" / "python"
@@ -227,7 +227,7 @@ def run_detect_secrets(export: Path, python: Path) -> list[SecretHit]:
     except OSError as exc:
         raise PublishError(
             f"cannot run detect-secrets via {python}: {exc.strerror}. Set "
-            f"{DETECT_SECRETS_PYTHON_ENV} to a python with detect-secrets=="
+            f"{DETECTOR_PYTHON_ENV} to a python with detect-secrets=="
             f"{DETECT_SECRETS_VERSION}, or pass --bootstrap-detect-secrets."
         ) from None
     if version.returncode != 0 or version.stdout.strip() != DETECT_SECRETS_VERSION:

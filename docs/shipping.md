@@ -258,7 +258,7 @@ Re-run the `gh pr view` command above until all three conditions hold:
 
 #### What a green check actually ran
 
-All four required checks gate their real work on `scripts/classify_changed_paths.py`. Approved root machine-generated `.beads` state passes without running a suite. A docs-only change (step 3a's allowlist) runs only the doc-content tests in `Backend Tests` and the strict site build in `Docs Link Check`. Every other path runs the suites. The check name is identical in all three cases, so every required job writes one line to the run's **Summary** page saying which happened.
+All four required checks gate their real work on `scripts/classify_changed_paths.py`. Approved root machine-generated `.beads` state runs no test suite, but it is not a no-op: `Backend Tests` still checks out the repository, sets up Python and runs the repository-wide secret scan (`scripts/secret_scan.py`), and fails on a finding. A docs-only change (step 3a's allowlist) runs only the doc-content tests and the secret scan in `Backend Tests` and the strict site build in `Docs Link Check`. Every other path runs the suites, and the secret scan. The check name is identical in all three cases, so every required job writes one line to the run's **Summary** page saying which happened.
 
 Read that summary before treating a green rollup as proof the suite passed. `gh run view <run-id>` links it, or open the run in the browser.
 
