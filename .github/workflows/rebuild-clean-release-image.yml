@@ -1,0 +1,462 @@
+name: Rebuild clean release image
+
+# One-off clean rebuild of the published ECM 0.18.0 image
+# (enhancedchannelmanager-ti8zp). The original image shipped backend/tests,
+# which carried provider sample data (beads 9naez, 9w61z). This branch is the
+# v0.18.0 tag tree with that data replaced by fake values and backend/tests
+# excluded from the build context. It is not a git release: the version
+# string stays 0.18.0 and only the image tag's digest changes.
+#
+# Two phases, each started by a push to this branch and nothing else:
+#
+#   Phase 1 (build). The pushed commit must be exactly the reviewed source
+#   commit plus `.github/rebuild/source.sha` naming it: one parent, that
+#   parent is the named commit, and no other path differs. Each architecture
+#   is built natively, checked (no test files in /app, no leaked hostname or
+#   numeric provider password anywhere in the filesystem, the scrubbed files
+#   carry their fake values, `import main` works), scanned by Trivy (report
+#   only), and only then pushed by digest under rebuild-0.18.0-<sha7>-<arch>.
+#   The index is then published as rebuild-0.18.0-<sha7>. No release tag
+#   is touched.
+#
+#   Phase 2 (promote). After review, a second commit adds
+#   `.github/rebuild/promote.env` naming the phase-1 commit and the index
+#   digest. The pushed commit must be exactly that phase-1 commit plus this one
+#   file, and the phase-1 commit must still pass the phase-1 rule. The digest
+#   must be what rebuild-0.18.0-<sha7> points at, and both of its images
+#   must say they were built from the phase-1 commit. Only then is that exact
+#   index copied, digest preserved, to: 0.18.0.
+#
+# Any other push to this branch fails in the guard job before anything is
+# built or pushed. The guard reads the branch's own files, so it stops an
+# unreviewed or accidental push, not someone who edits this workflow; the
+# branch should be deleted once promotion is done.
+
+on:
+  push:
+    branches:
+      - hotfix/v0.18.0-clean-image
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rebuild-clean-release-image-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  RELEASE_VERSION: "0.18.0"
+  # The v0.18.0 tag commit. The reviewed source must descend from it.
+  RELEASE_TAG_COMMIT: ae25ad7055b21258c9df013c049caf679f17af2d
+  # Space-separated. The guard refuses any tag outside ALLOWED_PROMOTE_TAGS.
+  PROMOTE_TAGS: "0.18.0"
+  ALLOWED_PROMOTE_TAGS: "0.18.0"
+  # The release images were built with RELEASE_CHANNEL=latest.
+  RELEASE_CHANNEL: latest
+  SOURCE_PIN: .github/rebuild/source.sha
+  PROMOTE_FILE: .github/rebuild/promote.env
+
+jobs:
+  guard:
+    name: Guard (exact reviewed commit)
+    runs-on: ubuntu-latest
+    outputs:
+      phase: ${{ steps.guard.outputs.phase }}
+      phase1_sha: ${{ steps.guard.outputs.phase1_sha }}
+      candidate_tag: ${{ steps.guard.outputs.candidate_tag }}
+      index_digest: ${{ steps.guard.outputs.index_digest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the pushed commit against the pinned files
+        id: guard
+        env:
+          PUSHED_SHA: ${{ github.sha }}
+          EXPECTED_REF: refs/heads/hotfix/v0.18.0-clean-image
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+
+          test "$GITHUB_REF" = "$EXPECTED_REF" || fail "ref $GITHUB_REF is not $EXPECTED_REF"
+
+          for tag in $PROMOTE_TAGS; do
+            case " $ALLOWED_PROMOTE_TAGS " in
+              *" $tag "*) ;;
+              *) fail "promotion tag $tag is not allowed" ;;
+            esac
+            case "$tag" in
+              latest|dev|0.18|0.18-dev|"$RELEASE_VERSION-dev") fail "promotion tag $tag is never allowed here" ;;
+            esac
+          done
+
+          one_parent() {
+            local count
+            count=$(git rev-list --parents -n 1 "$1" | wc -w)
+            test "$count" -eq 2 || fail "$1 must have exactly one parent"
+          }
+
+          only_changes() {
+            # $1 base, $2 commit, $3 the single path allowed to differ
+            local changed
+            changed=$(git diff --name-only --no-renames "$1" "$2")
+            test "$changed" = "$3" || fail "$2 differs from $1 in more than $3: $(echo "$changed" | tr '\n' ' ')"
+          }
+
+          # A phase-1 commit is the reviewed source commit plus SOURCE_PIN
+          # naming it, and nothing else.
+          check_phase1_commit() {
+            local commit="$1" source
+            git cat-file -e "$commit:$SOURCE_PIN" 2>/dev/null || fail "$commit has no $SOURCE_PIN"
+            source=$(git show "$commit:$SOURCE_PIN")
+            [[ "$source" =~ ^[0-9a-f]{40}$ ]] || fail "$SOURCE_PIN must hold one 40-hex commit id and nothing else"
+            one_parent "$commit"
+            test "$(git rev-parse "$commit^")" = "$source" || fail "$commit's parent is not the pinned source $source"
+            only_changes "$source" "$commit" "$SOURCE_PIN"
+            git merge-base --is-ancestor "$RELEASE_TAG_COMMIT" "$source" || fail "pinned source $source does not descend from the release tag commit"
+            # The reviewed source never carries a pin itself, so a phase-1
+            # commit cannot be re-pinned as the source of another one.
+            if git cat-file -e "$source:$SOURCE_PIN" 2>/dev/null; then
+              fail "pinned source $source already carries $SOURCE_PIN"
+            fi
+            if git cat-file -e "$commit:$PROMOTE_FILE" 2>/dev/null; then
+              fail "phase-1 commit $commit must not carry $PROMOTE_FILE"
+            fi
+          }
+
+          if git cat-file -e "$PUSHED_SHA:$PROMOTE_FILE" 2>/dev/null; then
+            content=$(git show "$PUSHED_SHA:$PROMOTE_FILE")
+            grep -Eqx 'PHASE1_COMMIT=[0-9a-f]{40}' <<<"$(sed -n 1p <<<"$content")" || fail "line 1 of $PROMOTE_FILE must be PHASE1_COMMIT=<40-hex>"
+            grep -Eqx 'INDEX_DIGEST=sha256:[0-9a-f]{64}' <<<"$(sed -n 2p <<<"$content")" || fail "line 2 of $PROMOTE_FILE must be INDEX_DIGEST=sha256:<64-hex>"
+            test "$(wc -l <<<"$content")" -eq 2 || fail "$PROMOTE_FILE must have exactly two lines"
+            phase1=$(sed -n 1p <<<"$content" | cut -d= -f2)
+            digest=$(sed -n 2p <<<"$content" | cut -d= -f2)
+            one_parent "$PUSHED_SHA"
+            test "$(git rev-parse "$PUSHED_SHA^")" = "$phase1" || fail "promotion commit's parent is not PHASE1_COMMIT $phase1"
+            only_changes "$phase1" "$PUSHED_SHA" "$PROMOTE_FILE"
+            check_phase1_commit "$phase1"
+            {
+              echo "phase=promote"
+              echo "phase1_sha=$phase1"
+              echo "candidate_tag=rebuild-$RELEASE_VERSION-${phase1:0:7}"
+              echo "index_digest=$digest"
+            } >> "$GITHUB_OUTPUT"
+            echo "Promotion of $digest from phase-1 commit $phase1 authorized by $PUSHED_SHA."
+          else
+            check_phase1_commit "$PUSHED_SHA"
+            {
+              echo "phase=build"
+              echo "phase1_sha=$PUSHED_SHA"
+              echo "candidate_tag=rebuild-$RELEASE_VERSION-${PUSHED_SHA:0:7}"
+            } >> "$GITHUB_OUTPUT"
+            echo "Build of $PUSHED_SHA (source $(git show "$PUSHED_SHA:$SOURCE_PIN")) authorized."
+          fi
+
+  build-amd64:
+    name: Build, check and push candidate (AMD64)
+    needs: [guard]
+    if: needs.guard.outputs.phase == 'build'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    env:
+      ARCH: amd64
+      CANDIDATE_TAG: ${{ needs.guard.outputs.candidate_tag }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Check the tree's version
+        run: |
+          set -euo pipefail
+          version=$(jq -r '.version' frontend/package.json)
+          test "$version" = "$RELEASE_VERSION" || { echo "::error::frontend/package.json says $version, expected $RELEASE_VERSION"; exit 1; }
+      - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+      - name: Build the candidate into an OCI archive
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: .
+          platforms: linux/amd64
+          pull: true
+          no-cache: true
+          provenance: false
+          sbom: false
+          outputs: type=oci,dest=/tmp/ecm-amd64.oci.tar
+          build-args: |
+            GIT_COMMIT=${{ github.sha }}
+            ECM_VERSION=${{ env.RELEASE_VERSION }}
+            RELEASE_CHANNEL=${{ env.RELEASE_CHANNEL }}
+      - name: Check the candidate (self-test, no tests, no leaked values, scrub present, import)
+        id: check
+        run: |
+          set -euo pipefail
+          python3 -I .github/rebuild/check_image.py self-test
+          digest=$(python3 -I .github/rebuild/check_image.py oci-digest "/tmp/ecm-$ARCH.oci.tar")
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          skopeo --version
+          skopeo copy "oci-archive:/tmp/ecm-$ARCH.oci.tar" "docker-archive:/tmp/ecm-$ARCH.docker.tar:zz-rebuild-candidate:$ARCH"
+          docker load --input "/tmp/ecm-$ARCH.docker.tar"
+          docker image inspect "zz-rebuild-candidate:$ARCH" --format '{{json .Config.Env}}' \
+            | jq -e --arg c "GIT_COMMIT=$GITHUB_SHA" --arg v "ECM_VERSION=$RELEASE_VERSION" 'any(.[]; . == $c) and any(.[]; . == $v)' >/dev/null \
+            || { echo "::error::candidate image does not carry GIT_COMMIT=$GITHUB_SHA and ECM_VERSION=$RELEASE_VERSION"; exit 1; }
+          cid=$(docker create "zz-rebuild-candidate:$ARCH")
+          mkdir /tmp/rootfs
+          docker export "$cid" | tar -x -C /tmp/rootfs --no-same-owner --no-same-permissions
+          docker rm "$cid"
+          chmod -R u+rX /tmp/rootfs
+          python3 -I .github/rebuild/check_image.py scan /tmp/rootfs
+          docker run --rm --network none --entrypoint /opt/venv/bin/python --workdir /app \
+            -e CONFIG_DIR=/tmp/zz-config "zz-rebuild-candidate:$ARCH" -c 'import main; print("import main: ok")'
+          {
+            echo "### Candidate checks ($ARCH)"
+            echo "- digest: \`$digest\`"
+            echo "- self-test, no-tests, leak, scrub and import checks: passed"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Trivy (report only)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.1
+          input: /tmp/ecm-${{ env.ARCH }}.docker.tar
+          format: json
+          output: /tmp/trivy-${{ env.ARCH }}.json
+          exit-code: '0'
+          ignore-unfixed: false
+          vuln-type: os,library
+          scanners: vuln
+          severity: 'UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL'
+      - name: Record Trivy results
+        run: |
+          set -euo pipefail
+          {
+            echo "### Trivy ($ARCH, report only)"
+            jq -r '[.Results[]?.Vulnerabilities[]?] as $v
+              | "| severity | total | fixable |", "|---|---|---|",
+                (["CRITICAL","HIGH","MEDIUM","LOW","UNKNOWN"][] as $s
+                  | "| \($s) | \([$v[] | select(.Severity == $s)] | length) | \([$v[] | select(.Severity == $s and (.FixedVersion // "") != "")] | length) |")' \
+              "/tmp/trivy-$ARCH.json"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trivy-${{ env.ARCH }}
+          path: /tmp/trivy-${{ env.ARCH }}.json
+          retention-days: 90
+          if-no-files-found: error
+      - name: Push the checked candidate by digest
+        id: push
+        env:
+          REGISTRY_AUTH: ${{ github.token }}
+          DIGEST: ${{ steps.check.outputs.digest }}
+        run: |
+          set -euo pipefail
+          image="$REGISTRY/${GITHUB_REPOSITORY,,}"
+          echo "$REGISTRY_AUTH" | skopeo login "$REGISTRY" --username "$GITHUB_ACTOR" --password-stdin
+          skopeo copy --preserve-digests "oci-archive:/tmp/ecm-$ARCH.oci.tar" "docker://$image:$CANDIDATE_TAG-$ARCH"
+          actual=$(skopeo inspect --format '{{.Digest}}' "docker://$image:$CANDIDATE_TAG-$ARCH")
+          test "$actual" = "$DIGEST" || { echo "::error::$image:$CANDIDATE_TAG-$ARCH stores $actual, the checked candidate is $DIGEST"; exit 1; }
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+          echo "- pushed: \`$image:$CANDIDATE_TAG-$ARCH\` = \`$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
+
+
+  build-arm64:
+    name: Build, check and push candidate (ARM64)
+    needs: [guard]
+    if: needs.guard.outputs.phase == 'build'
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    env:
+      ARCH: arm64
+      CANDIDATE_TAG: ${{ needs.guard.outputs.candidate_tag }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Check the tree's version
+        run: |
+          set -euo pipefail
+          version=$(jq -r '.version' frontend/package.json)
+          test "$version" = "$RELEASE_VERSION" || { echo "::error::frontend/package.json says $version, expected $RELEASE_VERSION"; exit 1; }
+      - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+      - name: Build the candidate into an OCI archive
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: .
+          platforms: linux/arm64
+          pull: true
+          no-cache: true
+          provenance: false
+          sbom: false
+          outputs: type=oci,dest=/tmp/ecm-arm64.oci.tar
+          build-args: |
+            GIT_COMMIT=${{ github.sha }}
+            ECM_VERSION=${{ env.RELEASE_VERSION }}
+            RELEASE_CHANNEL=${{ env.RELEASE_CHANNEL }}
+      - name: Check the candidate (self-test, no tests, no leaked values, scrub present, import)
+        id: check
+        run: |
+          set -euo pipefail
+          python3 -I .github/rebuild/check_image.py self-test
+          digest=$(python3 -I .github/rebuild/check_image.py oci-digest "/tmp/ecm-$ARCH.oci.tar")
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          skopeo --version
+          skopeo copy "oci-archive:/tmp/ecm-$ARCH.oci.tar" "docker-archive:/tmp/ecm-$ARCH.docker.tar:zz-rebuild-candidate:$ARCH"
+          docker load --input "/tmp/ecm-$ARCH.docker.tar"
+          docker image inspect "zz-rebuild-candidate:$ARCH" --format '{{json .Config.Env}}' \
+            | jq -e --arg c "GIT_COMMIT=$GITHUB_SHA" --arg v "ECM_VERSION=$RELEASE_VERSION" 'any(.[]; . == $c) and any(.[]; . == $v)' >/dev/null \
+            || { echo "::error::candidate image does not carry GIT_COMMIT=$GITHUB_SHA and ECM_VERSION=$RELEASE_VERSION"; exit 1; }
+          cid=$(docker create "zz-rebuild-candidate:$ARCH")
+          mkdir /tmp/rootfs
+          docker export "$cid" | tar -x -C /tmp/rootfs --no-same-owner --no-same-permissions
+          docker rm "$cid"
+          chmod -R u+rX /tmp/rootfs
+          python3 -I .github/rebuild/check_image.py scan /tmp/rootfs
+          docker run --rm --network none --entrypoint /opt/venv/bin/python --workdir /app \
+            -e CONFIG_DIR=/tmp/zz-config "zz-rebuild-candidate:$ARCH" -c 'import main; print("import main: ok")'
+          {
+            echo "### Candidate checks ($ARCH)"
+            echo "- digest: \`$digest\`"
+            echo "- self-test, no-tests, leak, scrub and import checks: passed"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Trivy (report only)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.1
+          input: /tmp/ecm-${{ env.ARCH }}.docker.tar
+          format: json
+          output: /tmp/trivy-${{ env.ARCH }}.json
+          exit-code: '0'
+          ignore-unfixed: false
+          vuln-type: os,library
+          scanners: vuln
+          severity: 'UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL'
+      - name: Record Trivy results
+        run: |
+          set -euo pipefail
+          {
+            echo "### Trivy ($ARCH, report only)"
+            jq -r '[.Results[]?.Vulnerabilities[]?] as $v
+              | "| severity | total | fixable |", "|---|---|---|",
+                (["CRITICAL","HIGH","MEDIUM","LOW","UNKNOWN"][] as $s
+                  | "| \($s) | \([$v[] | select(.Severity == $s)] | length) | \([$v[] | select(.Severity == $s and (.FixedVersion // "") != "")] | length) |")' \
+              "/tmp/trivy-$ARCH.json"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trivy-${{ env.ARCH }}
+          path: /tmp/trivy-${{ env.ARCH }}.json
+          retention-days: 90
+          if-no-files-found: error
+      - name: Push the checked candidate by digest
+        id: push
+        env:
+          REGISTRY_AUTH: ${{ github.token }}
+          DIGEST: ${{ steps.check.outputs.digest }}
+        run: |
+          set -euo pipefail
+          image="$REGISTRY/${GITHUB_REPOSITORY,,}"
+          echo "$REGISTRY_AUTH" | skopeo login "$REGISTRY" --username "$GITHUB_ACTOR" --password-stdin
+          skopeo copy --preserve-digests "oci-archive:/tmp/ecm-$ARCH.oci.tar" "docker://$image:$CANDIDATE_TAG-$ARCH"
+          actual=$(skopeo inspect --format '{{.Digest}}' "docker://$image:$CANDIDATE_TAG-$ARCH")
+          test "$actual" = "$DIGEST" || { echo "::error::$image:$CANDIDATE_TAG-$ARCH stores $actual, the checked candidate is $DIGEST"; exit 1; }
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+          echo "- pushed: \`$image:$CANDIDATE_TAG-$ARCH\` = \`$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
+
+  index:
+    name: Publish the candidate index (non-release tag)
+    needs: [guard, build-amd64, build-arm64]
+    if: needs.guard.outputs.phase == 'build'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Create rebuild-<version>-<sha7> from the two checked digests
+        env:
+          CANDIDATE_TAG: ${{ needs.guard.outputs.candidate_tag }}
+          AMD64: ${{ needs.build-amd64.outputs.digest }}
+          ARM64: ${{ needs.build-arm64.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$AMD64" =~ ^sha256:[0-9a-f]{64}$ && "$ARM64" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::missing per-arch digest"; exit 1; }
+          image="$REGISTRY/${GITHUB_REPOSITORY,,}"
+          docker buildx imagetools create --tag "$image:$CANDIDATE_TAG" "$image@$AMD64" "$image@$ARM64"
+          index_digest=$(docker buildx imagetools inspect "$image:$CANDIDATE_TAG" --format '{{json .Manifest}}' | jq -r .digest)
+          [[ "$index_digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::could not read the index digest"; exit 1; }
+          raw=$(docker buildx imagetools inspect --raw "$image@$index_digest")
+          listed=$(jq -r '[.manifests[] | "\(.platform.os)/\(.platform.architecture)=\(.digest)"] | sort | join(" ")' <<<"$raw")
+          test "$listed" = "linux/amd64=$AMD64 linux/arm64=$ARM64" || { echo "::error::index lists $listed"; exit 1; }
+          {
+            echo "### Candidate index"
+            echo "- \`$image:$CANDIDATE_TAG\` = \`$index_digest\`"
+            echo "- linux/amd64 \`$AMD64\`, linux/arm64 \`$ARM64\`"
+            echo
+            echo "To promote after review, commit \`$PROMOTE_FILE\` on top of \`$GITHUB_SHA\` with exactly:"
+            echo '```'
+            echo "PHASE1_COMMIT=$GITHUB_SHA"
+            echo "INDEX_DIGEST=$index_digest"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  promote:
+    name: Promote the reviewed index digest
+    needs: [guard]
+    if: needs.guard.outputs.phase == 'promote'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify the digest is the checked candidate index, then copy it by digest
+        env:
+          REGISTRY_AUTH: ${{ github.token }}
+          PHASE1_SHA: ${{ needs.guard.outputs.phase1_sha }}
+          CANDIDATE_TAG: ${{ needs.guard.outputs.candidate_tag }}
+          INDEX_DIGEST: ${{ needs.guard.outputs.index_digest }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          image="$REGISTRY/${GITHUB_REPOSITORY,,}"
+
+          # The digest must be what the phase-1 run published under the
+          # candidate tag; that tag is only written after both architectures
+          # passed their checks.
+          digest_of() { docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -r .digest; }
+          tagged=$(digest_of "$image:$CANDIDATE_TAG")
+          test "$tagged" = "$INDEX_DIGEST" || fail "$image:$CANDIDATE_TAG is $tagged, promote.env names $INDEX_DIGEST"
+          raw=$(docker buildx imagetools inspect --raw "$image@$INDEX_DIGEST")
+          test "$(jq -r '[.manifests[].platform.architecture] | sort | join(",")' <<<"$raw")" = "amd64,arm64" || fail "index is not exactly amd64+arm64"
+          for arch in amd64 arm64; do
+            env_json=$(docker buildx imagetools inspect "$image@$INDEX_DIGEST" --format "{{json (index .Image \"linux/$arch\").Config.Env}}")
+            jq -e --arg c "GIT_COMMIT=$PHASE1_SHA" --arg v "ECM_VERSION=$RELEASE_VERSION" 'any(.[]; . == $c) and any(.[]; . == $v)' <<<"$env_json" >/dev/null \
+              || fail "linux/$arch image was not built from $PHASE1_SHA as $RELEASE_VERSION"
+          done
+
+          echo "$REGISTRY_AUTH" | skopeo login "$REGISTRY" --username "$GITHUB_ACTOR" --password-stdin
+          for tag in $PROMOTE_TAGS; do
+            before=$(digest_of "$image:$tag" 2>/dev/null || echo "none")
+            skopeo copy --all --preserve-digests "docker://$image@$INDEX_DIGEST" "docker://$image:$tag"
+            after=$(digest_of "$image:$tag")
+            test "$after" = "$INDEX_DIGEST" || fail "$image:$tag now stores $after, expected $INDEX_DIGEST"
+            echo "- \`$image:$tag\`: previously \`$before\`, now \`$after\`" >> "$GITHUB_STEP_SUMMARY"
+          done
