@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **CI: the primary-route accessibility check no longer fails at random on the Stats page (build 0.19.0-0001).** The **Playwright Browser Specs (no backend)** check opens each primary page and runs an automated accessibility scan. On Stats, the Popularity, Bandwidth and Watch History panels load data the test never supplied, so on a test server with no ECM behind it every one of those loads failed and raised an error toast. Usually the toasts appeared before the scan and the test cleared them, but when the page finished loading first, the toasts arrived during the scan while still fading in, and the scan measured their half-transparent text as too faint (for example 2.86:1, against the required 4.5:1). That failed the check on four runs in two days, and a rerun always passed. The test now supplies those three loads, and the Guide's program grid and channel profiles and the EPG Manager's Dummy EPG profiles, which raised the same kind of toast on their pages. Before each scan it waits for the page's requests to finish and fails, naming the toast, if any error toast is showing, so a load the test does not supply is reported as that instead of as a contrast failure. The accessibility rules are unchanged and toasts are still scanned. A settled error toast passes the contrast rule: its title measures 13.8:1 and its message 6.5:1. There is no change to the application.
+
 ## [0.18.2] — 2026-12-29
 
 ### Known issues

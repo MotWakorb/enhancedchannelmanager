@@ -1200,7 +1200,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "bedb49d523801458da8591e3244635a35526edc73ff2317554f45ad0a9439fd7",
+      "sha256": "6a6d1ac66a9232febfac2e9b2c541bf0934d1bfc50c1612399f51575b61d0199",
       "type": "file"
     },
     {
@@ -1374,7 +1374,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "9dcba7a47f703a932ad40d5e57fefcecd0fc1cbf6b3ae375c4f246be8301511f",
+      "sha256": "3f507d1ed2c1fb12a4a52c162eee9a18774ad191b635fb95834135a9688c7cc5",
       "type": "file"
     },
     {
@@ -2130,7 +2130,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "b25bf3ad22581d7ec57620d12e5a9ab622703cbe47aec22ab80c2a9d4b789c35",
+      "sha256": "7e29c8567c702ac10bf8d174d11e2497f6c92d6fd011e2432dfb47807ec96a28",
       "type": "file"
     },
     {
@@ -13892,5 +13892,20 @@
     "previous_manifest_sha256": "e50868594639659a99935682d51b263c0940c7f351d3801d479eee17a53ee291",
     "scope": "Post-release back-sync of dev after the 0.18.2 cut (bead mbeah; base 4f00536ed, the v0.18.2 merge on main, which dev fast-forwards to). The only inventoried change is the version: backend/main.py, backend/routers/backup.py and frontend/package.json move from 0.18.2 to 0.19.0-0000, which reopens the dev build counter for the next planned minor. No application code changes. The other changes in this back-sync are the v0.18.2 Discord announcement record in docs/discord_release_notes.md and the sbom/dev snapshot refresh, neither of which is inventoried. No inventoried file is added or removed, and no adaptation note changes. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
     "version": "0.19.0-0000"
+  },
+  "stats_route_error_toast_fixture": {
+    "added_files": [],
+    "base_commit": "9496d27790359e3c9083bf8cd597568eb0068171",
+    "beads": [
+      "enhancedchannelmanager-c4nd6"
+    ],
+    "changed_files": {
+      "backend/main.py": "bedb49d523801458da8591e3244635a35526edc73ff2317554f45ad0a9439fd7",
+      "backend/routers/backup.py": "9dcba7a47f703a932ad40d5e57fefcecd0fc1cbf6b3ae375c4f246be8301511f",
+      "frontend/package.json": "b25bf3ad22581d7ec57620d12e5a9ab622703cbe47aec22ab80c2a9d4b789c35"
+    },
+    "previous_manifest_sha256": "1773ccacbce66298f66f25be9b5bcc67f67bec8fcd2fdc3274cc3aca83b79439",
+    "scope": "Primary-route accessibility spec routing the loads that raise error toasts (bead c4nd6; base 9496d2779, the post-release 0.19.0-0000 merge). e2e/operator-shell.spec.ts now routes the Stats Popularity, Bandwidth and Watch History loads, the Guide's EPG grid and channel profiles, and the EPG Manager's Dummy EPG profiles, and fails naming any error toast present before or during the axe scan. The spec is under e2e, so it is not inventoried. Inventoried source changes are the version touchpoints listed in changed_files (backend/main.py, backend/routers/backup.py and frontend/package.json). No inventoried file is added or removed, and no adaptation note changes. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
+    "version": "0.19.0-0001"
   }
 }

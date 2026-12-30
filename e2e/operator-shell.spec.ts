@@ -191,6 +191,41 @@ async function dismissReleaseToasts(page: Page) {
   await expect(toasts).toHaveCount(0)
 }
 
+// Tracks this page's in-flight /api requests (routed or not) and when the last
+// one started or settled, so a check can wait for the route's loads, and any
+// error handling they trigger, to finish instead of sampling mid-flight.
+function trackApiActivity(page: Page) {
+  let inFlight = 0
+  let lastActivity = Date.now()
+  const isApi = (url: string) => new URL(url).pathname.startsWith('/api/')
+  page.on('request', (request) => {
+    if (!isApi(request.url())) return
+    inFlight += 1
+    lastActivity = Date.now()
+  })
+  const settle = (request: { url(): string }) => {
+    if (!isApi(request.url())) return
+    inFlight = Math.max(0, inFlight - 1)
+    lastActivity = Date.now()
+  }
+  page.on('requestfinished', settle)
+  page.on('requestfailed', settle)
+  return { inFlight: () => inFlight, quietForMs: () => Date.now() - lastActivity }
+}
+
+// An error toast on a primary route means a request this spec does not route
+// reached the backend-less preview server and failed (bead c4nd6). That is a
+// fixture gap, so fail naming the toast rather than letting axe trip over a
+// half-faded toast or dismissing it out of the way.
+async function expectNoErrorToasts(page: Page, route: string, phase: string) {
+  const errorToasts = await page.locator('.toast.toast-error').evaluateAll((toasts) => toasts.map((toast) =>
+    `${toast.querySelector('.toast-title')?.textContent?.trim() ?? '(no title)'}: ${toast.querySelector('.toast-message')?.textContent?.trim() ?? ''}`))
+  expect(
+    errorToasts,
+    `${route} showed error toast(s) ${phase}: ${errorToasts.join('; ')}. A request this spec does not route probably reached the backend-less preview server; route it in the synthetic backend state.`,
+  ).toEqual([])
+}
+
 async function openDeterministicOperatorShell(page: Page) {
   let resolveAuthStatus!: () => void
   let resolveSetupStatus!: () => void
@@ -768,6 +803,48 @@ async function seedPrimaryRouteBudgetData(page: Page) {
     status: 200, contentType: 'application/json',
     body: JSON.stringify({ events: [], count: 0, total: 0, offset: 0, limit: 50 }),
   }))
+  // Loads whose failure raises an error toast (bead c4nd6). Unrouted, each
+  // reaches the backend-less preview server, fails, and the toast lands on
+  // the route at an unpredictable moment relative to the axe scan.
+  // Guide: GuideTab loads these together and toasts 'Guide' if either fails.
+  await page.route(/\/api\/epg\/grid(?:\/|\?|$)/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: '[]',
+  }))
+  await page.route(/\/api\/channel-profiles(?:\/|\?|$)/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: '[]',
+  }))
+  // EPG Manager: the Dummy EPG section toasts 'Dummy EPG'.
+  await page.route(/\/api\/dummy-epg\/profiles(?:\?|$)/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: '[]',
+  }))
+  // Stats: the Popularity, Bandwidth and Watch History panels each toast
+  // under their own title. The Stats route's other unrouted loads show
+  // inline error states instead and raise no toast.
+  await page.route(/\/api\/stats\/popularity\/rankings(?:\?|$)/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ total: 0, rankings: [] }),
+  }))
+  await page.route(/\/api\/stats\/popularity\/trending(?:\?|$)/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: '[]',
+  }))
+  await page.route(/\/api\/stats\/bandwidth(?:\?|$)/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({
+      today: 0, this_week: 0, this_month: 0, this_year: 0, all_time: 0,
+      today_in: 0, today_out: 0, week_in: 0, week_out: 0, month_in: 0, month_out: 0,
+      year_in: 0, year_out: 0, all_time_in: 0, all_time_out: 0,
+      today_peak_bitrate_in: 0, today_peak_bitrate_out: 0, week_peak_bitrate_in: 0, week_peak_bitrate_out: 0,
+      daily_history: [],
+    }),
+  }))
+  await page.route(/\/api\/stats\/watch-history(?:\?|$)/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({
+      total: 0, page: 1, page_size: 25, total_pages: 0,
+      summary: { unique_channels: 0, unique_ips: 0, total_watch_seconds: 0 },
+      history: [],
+    }),
+  }))
 }
 
 async function openShellWithPipelineFixture(
@@ -1136,6 +1213,7 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 1920, height: 108
       // background-poll windows are observed without adding 22 real minutes
       // to the two-viewport matrix.
       await page.clock.install()
+      const apiActivity = trackApiActivity(page)
       await seedPrimaryRouteBudgetData(page)
       await openShellWithPipelineFixture(page)
       await dismissFirstRunPromptIfPresent(page)
@@ -1164,12 +1242,20 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 1920, height: 108
         const requestStart = apiRequests.length
         await page.getByRole('link', { name: consumer.name }).click()
         await expectSettledRoute(page, consumer)
+        // Wait until the route's requests have all settled and stayed quiet,
+        // so a failed load has raised its toast before the check below.
+        await expect.poll(
+          () => apiActivity.inFlight() === 0 && apiActivity.quietForMs() >= 400,
+          { message: `${consumer.name} API requests did not settle`, timeout: 15_000 },
+        ).toBe(true)
+        await expectNoErrorToasts(page, consumer.name, 'before the axe scan')
         if (await page.locator('.toast').count()) await dismissReleaseToasts(page)
 
         const accessibility = await new AxeBuilder({ page })
           .include('#root')
           .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
           .analyze()
+        await expectNoErrorToasts(page, consumer.name, 'during the axe scan')
         const axeArtifact = {
           viewport,
           route: consumer.name,
