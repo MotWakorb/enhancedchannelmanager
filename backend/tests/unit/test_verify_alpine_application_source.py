@@ -628,10 +628,57 @@ NON_ADMIN_LOGIN_NOTICE_SYNC_EXCLUSION_ROLLBACK_REFUSAL_AND_LOCKED_STREAM_PROFILE
 )
 
 
+STATS_ROUTE_ERROR_TOAST_FIXTURE_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_stats_route_error_toast_fixture(manifest):
+    key = "stats_route_error_toast_fixture"
+    update = manifest[key]
+    assert update["base_commit"] == "9496d27790359e3c9083bf8cd597568eb0068171"
+    assert update["beads"] == ["enhancedchannelmanager-c4nd6"]
+    assert update["version"] == "0.19.0-0001"
+    assert update["previous_manifest_sha256"] == (
+        "1773ccacbce66298f66f25be9b5bcc67f67bec8fcd2fdc3274cc3aca83b79439"
+    )
+    assert update["added_files"] == []
+    assert "changed_adaptation_reasons" not in update
+    assert (
+        set(update["changed_files"])
+        == STATS_ROUTE_ERROR_TOAST_FIXTURE_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1311
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_stats_route_error_toast_fixture_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_stats_route_error_toast_fixture(manifest)
+    result = verifier.verify(ROOT, manifest)
+    key = "stats_route_error_toast_fixture"
+    assert result[key] == manifest[key]
+
+
 POST_RELEASE_0_18_2_BUILD_COUNTER_REOPEN_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_post_release_0_18_2_build_counter_reopen(manifest):
+    manifest = _before_stats_route_error_toast_fixture(manifest)
     key = "post_release_0_18_2_build_counter_reopen"
     update = manifest[key]
     assert update["base_commit"] == "4f00536ed0c1a02787da969a3a1c9c5a872a7ca1"
