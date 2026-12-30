@@ -38,6 +38,14 @@ The pinned base, trusted dependency installation and build inputs still matter;
 immutable candidate scans on both AMD64 and ARM64 remain blocking, and
 publication must promote those verified digests without rebuilding.
 
+`scripts/secret_scan.py` is the repository-wide secret scan (detect-secrets
+1.5.0 against `.secrets.baseline`, plus ECM's Xtream URL, numeric-password and
+webhook-token rules). It runs as the last step of `Backend Tests` on every
+change, docs-only and inert lanes included, and
+`backend/tests/security/test_f4ohc_secret_scan.py` proves its rules on planted
+made-up values. Updating the baseline or the allowlist:
+[`docs/security/secret-scanning.md`](security/secret-scanning.md).
+
 These focused contracts prove their named policy layers only. They do **not**
 establish full backend, frontend, browser, Windows-wrapper or image-gate
 completion. Full gate completion requires the unmodified gate's terminal

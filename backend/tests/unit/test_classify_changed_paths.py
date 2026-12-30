@@ -910,20 +910,22 @@ def _expected_verdict_manifest():
         "frontend": (0, 1, 6, 9),
     }
     # Backend (bead enhancedchannelmanager-wf6dq.29): step 0 is the ungated
-    # runner-CPU log, 1 the no-code notice, 2..6 the setup any non-inert
-    # change needs, 7 the full suite, 8 the docs-only lane's doc-content
-    # tests, 9 and 10 their summaries, 11 and 12 the full suite's artifacts.
+    # runner-CPU log, 1 the no-code notice, 2 and 3 the ungated checkout and
+    # Python the every-change secret scan needs (bead f4ohc), 4..6 the setup
+    # any non-inert change needs, 7 the full suite, 8 the docs-only lane's
+    # doc-content tests, 9 and 10 their summaries, 11 and 12 the full suite's
+    # artifacts, 13 the secret scan (`!cancelled()`, no verdict).
     any_change = code_true + " || needs.detect.outputs.docs_paths_changed != 'false'"
     docs_lane = (
         "needs.detect.outputs.code_paths_changed == 'false' "
         "&& needs.detect.outputs.docs_paths_changed != 'false'"
     )
-    backend_steps = (
-        code_false, any_change, any_change, any_change, any_change, any_change,
-        code_true, docs_lane, code_always, "always() && " + docs_lane,
-        code_always, code_always,
-    )
-    for index, value in enumerate(backend_steps, start=1):
+    backend_steps = {
+        1: code_false, 4: any_change, 5: any_change, 6: any_change,
+        7: code_true, 8: docs_lane, 9: code_always, 10: "always() && " + docs_lane,
+        11: code_always, 12: code_always,
+    }
+    for index, value in backend_steps.items():
         expected.add(("test.yml", ("jobs", "backend", "steps", index, "if"), value))
     # Publication rides only on a change that built images.
     expected.add(

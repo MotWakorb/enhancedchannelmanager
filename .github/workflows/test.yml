@@ -111,15 +111,16 @@ jobs:
           echo "**Backend Tests**: no code-gate input changed, the full pytest suite was NOT run." \
             >> "$GITHUB_STEP_SUMMARY"
 
-      # Setup runs for any change that is not inert machine state: the full
-      # suite and the docs-only lane's doc-content tests both need it
+      # Checkout and Python run on every change, inert machine state
+      # included: the secret scan at the end of this job reads every tracked
+      # file whatever the lane (bead enhancedchannelmanager-f4ohc). The rest
+      # of the setup runs for any change that is not inert machine state: the
+      # full suite and the docs-only lane's doc-content tests both need it
       # (bead enhancedchannelmanager-wf6dq.29).
       - name: Checkout repository
-        if: needs.detect.outputs.code_paths_changed != 'false' || needs.detect.outputs.docs_paths_changed != 'false'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Setup Python
-        if: needs.detect.outputs.code_paths_changed != 'false' || needs.detect.outputs.docs_paths_changed != 'false'
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
@@ -306,6 +307,21 @@ jobs:
           # 30-day retention matches the 30-run rolling window used by the
           # flake-pr-comment aggregator.
           retention-days: 30
+
+      # ─── Repository-wide secret scan (bead enhancedchannelmanager-f4ohc) ──
+      # Runs on EVERY change, in every lane: a credential pasted into a
+      # CHANGELOG entry, a doc or a bead note is exactly what it is for, and
+      # those are the docs-only and inert lanes. `!cancelled()` so it still
+      # runs, and still fails this required check, when pytest failed above.
+      # Two layers: detect-secrets 1.5.0 against the reviewed
+      # `.secrets.baseline`, and ECM's own Xtream URL, numeric-password and
+      # webhook-token rules. Output is rule and path:line only, never a value.
+      # Updating the baseline or the allowlist: docs/security/secret-scanning.md.
+      - name: Secret scan (every change)
+        if: ${{ !cancelled() }}
+        run: |
+          python -m pip install detect-secrets==1.5.0
+          python scripts/secret_scan.py
 
   # ─── MCP Server tests (bd-ak7xa) ──────────────────────────────────────
   # Gates the mcp-server/tests/ suite so new tests don't rot silently. It
