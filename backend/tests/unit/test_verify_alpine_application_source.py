@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1311
+    assert len(manifest["files"]) == 1334
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -628,12 +628,140 @@ NON_ADMIN_LOGIN_NOTICE_SYNC_EXCLUSION_ROLLBACK_REFUSAL_AND_LOCKED_STREAM_PROFILE
 )
 
 
+DISPATCHARR_V019_FEATURES_BATCH1_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/auth/mcp_capabilities.py",
+        "backend/config.py",
+        "backend/credential_sentinel.py",
+        "backend/dispatcharr_client.py",
+        "backend/routers/__init__.py",
+        "backend/routers/channel_groups.py",
+        "backend/routers/epg.py",
+        "backend/routers/m3u.py",
+        "backend/routers/profiles.py",
+        "backend/routers/stats.py",
+        "frontend/src/a11y/modalOverlayManifest.ts",
+        "frontend/src/a11y/modalOverlaySemantics.a11y.test.ts",
+        "frontend/src/components/ChannelListItem.test.tsx",
+        "frontend/src/components/ChannelListItem.tsx",
+        "frontend/src/components/ChannelProfilesListModal.css",
+        "frontend/src/components/ChannelProfilesListModal.http.test.tsx",
+        "frontend/src/components/ChannelProfilesListModal.tsx",
+        "frontend/src/components/ChannelsPane.css",
+        "frontend/src/components/ChannelsPane.tsx",
+        "frontend/src/components/settings/mcpToolCategories.ts",
+        "frontend/src/components/tabs/GuideTab.css",
+        "frontend/src/components/tabs/GuideTab.tsx",
+        "frontend/src/components/tabs/JournalTab.tsx",
+        "frontend/src/components/tabs/M3UManagerTab.adminAccess.test.tsx",
+        "frontend/src/components/tabs/M3UManagerTab.test.tsx",
+        "frontend/src/components/tabs/M3UManagerTab.tsx",
+        "frontend/src/components/tabs/SettingsTab.tsx",
+        "frontend/src/components/tabs/StatsTab.css",
+        "frontend/src/components/tabs/StatsTab.tsx",
+        "frontend/src/devHarness/apiStub.ts",
+        "frontend/src/devHarness/dialogCatalog.ts",
+        "frontend/src/devHarness/dialogRenderers.tsx",
+        "frontend/src/services/api.ts",
+        "frontend/src/types/journal.ts",
+        "mcp-server/_endpoint_contracts.py",
+        "mcp-server/tools/__init__.py",
+        "mcp-server/tools/_safety_policy.py",
+        "mcp-server/tools/epg.py",
+        "mcp-server/tools/m3u.py",
+        "mcp-server/tools/profiles.py",
+        "mcp-server/tools/stats.py",
+    }
+)
+
+DISPATCHARR_V019_FEATURES_BATCH1_ADDED_FILES = frozenset(
+    {
+        "backend/dispatcharr_feature_gates.py",
+        "backend/epg_grid_window.py",
+        "backend/routers/stream_warning_exclusions.py",
+        "backend/stream_control.py",
+        "backend/stream_warning_exclusions.py",
+        "frontend/src/components/ChannelProfilesListModal.startEmpty.test.tsx",
+        "frontend/src/components/ChannelsPane.streamWarningExclusions.test.tsx",
+        "frontend/src/components/M3UAccountDeleteDialog.test.tsx",
+        "frontend/src/components/M3UAccountDeleteDialog.tsx",
+        "frontend/src/components/settings/StreamWarningExclusionsSection.test.tsx",
+        "frontend/src/components/settings/StreamWarningExclusionsSection.tsx",
+        "frontend/src/components/tabs/ChannelStreamControls.test.tsx",
+        "frontend/src/components/tabs/ChannelStreamControls.tsx",
+        "frontend/src/components/tabs/GuideTab.window.test.tsx",
+        "frontend/src/hooks/useStreamWarningExclusions.ts",
+        "frontend/src/utils/guideWindow.ts",
+        "frontend/src/utils/missingStreamsWarning.ts",
+        "mcp-server/tests/test_2qhk4_create_channel_profile.py",
+        "mcp-server/tests/test_g5leo_epg_grid_window.py",
+        "mcp-server/tests/test_h7xxj1_delete_m3u_preview_count.py",
+        "mcp-server/tests/test_hg8sd_live_stream_control.py",
+        "mcp-server/tests/test_r8wd3_stream_warning_exclusions.py",
+        "mcp-server/tools/stream_warning_exclusions.py",
+    }
+)
+
+
+def _before_dispatcharr_v019_features_batch1(manifest):
+    key = "dispatcharr_v019_features_batch1"
+    update = manifest[key]
+    assert update["base_commit"] == "5374fc1594c686c66376108b824d8f73b4cee94f"
+    assert update["beads"] == [
+        "enhancedchannelmanager-hg8sd",
+        "enhancedchannelmanager-2qhk4",
+        "enhancedchannelmanager-h7xxj.1",
+        "enhancedchannelmanager-g5leo",
+        "enhancedchannelmanager-r8wd3",
+    ]
+    assert update["version"] == "0.19.0-0005"
+    assert update["previous_manifest_sha256"] == (
+        "4afee100842cb27878da5d39370dee58bb265debf0e34380f6e85a36316b860b"
+    )
+    assert set(update["added_files"]) == DISPATCHARR_V019_FEATURES_BATCH1_ADDED_FILES
+    assert "changed_adaptation_reasons" not in update
+    assert (
+        set(update["changed_files"])
+        == DISPATCHARR_V019_FEATURES_BATCH1_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1311
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_dispatcharr_v019_features_batch1_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_dispatcharr_v019_features_batch1(manifest)
+    result = verifier.verify(ROOT, manifest)
+    key = "dispatcharr_v019_features_batch1"
+    assert result[key] == manifest[key]
+
+
 CODEQL_FULL_PR_ANALYSIS_AND_HARNESS_PIN_CHANGED_FILES = frozenset(
     VERSION_TOUCHPOINTS
 )
 
 
 def _before_codeql_full_pr_analysis_and_harness_pin(manifest):
+    manifest = _before_dispatcharr_v019_features_batch1(manifest)
     key = "codeql_full_pr_analysis_and_harness_pin"
     update = manifest[key]
     assert update["base_commit"] == "ae43f1b13de7d1788bfcc9c396a2a492fea9675d"
