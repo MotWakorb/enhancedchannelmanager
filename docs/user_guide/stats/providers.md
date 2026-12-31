@@ -10,6 +10,26 @@ visible to any operator, not just admins.
 
 ## Common tasks
 
+### Check when a provider account expires and how many connections it allows (admin)
+
+1. Scroll to **Providers** and find **Provider accounts**. It lists each
+   Xtream Codes M3U account's profiles with the provider's status, the expiry
+   date, active and maximum connections, and when Dispatcharr last asked the
+   provider.
+2. To get fresh numbers for one profile, click its **Refresh**. The row shows
+   **Asking the provider…**, then **Updated**. If the provider has not answered
+   within a few seconds it says the result is not reported yet; look again
+   later.
+
+**Result:** an expiry within 7 days, or one already past, is marked with a
+warning. **Unknown** means the provider never reported a value; it is not 0 and
+not expired. **No expiry date** means the provider answered without one. ECM
+only asks the provider when you click **Refresh**, never when the page loads or on
+a timer, because each request uses one of the provider's connections. ECM never
+shows the provider login. Refreshing needs Dispatcharr 0.35 or later; on an older
+Dispatcharr the button is disabled with the reason, and what Dispatcharr stored
+still shows. Standard M3U accounts have no account info and are not listed.
+
 ### Check per-provider health over a time window (admin)
 
 1. Scroll to **Providers** (`#stats-section-providers`).

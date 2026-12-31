@@ -377,6 +377,10 @@ export interface M3UAccount {
   auto_enable_new_groups_live: boolean;
   auto_enable_new_groups_vod: boolean;
   auto_enable_new_groups_series: boolean;
+  // Which fields identify this account's streams, comma-separated (bead
+  // p85z2, Dispatcharr 0.33+); null when it uses Dispatcharr's global default.
+  // Absent on older Dispatcharr.
+  hash_key?: string | null;
 }
 
 export interface M3UAccountCreateRequest {

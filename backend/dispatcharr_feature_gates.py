@@ -1,6 +1,6 @@
 """Which Dispatcharr features the connected Dispatcharr has, by its version.
 
-Beads 2qhk4 and h7xxj.1. A Dispatcharr too old for a feature ignores a field
+Beads 2qhk4, h7xxj.1, p85z2 and h7xxj.2. A Dispatcharr too old for a feature ignores a field
 it does not know (0.28 drops unknown create fields without an error) or has no
 such route. Sending the request anyway either fails or silently does
 something else, so ECM checks the version first and, when the feature is
@@ -31,6 +31,8 @@ M3U_AUTO_CREATED_CHANNELS_COUNT = "m3u_auto_created_channels_count"
 CHANNEL_GROUP_CUSTOM = "channel_group_custom"
 CHANNEL_GROUP_ORDER = "channel_group_order"
 RADIO_FLAG = "radio_flag"
+M3U_ACCOUNT_HASH_KEY = "m3u_account_hash_key"
+M3U_REFRESH_ACCOUNT_INFO = "m3u_refresh_account_info"
 
 
 @dataclass(frozen=True)
@@ -61,6 +63,12 @@ FEATURE_GATES: dict[str, FeatureGate] = {
     # migration 0039_add_radio_fields). 0.28 drops the unknown field silently.
     RADIO_FLAG: FeatureGate(
         since=(0, 32), what="Marking channels and streams as radio",
+    ),
+    M3U_ACCOUNT_HASH_KEY: FeatureGate(
+        since=(0, 33), what="Choosing which fields identify an M3U account's streams",
+    ),
+    M3U_REFRESH_ACCOUNT_INFO: FeatureGate(
+        since=(0, 35), what="Refreshing a provider's account info (expiry and connections)",
     ),
 }
 

@@ -83,6 +83,7 @@ update_dummy_epg_profile update_epg_source update_event_sync_team_aliases update
 update_m3u_account update_m3u_digest_settings update_m3u_group_settings
 update_normalization_group update_normalization_rule update_sync_target update_tag update_tag_group
 switch_to_next_stream switch_to_stream
+set_m3u_account_hash_key get_provider_account_info refresh_provider_account_info
 get_stream_warning_exclusions update_stream_warning_exclusions
 claim_custom_channel_group release_custom_channel_group
 reorder_channel_groups reset_channel_group_order
@@ -111,6 +112,8 @@ _DESTRUCTIVE_TOOLS = frozenset(name for name in _ALL_TOOLS if name.startswith((
     "mark_notifications_read", "generate_dummy_epg", "add_tags_to_group",
     "reorder_streams", "set_logo_from_epg", "update_channel",
     "reorder_channel_groups",
+    # bead p85z2: a rehash can merge streams, deleting one of each pair.
+    "set_m3u_account_hash_key",
 })
 
 SAFETY_INVENTORY: dict[str, ToolSafety] = {
@@ -402,6 +405,10 @@ async def _resolve_targets(name: str, arguments: dict[str, Any], original_run) -
         from tools import streams
 
         return {"stream_ids": await _paged_ids(streams.get_ecm_client(), ENDPOINTS["streams_list"])}
+    if name == "set_m3u_account_hash_key":
+        from tools import m3u
+
+        return await m3u.resolve_hash_key_preview(clean)
     if name in _CONDITIONAL_MUTATION:
         preview_args = dict(clean)
         field, _ = _CONDITIONAL_MUTATION[name]

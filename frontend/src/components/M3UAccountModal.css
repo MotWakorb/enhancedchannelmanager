@@ -116,3 +116,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Stream identity field checkboxes (bead p85z2): indented under their radio. */
+.m3u-hash-key-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0.5rem 0 0 1.5rem;
+}

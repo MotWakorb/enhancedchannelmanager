@@ -285,7 +285,7 @@ In-app notification bell with history, active task pinning, and external alert m
 
 The MCP sidecar bounds stateful HTTP sessions: idle sessions expire after 30 minutes, and at most 10,000 sessions are retained. An expired session returns 404 and the client must initialize again; open GET streams and in-progress requests keep a session active.
 
-ECM includes an MCP (Model Context Protocol) server: an optional sidecar container that exposes ECM's functionality to Claude — **Claude Desktop**, **Claude Code**, or any MCP-capable client — so you can manage your install in plain language instead of clicking through the UI. **207 tools across 14 domains** (channels, channel groups, streams, M3U accounts, EPG sources, channel pipeline, scheduled tasks, stats, system/backup, notifications, profiles, normalization, deduplication, Emby integration), plus an `overview` resource that gives Claude a one-shot snapshot of your install.
+ECM includes an MCP (Model Context Protocol) server: an optional sidecar container that exposes ECM's functionality to Claude — **Claude Desktop**, **Claude Code**, or any MCP-capable client — so you can manage your install in plain language instead of clicking through the UI. **210 tools across 14 domains** (channels, channel groups, streams, M3U accounts, EPG sources, channel pipeline, scheduled tasks, stats, system/backup, notifications, profiles, normalization, deduplication, Emby integration), plus an `overview` resource that gives Claude a one-shot snapshot of your install.
 
 Everything Claude does runs against your live ECM through the API — it's the same operations the UI performs, just driven by conversation. Mutating actions report the resulting state back (e.g. the new channel's group and number) so you can confirm the change took effect.
 
@@ -525,6 +525,9 @@ The table below covers the most-used tools. **Settings > MCP Integration > Avail
 | `update_m3u_account` | Update account name, server URL, password or active flag. ECM refuses it to the MCP key; an admin makes the change in the M3U Manager tab |
 | `delete_m3u_account` | Delete an M3U account. **Not usable over MCP**: ECM refuses the MCP service key with `403`, by design; the preview names the account, states how many channels Dispatcharr auto-created from it (which the delete also removes; "unknown" when it cannot be counted) and that unshared channel groups go too, and the tool says nothing was changed. An admin deletes it in M3U Manager |
 | `refresh_m3u` | Refresh a specific M3U account |
+| `set_m3u_account_hash_key` | Choose which fields (name, url, tvg_id, m3u_id, group) identify an M3U account's streams, or its global default (Dispatcharr 0.33+). Dispatcharr rehashes that account's streams and merges any that become identical, deleting one of each pair; changing back does not undo a merge, and it does not remove duplicates between accounts. Two calls: a preview, then the change with its `confirmation_token`. Journaled as an MCP change |
+| `get_provider_account_info` | Expiry, active and max connections and status that Xtream Codes providers last reported per M3U profile. Never the provider login or URL |
+| `refresh_provider_account_info` | Ask the provider for one M3U profile's account info now (Dispatcharr 0.35+); uses one provider connection |
 | `refresh_all_m3u` | Refresh all M3U accounts |
 | `update_m3u_group_settings` | Enable/disable stream groups on an account |
 | `bulk_update_m3u_group_settings` | Enable/disable multiple stream groups at once |
@@ -650,7 +653,7 @@ docker exec enhancedchannelmanager python /app/reset_password.py -u admin -p 'si
 |-|-|
 | Frontend | React 18, TypeScript, Vite, @dnd-kit |
 | Backend | Python, FastAPI, 20+ modular API routers |
-| MCP Server | Python, FastMCP, Streamable HTTP transport, 207 tools |
+| MCP Server | Python, FastMCP, Streamable HTTP transport, 210 tools |
 | Deployment | Docker Compose, two containers (ECM + MCP) |
 
 ## API Reference

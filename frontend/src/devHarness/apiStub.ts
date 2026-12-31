@@ -414,6 +414,16 @@ export const STUB_ROUTES: StubRoute[] = [
   { match: /\/api\/providers\/group-settings/, body: envelope([]) },
   { match: /\/api\/providers\/catchup-status/, body: {} },
   { match: /\/api\/providers/, body: envelope(stubM3UAccounts) },
+  // Bead p85z2: what this Dispatcharr supports for M3U accounts, so the
+  // editor's Advanced section renders its enabled state.
+  { match: /\/api\/m3u\/account-options/, body: {
+    hash_key: {
+      supported: true, reason: null, dispatcharr_version: '0.35.1', min_dispatcharr_version: '0.33',
+      fields: ['name', 'url', 'tvg_id', 'm3u_id', 'group'], global_default: 'url',
+      effect: 'Dispatcharr recomputes the identity of every stream of this account at once (this account only).',
+    },
+    refresh_account_info: { supported: true, reason: null, dispatcharr_version: '0.35.1', min_dispatcharr_version: '0.35' },
+  } },
   { match: /\/api\/m3u\/accounts\/\d+\/delete-preview/, body: {
     account_id: 1, account_name: 'Synthetic Provider', deletes_orphaned_groups: true,
     auto_created_channels: { status: 'counted', count: 3, sample_names: ['BBC One HD (London)', 'ITV1 HD', 'Channel 4 HD'], reason: null },

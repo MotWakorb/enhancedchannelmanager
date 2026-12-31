@@ -983,6 +983,89 @@ export async function getM3UAccountDeletePreview(id: number): Promise<M3UAccount
   return fetchJson(`${API_BASE}/m3u/accounts/${id}/delete-preview`, { cache: 'no-store' });
 }
 
+/** Whether a Dispatcharr feature is available, and why not (beads 2qhk4, p85z2, h7xxj.2). */
+export interface DispatcharrFeatureSupport {
+  supported: boolean;
+  reason: string | null;
+  dispatcharr_version: string | null;
+  min_dispatcharr_version: string;
+}
+
+/** What this Dispatcharr supports for M3U accounts (beads p85z2, h7xxj.2). */
+export interface M3UAccountOptions {
+  hash_key: DispatcharrFeatureSupport & {
+    /** The fields in display order: name, url, tvg_id, m3u_id, group. */
+    fields: string[];
+    /** Dispatcharr's global default field list; null when unreadable or unset. */
+    global_default: string | null;
+    /** What changing an account's fields does, measured on Dispatcharr 0.35.1. */
+    effect: string;
+  };
+  refresh_account_info: DispatcharrFeatureSupport;
+}
+
+export async function getM3UAccountOptions(): Promise<M3UAccountOptions> {
+  return fetchJson(`${API_BASE}/m3u/account-options`, { cache: 'no-store' });
+}
+
+/** One M3U profile's provider account info: allow-listed fields only (bead h7xxj.2). */
+export interface ProviderProfileAccountInfo {
+  profile_id: number;
+  profile_name: string | null;
+  is_active: boolean | null;
+  is_default: boolean | null;
+  /** When Dispatcharr last stored the provider's reply; null when never. */
+  refreshed_at: string | null;
+  provider_status: string | null;
+  authenticated: boolean | null;
+  is_trial: boolean | null;
+  expires_at: string | null;
+  /** unknown: nothing reported; none: the provider reports no expiry date. */
+  expiry: 'unknown' | 'none' | 'ok' | 'soon' | 'expired';
+  days_until_expiry: number | null;
+  /** null is unknown, never 0. */
+  max_connections: number | null;
+  active_connections: number | null;
+}
+
+export interface ProviderAccountInfoAccount {
+  account_id: number;
+  account_name: string | null;
+  is_active: boolean | null;
+  profiles: ProviderProfileAccountInfo[];
+}
+
+export interface ProviderAccountInfoResponse {
+  refresh: DispatcharrFeatureSupport;
+  expiry_warning_days: number;
+  accounts: ProviderAccountInfoAccount[];
+}
+
+export interface ProviderAccountInfoRefreshResult {
+  /** updated: the new reply landed; pending: asked, not reported yet. */
+  status: 'updated' | 'pending';
+  requested_at: string;
+  account_id: number;
+  account_name: string | null;
+  profile: ProviderProfileAccountInfo | null;
+}
+
+/** Read what Dispatcharr stored; never contacts the provider (bead h7xxj.2). */
+export async function getProviderAccountInfo(): Promise<ProviderAccountInfoResponse> {
+  return fetchJson(`${API_BASE}/m3u/provider-account-info`, { cache: 'no-store' });
+}
+
+/** Ask the provider for one profile's account info now. Operator-triggered only. */
+export async function refreshProviderAccountInfo(
+  accountId: number,
+  profileId: number,
+): Promise<ProviderAccountInfoRefreshResult> {
+  return fetchJson(
+    `${API_BASE}/m3u/accounts/${accountId}/profiles/${profileId}/refresh-account-info`,
+    { method: 'POST' },
+  );
+}
+
 export async function deleteM3UAccount(id: number): Promise<DeleteM3UAccountResult> {
   return fetchJson(`${API_BASE}/m3u/accounts/${id}`, {
     method: 'DELETE',

@@ -16,6 +16,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
 
 from auth import RequireAdminIfEnabled, ResolveIsHumanAdminIfEnabled
+from auth.dependencies import require_admin_for
 import upload_intake
 from cache import get_cache
 from config import (
@@ -27,7 +28,12 @@ from config import (
 )
 from channel_group_delete import group_delete_failure_detail, read_group_name
 from dispatcharr_client import get_client, upstream_http_exception
-from dispatcharr_feature_gates import M3U_AUTO_CREATED_CHANNELS_COUNT, dispatcharr_feature_support
+from dispatcharr_feature_gates import (
+    M3U_ACCOUNT_HASH_KEY,
+    M3U_AUTO_CREATED_CHANNELS_COUNT,
+    M3U_REFRESH_ACCOUNT_INFO,
+    dispatcharr_feature_support,
+)
 from log_utils import (
     journal_url_origin,
     redact_exception,
@@ -46,6 +52,23 @@ from services.bounded_body import (
     fetch_deadline,
     fetch_deadline_seconds,
     read_bounded,
+)
+from services.m3u_account_info import (
+    EXPIRY_WARNING_DAYS,
+    account_info_rows,
+    is_xc_account,
+    profile_account_info,
+    utc_now,
+)
+from services.m3u_hash_key import (
+    HASH_KEY_FIELD_ORDER,
+    REHASH_EFFECT,
+    HashKeyError,
+    describe as describe_hash_key,
+    global_default_from_core_settings,
+    requested_hash_key,
+    same_hash_key,
+    stored_hash_key,
 )
 from services.m3u_account_read import (
     is_password_placeholder,
@@ -273,6 +296,10 @@ class M3UAccountBody(_DispatcharrPassThroughBody):
     auto_enable_new_groups_live: bool | None = None
     auto_enable_new_groups_vod: bool | None = None
     auto_enable_new_groups_series: bool | None = None
+    # Bead p85z2: the fields that identify this account's streams (Dispatcharr
+    # 0.33+). A comma-separated list of name, url, tvg_id, m3u_id, group; null
+    # for Dispatcharr's global default. Checked by _prepare_hash_key.
+    hash_key: str | None = None
 
 
 class M3UGroupSettingsRow(_DispatcharrPassThroughBody):
@@ -751,6 +778,100 @@ async def _poll_m3u_refresh_completion(
 
 
 # -------------------------------------------------------------------------
+# Stream identity fields (hash_key), bead p85z2
+# -------------------------------------------------------------------------
+
+# Named admin gate for the hash-key-only route. The MCP sidecar may call it
+# (Policy: MCP has full access to it); see auth.mcp_capabilities.
+_ADMIN_HASH_KEY = require_admin_for("change which fields identify an M3U account's streams")
+
+# Dispatcharr refuses a hash_key change while the account refreshes (409,
+# recorded on 0.35.1). Its own text is not relayed.
+_HASH_KEY_BUSY_DETAIL = (
+    "Dispatcharr is refreshing this M3U account, and it does not change which fields "
+    "identify the account's streams during a refresh. Wait for the refresh to finish, "
+    "then try again. Nothing was changed."
+)
+
+
+async def _require_hash_key_support(client) -> None:
+    """409 with the reason when this Dispatcharr cannot store a hash key.
+
+    Dispatcharr before 0.33 ignores ``hash_key`` without an error, so sending
+    it anyway would be a silent no-op.
+    """
+    support = await dispatcharr_feature_support(client, M3U_ACCOUNT_HASH_KEY)
+    if not support.supported:
+        logger.info("[M3U] Refused a hash key: %s", support.reason)
+        raise HTTPException(status_code=409, detail=support.reason)
+
+
+async def _prepare_hash_key(client, data: dict, before_account: dict | None) -> tuple[dict, dict | None]:
+    """``data`` with its ``hash_key`` checked, and the change it makes.
+
+    ``before_account`` is the account as Dispatcharr returned it just now, or
+    ``None`` on create. A value that names the same field set as the stored one
+    is removed, so the write does not rehash. ``None`` (the global default) is
+    sent on update as ``""``, which clears the override (recorded on 0.35.1),
+    and on create is not sent at all. Returns ``(data, change)`` where
+    ``change`` is ``{"before": ..., "after": ...}`` for a real change on
+    update, else ``None``. Raises 400 (unknown fields by name, empty
+    selection) or 409 (Dispatcharr too old) before Dispatcharr is written.
+    """
+    if "hash_key" not in data:
+        return data, None
+    try:
+        wanted = requested_hash_key(data["hash_key"])
+    except HashKeyError as e:
+        logger.warning("[M3U] Account save refused: unusable hash_key")
+        raise HTTPException(status_code=400, detail=e.detail) from None
+    data = dict(data)
+    if before_account is None:
+        if wanted is None:
+            del data["hash_key"]
+            return data, None
+        await _require_hash_key_support(client)
+        data["hash_key"] = wanted
+        return data, None
+    current = stored_hash_key(before_account)
+    if same_hash_key(current, wanted):
+        del data["hash_key"]
+        return data, None
+    await _require_hash_key_support(client)
+    data["hash_key"] = wanted or ""
+    return data, {"before": current, "after": wanted}
+
+
+def _journal_hash_key_change(account_id: int, account_name, change: dict):
+    """Journal a hash key change with its before and after values."""
+    name = account_name if isinstance(account_name, str) and account_name else "Unknown"
+    return journal.log_entry(
+        category="m3u",
+        action_type="update",
+        entity_id=account_id,
+        entity_name=name,
+        description=(
+            f"Changed which fields identify the streams of M3U account '{name}' from "
+            f"{describe_hash_key(change['before'])} to {describe_hash_key(change['after'])}; "
+            "Dispatcharr rehashes this account's streams"
+        ),
+        before_value={"hash_key": change["before"]},
+        after_value={"hash_key": change["after"]},
+    )
+
+
+async def _write_account(write, account_id: int, data: dict, change: dict | None):
+    """Call ``write(account_id, data)``; a 409 during a hash key change is ours."""
+    try:
+        return await write(account_id, data)
+    except httpx.HTTPStatusError as e:
+        if change is not None and e.response.status_code == 409:
+            logger.warning("[M3U] Hash key change of account %s refused: account refreshing", account_id)
+            raise HTTPException(status_code=409, detail=_HASH_KEY_BUSY_DETAIL) from None
+        raise
+
+
+# -------------------------------------------------------------------------
 # M3U Account Management
 # -------------------------------------------------------------------------
 
@@ -967,6 +1088,7 @@ async def create_m3u_account(
         data = _keep_shown_server_url(data, None)
         if data.get("server_url"):
             validate_url_scheme(data["server_url"], "server URL")
+        data, _ = await _prepare_hash_key(client, data, None)
         result = await client.create_m3u_account(data)
         elapsed_ms = (time.time() - start) * 1000
 
@@ -982,6 +1104,7 @@ async def create_m3u_account(
             after_value={
                 "name": result.get("name"),
                 "server_url": journal_url_origin(data.get("server_url")),
+                **({"hash_key": data["hash_key"]} if data.get("hash_key") else {}),
             },
         )
 
@@ -1095,7 +1218,8 @@ async def update_m3u_account(
         if data.get("server_url"):
             validate_url_scheme(data["server_url"], "server URL")
         _require_password_for_new_xc_destination(data, before_account)
-        result = await client.update_m3u_account(account_id, data)
+        data, hash_key_change = await _prepare_hash_key(client, data, before_account)
+        result = await _write_account(client.update_m3u_account, account_id, data, hash_key_change)
 
         # Log to journal
         journaled = journal.log_entry(
@@ -1107,11 +1231,16 @@ async def update_m3u_account(
             before_value={"name": before_account.get("name")},
             after_value={"name": data.get("name")},
         )
+        journaled_rows = [journaled]
+        if hash_key_change is not None:
+            journaled_rows.append(_journal_hash_key_change(
+                account_id, result.get("name", before_account.get("name")), hash_key_change,
+            ))
 
         elapsed_ms = (time.time() - start) * 1000
         logger.info("[M3U] Updated M3U account id=%s name='%s' in %.1fms", account_id, result.get("name"), elapsed_ms)
         return journal_residue.respond(
-            m3u_account_read_shape(result, sees_locators=sees_locators), [journaled],
+            m3u_account_read_shape(result, sees_locators=sees_locators), journaled_rows,
             context=f"update m3u account {account_id}", log_tag="M3U",
         )
     except HTTPException:
@@ -1144,7 +1273,8 @@ async def patch_m3u_account(
         if data.get("server_url"):
             validate_url_scheme(data["server_url"], "server URL")
         _require_password_for_new_xc_destination(data, before_account)
-        result = await client.patch_m3u_account(account_id, data)
+        data, hash_key_change = await _prepare_hash_key(client, data, before_account)
+        result = await _write_account(client.patch_m3u_account, account_id, data, hash_key_change)
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Patched M3U account %s in %.1fms", account_id, elapsed_ms)
 
@@ -1168,6 +1298,10 @@ async def patch_m3u_account(
                 # password, username and a credential URL
                 # (enhancedchannelmanager-f88y3.20).
                 after_value=journal.allowed_fields(data, _M3U_ACCOUNT_PATCH_JOURNAL_KEYS),
+            ))
+        if hash_key_change is not None:
+            journaled.append(_journal_hash_key_change(
+                account_id, result.get("name", before_account.get("name")), hash_key_change,
             ))
 
         return journal_residue.respond(
@@ -1289,6 +1423,262 @@ async def preview_m3u_account_delete(account_id: int):
         "auto_created_channels": await _auto_created_channels_preview(client, account_id),
         "deletes_orphaned_groups": True,
     }
+
+
+@router.get("/account-options")
+async def get_m3u_account_options():
+    """What this Dispatcharr supports for M3U accounts (beads p85z2, h7xxj.2).
+
+    Read-only. ``hash_key.supported`` is false, with a ``reason``, before
+    Dispatcharr 0.33 or when its version cannot be read; ``global_default`` is
+    Dispatcharr's own default field list (``null`` when unreadable or unset)
+    and ``effect`` says what changing an account's fields does.
+    ``refresh_account_info`` says the same for the provider account info
+    refresh (0.35+).
+    """
+    client = get_client()
+    hash_support = await dispatcharr_feature_support(client, M3U_ACCOUNT_HASH_KEY)
+    info_support = await dispatcharr_feature_support(client, M3U_REFRESH_ACCOUNT_INFO)
+    global_default = None
+    if hash_support.supported:
+        try:
+            global_default = global_default_from_core_settings(await client.get_core_settings())
+        except Exception as e:  # noqa: BLE001 - the default shows as unknown
+            logger.warning("[M3U] Could not read the global hash key: %s", type(e).__name__)
+    return {
+        "hash_key": {
+            **hash_support.as_dict(),
+            "fields": list(HASH_KEY_FIELD_ORDER),
+            "global_default": global_default,
+            "effect": REHASH_EFFECT,
+        },
+        "refresh_account_info": info_support.as_dict(),
+    }
+
+
+class M3UHashKeyBody(BaseModel):
+    """Body of ``PUT /api/m3u/accounts/{id}/hash-key``: ``hash_key`` and nothing else.
+
+    ``hash_key`` is required and may be null (the global default). Other keys
+    are collected so the route can refuse them by name.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    hash_key: str | None
+
+
+async def _read_account_for(client, account_id: int, purpose: str) -> dict:
+    """The account, or the upstream 4xx mapped, or 500. Logs ids only."""
+    try:
+        return await client.get_m3u_account(account_id)
+    except Exception as e:  # noqa: BLE001 - router boundary
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[M3U] Read of account %s for %s rejected by Dispatcharr (%s)", account_id, purpose, mapped.status_code)
+            raise mapped from None
+        logger.error("[M3U] Failed to read account %s for %s: %s", account_id, purpose, type(e).__name__)
+        raise HTTPException(status_code=500, detail="Internal server error") from None
+
+
+@router.put("/accounts/{account_id}/hash-key", dependencies=[_ADMIN_HASH_KEY])
+async def set_m3u_account_hash_key(account_id: int, body: M3UHashKeyBody):
+    """Change which fields identify an M3U account's streams (bead p85z2).
+
+    Body ``{"hash_key": "name,tvg_id"}`` or ``{"hash_key": null}`` for
+    Dispatcharr's global default, and no other field: every other field is
+    refused by name (422) for every caller, because the whole-account update
+    can move credentials. A change makes Dispatcharr rehash this account's
+    streams at once (see ``effect``); the same field set is not a change and
+    writes nothing. 409 on Dispatcharr before 0.33, or while the account
+    refreshes. Journaled with the before and after values.
+    """
+    extra = sorted(body.model_extra or {})
+    if extra:
+        logger.warning("[M3U] Hash key change refused fields: %s", ", ".join(extra))
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Only hash_key can be sent here; refused: {', '.join(extra)}. "
+                "Nothing was changed."
+            ),
+        )
+    try:
+        wanted = requested_hash_key(body.hash_key)
+    except HashKeyError as e:
+        raise HTTPException(status_code=400, detail=e.detail) from None
+    client = get_client()
+    account = await _read_account_for(client, account_id, "a hash key change")
+    current = stored_hash_key(account)
+    name = account.get("name") if isinstance(account, dict) else None
+    result = {
+        "account_id": account_id,
+        "account_name": name if isinstance(name, str) else None,
+        "previous_hash_key": current,
+        "hash_key": wanted,
+        "changed": False,
+        "rehash_started": False,
+        "effect": REHASH_EFFECT,
+    }
+    if same_hash_key(current, wanted):
+        result["hash_key"] = current
+        return result
+    await _require_hash_key_support(client)
+    try:
+        await _write_account(client.patch_m3u_account, account_id, {"hash_key": wanted or ""}, {})
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001 - router boundary
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[M3U] Hash key change of account %s rejected by Dispatcharr (%s)", account_id, mapped.status_code)
+            raise mapped from None
+        logger.error("[M3U] Hash key change of account %s failed: %s", account_id, type(e).__name__)
+        raise HTTPException(status_code=500, detail="Internal server error") from None
+    journaled = _journal_hash_key_change(account_id, name, {"before": current, "after": wanted})
+    logger.info("[M3U] Changed the hash key of account %s; Dispatcharr rehashes its streams", account_id)
+    result.update(changed=True, rehash_started=True)
+    return journal_residue.respond(
+        result, [journaled], context=f"hash key of m3u account {account_id}", log_tag="M3U",
+    )
+
+
+# -------------------------------------------------------------------------
+# Provider account info (expiry, connections), bead h7xxj.2
+# -------------------------------------------------------------------------
+
+_ADMIN_ACCOUNT_INFO = require_admin_for("read or refresh provider account info")
+
+# After asking Dispatcharr to refresh, how often and how many times ECM reads
+# the profile back (Dispatcharr's own store, not the provider). Measured on
+# 0.35.1: the reply landed in about half a second.
+ACCOUNT_INFO_POLL_INTERVAL_SECONDS = 1.0
+ACCOUNT_INFO_POLL_ATTEMPTS = 8
+
+
+@router.get("/provider-account-info", dependencies=[_ADMIN_ACCOUNT_INFO])
+async def get_provider_account_info():
+    """Expiry and connection limits of every Xtream Codes account's profiles.
+
+    Admin-only. Read from what Dispatcharr stored the last time the provider
+    was asked; this never contacts the provider. Only the allow-listed fields
+    of :func:`services.m3u_account_info.profile_account_info` are returned:
+    no username, password, host or provider message. ``refresh`` says whether
+    this Dispatcharr can refresh the info (0.35+).
+    """
+    client = get_client()
+    try:
+        accounts = await client.get_m3u_accounts()
+    except Exception as e:  # noqa: BLE001 - router boundary
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[M3U] Provider account info list rejected by Dispatcharr (%s)", mapped.status_code)
+            raise mapped from None
+        logger.error("[M3U] Failed to list accounts for provider account info: %s", type(e).__name__)
+        raise HTTPException(status_code=500, detail="Internal server error") from None
+    support = await dispatcharr_feature_support(client, M3U_REFRESH_ACCOUNT_INFO)
+    return {
+        "refresh": support.as_dict(),
+        "expiry_warning_days": EXPIRY_WARNING_DAYS,
+        "accounts": account_info_rows(accounts),
+    }
+
+
+def _account_info_refresh_failure(status: int) -> HTTPException:
+    """ECM's own answer to a refused refresh; Dispatcharr's body is not relayed."""
+    if status == 404:
+        return HTTPException(status_code=404, detail="Dispatcharr did not find this M3U profile.")
+    if status in (401, 403, 429):
+        mapped = upstream_http_exception(httpx.HTTPStatusError(
+            "refused", request=httpx.Request("POST", "http://dispatcharr.invalid/"),
+            response=httpx.Response(status),
+        ))
+        if mapped is not None:
+            return mapped
+    if 400 <= status < 500:
+        return HTTPException(
+            status_code=400,
+            detail=f"Dispatcharr refused to refresh this profile's account info (HTTP {status}).",
+        )
+    return HTTPException(
+        status_code=502,
+        detail=f"Dispatcharr could not refresh this profile's account info (HTTP {status}).",
+    )
+
+
+@router.post(
+    "/accounts/{account_id}/profiles/{profile_id}/refresh-account-info",
+    dependencies=[_ADMIN_ACCOUNT_INFO],
+)
+async def refresh_provider_account_info(account_id: int, profile_id: int):
+    """Ask the provider for one profile's account info, now (bead h7xxj.2).
+
+    Admin-only and operator-triggered: ECM never calls this on a page load or a
+    timer, because it spends one of the provider's connections. Dispatcharr
+    0.35+ and Xtream Codes accounts only (409 / 400 with the reason
+    otherwise); 404 for a profile that is not this account's. Dispatcharr
+    refreshes asynchronously, so ECM reads the profile back for a few seconds:
+    ``status`` is ``updated`` when the new reply landed, else ``pending`` (the
+    refresh was asked for; read the info again later). Answers only the
+    allow-listed fields. Journaled without any value.
+    """
+    client = get_client()
+    support = await dispatcharr_feature_support(client, M3U_REFRESH_ACCOUNT_INFO)
+    if not support.supported:
+        logger.info("[M3U] Refused an account info refresh: %s", support.reason)
+        raise HTTPException(status_code=409, detail=support.reason)
+    account = await _read_account_for(client, account_id, "an account info refresh")
+    subject = name_phrase(account, "M3U account")
+    if not is_xc_account(account):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Account info can be refreshed only for Xtream Codes accounts, and {subject} is not one.",
+        )
+    profiles = account.get("profiles") if isinstance(account.get("profiles"), list) else []
+    profile = next((p for p in profiles if isinstance(p, dict) and p.get("id") == profile_id), None)
+    if profile is None:
+        raise HTTPException(status_code=404, detail=f"{subject[0].upper()}{subject[1:]} has no profile {profile_id}.")
+    info = profile_account_info(profile)
+    before = info["refreshed_at"] if info else None
+    requested_at = utc_now()
+    try:
+        await client.refresh_m3u_account_info(profile_id)
+    except httpx.HTTPStatusError as e:
+        status = e.response.status_code
+        logger.warning("[M3U] Account info refresh of profile %s refused by Dispatcharr: HTTP %s", profile_id, status)
+        raise _account_info_refresh_failure(status) from None
+    except Exception as e:  # noqa: BLE001 - router boundary; the text can quote the provider
+        logger.warning("[M3U] Account info refresh of profile %s failed: %s", profile_id, type(e).__name__)
+        raise HTTPException(status_code=502, detail="Dispatcharr could not be reached to refresh the account info.") from None
+    profile_name = profile.get("name") if isinstance(profile.get("name"), str) else f"profile {profile_id}"
+    journaled = journal.log_entry(
+        category="m3u",
+        action_type="refresh",
+        entity_id=account_id,
+        entity_name=account.get("name") if isinstance(account.get("name"), str) else "Unknown",
+        description=f"Asked the provider for the account info of {subject}, profile '{profile_name}'",
+    )
+    status = "pending"
+    for _attempt in range(ACCOUNT_INFO_POLL_ATTEMPTS):
+        await asyncio.sleep(ACCOUNT_INFO_POLL_INTERVAL_SECONDS)
+        try:
+            latest = profile_account_info(await client.get_m3u_profile(account_id, profile_id))
+        except Exception as e:  # noqa: BLE001 - keep the last reading; never log the text
+            logger.info("[M3U] Read-back of profile %s failed: %s", profile_id, type(e).__name__)
+            continue
+        if latest is not None:
+            info = latest
+            if latest["refreshed_at"] and latest["refreshed_at"] != before:
+                status = "updated"
+                break
+    logger.info("[M3U] Account info refresh of profile %s: %s", profile_id, status)
+    return journal_residue.respond({
+        "status": status,
+        "requested_at": requested_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "account_id": account_id,
+        "account_name": account.get("name") if isinstance(account.get("name"), str) else None,
+        "profile": info,
+    }, [journaled], context=f"account info refresh of profile {profile_id}", log_tag="M3U")
 
 
 @router.delete("/accounts/{account_id}")
