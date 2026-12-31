@@ -10,6 +10,7 @@ import { StreamProfilesListModal } from '../StreamProfilesListModal';
 import { M3UFiltersModal } from '../M3UFiltersModal';
 import { M3ULinkedAccountsModal } from '../M3ULinkedAccountsModal';
 import { M3UProfileModal } from '../M3UProfileModal';
+import { M3UAccountDeleteDialog } from '../M3UAccountDeleteDialog';
 import { CustomSelect } from '../CustomSelect';
 import { CatchupBadge } from '../CatchupBadge';
 import { PageHeader } from '../PageHeader';
@@ -362,6 +363,8 @@ export function M3UManagerTab({
   const [hasLoadedSourceData, setHasLoadedSourceData] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState<M3UAccount | null>(null);
+  // The account whose delete confirmation is open (bead h7xxj.1).
+  const [deletingAccount, setDeletingAccount] = useState<M3UAccount | null>(null);
   const pollingRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Track accounts being refreshed - stores initial updated_at to detect completion
   const [refreshingAccounts, setRefreshingAccounts] = useState<Map<number, { initialUpdatedAt: string | null; startTime: number }>>(new Map());
@@ -553,11 +556,13 @@ export function M3UManagerTab({
     setModalOpen(true);
   };
 
-  const handleDeleteAccount = async (account: M3UAccount) => {
-    if (!confirm(`Are you sure you want to delete "${account.name}"?`)) {
-      return;
-    }
+  // Opens the confirmation, which says what the delete also removes.
+  const handleDeleteAccount = (account: M3UAccount) => {
+    setDeletingAccount(account);
+  };
 
+  const handleConfirmDeleteAccount = async (account: M3UAccount) => {
+    setDeletingAccount(null);
     try {
       const result = await api.deleteM3UAccount(account.id);
       await loadData();
@@ -1094,6 +1099,14 @@ export function M3UManagerTab({
             ))}
           </div>
         </div>
+      )}
+
+      {deletingAccount && (
+        <M3UAccountDeleteDialog
+          account={deletingAccount}
+          onCancel={() => setDeletingAccount(null)}
+          onConfirm={() => handleConfirmDeleteAccount(deletingAccount)}
+        />
       )}
 
       <M3UAccountModal

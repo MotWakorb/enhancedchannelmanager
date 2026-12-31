@@ -1098,6 +1098,7 @@ MCP mirror: `list_event_sync_exclusions` / `create_event_sync_exclusion` / `dele
 | `POST /api/m3u/accounts` | Create M3U account |
 | `PUT /api/m3u/accounts/{id}` | Update M3U account (full) |
 | `PATCH /api/m3u/accounts/{id}` | Partially update M3U account |
+| `GET /api/m3u/accounts/{id}/delete-preview` | What deleting the account also removes (below). Read-only |
 | `DELETE /api/m3u/accounts/{id}` | Delete M3U account |
 | `POST /api/m3u/upload` | Upload M3U file. Admin-only when auth is enabled (bead f88y3.8); request body bounded at 512 MiB |
 | `POST /api/m3u/refresh` | Refresh all active M3U accounts |
@@ -1126,6 +1127,8 @@ MCP mirror: `list_event_sync_exclusions` / `create_event_sync_exclusion` / `dele
 **Filter, profile and server-group request bodies (bead `enhancedchannelmanager-2vqp5`):** the filter create and update, profile create and update, and server-group create and update routes take a JSON object. A body that is not valid JSON, is not an object, or gives a known field the wrong type (`filter_type`, `regex_pattern`, `search_pattern`, `replace_pattern` and `name` strings; `exclude` and `is_active` booleans; `order` and `max_streams` integers; `custom_properties` an object; `account_ids` a list of integers) answers **422** naming the field, and nothing is sent to Dispatcharr. These used to answer 500. Every field is optional at ECM: only the keys you send are forwarded, other fields pass through unchanged, and Dispatcharr still decides which fields a create requires (its rejection answers 400, see "Dispatcharr errors").
 
 **Account and group-settings request bodies (bead `enhancedchannelmanager-j0be1`):** the account create (`POST /api/m3u/accounts`), update (`PUT`) and patch (`PATCH /api/m3u/accounts/{id}`) routes and `PATCH /api/m3u/accounts/{id}/group-settings` take a JSON object in the same way. A body that is not valid JSON, is not an object, or gives a known field the wrong type answers **422** naming the field, and nothing is sent to Dispatcharr; these used to answer 500. Account fields: `name`, `url`, `server_type`, `server_url`, `account_type`, `file_path`, `username` and `password` strings; `server_group`, `max_streams`, `refresh_interval` and `stale_stream_days` integers; `is_active`, `enable_vod` and the three `auto_enable_new_groups_*` flags booleans. Group settings: `group_settings` is a list of objects whose `id` and `channel_group` are integers, `enabled` and `auto_channel_sync` booleans, `auto_sync_channel_start` and `auto_sync_channel_end` numbers, and `custom_properties` an object. Only the keys you send are forwarded and other fields pass through unchanged; the create route still turns `url` into `server_url`, and a non-integer `channel_profile_ids` entry still answers 422 with its own message.
+
+**Delete preview** (bead `enhancedchannelmanager-h7xxj.1`). Deleting an M3U account on Dispatcharr 0.35 also deletes every channel Dispatcharr auto-created from it; channels made by hand are kept, though they lose this account's streams. `DELETE /api/m3u/accounts/{id}` then deletes the account's channel groups that no other M3U account uses (`delete_groups`, default `true`). `GET /api/m3u/accounts/{id}/delete-preview` returns `account_id`, `account_name`, `deletes_orphaned_groups` (`true`) and `auto_created_channels`: `{status, count, sample_names, reason}`. `status` is `counted` (from Dispatcharr's `GET /api/m3u/accounts/{id}/auto-created-channels-count/`; `sample_names` holds at most five names), `unsupported` (Dispatcharr before 0.35, which has no such count) or `unavailable` (the count could not be read, for example a non-admin Dispatcharr login answering 403). Only `counted` carries a `count`; otherwise it is `null` and `reason` says why, so an untaken count is never reported as 0. The count is of auto-created channels only, not of every channel that loses a stream. A missing account is a **404**. The MCP service key may read it; the delete itself stays refused to it.
 
 **The group-settings save answers in ECM's shape** (bead `enhancedchannelmanager-nlea5`). `PATCH /api/m3u/accounts/{id}/group-settings` returns exactly `message` (Dispatcharr's text when it sent a string, else `null`), `ecm_profile_apply` (the per-group channel-profile outcome) and `journalRowsUnwritten`; nothing else in Dispatcharr's reply is passed through.
 
@@ -1261,12 +1264,17 @@ result.
 | Endpoint | Description |
 |-|-|
 | `GET /api/channel-profiles` | List all channel profiles |
-| `POST /api/channel-profiles` | Create channel profile |
+| `POST /api/channel-profiles` | Create channel profile, with every channel enabled or with none (`start_empty`, below) |
+| `GET /api/channel-profiles/create-options` | Whether a new profile may start empty on the connected Dispatcharr. Read-only |
 | `GET /api/channel-profiles/{id}` | Get channel profile |
 | `PATCH /api/channel-profiles/{id}` | Update channel profile |
 | `DELETE /api/channel-profiles/{id}` | Delete channel profile |
 | `PATCH /api/channel-profiles/{id}/channels/bulk-update` | Bulk enable/disable channels for a profile |
 | `PATCH /api/channel-profiles/{id}/channels/{cid}` | Enable/disable a single channel for a profile |
+
+**Starting a profile empty** (bead `enhancedchannelmanager-2qhk4`, Dispatcharr 0.30+). `POST /api/channel-profiles` takes `name` (string, required) and an optional boolean `start_empty`. Omitted, `null` or `false` creates the profile as before: Dispatcharr enables every existing channel in it. `true` creates it with no channels enabled, read back from Dispatcharr as `channels: []`. Dispatcharr before 0.30 ignores `start_empty` and would enable every channel anyway, so ECM answers `true` there with **409** and a `detail` naming the version it needs and the version it found, and sends nothing; it does the same when it cannot read the Dispatcharr version. A non-boolean `start_empty` (for example the string `"true"`) is a **422**. Other body fields still reach Dispatcharr for a human caller. The MCP service key may send only `name` and `start_empty`; any other field is refused with **403** naming it, before anything reaches Dispatcharr, in every auth posture.
+
+`GET /api/channel-profiles/create-options` returns `{"start_empty": {"supported", "reason", "dispatcharr_version", "min_dispatcharr_version"}}`. `supported` is `false`, with a sentence in `reason`, when Dispatcharr is older than 0.30 or its version could not be read; the Channel Profiles dialog then shows the "No channels" choice disabled with that reason.
 
 ## Stream Profiles
 

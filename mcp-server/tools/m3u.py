@@ -65,6 +65,45 @@ async def _get_priorities(client) -> dict:
     return dict(settings.get("m3u_account_priorities", {}))
 
 
+async def _delete_preview(client, account_id: int) -> dict | None:
+    """ECM's delete preview for an account, or None when it could not be read."""
+    try:
+        preview = await client.call_endpoint(
+            ENDPOINTS["m3u_delete_preview"], path_args={"account_id": account_id}
+        )
+    except Exception as e:
+        logger.warning("[MCP] delete preview of M3U account %s failed: %s", account_id, e)
+        return None
+    return preview if isinstance(preview, dict) else None
+
+
+def _auto_created_channels_sentence(preview: dict | None) -> str:
+    """Say how many auto-created channels the delete removes (bead h7xxj.1).
+
+    Only a count Dispatcharr actually took is stated; otherwise the number is
+    "unknown", never 0. Channels made by hand are not counted because the
+    delete keeps them.
+    """
+    info = preview.get("auto_created_channels") if isinstance(preview, dict) else None
+    info = info if isinstance(info, dict) else {}
+    count = info.get("count")
+    if info.get("status") == "counted" and isinstance(count, int) and not isinstance(count, bool):
+        if count == 0:
+            removed = "Dispatcharr would delete no channels Dispatcharr auto-created from it"
+        else:
+            noun = "channel" if count == 1 else "channels"
+            removed = f"Dispatcharr would also delete the {count} {noun} Dispatcharr auto-created from it"
+            names = [n for n in info.get("sample_names") or [] if isinstance(n, str)]
+            if names:
+                removed += f" (for example {', '.join(names)})"
+        return f"{removed}; channels made by hand are kept, though they lose this account's streams."
+    reason = info.get("reason") or "ECM could not read it."
+    return (
+        "The number of channels Dispatcharr auto-created from it, which the delete "
+        f"also removes, is unknown: {reason} Channels made by hand are kept."
+    )
+
+
 def register(mcp: FastMCP):
     @mcp.tool()
     async def get_m3u_change_exclusions() -> str:
@@ -512,13 +551,18 @@ def register(mcp: FastMCP):
         try:
             client = get_ecm_client()
             if not confirm:
-                acct = await client.call_endpoint(
-                    ENDPOINTS["m3u_get_account"], path_args={"account_id": account_id}
-                )
-                name = acct.get("name", "?") if isinstance(acct, dict) else "?"
+                preview = await _delete_preview(client, account_id)
+                name = preview.get("account_name") if isinstance(preview, dict) else None
+                if not name:
+                    acct = await client.call_endpoint(
+                        ENDPOINTS["m3u_get_account"], path_args={"account_id": account_id}
+                    )
+                    name = acct.get("name", "?") if isinstance(acct, dict) else "?"
                 return (
                     f"M3U account {account_id} '{name}' and ALL its streams would be "
-                    "deleted with confirm=True, but ECM refuses this delete to the MCP "
+                    f"deleted with confirm=True. {_auto_created_channels_sentence(preview)} "
+                    "ECM would also delete this account's channel groups that no other "
+                    "M3U account uses. But ECM refuses this delete to the MCP "
                     "key, so nothing would change. An ECM admin can delete it in M3U "
                     "Manager."
                 )

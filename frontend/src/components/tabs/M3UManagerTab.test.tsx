@@ -117,6 +117,31 @@ describe('M3UManagerTab', () => {
   });
 
   describe('account deletion', () => {
+    it('asks through the delete dialog and deletes nothing on Cancel (h7xxj.1)', async () => {
+      const account = makeAccount({ id: 2, name: 'Synthetic Provider A' });
+      vi.mocked(api.getM3UAccounts).mockResolvedValue([account]);
+      vi.mocked(api.getServerGroups).mockResolvedValue([]);
+      vi.mocked(api.getM3UAccountDeletePreview).mockResolvedValue({
+        account_id: 2,
+        account_name: 'Synthetic Provider A',
+        auto_created_channels: { status: 'counted', count: 3, sample_names: [], reason: null },
+        deletes_orphaned_groups: true,
+      });
+      const confirmSpy = vi.fn(() => true);
+      vi.stubGlobal('confirm', confirmSpy);
+
+      renderWithProviders(<M3UManagerTab />);
+      await screen.findByText('Synthetic Provider A');
+      fireEvent.click(screen.getByRole('button', { name: 'Delete account' }));
+
+      expect(await screen.findByText(/deletes the 3 channels it auto-created/)).toBeVisible();
+      expect(api.getM3UAccountDeletePreview).toHaveBeenCalledWith(2);
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Delete M3U account' })).not.toBeInTheDocument());
+      expect(api.deleteM3UAccount).not.toHaveBeenCalled();
+      expect(confirmSpy).not.toHaveBeenCalled();
+    });
+
     it('reloads account state and warns when deletion succeeded but linked-settings cleanup failed', async () => {
       const account = makeAccount({ id: 2, name: 'Partially Cleaned Provider' });
       vi.mocked(api.getM3UAccounts)
@@ -132,12 +157,20 @@ describe('M3UManagerTab', () => {
         skipped_groups: [],
         failed_groups: [],
       });
-      vi.stubGlobal('confirm', vi.fn(() => true));
+      vi.mocked(api.getM3UAccountDeletePreview).mockResolvedValue({
+        account_id: 2,
+        account_name: 'Partially Cleaned Provider',
+        auto_created_channels: { status: 'counted', count: 0, sample_names: [], reason: null },
+        deletes_orphaned_groups: true,
+      });
       const onAccountsChange = vi.fn();
 
       renderWithProviders(<M3UManagerTab onAccountsChange={onAccountsChange} />);
       await screen.findByText('Partially Cleaned Provider');
       fireEvent.click(screen.getByRole('button', { name: 'Delete account' }));
+      // Bead h7xxj.1: the bare confirm() became a dialog that states the count.
+      await screen.findByText(/auto-created no channels from this account/);
+      fireEvent.click(screen.getByRole('button', { name: 'Delete M3U account' }));
 
       await waitFor(() => {
         expect(api.getM3UAccounts).toHaveBeenCalledTimes(2);

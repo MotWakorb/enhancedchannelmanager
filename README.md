@@ -514,7 +514,7 @@ If running ECM locally, use `localhost` as your host. If the MCP container is on
 | `get_m3u_account` | Get detailed account info |
 | `create_m3u_account` | Create a new M3U account. **Not usable over MCP**: ECM refuses the MCP service key with `403`, by design, and the tool says so and names the account. An admin adds it in M3U Manager |
 | `update_m3u_account` | Update account name, server URL, password or active flag. ECM refuses it to the MCP key; an admin makes the change in the M3U Manager tab |
-| `delete_m3u_account` | Delete an M3U account. **Not usable over MCP**: ECM refuses the MCP service key with `403`, by design; the preview names the account and the tool says nothing was changed. An admin deletes it in M3U Manager |
+| `delete_m3u_account` | Delete an M3U account. **Not usable over MCP**: ECM refuses the MCP service key with `403`, by design; the preview names the account, states how many channels Dispatcharr auto-created from it (which the delete also removes; "unknown" when it cannot be counted) and that unshared channel groups go too, and the tool says nothing was changed. An admin deletes it in M3U Manager |
 | `refresh_m3u` | Refresh a specific M3U account |
 | `refresh_all_m3u` | Refresh all M3U accounts |
 | `update_m3u_group_settings` | Enable/disable stream groups on an account |
@@ -596,8 +596,9 @@ If running ECM locally, use `localhost` as your host. If the MCP container is on
 | `delete_all_notifications` | Clear all notifications |
 | `list_alert_methods` | List configured alert methods (Discord, Telegram, email, ntfy) |
 | `test_alert_method` | Send a test notification through an alert method. **Not usable over MCP** (build 0089): the endpoint refuses the MCP service key with `403`, by design. An admin runs the test from Settings > Alert Methods |
-| **Profiles (3)** | |
+| **Profiles (4)** | |
 | `list_channel_profiles` | List channel profiles |
+| `create_channel_profile` | Create a channel profile with every channel enabled (default) or with none (`start_empty`, Dispatcharr 0.30+) |
 | `list_stream_profiles` | List stream profiles |
 | `apply_profile_to_channels` | Bulk-assign a profile to channels |
 | **Normalization (3)** | |

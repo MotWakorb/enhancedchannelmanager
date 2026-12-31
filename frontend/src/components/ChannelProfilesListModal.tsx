@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback, useRef, memo } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef, useId, memo } from 'react';
 import type { ChannelProfile, Channel, ChannelGroup, StagedSideEffects } from '../types';
 import { EMPTY_STAGED_SIDE_EFFECTS, profileMembershipKey } from '../types/editMode';
 import * as api from '../services/api';
@@ -70,6 +70,11 @@ export const ChannelProfilesListModal = memo(function ChannelProfilesListModal({
   const [loading, setLoading] = useState(false);
   const [newProfileName, setNewProfileName] = useState('');
   const [isCreating, setIsCreating] = useState(false);
+  // Bead 2qhk4: a new profile enables every channel (default) or none.
+  const [startEmpty, setStartEmpty] = useState(false);
+  const [startEmptySupport, setStartEmptySupport] = useState<{ supported: boolean; reason: string | null } | null>(null);
+  const startChoiceName = useId();
+  const startEmptyReasonId = useId();
 
   // View mode: list (profile CRUD) or channels (channel assignment)
   const [viewMode, setViewMode] = useState<ViewMode>('list');
@@ -106,6 +111,28 @@ export const ChannelProfilesListModal = memo(function ChannelProfilesListModal({
     }
   }, [notifications]);
 
+  // Whether this Dispatcharr can start a profile empty (0.30+). A failed
+  // check leaves the choice disabled with a reason, never silently on.
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    let cancelled = false;
+    setStartEmpty(false);
+    setStartEmptySupport(null);
+    Promise.resolve()
+      .then(() => api.getChannelProfileCreateOptions())
+      .then((options) => {
+        if (cancelled) return;
+        const support = options?.start_empty;
+        setStartEmptySupport(support
+          ? { supported: support.supported === true, reason: support.reason }
+          : { supported: false, reason: null });
+      })
+      .catch(() => {
+        if (!cancelled) setStartEmptySupport({ supported: false, reason: null });
+      });
+    return () => { cancelled = true; };
+  }, [isOpen]);
+
   // Fetch profiles when modal opens
   useEffect(() => {
     if (isOpen) {
@@ -129,7 +156,10 @@ export const ChannelProfilesListModal = memo(function ChannelProfilesListModal({
     if (!newProfileName.trim()) return;
     setIsCreating(true);
     try {
-      const newProfile = await api.createChannelProfile({ name: newProfileName.trim() });
+      const name = newProfileName.trim();
+      const newProfile = await api.createChannelProfile(
+        startEmpty && startEmptySupport?.supported ? { name, start_empty: true } : { name },
+      );
       setProfiles(prev => [...prev, newProfile]);
       setNewProfileName('');
       onSaved();
@@ -564,6 +594,36 @@ export const ChannelProfilesListModal = memo(function ChannelProfilesListModal({
                   {isCreating ? 'Creating...' : 'Create'}
                 </button>
               </div>
+              <div className="modal-toolbar-row profile-start-choice" role="radiogroup" aria-label="New profile starts with">
+                <span className="profile-start-choice-label" aria-hidden="true">Starts with:</span>
+                <label>
+                  <input
+                    type="radio"
+                    name={startChoiceName}
+                    checked={!startEmpty}
+                    onChange={() => setStartEmpty(false)}
+                    disabled={readOnly}
+                  />
+                  All channels
+                </label>
+                <label>
+                  <input
+                    type="radio"
+                    name={startChoiceName}
+                    checked={startEmpty}
+                    onChange={() => setStartEmpty(true)}
+                    disabled={readOnly || !startEmptySupport?.supported}
+                    aria-describedby={startEmptySupport && !startEmptySupport.supported ? startEmptyReasonId : undefined}
+                  />
+                  No channels
+                </label>
+              </div>
+              {startEmptySupport && !startEmptySupport.supported && (
+                <p className="profile-start-empty-reason" id={startEmptyReasonId}>
+                  {startEmptySupport.reason
+                    ?? 'ECM could not check whether this Dispatcharr can create a profile with no channels, so new profiles start with all channels.'}
+                </p>
+              )}
             </div>
 
             <div className="modal-body">

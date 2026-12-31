@@ -828,6 +828,11 @@ ENDPOINTS: dict[str, Endpoint] = {
         # the tool sends ``server_url`` (bead lp8jp).
         request_fields=frozenset({"name", "server_url", "password", "is_active"}),
     ),
+    "m3u_delete_preview": Endpoint(
+        name="m3u_delete_preview",
+        method="GET",
+        path="/api/m3u/accounts/{account_id}/delete-preview",
+    ),
     "m3u_delete_account": Endpoint(
         name="m3u_delete_account",
         method="DELETE",
@@ -1027,6 +1032,14 @@ ENDPOINTS: dict[str, Endpoint] = {
         name="stream_profiles_locked_report",
         method="GET",
         path="/api/stream-profiles/locked-report",
+    ),
+    "channel_profiles_create": Endpoint(
+        name="channel_profiles_create",
+        method="POST",
+        path="/api/channel-profiles",
+        # Backend body is ``ChannelProfileCreateRequest``; the MCP key may
+        # send only these two fields (bead 2qhk4).
+        request_fields=frozenset({"name", "start_empty"}),
     ),
     "channel_profiles_bulk_update": Endpoint(
         name="channel_profiles_bulk_update",
