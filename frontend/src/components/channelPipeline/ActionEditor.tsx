@@ -149,6 +149,7 @@ const ACTION_TYPES: {
   hasChannelProfileId?: boolean;
   hasProfileRemovalTarget?: boolean;
   hasSortGroupConfig?: boolean;
+  hasRadio?: boolean;
 }[] = [
   // Creation actions
   { type: 'create_channel', label: 'Create Channel', description: 'Create a new channel for the stream', category: 'creation', hasNameTemplate: true, hasIfExists: true, hasChannelNumbering: true, hasNameTransform: true },
@@ -163,6 +164,7 @@ const ACTION_TYPES: {
   { type: 'unassign_profile', label: 'Remove Stream Profile', description: 'Remove a selected stream profile or explicitly clear any assigned profile', category: 'assignment', hasProfileId: true, hasProfileRemovalTarget: true },
   { type: 'unassign_channel_profile', label: 'Remove Channel Profile', description: 'Remove the channel from selected profiles or explicitly from all profiles', category: 'assignment', hasChannelProfileId: true, hasProfileRemovalTarget: true },
   { type: 'set_channel_number', label: 'Set Channel Number', description: 'Set the channel number', category: 'assignment', hasValue: true },
+  { type: 'set_radio', label: 'Set Radio Flag', description: 'Mark the channel as radio (audio only) or not radio. Needs Dispatcharr 0.32 or later', category: 'assignment', hasRadio: true },
   // Variables
   { type: 'set_variable', label: 'Set Variable', description: 'Define a reusable variable from stream data', category: 'variables', hasVariableConfig: true },
   // Management actions
@@ -396,7 +398,7 @@ export function ActionEditor({
 
   // Check for dependency warnings
   const getDependencyWarning = (): string | null => {
-    if (['assign_logo', 'assign_tvg_id', 'assign_epg', 'assign_profile', 'assign_channel_profile', 'unassign_profile', 'unassign_channel_profile', 'set_channel_number'].includes(action.type)) {
+    if (['assign_logo', 'assign_tvg_id', 'assign_epg', 'assign_profile', 'assign_channel_profile', 'unassign_profile', 'unassign_channel_profile', 'set_channel_number', 'set_radio'].includes(action.type)) {
       const hasChannelCreation = previousActions.some(a =>
         a.type === 'create_channel' || a.type === 'merge_streams'
       );
@@ -510,6 +512,9 @@ export function ActionEditor({
     }
     if (newType === 'set_stream_priority') {
       newAction.priority = 'lowest';
+    }
+    if (newType === 'set_radio') {
+      newAction.is_radio = true;
     }
     if (newType === 'sort_group') {
       // Defaults mirror the manual Sort & Renumber modal
@@ -1586,6 +1591,24 @@ export function ActionEditor({
         )}
 
         {/* Priority Selector for set_stream_priority */}
+        {actionDef?.hasRadio && (
+          <div className="action-field">
+            <label>Radio Flag</label>
+            <CustomSelect
+              ariaLabel="Radio flag"
+              value={action.is_radio === false ? 'false' : 'true'}
+              onChange={val => onChange({ ...action, is_radio: val === 'true' })}
+              options={[
+                { value: 'true', label: 'Mark as radio' },
+                { value: 'false', label: 'Mark as not radio' },
+              ]}
+              disabled={readonly}
+            />
+            <span className="field-hint">
+              On a channel Dispatcharr auto-created this sets the channel override, which Rollback does not undo.
+            </span>
+          </div>
+        )}
         {actionDef?.hasPriority && (
           <div className="action-field">
             <label>Priority Position</label>

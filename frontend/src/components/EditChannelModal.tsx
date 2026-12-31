@@ -6,6 +6,7 @@ import { useOwnedDialog } from '../hooks/useOwnedDialog';
 import { parseChannelNumberInput } from '../utils/channelNumber';
 import { channelsHoldingNumber } from '../utils/channelNumberPlan';
 import { logger } from '../utils/logger';
+import { channelIsRadio, channelRadioDisabledReason } from '../utils/radioFlag';
 import './ModalBase.css';
 
 export interface ChannelMetadataChanges {
@@ -16,6 +17,9 @@ export interface ChannelMetadataChanges {
   tvc_guide_stationid?: string | null;
   epg_data_id?: number | null;
   stream_profile_id?: number | null;
+  /** Bead svpj0: the channel's radio flag. ECM writes it to the override of a
+   *  channel Dispatcharr auto-created. */
+  is_radio?: boolean;
 }
 
 /** Bookkeeping travelling back with a save that is not part of the payload. */
@@ -115,6 +119,11 @@ export const EditChannelModal = memo(function EditChannelModal({
   const [tvcGuideStationId, setTvcGuideStationId] = useState<string>(channel.tvc_guide_stationid || '');
   const [selectedEpgDataId, setSelectedEpgDataId] = useState<number | null>(channel.epg_data_id);
   const [selectedStreamProfileId, setSelectedStreamProfileId] = useState<number | null>(channel.stream_profile_id);
+  // Bead svpj0: the radio flag as Dispatcharr resolves it.
+  const initialIsRadio = channelIsRadio(channel);
+  const radioDisabledReason = channelRadioDisabledReason(channel);
+  const [isRadio, setIsRadio] = useState<boolean>(initialIsRadio);
+  const radioHintId = `${useId()}-radio-hint`;
 
   // EPG search state
   const [epgSearch, setEpgSearch] = useState('');
@@ -196,7 +205,8 @@ export const EditChannelModal = memo(function EditChannelModal({
     tvgId !== (channel.tvg_id || '') ||
     tvcGuideStationId !== (channel.tvc_guide_stationid || '') ||
     selectedEpgDataId !== channel.epg_data_id ||
-    selectedStreamProfileId !== channel.stream_profile_id;
+    selectedStreamProfileId !== channel.stream_profile_id ||
+    isRadio !== initialIsRadio;
 
   /**
    * Channels the proposed number would join (bead
@@ -264,6 +274,9 @@ export const EditChannelModal = memo(function EditChannelModal({
       }
       if (selectedStreamProfileId !== channel.stream_profile_id) {
         changes.stream_profile_id = selectedStreamProfileId;
+      }
+      if (isRadio !== initialIsRadio) {
+        changes.is_radio = isRadio;
       }
 
       if (acknowledgedDuplicate === undefined) {
@@ -933,6 +946,26 @@ export const EditChannelModal = memo(function EditChannelModal({
             )}
           </div>
           <span className="edit-channel-hint">Determines how streams are processed/transcoded</span>
+        </div>
+
+        {/* Radio flag — bead enhancedchannelmanager-svpj0 */}
+        <div className="edit-channel-section">
+          <label className="modal-checkbox-label">
+            <input
+              type="checkbox"
+              checked={isRadio}
+              disabled={radioDisabledReason !== null}
+              aria-describedby={radioHintId}
+              onChange={(e) => setIsRadio(e.target.checked)}
+            />
+            Radio channel (audio only)
+          </label>
+          <span className="edit-channel-hint" id={radioHintId}>
+            {radioDisabledReason
+              ?? (channel.auto_created
+                ? 'Dispatcharr writes radio="true" for it in its M3U output. Saved on the channel override, so an M3U refresh keeps it.'
+                : 'Dispatcharr writes radio="true" for it in its M3U output.')}
+          </span>
         </div>
 
         {/* Logo Section */}

@@ -101,6 +101,9 @@ class Endpoint:
 _CHANNEL_PATCH_FIELDS = frozenset(
     {
         "name", "channel_number", "channel_group_id", "tvg_id", "logo_id", "streams",
+        # Bead svpj0: the channel's radio flag. ECM writes it to the override
+        # of a channel Dispatcharr auto-created.
+        "is_radio",
         # ECM bookkeeping the backend strips before forwarding: the baseline a
         # channel_number write must carry.
         "expectedNumber",
@@ -1304,6 +1307,15 @@ ENDPOINTS: dict[str, Endpoint] = {
     # is_stale flag only) — distinct from stream_stats_stale above, which is the
     # heavier ffprobe-age + provider-stale report. See backend/routers/streams.py
     # get_stale_stream_ids.
+    # -- bead svpj0: radio flag on custom streams -----------------------------
+    "streams_set_radio": Endpoint(
+        name="streams_set_radio",
+        method="PATCH",
+        path="/api/streams/{stream_id}/radio",
+        # Backend body is ``StreamRadioRequest``; any other field is refused
+        # by name for every caller.
+        request_fields=frozenset({"is_radio"}),
+    ),
     "streams_stale_ids": Endpoint(
         name="streams_stale_ids",
         method="GET",

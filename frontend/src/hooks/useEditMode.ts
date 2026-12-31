@@ -699,7 +699,15 @@ export function useEditMode({
         case 'updateChannel': {
           return workingCopy.map((ch) =>
             ch.id === apiCall.channelId
-              ? { ...ch, ...apiCall.data }
+              ? {
+                  ...ch,
+                  ...apiCall.data,
+                  // Bead svpj0: a staged radio flag is what the list should
+                  // show, and the list reads the resolved (effective) flag.
+                  ...(typeof apiCall.data.is_radio === 'boolean'
+                    ? { effective_is_radio: apiCall.data.is_radio }
+                    : {}),
+                }
               : ch
           );
         }

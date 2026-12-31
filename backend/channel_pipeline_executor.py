@@ -351,6 +351,10 @@ class ExecutionContext:
     # and persists a disclosure warning so rollback/undo never claims to restore
     # channel-profile membership it cannot.
     non_reversible_channel_ids: set[int] = field(default_factory=set)
+    # Bead svpj0: channels Dispatcharr auto-created whose radio flag this run
+    # set on the channel override. Neither rollback path restores an override
+    # (the snapshot leaves auto-created channels out), so the run discloses it.
+    non_reversible_radio_channel_ids: set[int] = field(default_factory=set)
 
     # GH #720 Part B review (Judgment 4b): channel ids where the profile
     # membership WAS applied but the pipeline-ownership marker write FAILED, so
@@ -463,7 +467,10 @@ class ExecutionContext:
                 # can DISCLOSE that rollback/undo will not restore it. Same
                 # chokepoint that counts the update, so no profile-write path
                 # (standard Pass 2 OR event_sync) can be missed.
-                self.non_reversible_channel_ids.add(result.entity_id)
+                if result.action_type == ActionType.SET_RADIO.value:
+                    self.non_reversible_radio_channel_ids.add(result.entity_id)
+                else:
+                    self.non_reversible_channel_ids.add(result.entity_id)
 
         if result.skipped:
             self.streams_skipped += 1
@@ -1099,6 +1106,8 @@ class ActionExecutor:
             )
         elif action_type == ActionType.SET_CHANNEL_NUMBER:
             result = await self._execute_set_channel_number(action, stream_ctx, exec_ctx)
+        elif action_type == ActionType.SET_RADIO:
+            result = await self._execute_set_radio(action, exec_ctx)
         elif action_type == ActionType.SET_VARIABLE:
             result = await self._execute_set_variable(action, stream_ctx, exec_ctx, template_ctx)
         elif action_type == ActionType.REMOVE_FROM_CHANNEL:
@@ -2885,6 +2894,143 @@ class ActionExecutor:
                 description="Failed to assign tvg_id",
                 error=_action_error(e, "Failed to assign tvg_id"),
             )
+
+    async def _execute_set_radio(self, action: Action, exec_ctx: ExecutionContext) -> ActionResult:
+        """Execute set_radio (bead svpj0): mark the channel as radio, or not.
+
+        Needs Dispatcharr 0.32+; an older or unreadable version fails the
+        action with the reason rather than sending a field Dispatcharr would
+        drop. A channel already holding the value is left alone. A channel ECM
+        or the operator made gets ``is_radio`` and is restored by rollback and
+        by the pre-run snapshot. A channel Dispatcharr auto-created gets
+        ``override.is_radio`` (its own ``is_radio`` is reset by every M3U
+        refresh); that change is recorded as not reversible, and the run says so.
+        """
+        from channel_radio import RadioFlagError, channel_is_radio, radio_write_payload
+        from dispatcharr_feature_gates import RADIO_FLAG, dispatcharr_feature_support
+
+        if not exec_ctx.current_channel_id:
+            return ActionResult(
+                success=False,
+                action_type=action.type,
+                description="No channel context for set_radio",
+                error="No channel to update",
+            )
+        value = action.params.get("is_radio", True)
+        if not isinstance(value, bool):
+            return ActionResult(
+                success=False,
+                action_type=action.type,
+                description="set_radio.is_radio must be true or false",
+                error="set_radio.is_radio must be true or false",
+            )
+        label = "radio" if value else "not radio"
+        support = getattr(self, "_radio_support", None)
+        if support is None:
+            support = await dispatcharr_feature_support(self.client, RADIO_FLAG)
+            self._radio_support = support
+        if not support.supported:
+            return ActionResult(
+                success=False,
+                action_type=action.type,
+                description="Could not mark the channel as radio",
+                error=support.reason,
+            )
+
+        channel_id = exec_ctx.current_channel_id
+        cached = self._channel_by_id.get(channel_id)
+        if cached is None:
+            cached = {}
+        # Decide from Dispatcharr's own record, not the cached dict. The
+        # pipeline stamps ``auto_created`` IN MEMORY on a channel it creates
+        # (its provenance marker), but in Dispatcharr that channel is manual,
+        # and Dispatcharr refuses an override on a manual channel. Found on the
+        # throwaway stack (bead svpj0). A dry run writes nothing, so it reads
+        # nothing either; its rollbackable flag is then a best guess.
+        if exec_ctx.dry_run or not isinstance(channel_id, int) or channel_id <= 0:
+            channel = dict(cached)
+            if channel_id in self._pipeline_managed_channel_ids:
+                channel["auto_created"] = False
+        else:
+            try:
+                channel = dict(await self.client.get_channel(channel_id) or {})
+            except Exception as e:
+                return ActionResult(
+                    success=False,
+                    action_type=action.type,
+                    description="Could not read the channel before setting its radio flag",
+                    error=_action_error(e, "Could not read the channel"),
+                )
+        if channel and channel_is_radio(channel) == value:
+            return ActionResult(
+                success=True,
+                action_type=action.type,
+                description=f"Channel is already {label}",
+                entity_type="channel",
+                entity_id=channel_id,
+            )
+        auto_created = bool(channel.get("auto_created"))
+        if exec_ctx.dry_run:
+            if cached:
+                cached["effective_is_radio"] = value
+            return ActionResult(
+                success=True,
+                action_type=action.type,
+                description=f"Would mark the channel as {label}",
+                entity_type="channel",
+                entity_id=channel_id,
+                modified=True,
+                rollbackable=not auto_created,
+            )
+        try:
+            payload = radio_write_payload(channel, {"is_radio": value})
+        except RadioFlagError:
+            # Unreachable with a bool value; a fixed text keeps upstream
+            # detail out of the stored error (f88y3.14).
+            return ActionResult(
+                success=False,
+                action_type=action.type,
+                description="Could not mark the channel as radio",
+                error="ECM could not build the radio write for this channel.",
+            )
+        previous = channel.get("is_radio") if "is_radio" in channel else False
+        try:
+            await self.client.update_channel(channel_id, payload)
+        except Exception as e:
+            return ActionResult(
+                success=False,
+                action_type=action.type,
+                description="Failed to set the radio flag",
+                error=_action_error(e, "Failed to set the radio flag"),
+            )
+        if cached:
+            if auto_created:
+                override = dict(cached.get("override") or {})
+                override["is_radio"] = value
+                cached["override"] = override
+            else:
+                cached["is_radio"] = value
+            cached["effective_is_radio"] = value
+        if auto_created:
+            return ActionResult(
+                success=True,
+                action_type=action.type,
+                description=f"Marked the channel as {label} (channel override; not undone by rollback)",
+                entity_type="channel",
+                entity_id=channel_id,
+                modified=True,
+                rollbackable=False,
+            )
+        return ActionResult(
+            success=True,
+            action_type=action.type,
+            description=f"Marked the channel as {label}",
+            entity_type="channel",
+            entity_id=channel_id,
+            modified=True,
+            previous_state={"is_radio": bool(previous)},
+            written_state={"is_radio": value},
+        )
 
     @staticmethod
     def _pin_context(exec_ctx: ExecutionContext) -> ExecutionContext:

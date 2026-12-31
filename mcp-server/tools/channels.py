@@ -542,6 +542,7 @@ def register(mcp: FastMCP):
         expected_number: ExpectedChannelNumber | None = None,
         confirm: bool = False,
         plan_current_channel: dict | None = None,
+        is_radio: bool | None = None,
     ) -> str:
         """Update an existing channel.
 
@@ -585,6 +586,12 @@ def register(mcp: FastMCP):
                      ``{"number": null}``. Ignored without ``channel_number``.
             confirm: Set True to apply a gated rename/group-change on a manual
                      channel (see CONFIRM GATING above).
+            is_radio: True marks the channel as radio (Dispatcharr writes
+                     radio="true" for it in its M3U output), False as not radio.
+                     Needs Dispatcharr 0.32+; ECM refuses it with the reason on
+                     an older one. On a channel Dispatcharr auto-created, ECM
+                     sets the channel override so an M3U refresh keeps it.
+                     Read the result from effective_is_radio (get_channel).
         """
         refusal = missing_number_baseline({
             "channel_id": channel_id,
@@ -612,6 +619,8 @@ def register(mcp: FastMCP):
                 payload["logo_id"] = logo_id
             if streams is not None:
                 payload["streams"] = streams
+            if is_radio is not None:
+                payload["is_radio"] = is_radio
 
             if not payload:
                 return "No changes specified."
@@ -659,11 +668,20 @@ def register(mcp: FastMCP):
                 rname = result.get("name", "?")
                 rnum = _fmt_channel_number(result.get("channel_number", "?"))
                 rgrp = result.get("channel_group_id")
-                return f"Channel {channel_id} updated: name='{rname}', channel_number={rnum}, group_id={rgrp}"
+                text = f"Channel {channel_id} updated: name='{rname}', channel_number={rnum}, group_id={rgrp}"
+                if is_radio is not None:
+                    radio = result.get("effective_is_radio", result.get("is_radio"))
+                    text += f", radio={radio}"
+                return text
             return f"Channel {channel_id} updated."
         except Exception as e:
             logger.error("[MCP] update_channel failed: %s", e)
             message = str(e)
+            if "HTTP 409" in message and is_radio is not None and channel_number is None:
+                return (
+                    f"Channel {channel_id} was not updated: ECM refused the radio flag. "
+                    f"Nothing was changed. Detail: {message}"
+                )
             if "HTTP 409" in message:
                 return (
                     f"Channel {channel_id} was not updated: it is no longer on the number "

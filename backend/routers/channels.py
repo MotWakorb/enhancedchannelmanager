@@ -31,6 +31,14 @@ from bulk_commit_accounting import (
     finalize_bulk_commit_result,
     nothing_to_journal,
 )
+from channel_radio import (
+    RadioFlagError,
+    channel_is_radio,
+    payload_sets_radio,
+    radio_write_payload,
+    read_only_radio_refusal_detail,
+    refused_read_only_radio_fields,
+)
 from channel_group_delete import (
     find_group_association,
     group_delete_failure_detail,
@@ -62,6 +70,7 @@ from concurrency import run_cpu_bound
 from config import get_settings
 from csv_handler import parse_csv, generate_csv, generate_template, CSVParseError
 from database import get_session
+from dispatcharr_feature_gates import RADIO_FLAG, dispatcharr_feature_support
 from dispatcharr_client import (
     LogoFileExistsError,
     get_client,
@@ -121,6 +130,41 @@ _CHANNEL_DESCRIBED_FIELDS: frozenset[str] = frozenset(
 #: double-underscore form is reserved: no Dispatcharr channel field uses it, so
 #: it cannot collide with a real key in the same dict.
 BEFORE_STATE_UNKNOWN_KEY = "__before_state_unknown__"
+
+
+async def radio_ready_payload(client, channel: Optional[dict], data: dict, support_cache: dict) -> dict:
+    """The channel payload to send, with the radio flag where Dispatcharr keeps it.
+
+    Bead svpj0. Refuses ``effective_is_radio`` (derived, never written back),
+    refuses a radio write when Dispatcharr is older than 0.32 or its version
+    cannot be read (it would drop the field without an error), and moves
+    ``is_radio`` into ``override.is_radio`` for a channel Dispatcharr
+    auto-created (an M3U refresh resets that channel's own ``is_radio``).
+    A payload that does not touch the radio flag is returned unchanged.
+    ``support_cache`` holds the version decision for one request.
+    Raises :class:`channel_radio.RadioFlagError`.
+    """
+    refused = refused_read_only_radio_fields(data)
+    if refused:
+        raise RadioFlagError(read_only_radio_refusal_detail(refused), 422)
+    if not payload_sets_radio(data):
+        return data
+    if "support" not in support_cache:
+        support_cache["support"] = await dispatcharr_feature_support(client, RADIO_FLAG)
+    support = support_cache["support"]
+    if not support.supported:
+        raise RadioFlagError(support.reason, 409)
+    return radio_write_payload(channel, data)
+
+
+def radio_described_before(before_channel: dict, data: dict) -> dict:
+    """The before-state a radio edit is described against: the EFFECTIVE flag,
+    which is what the caller sees and what ``is_radio`` sets (bead svpj0)."""
+    if "is_radio" in data and isinstance(before_channel, dict) and (
+        "is_radio" in before_channel or "effective_is_radio" in before_channel
+    ):
+        return {**before_channel, "is_radio": channel_is_radio(before_channel)}
+    return before_channel
 
 
 def describe_channel_update(
@@ -4449,6 +4493,8 @@ async def _run_bulk_commit(
         # it was sent in, and every operation keeps the INDEX it was sent under
         # (bead enhancedchannelmanager-ic884.3).
         execution_plan = _numbering_execution_order(request.operations, existing_channels)
+        # One Dispatcharr version read per batch for radio writes (bead svpj0).
+        radio_support: dict = {}
         # Group id -> name read before a deleteChannelGroup, for its failure
         # detail (ly1ns: names, never ID numbers, in operator text).
         bulk_group_names: dict[int, str | None] = {}
@@ -4484,10 +4530,21 @@ async def _run_bulk_commit(
                     # must leave the channel exactly as it was.
                     check_expected_number(op, channel_id)
                     before_channel = existing_channels.get(channel_id, {})
+                    try:
+                        # Bead svpj0: refuse effective_is_radio, check the
+                        # Dispatcharr version once per batch, and send an
+                        # auto-created channel's flag to its override.
+                        update_payload = await radio_ready_payload(
+                            client, before_channel, op.data, radio_support,
+                        )
+                    except RadioFlagError as exc:
+                        raise OperatorBulkError(
+                            f"Channel {channel_id}: {exc.message}"
+                        ) from None
                     changes, before_value, after_value = describe_channel_update(
-                        before_channel, op.data
+                        radio_described_before(before_channel, op.data), op.data
                     )
-                    await client.update_channel(channel_id, op.data)
+                    await client.update_channel(channel_id, update_payload)
                     # The channel number moved, and it moved HERE. Recorded
                     # before anything else that could raise, for the same
                     # reason the journal row is: a write that landed and was
@@ -5883,11 +5940,20 @@ async def update_channel(channel_id: int, data: dict, _admin=RequireAdminIfEnabl
     # Raised before the try below, whose catch-all would turn it into a 500.
     expected = _patch_number_baseline(data)
     data = {key: value for key, value in data.items() if key != "expectedNumber"}
+    refused_radio = refused_read_only_radio_fields(data)
+    if refused_radio:
+        raise HTTPException(status_code=422, detail=read_only_radio_refusal_detail(refused_radio))
     client = get_client()
     try:
         # Get before state for logging, and for the baseline check
         start = time.time()
         before_channel = await client.get_channel(channel_id)
+        described = data
+        try:
+            data = await radio_ready_payload(client, before_channel, data, {})
+        except RadioFlagError as exc:
+            logger.info("[CHANNELS] PATCH /channels/%s refused radio write: %s", channel_id, exc.message)
+            raise HTTPException(status_code=exc.status_code, detail=exc.message) from None
 
         if expected is not None:
             # Compared against the read just made, before the write. Dispatcharr
@@ -5919,7 +5985,9 @@ async def update_channel(channel_id: int, data: dict, _admin=RequireAdminIfEnabl
         # Shared with the bulk-commit executor so Edit Mode's Apply All and this
         # handler describe the same edit identically (bead
         # enhancedchannelmanager-r9py9).
-        changes, before_value, after_value = describe_channel_update(before_channel, data)
+        changes, before_value, after_value = describe_channel_update(
+            radio_described_before(before_channel, described), described
+        )
 
         rows: list[dict] = []
         if changes:
@@ -6023,6 +6091,14 @@ async def merge_channels(request: "MergeChannelsRequest", _admin=RequireAdminIfE
             create_data["logo_id"] = request.target_logo_id
         if request.target_tvg_id is not None:
             create_data["tvg_id"] = request.target_tvg_id
+        # Bead svpj0: the merged channel is new, so it would start as not
+        # radio. It stays radio when any source channel was, judged by the
+        # effective flag (an auto-created source's override counts). Sent only
+        # when the sources carry the field, i.e. on a Dispatcharr that has it.
+        if any(channel_is_radio(ch) for ch in source_channels) and all(
+            "is_radio" in ch or "effective_is_radio" in ch for ch in source_channels
+        ):
+            create_data["is_radio"] = True
 
         new_channel = await client.create_channel(create_data)
         new_channel_id = new_channel["id"]

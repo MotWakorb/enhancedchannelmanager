@@ -901,6 +901,51 @@ def register(mcp: FastMCP):
             return f"Error searching streams: {e}"
 
     @mcp.tool()
+    async def set_stream_radio(stream_id: int, is_radio: bool) -> str:
+        """Mark a custom stream as radio, or as not radio (bead svpj0).
+
+        Only CUSTOM streams can be changed. A provider (M3U) stream takes its
+        radio flag from the provider and Dispatcharr resets it on every M3U
+        refresh, so ECM refuses it with the reason: mark the CHANNEL as radio
+        instead (update_channel is_radio=True). Needs Dispatcharr 0.32+; ECM
+        refuses the change with the reason on an older one. Nothing is changed
+        when ECM refuses.
+
+        Args:
+            stream_id: The custom stream's ID.
+            is_radio: True for radio, False for not radio.
+        """
+        try:
+            client = get_ecm_client()
+            result = await client.call_endpoint(
+                ENDPOINTS["streams_set_radio"],
+                path_args={"stream_id": stream_id},
+                body={"is_radio": is_radio},
+            )
+        except Exception as e:
+            cause = getattr(e, "__cause__", None)
+            response = getattr(cause, "response", None)
+            status = getattr(response, "status_code", None)
+            if status in (409, 422):
+                try:
+                    reason = response.json().get("detail")
+                except Exception:
+                    reason = None
+                return (
+                    f"ECM did not change the radio flag of stream {stream_id}: "
+                    f"{reason or str(e)} Nothing was changed."
+                )
+            if _is_not_found(e):
+                return f"Stream {stream_id} was not found."
+            logger.error("[MCP] set_stream_radio failed: %s", e)
+            return f"Error setting the radio flag of stream {stream_id}: {e}"
+        name = result.get("name", "?") if isinstance(result, dict) else "?"
+        now = result.get("is_radio") if isinstance(result, dict) else None
+        if now is None:
+            return f"Stream {stream_id} updated; ECM could not read the resulting radio flag."
+        return f"Stream {stream_id} '{name}' is now {'radio' if now else 'not radio'}."
+
+    @mcp.tool()
     async def get_streams_by_ids(stream_ids: list[int], include_assignment: bool = False) -> str:
         """Fetch detailed stream information for specific stream IDs.
 

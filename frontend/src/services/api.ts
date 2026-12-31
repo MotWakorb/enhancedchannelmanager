@@ -3130,6 +3130,18 @@ export async function clearStreamStats(streamIds: number[]): Promise<{ cleared: 
 }
 
 /**
+ * Mark a custom stream as radio, or not (bead enhancedchannelmanager-svpj0).
+ * ECM refuses a provider stream (409, with the reason: Dispatcharr resets its
+ * flag on every M3U refresh) and a Dispatcharr older than 0.32 (409).
+ */
+export async function setStreamRadio(streamId: number, isRadio: boolean): Promise<Stream> {
+  return fetchJson(`${API_BASE}/streams/${streamId}/radio`, {
+    method: 'PATCH',
+    body: JSON.stringify({ is_radio: isRadio }),
+  }) as Promise<Stream>;
+}
+
+/**
  * Clear all probe stats for all streams.
  * All streams will appear as 'pending' (never probed) until re-probed.
  */

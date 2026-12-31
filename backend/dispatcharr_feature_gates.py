@@ -30,6 +30,7 @@ CHANNEL_PROFILE_START_EMPTY = "channel_profile_start_empty"
 M3U_AUTO_CREATED_CHANNELS_COUNT = "m3u_auto_created_channels_count"
 CHANNEL_GROUP_CUSTOM = "channel_group_custom"
 CHANNEL_GROUP_ORDER = "channel_group_order"
+RADIO_FLAG = "radio_flag"
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,12 @@ FEATURE_GATES: dict[str, FeatureGate] = {
     # bead cajrr: POST /api/channels/groups/reorder/ and the sort_order field.
     CHANNEL_GROUP_ORDER: FeatureGate(
         since=(0, 35), what="Saving the channel group order",
+    ),
+    # Bead svpj0: Stream.is_radio, Channel.is_radio, ChannelOverride.is_radio and
+    # the read-only effective_is_radio arrived in Dispatcharr 0.32.0 (channels
+    # migration 0039_add_radio_fields). 0.28 drops the unknown field silently.
+    RADIO_FLAG: FeatureGate(
+        since=(0, 32), what="Marking channels and streams as radio",
     ),
 }
 

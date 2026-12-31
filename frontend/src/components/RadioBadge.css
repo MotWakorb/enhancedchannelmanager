@@ -1,0 +1,36 @@
+/* RadioBadge.css (bead enhancedchannelmanager-svpj0)
+ *
+ * The same pill as CatchupBadge.css (the row badge role from the content-pane
+ * type scale), so the radio and catch-up badges read as one family. Icon +
+ * text, no colour-only meaning. Theme-safe tokens only.
+ */
+
+.radio-badge {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  flex-shrink: 0;
+  gap: 3px;
+  font-size: var(--type-badge-size, 0.625rem);
+  font-weight: var(--type-badge-weight, 500);
+  line-height: var(--type-badge-line-height, 1.4);
+  padding: 1px 6px;
+  border-radius: var(--radius-full, 9999px);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary, rgba(255, 255, 255, 0.7));
+  border: 1px solid var(--border-primary, rgba(255, 255, 255, 0.1));
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+/* Two classes deep so it beats index.css's base `.material-icons` 24px rule,
+   which is emitted later (the `.catchup-badge__icon` defect, bead sccol). */
+.radio-badge .radio-badge__icon {
+  font-size: 1em;
+  width: 1em;
+  line-height: 1;
+}
+
+.radio-badge .radio-badge__text {
+  line-height: inherit;
+}

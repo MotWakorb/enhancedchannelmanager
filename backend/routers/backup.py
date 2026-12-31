@@ -7814,6 +7814,12 @@ def _safe_embedded_stream(stream: dict) -> dict:
     # the matcher's "same provider" signal (Tier 2). Carried for match fidelity.
     if "m3u_account" in stream:
         out["m3u_account"] = stream.get("m3u_account")
+    # Bead svpj0: the radio flag is not a credential. A stream the restore
+    # cannot match is recreated as a custom stream from these fields, and a
+    # custom stream keeps its flag only if the archive carries it. Carried
+    # only when Dispatcharr reported it (0.32+).
+    if "is_radio" in stream:
+        out["is_radio"] = bool(stream.get("is_radio"))
     return out
 
 
