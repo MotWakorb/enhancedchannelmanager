@@ -2,8 +2,8 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "ecm-0.19.0-0004",
-  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.19.0-0004/ecm-b184ae6e61fd64e253fee87c836d38348c2efb96cd87f34c04718ae7af60ed79",
+  "name": "ecm-0.19.0-0005",
+  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.19.0-0005/ecm-0fbaa9ea23aa892ade49076df7a14faf6b5c78c9539359d9ee59ff8b23eba11b",
   "creationInfo": {
     "created": "2026-11-18T20:52:32Z",
     "creators": [
@@ -18,7 +18,7 @@
     {
       "SPDXID": "SPDXRef-Package-ecm",
       "name": "enhanced-channel-manager",
-      "versionInfo": "0.19.0-0004",
+      "versionInfo": "0.19.0-0005",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",

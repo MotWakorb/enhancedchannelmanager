@@ -67,8 +67,10 @@ export const MCP_TOOL_CATEGORIES: McpToolCategory[] = [
       { name: 'get_groups_with_streams', desc: 'List channel groups with their stream count information.' },
       { name: 'get_hidden_groups', desc: 'List channel groups that are hidden from the UI.' },
       { name: 'get_orphaned_groups', desc: 'List channel groups that exist in Dispatcharr but have no channels assigned in ECM.' },
+      { name: 'get_stream_warning_exclusions', desc: 'List the channel groups the channels-without-streams warning skips.' },
       { name: 'list_channel_groups', desc: 'List all channel groups with their channel counts.' },
       { name: 'rename_channel_group', desc: 'Rename a channel group. Only the name can change.' },
+      { name: 'update_stream_warning_exclusions', desc: 'Add or remove groups the channels-without-streams warning skips.' },
     ],
   },
   {
@@ -110,7 +112,7 @@ export const MCP_TOOL_CATEGORIES: McpToolCategory[] = [
     tools: [
       { name: 'bulk_update_m3u_group_settings', desc: 'Enable or disable multiple stream groups on an M3U account at once.' },
       { name: 'create_m3u_account', desc: 'Create a new M3U provider account; not usable over MCP (add it in M3U Manager).' },
-      { name: 'delete_m3u_account', desc: 'Delete an M3U account and all its streams; not usable over MCP (delete it in M3U Manager).' },
+      { name: 'delete_m3u_account', desc: 'Preview what deleting an M3U account removes (its streams, the channels Dispatcharr auto-created from it, unshared groups); the delete itself is not usable over MCP (delete it in M3U Manager).' },
       { name: 'get_m3u_account', desc: 'Get detailed information about a specific M3U account.' },
       { name: 'get_m3u_change_exclusions', desc: 'Read the saved M3U Changes display exclusions.' },
       { name: 'get_m3u_digest_settings', desc: 'Get M3U digest email/Discord/webhook notification settings.' },
@@ -138,7 +140,7 @@ export const MCP_TOOL_CATEGORIES: McpToolCategory[] = [
       { name: 'delete_epg_source', desc: 'Delete an EPG data source.' },
       { name: 'generate_dummy_epg', desc: 'Force regeneration of all dummy EPG XMLTV data from enabled profiles.' },
       { name: 'get_dummy_epg_profile', desc: 'Get the full configuration of one dummy EPG profile.' },
-      { name: 'get_epg_grid', desc: 'Get the EPG schedule grid; what is on TV now and upcoming.' },
+      { name: 'get_epg_grid', desc: 'Get the EPG schedule grid; now and upcoming, or a chosen window and channel profile.' },
       { name: 'link_channel_epg', desc: 'Link a channel to a chosen EPG candidate so its guide data attaches.' },
       { name: 'list_dummy_epg_profiles', desc: 'List all dummy EPG profiles used to generate placeholder guide data.' },
       { name: 'list_epg_sources', desc: 'List all configured EPG data sources.' },
@@ -240,7 +242,7 @@ export const MCP_TOOL_CATEGORIES: McpToolCategory[] = [
   {
     category: 'Stats',
     icon: 'analytics',
-    desc: 'Top watched, bandwidth, popularity, viewers',
+    desc: 'Top watched, bandwidth, popularity, viewers, live stream switching',
     tools: [
       { name: 'get_activity', desc: 'Get recent system activity events (channel start/stop, buffering, client connections).' },
       { name: 'get_bandwidth', desc: 'Get current bandwidth usage statistics across all channels.' },
@@ -255,6 +257,8 @@ export const MCP_TOOL_CATEGORIES: McpToolCategory[] = [
       { name: 'get_user_channel_breakdown', desc: 'Get a per-channel watch-time breakdown for one user.' },
       { name: 'get_user_watch_time', desc: 'Get per-user watch-time totals.' },
       { name: 'get_watch_history', desc: 'Get recent channel watch history with optional filters.' },
+      { name: 'switch_to_next_stream', desc: 'Switch a playing channel to its next stream. Every viewer of it switches at once.' },
+      { name: 'switch_to_stream', desc: 'Switch a playing channel to one of its own streams. Every viewer of it switches at once.' },
     ],
   },
   {
@@ -291,6 +295,7 @@ export const MCP_TOOL_CATEGORIES: McpToolCategory[] = [
     desc: 'Channel/stream profiles, bulk assign',
     tools: [
       { name: 'apply_profile_to_channels', desc: 'Bulk-assign a channel profile to multiple channels.' },
+      { name: 'create_channel_profile', desc: 'Create a channel profile with every channel enabled, or with none (start_empty, Dispatcharr 0.30+).' },
       { name: 'list_channel_profiles', desc: 'List all channel profiles (configuration presets for channels).' },
       { name: 'list_stream_profiles', desc: 'List all stream profiles (FFmpeg/transcoding presets for streams).' },
     ],

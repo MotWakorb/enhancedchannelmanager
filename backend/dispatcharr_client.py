@@ -754,6 +754,15 @@ def validate_stop_identifier(identifier: int | str) -> str:
     return identifier
 
 
+def _json_object_or_empty(response: httpx.Response) -> dict:
+    """The response's JSON object, or ``{}`` when it has none (bead hg8sd)."""
+    try:
+        body = response.json()
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
 # ---------------------------------------------------------------------------
 # Dispatcharr version advisory (ADR-014 option c, bead ax0kf)
 #
@@ -2409,6 +2418,20 @@ class DispatcharrClient:
         register_sensitive_values_from_object(account)
         return account
 
+    async def get_m3u_auto_created_channels_count(self, account_id: int) -> dict:
+        """How many channels Dispatcharr auto-created from an M3U account.
+
+        ``GET /api/m3u/accounts/{id}/auto-created-channels-count/`` (Dispatcharr
+        0.35+, admin login) -> ``{"count": 3, "sample_names": [...]}`` with at
+        most five names. Deleting the account deletes exactly these channels
+        (bead h7xxj.1). Raises on a non-2xx.
+        """
+        response = await self._request(
+            "GET", f"/api/m3u/accounts/{account_id}/auto-created-channels-count/"
+        )
+        response.raise_for_status()
+        return response.json()
+
     async def delete_m3u_account(self, account_id: int) -> None:
         """Delete an M3U account."""
         response = await self._request("DELETE", f"/api/m3u/accounts/{account_id}/")
@@ -3135,21 +3158,38 @@ class DispatcharrClient:
         response.raise_for_status()
         return response.json()
 
-    async def get_epg_grid(self, start: str = None, end: str = None) -> list:
+    async def get_epg_grid(
+        self,
+        start: Optional[str] = None,
+        end: Optional[str] = None,
+        channel_profile_id: Optional[int] = None,
+    ) -> list:
         """Get EPG programs for the guide grid.
 
-        Uses /api/epg/grid/ endpoint which automatically filters to:
-        - Programs ending after 1 hour ago
-        - Programs starting before 24 hours from now
-
-        This endpoint does NOT support custom time ranges via parameters.
-        The time range is hard-coded on the Dispatcharr side.
+        ``GET /api/epg/grid/`` returns the programmes overlapping a window, as
+        ``{"data": [...]}`` streamed in batches. With no parameters the window
+        is now-1h..now+24h. Dispatcharr 0.31.0 added ``start``/``end`` (ISO
+        8601, taking precedence over ``days``/``prev_days``) and
+        ``channel_profile_id``; an older Dispatcharr ignores them and serves the
+        default window, so callers check :mod:`epg_grid_window` first
+        (bead enhancedchannelmanager-g5leo).
 
         Args:
-            start: Ignored - kept for API compatibility
-            end: Ignored - kept for API compatibility
+            start: Window start, ISO 8601. Omitted: now-1h.
+            end: Window end, ISO 8601. Omitted: start+24h.
+            channel_profile_id: Only channels enabled in this profile.
         """
-        response = await self._request("GET", "/api/epg/grid/")
+        params: dict = {}
+        if start:
+            params["start"] = start
+        if end:
+            params["end"] = end
+        if channel_profile_id is not None:
+            params["channel_profile_id"] = channel_profile_id
+        if params:
+            response = await self._request("GET", "/api/epg/grid/", params=params)
+        else:
+            response = await self._request("GET", "/api/epg/grid/")
         response.raise_for_status()
         data = response.json()
 
@@ -3547,6 +3587,35 @@ class DispatcharrClient:
         response = await self._request("POST", f"/proxy/ts/stop_client/{channel_id}")
         response.raise_for_status()
         return response.json() if response.content else {"success": True}
+
+    # bead hg8sd: live stream control. Both return ``(status_code, body)``
+    # instead of raising on a non-2xx answer, because the status IS the
+    # outcome: 0.35.1 answers 502 when the owning worker reported a failed
+    # switch and 504 when it never answered (apps/proxy/live_proxy/views.py,
+    # change_stream and next_stream). A transport error still raises; the
+    # caller reads the channel back to learn what happened. The bodies carry
+    # the stream URL (``url`` / ``new_url``), which can embed provider
+    # credentials: callers must not pass them on.
+
+    async def next_stream(self, channel_uuid: str) -> tuple[int, dict]:
+        """Switch a playing channel to the next stream assigned to it."""
+        channel_uuid = validate_stop_identifier(channel_uuid)
+        response = await self._request("POST", f"/proxy/ts/next_stream/{channel_uuid}")
+        return response.status_code, _json_object_or_empty(response)
+
+    async def change_stream(self, channel_uuid: str, stream_id: int) -> tuple[int, dict]:
+        """Switch a playing channel to ``stream_id``.
+
+        Sends ``stream_id`` and nothing else. Upstream also accepts a bare
+        ``url`` (and plays it), which ECM never forwards.
+        """
+        channel_uuid = validate_stop_identifier(channel_uuid)
+        if isinstance(stream_id, bool) or not isinstance(stream_id, int) or stream_id <= 0:
+            raise ValueError("stream_id must be a positive integer")
+        response = await self._request(
+            "POST", f"/proxy/ts/change_stream/{channel_uuid}", json={"stream_id": stream_id},
+        )
+        return response.status_code, _json_object_or_empty(response)
 
     # -------------------------------------------------------------------------
     # DBAS Restore — User Agents / Core Settings / DVR Rules / Comskip

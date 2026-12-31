@@ -136,6 +136,20 @@ While Edit Mode is on:
 
 **Result:** Undo, redo, and checkpoints all operate on the current staged batch only. Once you click **Apply All**, that batch is committed and there's nothing left in the undo stack to step through. A fresh Edit Mode session starts with a clean history.
 
+### Create a channel profile, with all channels or none
+
+1. In the Channel Manager's toolbar menu, choose **Channel Profiles**.
+2. Type the new profile's name.
+3. Under **Starts with**, keep **All channels** (the default: every existing
+   channel is enabled in the new profile, as before) or pick **No channels**
+   to start with an empty profile and enable only the channels you want.
+4. Click **Create**.
+
+**Result:** the profile is created straight away in Dispatcharr, even in Edit
+Mode. **No channels** needs Dispatcharr 0.30 or later. On an older
+Dispatcharr, or when ECM cannot read the Dispatcharr version, **No channels**
+is greyed out and the reason is shown under it.
+
 ### Outside Edit Mode
 
 With Edit Mode off there is no undo history, and **Cmd+Z** / **Ctrl+Z** does nothing. In the Channel Manager, channel edits (inline name and number edits, drag reorders, and the **Edit Channel** dialog) are only available in Edit Mode. The Guide tab's edit dialog is the exception: it writes to Dispatcharr straight away, after checking the channel number the Guide showed, and records no undo history. Ending Edit Mode closes an **Edit Channel** dialog or a channel-number warning that was still open, so a save from it cannot reach Dispatcharr outside the session.

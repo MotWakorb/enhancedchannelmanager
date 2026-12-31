@@ -32,7 +32,9 @@ from channel_group_reparent import (
     delete_group_channels,
     reparent_group_channels,
 )
+from config import get_settings
 from database import get_session
+import stream_warning_exclusions
 from dispatcharr_client import get_client, upstream_http_exception
 from log_utils import (
     exception_type_text,
@@ -203,11 +205,25 @@ async def update_channel_group(
     _reject_mcp_fields_other_than_name(data, caller_is_mcp, http_request)
     logger.debug("[GROUPS] PATCH /channel-groups/%s - data=%s", group_id, data)
     client = get_client()
+    # bead r8wd3: a group excluded from the channels-without-streams warning
+    # stays excluded when renamed here. Its name before the rename is read only
+    # when it is on that list, and the stored entry follows only if it matched.
+    renaming_excluded = "name" in data and stream_warning_exclusions.is_excluded(get_settings(), group_id)
+    name_before = await read_group_name(client, group_id) if renaming_excluded else None
     try:
         start = time.time()
         result = await client.update_channel_group(group_id, data)
         elapsed_ms = (time.time() - start) * 1000
         logger.info("[GROUPS] Updated channel group id=%s in %.1fms", group_id, elapsed_ms)
+        if renaming_excluded:
+            new_name = result.get("name") if isinstance(result, dict) else None
+            try:
+                await stream_warning_exclusions.record_rename(group_id, name_before, new_name or data.get("name"))
+            except Exception as e:  # noqa: BLE001 - the rename itself landed
+                logger.warning(
+                    "[GROUPS] Renamed group %s but could not update the stream-warning exclusion: %s",
+                    group_id, redact_exception(e),
+                )
         return result
     except Exception as e:
         logger.error(

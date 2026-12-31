@@ -81,8 +81,10 @@ test('all catalogued modal text has a reviewed type-scale owner at 1280x720', as
   // eight dialogs catalogued by their own feature commits after the pin was 84
   // (profile-conflict-review, alert-method-editor, digest-group-picker,
   // cp-rollback-field-result, sync-targets-card-delete,
-  // cp-event-sync-review-discard, cp-yaml-delete, cp-yaml-reload).
-  expect(catalog).toHaveLength(92)
+  // cp-event-sync-review-discard, cp-yaml-delete, cp-yaml-reload). 93 since
+  // bead h7xxj.1: m3u-account-delete (the M3U account delete confirmation with
+  // its auto-created channel count) is rendered by the harness, not a gap.
+  expect(catalog).toHaveLength(93)
   // The two YAML confirmations need a dirty textarea, which the click/wait
   // harness cannot produce; dialogCatalog.ts records the reviewed reason.
   expect(catalog.filter((entry) => entry.status === 'gap').map((entry) => entry.id)).toEqual([

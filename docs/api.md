@@ -60,6 +60,7 @@ When authentication is on, a write that changes something every user shares is a
 | Routes | Refusal names |
 |-|-|
 | `POST /api/channel-groups`, `PATCH` and `DELETE /api/channel-groups/{id}`, `DELETE /api/channel-groups/orphaned`, `POST /api/channel-groups/{id}/restore` | change channel groups |
+| `PUT /api/channel-groups/stream-warning-exclusions` | change which channel groups the channels-without-streams warning skips |
 | `POST /api/channel-profiles`, `PATCH` and `DELETE /api/channel-profiles/{id}`, `PATCH /api/channel-profiles/{id}/channels/bulk-update` and `/channels/{channel_id}`, and the same two under `/api/created-channel-profiles` | change channel profiles |
 | `POST /api/stream-profiles` | create stream profiles |
 | `POST /api/epg/sources`, `PATCH` and `DELETE /api/epg/sources/{id}` | change EPG sources |
@@ -69,6 +70,7 @@ When authentication is on, a write that changes something every user shares is a
 | `POST /api/stream-stats/struck-out/remove` | remove struck-out streams from channels |
 | `POST /api/stream-stats/clear`, `POST /api/stream-stats/clear-all` | clear stream probe results |
 | `POST /api/stats/channels/{id}/stop` / `stop-client` | stop a playing channel / disconnect a viewer |
+| `POST /api/stats/channels/{id}/next-stream` / `switch-stream` | switch a playing channel's stream |
 | `PATCH /api/tasks/{id}`, `POST /api/tasks/{id}/schedules`, `PATCH` and `DELETE /api/tasks/{id}/schedules/{schedule_id}` | change scheduled tasks |
 | `POST /api/tasks/{id}/run`, `POST /api/tasks/{id}/cancel` | run or cancel scheduled tasks |
 | `POST /api/stream-stats/probe/all`, `/probe/bulk`, `/probe/{stream_id}` | probe streams |
@@ -575,6 +577,8 @@ Two consequences for a caller:
 | `POST /api/channel-groups/{id}/restore` | Restore a hidden channel group |
 | `GET /api/channel-groups/auto-created` | List groups with auto-created channels |
 | `GET /api/channel-groups/with-streams` | List groups that have channels with streams |
+| `GET /api/channel-groups/stream-warning-exclusions` | The channel groups the Channels pane's "channels without streams" warning skips: `{"groups": [{"id", "name"}], "dropped": [{"id", "name", "reason"}]}`. Every read checks the stored `{id, name}` pairs against Dispatcharr's groups: an entry applies only while its id still has its name; otherwise it moves to the one group with that name (a restore onto another Dispatcharr), or is dropped into `dropped` with the reason, never applied to whatever group now holds the id. `dropped` stays until dismissed. `503` when Dispatcharr's groups cannot be read (no unchecked list is returned). Bead `enhancedchannelmanager-r8wd3` |
+| `PUT /api/channel-groups/stream-warning-exclusions` | Change that list: `{"group_ids": [...]}` replaces it, `{"add": [...], "remove": [...]}` edits it, `{"dismiss_dropped": true}` clears the drop notices (combinable with either). Every id must be a Dispatcharr group (else `400`, nothing changed); its current name is stored. At most 500 groups. Admin-only when authentication is on; journaled. Both routes are on the MCP allow-list and no field is refused to the MCP key (`get_stream_warning_exclusions`, `update_stream_warning_exclusions`). A rename through `PATCH /api/channel-groups/{id}` keeps an excluded group excluded; a rename made directly in Dispatcharr cannot be told from a reused id, so the entry is dropped with a notice |
 
 ### `DELETE /api/channel-groups/{id}`
 
@@ -1097,6 +1101,7 @@ MCP mirror: `list_event_sync_exclusions` / `create_event_sync_exclusion` / `dele
 | `POST /api/m3u/accounts` | Create M3U account |
 | `PUT /api/m3u/accounts/{id}` | Update M3U account (full) |
 | `PATCH /api/m3u/accounts/{id}` | Partially update M3U account |
+| `GET /api/m3u/accounts/{id}/delete-preview` | What deleting the account also removes (below). Read-only |
 | `DELETE /api/m3u/accounts/{id}` | Delete M3U account |
 | `POST /api/m3u/upload` | Upload M3U file. Admin-only when auth is enabled (bead f88y3.8); request body bounded at 512 MiB |
 | `POST /api/m3u/refresh` | Refresh all active M3U accounts |
@@ -1125,6 +1130,8 @@ MCP mirror: `list_event_sync_exclusions` / `create_event_sync_exclusion` / `dele
 **Filter, profile and server-group request bodies (bead `enhancedchannelmanager-2vqp5`):** the filter create and update, profile create and update, and server-group create and update routes take a JSON object. A body that is not valid JSON, is not an object, or gives a known field the wrong type (`filter_type`, `regex_pattern`, `search_pattern`, `replace_pattern` and `name` strings; `exclude` and `is_active` booleans; `order` and `max_streams` integers; `custom_properties` an object; `account_ids` a list of integers) answers **422** naming the field, and nothing is sent to Dispatcharr. These used to answer 500. Every field is optional at ECM: only the keys you send are forwarded, other fields pass through unchanged, and Dispatcharr still decides which fields a create requires (its rejection answers 400, see "Dispatcharr errors").
 
 **Account and group-settings request bodies (bead `enhancedchannelmanager-j0be1`):** the account create (`POST /api/m3u/accounts`), update (`PUT`) and patch (`PATCH /api/m3u/accounts/{id}`) routes and `PATCH /api/m3u/accounts/{id}/group-settings` take a JSON object in the same way. A body that is not valid JSON, is not an object, or gives a known field the wrong type answers **422** naming the field, and nothing is sent to Dispatcharr; these used to answer 500. Account fields: `name`, `url`, `server_type`, `server_url`, `account_type`, `file_path`, `username` and `password` strings; `server_group`, `max_streams`, `refresh_interval` and `stale_stream_days` integers; `is_active`, `enable_vod` and the three `auto_enable_new_groups_*` flags booleans. Group settings: `group_settings` is a list of objects whose `id` and `channel_group` are integers, `enabled` and `auto_channel_sync` booleans, `auto_sync_channel_start` and `auto_sync_channel_end` numbers, and `custom_properties` an object. Only the keys you send are forwarded and other fields pass through unchanged; the create route still turns `url` into `server_url`, and a non-integer `channel_profile_ids` entry still answers 422 with its own message.
+
+**Delete preview** (bead `enhancedchannelmanager-h7xxj.1`). Deleting an M3U account on Dispatcharr 0.35 also deletes every channel Dispatcharr auto-created from it; channels made by hand are kept, though they lose this account's streams. `DELETE /api/m3u/accounts/{id}` then deletes the account's channel groups that no other M3U account uses (`delete_groups`, default `true`). `GET /api/m3u/accounts/{id}/delete-preview` returns `account_id`, `account_name`, `deletes_orphaned_groups` (`true`) and `auto_created_channels`: `{status, count, sample_names, reason}`. `status` is `counted` (from Dispatcharr's `GET /api/m3u/accounts/{id}/auto-created-channels-count/`; `sample_names` holds at most five names), `unsupported` (Dispatcharr before 0.35, which has no such count) or `unavailable` (the count could not be read, for example a non-admin Dispatcharr login answering 403). Only `counted` carries a `count`; otherwise it is `null` and `reason` says why, so an untaken count is never reported as 0. The count is of auto-created channels only, not of every channel that loses a stream. A missing account is a **404**. The MCP service key may read it; the delete itself stays refused to it.
 
 **The group-settings save answers in ECM's shape** (bead `enhancedchannelmanager-nlea5`). `PATCH /api/m3u/accounts/{id}/group-settings` returns exactly `message` (Dispatcharr's text when it sent a string, else `null`), `ecm_profile_apply` (the per-group channel-profile outcome) and `journalRowsUnwritten`; nothing else in Dispatcharr's reply is passed through.
 
@@ -1178,7 +1185,8 @@ or digest notifications.
 | `POST /api/epg/import` | Trigger EPG import |
 | `GET /api/epg/data` | Search EPG data (paginated) |
 | `GET /api/epg/data/{id}` | Get individual EPG data entry |
-| `GET /api/epg/grid` | Get EPG program grid for guide view |
+| `GET /api/epg/grid` | Programmes overlapping a time window, a bare JSON list. No parameters: the last hour and the next 24 hours (unchanged). `start` / `end` (ISO 8601; a value without an offset is UTC; an omitted `end` is `start` + 24 h) choose another window, bounded to the Guide's range: start at most 3 days before now, end at most 7 days after now, span at most 31 hours; outside that, or malformed, gets `400` naming the bound. `channel_profile_id` (integer ≥ 1) keeps only channels enabled in that profile. A window or profile needs Dispatcharr 0.31.0 or later: on an older one, or when ECM cannot read the Dispatcharr version, the answer is `409` with the reason, never the default window passed off as the one asked for (bead `enhancedchannelmanager-g5leo`). Allow-listed for the MCP key; the `get_epg_grid` tool sends all three |
+| `GET /api/epg/grid/window-support` | `{"supported", "reason", "dispatcharr_version", "min_dispatcharr_version", "max_past_hours", "max_future_hours", "max_span_hours"}`: whether the connected Dispatcharr accepts a guide window (the version read is cached for 5 minutes; a failed read is not cached). The Guide disables its date picker with `reason` when `supported` is false. Not on the MCP allow-list |
 | `POST /api/epg/match` | Match channels to EPG rows (`{"channel_ids", "epg_source_ids"}`); returns `exact` / `multiple` / `none` buckets, a `summary`, and `shared_epg_links` (selected channels already sharing one `epg_data_id`). Each match carries `match_source`: `"name"`, or `"stream_call_sign"` for a lead seeded only by a call sign on the channel's streams. A channel whose best match is such a lead has `requires_review: true` and is always in `multiple`, never `exact`, even as the only candidate; clients must not auto-assign it. Responses are cached for 5 minutes; the cache is dropped on EPG source changes and on any channel write ECM makes that sets `epg_data_id` or deletes a channel. Writes made outside ECM (Dispatcharr's own UI or API) are not seen, so a match can show the old links for up to 5 minutes after one |
 | `GET /api/epg/lcn` | Get LCN (Logical Channel Number) for a TVG-ID |
 | `POST /api/epg/lcn/batch` | Batch LCN lookup for multiple TVG-IDs |
@@ -1260,12 +1268,17 @@ result.
 | Endpoint | Description |
 |-|-|
 | `GET /api/channel-profiles` | List all channel profiles |
-| `POST /api/channel-profiles` | Create channel profile |
+| `POST /api/channel-profiles` | Create channel profile, with every channel enabled or with none (`start_empty`, below) |
+| `GET /api/channel-profiles/create-options` | Whether a new profile may start empty on the connected Dispatcharr. Read-only |
 | `GET /api/channel-profiles/{id}` | Get channel profile |
 | `PATCH /api/channel-profiles/{id}` | Update channel profile |
 | `DELETE /api/channel-profiles/{id}` | Delete channel profile |
 | `PATCH /api/channel-profiles/{id}/channels/bulk-update` | Bulk enable/disable channels for a profile |
 | `PATCH /api/channel-profiles/{id}/channels/{cid}` | Enable/disable a single channel for a profile |
+
+**Starting a profile empty** (bead `enhancedchannelmanager-2qhk4`, Dispatcharr 0.30+). `POST /api/channel-profiles` takes `name` (string, required) and an optional boolean `start_empty`. Omitted, `null` or `false` creates the profile as before: Dispatcharr enables every existing channel in it. `true` creates it with no channels enabled, read back from Dispatcharr as `channels: []`. Dispatcharr before 0.30 ignores `start_empty` and would enable every channel anyway, so ECM answers `true` there with **409** and a `detail` naming the version it needs and the version it found, and sends nothing; it does the same when it cannot read the Dispatcharr version. A non-boolean `start_empty` (for example the string `"true"`) is a **422**. Other body fields still reach Dispatcharr for a human caller. The MCP service key may send only `name` and `start_empty`; any other field is refused with **403** naming it, before anything reaches Dispatcharr, in every auth posture.
+
+`GET /api/channel-profiles/create-options` returns `{"start_empty": {"supported", "reason", "dispatcharr_version", "min_dispatcharr_version"}}`. `supported` is `false`, with a sentence in `reason`, when Dispatcharr is older than 0.30 or its version could not be read; the Channel Profiles dialog then shows the "No channels" choice disabled with that reason.
 
 ## Stream Profiles
 
@@ -1463,11 +1476,39 @@ write it.
 | `GET /api/stats/activity` | Get system activity events |
 | `POST /api/stats/channels/{id}/stop` | Stop a channel |
 | `POST /api/stats/channels/{id}/stop-client` | Stop a specific client connection |
+| `POST /api/stats/channels/{id}/next-stream` | Switch a playing channel to its next assigned stream (see below) |
+| `POST /api/stats/channels/{id}/switch-stream` | Switch a playing channel to one of its assigned streams (see below) |
 | `GET /api/stats/top-watched` | Get top watched channels |
 | `GET /api/stats/unique-viewers` | Get unique viewer summary for period |
 | `GET /api/stats/channel-bandwidth` | Get per-channel bandwidth stats |
 | `GET /api/stats/unique-viewers-by-channel` | Get unique viewers per channel |
 | `GET /api/stats/watch-history` | Get watch history log (paginated, filterable by channel/IP/days, includes user attribution) |
+
+**Live stream control** (bead `enhancedchannelmanager-hg8sd`): `next-stream` and
+`switch-stream` take the integer channel id (not the proxy UUID the stop routes
+take) and drive Dispatcharr's `POST /proxy/ts/next_stream/{uuid}` and
+`POST /proxy/ts/change_stream/{uuid}`. Both are admin-only and reachable by the
+MCP key. `next-stream` takes no body. `switch-stream` takes `{"stream_id": <int>}`
+and nothing else: `url` and every other field are refused with `422` naming them,
+because Dispatcharr's `change_stream` plays any URL it is given. A `stream_id` not
+assigned to the channel is refused with `422`; Dispatcharr itself would play it.
+Neither route ever returns a stream URL.
+
+ECM reads the channel's active stream back after the switch and answers:
+
+| Status | `status` | Meaning |
+|-|-|-|
+| `200` | `confirmed` | The channel reads back as playing the target stream |
+| `502` | `failed` | Dispatcharr's owning worker reported the switch failed, or Dispatcharr refused ECM's account (switching needs a Dispatcharr administrator) or rate-limited it |
+| `504` | `unconfirmed` | Dispatcharr's owner never answered, the request timed out, or the read-back did not show the target |
+| `409` | `failed` (body) or a string `detail` | The channel is not playing, has one stream (`next-stream`), is already on that stream, or Dispatcharr refused the switch (for example no M3U profile with a free connection) |
+
+A `200` body, and the `detail` object of a `502`/`504`/upstream-refused `409`, is
+`{"status", "channel_id", "stream_id", "previous_stream_id", "active_stream_id", "message"}`;
+the other refusals carry a string `detail`. The switch is sent once and never retried. Every attempt that reaches
+Dispatcharr is journaled under `channel` / `stream_switch`, with `mutation_source`
+`mcp_ai` when the MCP key made it. The routes exist on every Dispatcharr version ECM
+supports, so there is no version gate.
 
 **Per-channel attribution fields**:
 

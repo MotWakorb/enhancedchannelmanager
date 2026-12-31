@@ -587,3 +587,33 @@ describe('ChannelListItem — Probe Channel for a non-admin (bead enhancedchanne
     expect(item).toBeEnabled();
   });
 });
+
+describe('ChannelListItem — group excluded from the without-streams warning (r8wd3)', () => {
+  const badge = () => document.querySelector('.channel-streams-count') as HTMLElement;
+  const row = () => document.querySelector('.channel-item') as HTMLElement;
+
+  it('warns about a channel with no streams by default', () => {
+    renderRow();
+    expect(row()).toHaveClass('no-streams');
+    expect(badge()).toHaveClass('no-streams');
+    expect(badge()).toHaveAttribute('aria-label', '0 streams; no streams assigned');
+    expect(badge().querySelector('.material-icons')).toHaveTextContent('warning');
+  });
+
+  it('keeps "0 streams" but drops the warning style and amber border when excluded', () => {
+    renderRow({ streamWarningExcluded: true });
+    expect(row()).not.toHaveClass('no-streams');
+    expect(badge()).not.toHaveClass('no-streams');
+    expect(badge().className).not.toMatch(/has-/);
+    expect(badge()).toHaveTextContent('0');
+    expect(badge()).toHaveAttribute('aria-label', '0 streams; group excluded from the without-streams warning');
+    expect(badge().querySelector('.material-icons')).toHaveClass('streams-count-icon');
+    expect(badge().querySelector('.material-icons')).not.toHaveTextContent('warning');
+  });
+
+  it('changes nothing for a channel that has streams', () => {
+    renderRow({ streamWarningExcluded: true, channel: { ...makeChannel(), streams: [5] } });
+    expect(row()).not.toHaveClass('no-streams');
+    expect(badge()).toHaveAttribute('aria-label', '1 stream; healthy');
+  });
+});

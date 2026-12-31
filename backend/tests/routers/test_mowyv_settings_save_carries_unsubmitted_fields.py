@@ -27,6 +27,8 @@ _OVERRIDES = {
     "ssrf_outbound_mode": "public_only",
     "custom_normalization_tags": [{"value": "carried", "mode": "suffix"}],
     "event_sync_team_aliases": [{"canonical": "Carried FC", "aliases": ["Carried"]}],
+    "stream_warning_excluded_groups": [{"id": 12, "name": "Carried Events"}],
+    "stream_warning_exclusions_dropped": [{"id": 9, "name": "Carried Old", "reason": "gone"}],
     "last_m3u_refresh_completed_at": "2026-10-01T00:00:00",
     "last_auto_creation_consumed_refresh_at": "2026-09-30T00:00:00",
     "discord_webhook_url": "https://discord.example/api/webhooks/1/carried",

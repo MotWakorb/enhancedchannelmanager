@@ -39,6 +39,8 @@ from routers.emby import router as emby_router
 # clear of the in-flight exclusions PR's insertion point.
 from routers.event_sync_aliases import router as event_sync_aliases_router
 from routers import event_sync_aliases as _event_sync_aliases
+# bead r8wd3 — appended at the END to keep the integration merge mechanical.
+from routers.stream_warning_exclusions import router as stream_warning_exclusions_router
 
 all_routers = [
     tasks_router,
@@ -71,6 +73,7 @@ all_routers = [
     session_starts_router,
     emby_router,
     event_sync_aliases_router,
+    stream_warning_exclusions_router,
 ]
 
 # Routers whose every route is admin-only (bead suwcv). ``main`` mounts each

@@ -583,20 +583,43 @@ def register(mcp: FastMCP):
     async def get_epg_grid(
         channel_id: int | None = None,
         limit: int = 20,
+        start: str | None = None,
+        end: str | None = None,
+        channel_profile_id: int | None = None,
     ) -> str:
-        """Get the EPG schedule grid — what's on TV now and upcoming.
+        """Get the EPG schedule grid — what's on TV now, upcoming, or in a chosen window.
+
+        With no start/end the window is the last hour and the next 24 hours.
+        start/end (ISO 8601, e.g. 2027-01-02T18:00:00Z; a time without an
+        offset is UTC) choose another window: it may start at most 3 days
+        before now, end at most 7 days after now, and span at most 31 hours.
+        A window or channel_profile_id needs Dispatcharr 0.31.0 or later; ECM
+        says so instead of returning the wrong window on an older one.
 
         Args:
             channel_id: Optional channel ID to filter for a specific channel (filtered client-side)
             limit: Maximum number of programs to return (default 20)
+            start: Optional window start, ISO 8601
+            end: Optional window end, ISO 8601 (default: start + 24 hours)
+            channel_profile_id: Optional channel profile ID; only channels enabled in it
         """
         try:
             client = get_ecm_client()
-            # Backend GET /api/epg/grid only accepts optional `start`/`end`
-            # datetime params — `channel_id`/`limit` are applied client-side
-            # below (sending them as query params was silently ignored: drift
-            # fixed in bd-vtghg Phase 2).
-            result = await client.call_endpoint(ENDPOINTS["epg_grid"])
+            # Backend GET /api/epg/grid accepts `start`/`end`/`channel_profile_id`
+            # (bead g5leo) — `channel_id`/`limit` are applied client-side below
+            # (sending them as query params was silently ignored: drift fixed in
+            # bd-vtghg Phase 2).
+            query = {
+                key: value
+                for key, value in (
+                    ("start", start), ("end", end), ("channel_profile_id", channel_profile_id),
+                )
+                if value is not None and value != ""
+            }
+            if query:
+                result = await client.call_endpoint(ENDPOINTS["epg_grid"], query=query)
+            else:
+                result = await client.call_endpoint(ENDPOINTS["epg_grid"])
 
             # Backend returns the raw Dispatcharr grid, whose program items key
             # the channel by ``channel_uuid`` (not channel_id / channel_name).

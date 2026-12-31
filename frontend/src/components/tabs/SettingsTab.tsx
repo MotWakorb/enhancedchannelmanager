@@ -15,6 +15,7 @@ import { BackupRestoreSection } from '../settings/BackupRestoreSection';
 import { MCPSettingsSection } from '../settings/MCPSettingsSection';
 import { AlertMethodsSection } from '../settings/AlertMethodsSection';
 import { EventSyncTeamAliasesSection } from '../settings/EventSyncTeamAliasesSection';
+import { StreamWarningExclusionsSection } from '../settings/StreamWarningExclusionsSection';
 import { DigestPatternList } from '../settings/DigestPatternList';
 import {
   SettingsSectionHeader,
@@ -3236,6 +3237,8 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
           )}
         </div>
       </div>
+
+      <StreamWarningExclusionsSection readOnly={!isAdminUser} />
 
       <div className="settings-section">
         <div className="settings-section-header">

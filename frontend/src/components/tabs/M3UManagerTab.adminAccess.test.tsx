@@ -56,6 +56,13 @@ function makeAccount(overrides: Partial<M3UAccount> = {}): M3UAccount {
   };
 }
 
+/** Confirm in the delete dialog (bead h7xxj.1), once its count check settles. */
+async function confirmDelete() {
+  const button = await screen.findByRole('button', { name: 'Delete M3U account' });
+  await waitFor(() => expect(button).not.toHaveAttribute('aria-disabled', 'true'));
+  fireEvent.click(button);
+}
+
 async function renderTab() {
   render(<M3UManagerTab />);
   await screen.findByText('Xtream Account');
@@ -75,6 +82,7 @@ describe('M3UManagerTab: refused writes (bead f88y3.10)', () => {
     vi.mocked(api.deleteM3UAccount).mockRejectedValue(refused());
     await renderTab();
     fireEvent.click(screen.getByRole('button', { name: 'Delete account' }));
+    await confirmDelete();
     await waitFor(() => expect(mockError).toHaveBeenCalledWith(
       'Failed to delete M3U account: administrator access is required', 'M3U Manager',
     ));
@@ -121,6 +129,7 @@ describe('M3UManagerTab: refused writes (bead f88y3.10)', () => {
     vi.mocked(api.deleteM3UAccount).mockRejectedValue(new HttpError('Internal server error', 500));
     await renderTab();
     fireEvent.click(screen.getByRole('button', { name: 'Delete account' }));
+    await confirmDelete();
     await waitFor(() => expect(mockError).toHaveBeenCalledWith(
       'Failed to delete M3U account', 'M3U Manager',
     ));

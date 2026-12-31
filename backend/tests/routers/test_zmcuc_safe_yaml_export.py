@@ -251,6 +251,8 @@ _COLLECTION_VALUES = {
     "auto_creation_excluded_terms": ["xxx"],
     "auto_creation_excluded_groups": ["Adult"],
     "event_sync_team_aliases": [{"terms": ["Man Utd", "MUFC"], "note": "audit"}],
+    "stream_warning_excluded_groups": [{"id": 12, "name": "Synth Events"}],
+    "stream_warning_exclusions_dropped": [{"id": 9, "name": "Old Events", "reason": "gone"}],
     "trusted_media_networks": ["10.0.0.0/8"],
     # Not a collection, but a str the generic "<name>-audit" value cannot fill:
     # every restore writes a timezone it would refuse on save as empty (bead

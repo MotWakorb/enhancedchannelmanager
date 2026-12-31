@@ -3384,12 +3384,93 @@
     }
    }
   },
+  "proxy_stream_switch_live": {
+   "provenance": "live",
+   "feature_beads": [
+    "hg8sd"
+   ],
+   "note": "Recorded live on Dispatcharr 0.35.1 (by digest) with a synthetic client (ffmpeg decoding to null) playing each channel through /proxy/ts/stream, against a synthetic origin that encodes a test pattern and tone to MPEG-TS in real time (two streams, http://origin:8080/a.ts and b.ts). Channel 1 has both streams; channel 2 has only stream 1. Each readback is GET /proxy/ts/status/{uuid} one second after the switch. The last exchange shows upstream playing a stream NOT assigned to the channel, which is why ECM checks assignment itself. owner true means the worker that took the request owned the channel; false means it waited for the owner over pub/sub. worker_id is the throwaway container's hostname and pid.",
+   "exchanges": {
+    "proxy_next_stream_success": {
+     "method": "POST",
+     "path": "/proxy/ts/next_stream/feeab223-1640-448b-bc4f-1cda4d7f923b",
+     "status_code": 200,
+     "body": {
+      "message": "Stream switched to next available",
+      "channel": "feeab223-1640-448b-bc4f-1cda4d7f923b",
+      "previous_stream_id": 1,
+      "new_stream_id": 2,
+      "new_url": "http://origin:8080/b.ts",
+      "owner": true,
+      "worker_id": "d1fa74712d56:297"
+     },
+     "readback": {
+      "path": "/proxy/ts/status/feeab223-1640-448b-bc4f-1cda4d7f923b",
+      "stream_id": 2,
+      "stream_name": "Synthetic B",
+      "state": "connecting"
+     }
+    },
+    "proxy_change_stream_success": {
+     "method": "POST",
+     "path": "/proxy/ts/change_stream/feeab223-1640-448b-bc4f-1cda4d7f923b",
+     "request_body": {
+      "stream_id": 1
+     },
+     "status_code": 200,
+     "body": {
+      "message": "Stream changed successfully",
+      "channel": "feeab223-1640-448b-bc4f-1cda4d7f923b",
+      "url": "http://origin:8080/a.ts",
+      "owner": false,
+      "worker_id": "d1fa74712d56:298",
+      "stream_id": 1
+     },
+     "readback": {
+      "path": "/proxy/ts/status/feeab223-1640-448b-bc4f-1cda4d7f923b",
+      "stream_id": 1,
+      "stream_name": "Synthetic A",
+      "state": "connecting"
+     }
+    },
+    "proxy_next_stream_no_alternate": {
+     "method": "POST",
+     "path": "/proxy/ts/next_stream/881f223d-c0f8-4660-8325-89b1e4866838",
+     "status_code": 404,
+     "body": {
+      "error": "No alternate streams available for this channel",
+      "current_stream_id": 1
+     }
+    },
+    "proxy_change_stream_unassigned_stream_accepted": {
+     "method": "POST",
+     "path": "/proxy/ts/change_stream/881f223d-c0f8-4660-8325-89b1e4866838",
+     "request_body": {
+      "stream_id": 2
+     },
+     "status_code": 200,
+     "body": {
+      "message": "Stream changed successfully",
+      "channel": "881f223d-c0f8-4660-8325-89b1e4866838",
+      "url": "http://origin:8080/b.ts",
+      "owner": false,
+      "worker_id": "d1fa74712d56:295",
+      "stream_id": 2
+     },
+     "readback": {
+      "path": "/proxy/ts/status/881f223d-c0f8-4660-8325-89b1e4866838",
+      "stream_id": 2,
+      "stream_name": "Synthetic B"
+     }
+    }
+   }
+  },
   "proxy_stream_switch_success": {
    "provenance": "source-derived",
    "feature_beads": [
     "hg8sd"
    ],
-   "note": "NOT recorded live: a success needs an active channel streaming real media, which this run did not set up. Shapes read from Dispatcharr 0.35.1 source, apps/proxy/live_proxy/views.py (change_stream 1185-1270, next_stream 1390-1535). Values are placeholders. Both success bodies include the new stream URL, which can embed provider credentials: ECM must reduce them to status plus stream id. A failure where the owning worker never answered is 504, an owner-reported failure 502.",
+   "note": "NOT recorded live: a success needs an active channel streaming real media, which this run did not set up. Shapes read from Dispatcharr 0.35.1 source, apps/proxy/live_proxy/views.py (change_stream 1185-1270, next_stream 1390-1535). Values are placeholders. Both success bodies include the new stream URL, which can embed provider credentials: ECM must reduce them to status plus stream id. A failure where the owning worker never answered is 504, an owner-reported failure 502. The success, no-alternate and unassigned-stream bodies were later recorded live: see proxy_stream_switch_live (bead hg8sd).",
    "source": "dispatcharr 0.35.1 apps/proxy/live_proxy/views.py",
    "responses": {
     "change_stream_success": {

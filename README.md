@@ -285,7 +285,7 @@ In-app notification bell with history, active task pinning, and external alert m
 
 The MCP sidecar bounds stateful HTTP sessions: idle sessions expire after 30 minutes, and at most 10,000 sessions are retained. An expired session returns 404 and the client must initialize again; open GET streams and in-progress requests keep a session active.
 
-ECM includes an MCP (Model Context Protocol) server: an optional sidecar container that exposes ECM's functionality to Claude — **Claude Desktop**, **Claude Code**, or any MCP-capable client — so you can manage your install in plain language instead of clicking through the UI. **130 tools across 14 domains** (channels, channel groups, streams, M3U accounts, EPG sources, channel pipeline, scheduled tasks, stats, system/backup, notifications, profiles, normalization, deduplication, Emby integration), plus an `overview` resource that gives Claude a one-shot snapshot of your install.
+ECM includes an MCP (Model Context Protocol) server: an optional sidecar container that exposes ECM's functionality to Claude — **Claude Desktop**, **Claude Code**, or any MCP-capable client — so you can manage your install in plain language instead of clicking through the UI. **207 tools across 14 domains** (channels, channel groups, streams, M3U accounts, EPG sources, channel pipeline, scheduled tasks, stats, system/backup, notifications, profiles, normalization, deduplication, Emby integration), plus an `overview` resource that gives Claude a one-shot snapshot of your install.
 
 Everything Claude does runs against your live ECM through the API — it's the same operations the UI performs, just driven by conversation. Mutating actions report the resulting state back (e.g. the new channel's group and number) so you can confirm the change took effect.
 
@@ -455,7 +455,9 @@ If running ECM locally, use `localhost` as your host. If the MCP container is on
 
 **For the full reference** — step-by-step connection setup, key rotation details, and troubleshooting — see **[docs/user_guide/integrations/mcp.md](docs/user_guide/integrations/mcp.md)**.
 
-### Available Tools (130)
+### Available Tools (207)
+
+The table below covers the most-used tools. **Settings > MCP Integration > Available Tools** in ECM lists all 207.
 
 | Tool | Description |
 |-|-|
@@ -480,7 +482,7 @@ If running ECM locally, use `localhost` as your host. If the MCP container is on
 | `bulk_add_streams_to_channel` | Add multiple streams to a channel in one backend call (single Dispatcharr roundtrip) |
 | `bulk_assign_epg` | Assign EPG IDs (tvg_id) to multiple channels |
 | `set_logo_from_epg` | Set channel logos from their linked EPG entry's icon_url |
-| **Groups (9)** | |
+| **Groups (11)** | |
 | `list_channel_groups` | List all groups with channel counts |
 | `create_channel_group` | Create a new group |
 | `rename_channel_group` | Rename a group (only its name changes) |
@@ -490,6 +492,8 @@ If running ECM locally, use `localhost` as your host. If the MCP container is on
 | `get_hidden_groups` | List hidden channel groups |
 | `get_auto_created_groups` | List auto-created groups |
 | `get_groups_with_streams` | List groups with stream count info |
+| `get_stream_warning_exclusions` | List groups the channels-without-streams warning skips |
+| `update_stream_warning_exclusions` | Add or remove groups the channels-without-streams warning skips |
 | **Streams (18)** | |
 | `list_streams` | List streams with group/provider/search filtering |
 | `search_streams` | Search streams by name across all providers |
@@ -514,7 +518,7 @@ If running ECM locally, use `localhost` as your host. If the MCP container is on
 | `get_m3u_account` | Get detailed account info |
 | `create_m3u_account` | Create a new M3U account. **Not usable over MCP**: ECM refuses the MCP service key with `403`, by design, and the tool says so and names the account. An admin adds it in M3U Manager |
 | `update_m3u_account` | Update account name, server URL, password or active flag. ECM refuses it to the MCP key; an admin makes the change in the M3U Manager tab |
-| `delete_m3u_account` | Delete an M3U account. **Not usable over MCP**: ECM refuses the MCP service key with `403`, by design; the preview names the account and the tool says nothing was changed. An admin deletes it in M3U Manager |
+| `delete_m3u_account` | Delete an M3U account. **Not usable over MCP**: ECM refuses the MCP service key with `403`, by design; the preview names the account, states how many channels Dispatcharr auto-created from it (which the delete also removes; "unknown" when it cannot be counted) and that unshared channel groups go too, and the tool says nothing was changed. An admin deletes it in M3U Manager |
 | `refresh_m3u` | Refresh a specific M3U account |
 | `refresh_all_m3u` | Refresh all M3U accounts |
 | `update_m3u_group_settings` | Enable/disable stream groups on an account |
@@ -531,7 +535,7 @@ If running ECM locally, use `localhost` as your host. If the MCP container is on
 | `match_channels_epg` | Auto-match channels to EPG data |
 | `link_channel_epg` | Link a channel to a chosen EPG candidate so its guide data attaches |
 | `refresh_all_epg` | Refresh multiple or all EPG sources at once |
-| `get_epg_grid` | What's on TV now — EPG schedule grid |
+| `get_epg_grid` | What's on TV now, or in a chosen window (`start`/`end`, `channel_profile_id`; Dispatcharr 0.31.0+) — EPG schedule grid |
 | `list_sd_lineups` | List the active Schedules Direct lineups for an SD EPG source |
 | `search_sd_lineups` | Search Schedules Direct headends/lineups by country + postal code |
 | `add_sd_lineup` | Add a Schedules Direct lineup to the account (rate-limited) |
@@ -562,7 +566,7 @@ If running ECM locally, use `localhost` as your host. If the MCP container is on
 | `list_task_schedules` | List schedules for a task |
 | `create_task_schedule` | Create a schedule for a task (interval / daily / weekly / biweekly / monthly) |
 | `delete_task_schedule` | Delete a schedule |
-| **Stats (14)** | |
+| **Stats (16)** | |
 | `get_channel_stats` | Channel viewing stats and active viewers |
 | `get_top_watched` | Most-watched channels by viewing time |
 | `get_bandwidth` | Bandwidth usage (today, week, month, all-time) |
@@ -576,6 +580,8 @@ If running ECM locally, use `localhost` as your host. If the MCP container is on
 | `get_user_channel_breakdown` | Per-channel watch-time breakdown for a specific user |
 | `get_provider_stats` | Per-provider statistics |
 | `get_activity` | Recent system activity (channel start/stop, buffering, client connections) |
+| `switch_to_next_stream` | Switch a playing channel to its next stream; every viewer switches at once (journaled) |
+| `switch_to_stream` | Switch a playing channel to one of its own streams; every viewer switches at once (journaled) |
 | `compute_stream_sort` | Compute optimal stream sort order (resolution, bitrate, video codec, etc.) |
 | **System (10)** | |
 | `get_settings` | ECM settings overview |
@@ -594,8 +600,9 @@ If running ECM locally, use `localhost` as your host. If the MCP container is on
 | `delete_all_notifications` | Clear all notifications |
 | `list_alert_methods` | List configured alert methods (Discord, Telegram, email, ntfy) |
 | `test_alert_method` | Send a test notification through an alert method. **Not usable over MCP** (build 0089): the endpoint refuses the MCP service key with `403`, by design. An admin runs the test from Settings > Alert Methods |
-| **Profiles (3)** | |
+| **Profiles (4)** | |
 | `list_channel_profiles` | List channel profiles |
+| `create_channel_profile` | Create a channel profile with every channel enabled (default) or with none (`start_empty`, Dispatcharr 0.30+) |
 | `list_stream_profiles` | List stream profiles |
 | `apply_profile_to_channels` | Bulk-assign a profile to channels |
 | **Normalization (3)** | |
@@ -638,7 +645,7 @@ docker exec enhancedchannelmanager python /app/reset_password.py -u admin -p 'si
 |-|-|
 | Frontend | React 18, TypeScript, Vite, @dnd-kit |
 | Backend | Python, FastAPI, 20+ modular API routers |
-| MCP Server | Python, FastMCP, Streamable HTTP transport, 130 tools |
+| MCP Server | Python, FastMCP, Streamable HTTP transport, 207 tools |
 | Deployment | Docker Compose, two containers (ECM + MCP) |
 
 ## API Reference

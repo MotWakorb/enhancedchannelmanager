@@ -36,6 +36,10 @@ MCP_ALLOWED_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("GET", "/api/channel-groups/hidden"),
     ("DELETE", "/api/channel-groups/orphaned"),
     ("GET", "/api/channel-groups/orphaned"),
+    # bead r8wd3: the channels-without-streams warning's excluded groups. MCP
+    # may read and edit the whole list; no field is refused to it.
+    ("GET", "/api/channel-groups/stream-warning-exclusions"),
+    ("PUT", "/api/channel-groups/stream-warning-exclusions"),
     ("GET", "/api/channel-groups/with-streams"),
     ("DELETE", "/api/channel-groups/{group_id}"),
     ("PATCH", "/api/channel-groups/{group_id}"),
@@ -65,6 +69,7 @@ MCP_ALLOWED_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("POST", "/api/channel-pipeline/run/commit"),
     ("POST", "/api/channel-pipeline/run/prepare"),
     ("GET", "/api/channel-profiles"),
+    ("POST", "/api/channel-profiles"),
     ("PATCH", "/api/channel-profiles/{profile_id}/channels/bulk-update"),
     ("GET", "/api/channels"),
     ("POST", "/api/channels"),
@@ -116,6 +121,7 @@ MCP_ALLOWED_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("PUT", "/api/event-sync/team-aliases"),
     ("GET", "/api/journal"),
     ("GET", "/api/m3u/accounts/{account_id}"),
+    ("GET", "/api/m3u/accounts/{account_id}/delete-preview"),
     ("PATCH", "/api/m3u/accounts/{account_id}/group-settings"),
     ("GET", "/api/m3u/changes/exclusions"),
     ("PATCH", "/api/m3u/changes/exclusions"),
@@ -145,6 +151,11 @@ MCP_ALLOWED_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("GET", "/api/stats/bandwidth"),
     ("GET", "/api/stats/channel-bandwidth"),
     ("GET", "/api/stats/channels"),
+    # bead hg8sd (Policy: full MCP access for live stream control). Switching a
+    # playing channel's stream; the route refuses ``url`` and every field but
+    # ``stream_id`` by name for every caller, the sidecar included.
+    ("POST", "/api/stats/channels/{channel_id}/next-stream"),
+    ("POST", "/api/stats/channels/{channel_id}/switch-stream"),
     ("GET", "/api/stats/popularity/channel/{channel_id}"),
     ("GET", "/api/stats/popularity/rankings"),
     ("GET", "/api/stats/popularity/trending"),
@@ -329,6 +340,28 @@ def mcp_channel_group_update_refusal_detail(refused: list[str]) -> str:
         f"The MCP service principal cannot change the channel group fields {named}: "
         "MCP may only rename a channel group, so a human operator admin is "
         "required. Nothing was changed."
+    )
+
+
+# ``POST /api/channel-profiles`` is allow-listed so the MCP
+# ``create_channel_profile`` tool can create a profile, with every channel or
+# with none (bead 2qhk4). The route forwards the rest of its body to
+# Dispatcharr's profile create, so the sidecar may send only these fields.
+MCP_CHANNEL_PROFILE_CREATE_FIELDS: frozenset[str] = frozenset({"name", "start_empty"})
+
+
+def mcp_channel_profile_create_refused_fields(fields: Iterable[str]) -> list[str]:
+    """The channel profile create fields the sidecar may not send, sorted."""
+    return sorted(set(fields) - MCP_CHANNEL_PROFILE_CREATE_FIELDS)
+
+
+def mcp_channel_profile_create_refusal_detail(refused: list[str]) -> str:
+    """The 403 body naming the channel profile fields the sidecar tried to send."""
+    named = ", ".join(refused)
+    return (
+        f"The MCP service principal cannot send the channel profile fields {named}: "
+        "MCP may only name a new channel profile and choose whether it starts "
+        "empty, so a human operator admin is required. Nothing was created."
     )
 
 

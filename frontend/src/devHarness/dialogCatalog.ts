@@ -68,6 +68,7 @@ export const DIALOG_CATALOG = [
   { id: 'guide-migration', file: 'src/components/GuideMigrationModal.tsx', label: 'Guide migration', status: 'stubbed', via: 'direct' },
   { id: 'import-dummy-epg', file: 'src/components/ImportDummyEPGModal.tsx', label: 'Import dummy EPG', status: 'stubbed', via: 'direct' },
   { id: 'logo-editor', file: 'src/components/LogoModal.tsx', label: 'Logo editor', status: 'stubbed', via: 'direct' },
+  { id: 'm3u-account-delete', file: 'src/components/M3UAccountDeleteDialog.tsx', label: 'M3U account delete confirm', status: 'stubbed', via: 'direct' },
   { id: 'm3u-account', file: 'src/components/M3UAccountModal.tsx', label: 'M3U account editor', status: 'stubbed', via: 'direct' },
   { id: 'm3u-filters', file: 'src/components/M3UFiltersModal.tsx', label: 'M3U filters', status: 'stubbed', via: 'direct' },
   { id: 'm3u-groups', file: 'src/components/M3UGroupsModal.tsx', label: 'M3U groups', status: 'stubbed', via: 'direct' },

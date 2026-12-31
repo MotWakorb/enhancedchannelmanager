@@ -433,6 +433,33 @@
    body text in the product and it made an already small string harder to
    read (bead enhancedchannelmanager-6z299.3). */
 
+/* Selected-day programme status and the older-Dispatcharr notice (bead
+   enhancedchannelmanager-g5leo). Loading, failed and empty are separate lines
+   so an empty day never reads as still loading. Scoped to the page root so
+   nothing here leaks out of this lazy chunk. */
+.guide-tab .guide-window-notice,
+.guide-tab .guide-programs-status {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.5rem 1rem;
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-line-height);
+  color: var(--text-secondary);
+  background-color: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-primary);
+  flex-shrink: 0;
+}
+
+.guide-tab .guide-programs-status .material-icons {
+  font-size: var(--icon-badge);
+}
+
+.guide-tab .guide-programs-error {
+  color: var(--danger-text);
+}
+
 /* Footer */
 .guide-footer {
   display: flex;

@@ -142,6 +142,25 @@ not *provider failover*.
 account's active profiles, rewriting stream URLs per profile's pattern so
 probes go through the correct endpoint.
 
+### Delete an account
+
+1. Click **Delete account** on the account's row.
+2. Read the confirmation before you click **Delete M3U account**. It says:
+   - how many channels Dispatcharr auto-created from this account, with a few
+     of their names. Deleting the account deletes those channels too. The
+     number counts only auto-created channels: channels you created yourself
+     are kept, though they lose this account's streams;
+   - that ECM also deletes the account's channel groups that no other M3U
+     account uses.
+
+If ECM cannot get the count, the dialog says how many is **unknown** and why,
+never 0, and you can still delete. Counting needs Dispatcharr 0.35 or later;
+on an older Dispatcharr the dialog says so.
+
+**Result:** the account, its streams, the channels Dispatcharr auto-created
+from it and its unshared channel groups are gone. Over MCP, `delete_m3u_account`
+gives the same preview but cannot delete; delete the account here.
+
 ## Going deeper
 
 - [Choose which stream groups sync](manage-stream-groups.md): the full

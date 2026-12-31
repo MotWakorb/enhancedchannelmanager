@@ -64,6 +64,12 @@ export interface ChannelListItemProps {
    * cosmetic — `hasStaleStreams` alone gates the icon/row styling.
    */
   staleStreamCount?: number;
+  /**
+   * bead r8wd3: the channel's group is excluded from the "channels without
+   * streams" warning, so a channel with no streams keeps its "0 streams" text
+   * but in a neutral style, without the amber row border.
+   */
+  streamWarningExcluded?: boolean;
   onPreviewChannel?: () => void;
   /**
    * bd-eio04.13 — proposed normalized name if the current channel name
@@ -350,6 +356,7 @@ export const ChannelListItem = memo(function ChannelListItem({
   hasLowBitrateStreams = false,
   hasStaleStreams = false,
   staleStreamCount = 0,
+  streamWarningExcluded = false,
   onPreviewChannel,
   proposedNormalizedName,
   onShowNormalizePreview,
@@ -396,7 +403,14 @@ export const ChannelListItem = memo(function ChannelListItem({
   const streamCount = channel.streams.length;
   const streamCountText = `${streamCount} stream${streamCount !== 1 ? 's' : ''}`;
   const health = streamCount === 0
-    ? { key: 'no-streams', icon: 'warning', label: '0 streams; no streams assigned', detail: '0 streams; no streams assigned' }
+    ? streamWarningExcluded
+      ? {
+          key: 'no-streams-excluded',
+          icon: 'lan',
+          label: '0 streams; group excluded from the without-streams warning',
+          detail: '0 streams; this group is excluded from the channels-without-streams warning (Settings → Channel Defaults)',
+        }
+      : { key: 'no-streams', icon: 'warning', label: '0 streams; no streams assigned', detail: '0 streams; no streams assigned' }
     : hasFailedStreams
       ? { key: 'failed', icon: 'error', label: `${streamCountText}; failed probe`, detail: 'One or more streams failed probe' }
       : hasStaleStreams
@@ -415,7 +429,7 @@ export const ChannelListItem = memo(function ChannelListItem({
               : { key: 'healthy', icon: 'lan', label: `${streamCountText}; healthy`, detail: `${streamCountText}; healthy` };
   const healthIconClass = health.key === 'no-streams'
     ? 'warning-icon'
-    : health.key === 'healthy'
+    : health.key === 'healthy' || health.key === 'no-streams-excluded'
       ? 'streams-count-icon'
       : health.key === 'failed'
         ? 'failed-stream-icon'
@@ -427,7 +441,7 @@ export const ChannelListItem = memo(function ChannelListItem({
     <div
       ref={setNodeRef}
       style={style}
-      className={`channel-item ${isSelected && isEditMode ? 'selected' : ''} ${isMultiSelected ? 'multi-selected' : ''} ${isDragOver ? 'drag-over' : ''} ${isDragging ? 'dragging' : ''} ${isModified ? 'channel-modified' : ''} ${channel.streams.length === 0 ? 'no-streams' : ''} ${hasStaleStreams ? 'has-stale-streams' : ''}`}
+      className={`channel-item ${isSelected && isEditMode ? 'selected' : ''} ${isMultiSelected ? 'multi-selected' : ''} ${isDragOver ? 'drag-over' : ''} ${isDragging ? 'dragging' : ''} ${isModified ? 'channel-modified' : ''} ${channel.streams.length === 0 && !streamWarningExcluded ? 'no-streams' : ''} ${hasStaleStreams ? 'has-stale-streams' : ''}`}
       onClick={onClick}
       onDragOver={onStreamDragOver}
       onDragLeave={onStreamDragLeave}
@@ -607,7 +621,7 @@ export const ChannelListItem = memo(function ChannelListItem({
         )}
       </div>
       <span
-        className={`channel-streams-count ${health.key === 'no-streams' ? 'no-streams' : ''} ${health.key !== 'healthy' && health.key !== 'no-streams' ? `has-${health.key}` : ''}`}
+        className={`channel-streams-count ${health.key === 'no-streams' ? 'no-streams' : ''} ${health.key !== 'healthy' && health.key !== 'no-streams' && health.key !== 'no-streams-excluded' ? `has-${health.key}` : ''}`}
         title={health.detail}
         aria-label={health.label}
       >

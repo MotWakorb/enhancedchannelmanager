@@ -373,6 +373,9 @@ export const STUB_ROUTES: StubRoute[] = [
   { match: /\/api\/channel-groups\/hidden/, body: envelope([]) },
   { match: /\/api\/channel-groups\/auto-created/, body: envelope([]) },
   { match: /\/api\/channel-groups/, body: envelope(stubChannelGroups) },
+  { match: /\/api\/channel-profiles\/create-options/, body: { start_empty: {
+    supported: true, reason: null, dispatcharr_version: '0.35.1', min_dispatcharr_version: '0.30',
+  } } },
   { match: /\/api\/channel-profiles/, body: envelope(stubChannelProfiles) },
   { match: /\/api\/channels\/logos/, body: envelope(stubLogos) },
   { match: /\/api\/channels\/export-csv/, body: 'name,number\nBBC One HD (London),101\n' },
@@ -411,6 +414,10 @@ export const STUB_ROUTES: StubRoute[] = [
   { match: /\/api\/providers\/group-settings/, body: envelope([]) },
   { match: /\/api\/providers\/catchup-status/, body: {} },
   { match: /\/api\/providers/, body: envelope(stubM3UAccounts) },
+  { match: /\/api\/m3u\/accounts\/\d+\/delete-preview/, body: {
+    account_id: 1, account_name: 'Synthetic Provider', deletes_orphaned_groups: true,
+    auto_created_channels: { status: 'counted', count: 3, sample_names: ['BBC One HD (London)', 'ITV1 HD', 'Channel 4 HD'], reason: null },
+  } },
   { match: /\/api\/m3u\/accounts\/\d+\/groups/, body: envelope([
     { id: 1, name: 'UK | ENTERTAINMENT', enabled: true, channel_group_id: 1, auto_sync: true, custom_properties: null, stream_count: 210, auto_channel_sync: true },
     { id: 2, name: 'UK | SPORTS', enabled: false, channel_group_id: null, auto_sync: false, custom_properties: null, stream_count: 64, auto_channel_sync: false },

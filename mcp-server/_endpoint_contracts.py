@@ -652,7 +652,7 @@ ENDPOINTS: dict[str, Endpoint] = {
         name="epg_grid",
         method="GET",
         path="/api/epg/grid",
-        query_params=frozenset({"start", "end"}),
+        query_params=frozenset({"start", "end", "channel_profile_id"}),
     ),
     "dummy_epg_list_profiles": Endpoint(
         name="dummy_epg_list_profiles",
@@ -827,6 +827,11 @@ ENDPOINTS: dict[str, Endpoint] = {
         # PATCH route forwards ``url`` as it is (only create promotes it), so
         # the tool sends ``server_url`` (bead lp8jp).
         request_fields=frozenset({"name", "server_url", "password", "is_active"}),
+    ),
+    "m3u_delete_preview": Endpoint(
+        name="m3u_delete_preview",
+        method="GET",
+        path="/api/m3u/accounts/{account_id}/delete-preview",
     ),
     "m3u_delete_account": Endpoint(
         name="m3u_delete_account",
@@ -1028,6 +1033,14 @@ ENDPOINTS: dict[str, Endpoint] = {
         method="GET",
         path="/api/stream-profiles/locked-report",
     ),
+    "channel_profiles_create": Endpoint(
+        name="channel_profiles_create",
+        method="POST",
+        path="/api/channel-profiles",
+        # Backend body is ``ChannelProfileCreateRequest``; the MCP key may
+        # send only these two fields (bead 2qhk4).
+        request_fields=frozenset({"name", "start_empty"}),
+    ),
     "channel_profiles_bulk_update": Endpoint(
         name="channel_profiles_bulk_update",
         method="PATCH",
@@ -1040,6 +1053,20 @@ ENDPOINTS: dict[str, Endpoint] = {
         name="stats_channels",
         method="GET",
         path="/api/stats/channels",
+    ),
+    # bead hg8sd: live stream control. ``channel_id`` is the integer channel
+    # id; switch-stream takes ``stream_id`` only (the route refuses ``url``
+    # and every other field by name).
+    "stats_next_stream": Endpoint(
+        name="stats_next_stream",
+        method="POST",
+        path="/api/stats/channels/{channel_id}/next-stream",
+    ),
+    "stats_switch_stream": Endpoint(
+        name="stats_switch_stream",
+        method="POST",
+        path="/api/stats/channels/{channel_id}/switch-stream",
+        request_fields=frozenset({"stream_id"}),
     ),
     "stats_top_watched": Endpoint(
         name="stats_top_watched",
@@ -1586,5 +1613,18 @@ ENDPOINTS: dict[str, Endpoint] = {
         path="/api/event-sync/team-aliases",
         request_fields=frozenset({"groups"}),  # TeamAliasesUpdateRequest
         response_fields=frozenset({"groups"}),
+    ),
+    # bead r8wd3: groups the channels-without-streams warning skips.
+    "stream_warning_exclusions_get": Endpoint(
+        name="stream_warning_exclusions_get",
+        method="GET",
+        path="/api/channel-groups/stream-warning-exclusions",
+    ),
+    "stream_warning_exclusions_update": Endpoint(
+        name="stream_warning_exclusions_update",
+        method="PUT",
+        path="/api/channel-groups/stream-warning-exclusions",
+        # StreamWarningExclusionsUpdate; the tool sends deltas, never group_ids.
+        request_fields=frozenset({"add", "remove", "dismiss_dropped"}),
     ),
 }

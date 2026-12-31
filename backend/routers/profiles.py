@@ -7,9 +7,18 @@ import hmac
 import logging
 import time
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from typing import Optional
 
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, StrictBool
+
+from auth import ResolveIsMcpServicePrincipalIfEnabled, request_presents_mcp_service_credential
+from auth.mcp_capabilities import (
+    mcp_channel_profile_create_refusal_detail,
+    mcp_channel_profile_create_refused_fields,
+)
 from dispatcharr_client import DispatcharrClient, get_client, upstream_http_exception
+from dispatcharr_feature_gates import CHANNEL_PROFILE_START_EMPTY, dispatcharr_feature_support
 from locked_stream_profiles import locked_stream_profile_report
 from log_utils import redact_exception, redact_exception_text
 from profile_recovery import recovery_binding, recovery_destination_matches, recovery_operator
@@ -124,13 +133,71 @@ async def _get_channel_profiles(client: DispatcharrClient):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+class ChannelProfileCreateRequest(BaseModel):
+    """Body of ``POST /api/channel-profiles`` (bead 2qhk4).
+
+    ``start_empty`` true creates the profile with no channels enabled
+    (Dispatcharr 0.30+). Omitted, null or false enables every existing channel,
+    as profile creation always has. Other fields still reach Dispatcharr for a
+    human caller; the MCP sidecar may send only ``name`` and ``start_empty``.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    name: str
+    start_empty: Optional[StrictBool] = None
+
+
+@router.get("/api/channel-profiles/create-options", tags=["Channel Profiles"])
+async def get_channel_profile_create_options():
+    """Say whether a new channel profile may start empty on this Dispatcharr.
+
+    Read-only. ``start_empty.supported`` is false, with a ``reason``, when
+    Dispatcharr is older than 0.30 or its version cannot be read (bead 2qhk4).
+    """
+    support = await dispatcharr_feature_support(get_client(), CHANNEL_PROFILE_START_EMPTY)
+    return {"start_empty": support.as_dict()}
+
+
+def _reject_mcp_profile_fields(data: dict, caller_is_mcp: bool, http_request: Request) -> None:
+    """Refuse the MCP sidecar any create field but ``name`` and ``start_empty``.
+
+    The sidecar is recognised by its credential as well as by the principal,
+    so the refusal holds in every auth posture. Runs before Dispatcharr is
+    called, so a refused request creates nothing.
+    """
+    if not (caller_is_mcp or request_presents_mcp_service_credential(http_request)):
+        return
+    refused = mcp_channel_profile_create_refused_fields(data)
+    if refused:
+        logger.warning(
+            "[PROFILES] MCP service principal refused channel profile fields: %s",
+            ", ".join(refused),
+        )
+        raise HTTPException(status_code=403, detail=mcp_channel_profile_create_refusal_detail(refused))
+
+
 @channel_profile_admin_router.post("/api/channel-profiles", tags=["Channel Profiles"])
-async def create_channel_profile(request: Request):
-    """Create a new channel profile."""
+async def create_channel_profile(
+    body: ChannelProfileCreateRequest,
+    http_request: Request,
+    caller_is_mcp: bool = ResolveIsMcpServicePrincipalIfEnabled,
+):
+    """Create a new channel profile, with every channel enabled or with none."""
     logger.debug("[PROFILES] POST /channel-profiles")
+    _reject_mcp_profile_fields(body.model_dump(exclude_unset=True), caller_is_mcp, http_request)
     client = get_client()
+    data = body.model_dump(exclude_unset=True)
+    start_empty = data.pop("start_empty", None)
+    if start_empty is True:
+        # Dispatcharr before 0.30 ignores start_empty and enables every
+        # channel, the opposite of what was asked, so refuse instead.
+        support = await dispatcharr_feature_support(client, CHANNEL_PROFILE_START_EMPTY)
+        if not support.supported:
+            logger.info("[PROFILES] Refused an empty channel profile: %s", support.reason)
+            raise HTTPException(status_code=409, detail=support.reason)
+        data["start_empty"] = True
     try:
-        data = await request.json()
         start = time.time()
         result = await client.create_channel_profile(data)
         elapsed_ms = (time.time() - start) * 1000
