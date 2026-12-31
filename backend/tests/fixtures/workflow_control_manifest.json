@@ -175,7 +175,7 @@
         5,
         "if"
       ],
-      "value": "needs.detect.outputs.code_paths_changed != 'false' && github.event_name == 'pull_request'"
+      "value": "needs.detect.outputs.code_paths_changed != 'false'"
     },
     {
       "file": "build.yml",
@@ -184,6 +184,17 @@
         "codeql-analysis",
         "steps",
         6,
+        "if"
+      ],
+      "value": "needs.detect.outputs.code_paths_changed != 'false' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev'))"
+    },
+    {
+      "file": "build.yml",
+      "path": [
+        "jobs",
+        "codeql-analysis",
+        "steps",
+        7,
         "if"
       ],
       "value": "always() && needs.detect.outputs.code_paths_changed != 'false'"
@@ -1203,7 +1214,7 @@
         "jobs",
         "codeql-analysis",
         "steps",
-        6,
+        7,
         "continue-on-error"
       ],
       "value": true

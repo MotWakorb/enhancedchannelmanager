@@ -52,12 +52,16 @@ completion. Full gate completion requires the unmodified gate's terminal
 success and matching receipt for the same invocation and tree; subset runs,
 explicit skips and interrupted runs must retain those narrower labels.
 
-> **DBAS round-trip test environment** (ECM ↔ live Dispatcharr): a pinned,
-> throwaway Dispatcharr stack + production-shaped seed tooling lives in
+> **DBAS round-trip test environment** (ECM ↔ live Dispatcharr): a throwaway
+> Dispatcharr stack, pinned to 0.35.1 by digest with `zz-throwaway-*` project
+> names, + production-shaped seed tooling lives in
 > [`tests/dbas-test-env/`](../tests/dbas-test-env/). Strategy and rationale:
 > [`docs/testing/dbas-test-env.md`](testing/dbas-test-env.md). Use it to validate
 > the round-trip success signal against a real Dispatcharr instead of the
 > assumption-encoding mocks in `backend/tests/fixtures/mock_dispatcharr.py`.
+> Live proofs against it run one at a time (its host ports are fixed), and each
+> run records `/api/core/version/` into its own output with
+> `tests/dbas-test-env/record-run-version.py`.
 
 ## 1. Backend Tests (Python/pytest)
 

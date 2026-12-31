@@ -1,6 +1,6 @@
 # DBAS round-trip test environment
 
-A **throwaway** Dispatcharr instance on `latest` + production-shaped seed tooling so
+A **throwaway** Dispatcharr 0.35.1 instance (pinned by digest) + production-shaped seed tooling so
 the ECM ↔ Dispatcharr DBAS round-trip success signal (epic
 `enhancedchannelmanager-0i2vt`) can be tested against a **live** Dispatcharr
 instead of mocks.
@@ -24,70 +24,77 @@ Full rationale and the CI-fast-path strategy live in
 This stack **must never touch** the production ECM stack (`ecm-ecm-1`,
 docker-compose.yml/.mcp.yml) or the operator's live Dispatcharr.
 
-- Always use the project name `-p dbas-testenv` (the compose file also sets
-  `name: dbas-testenv`, but pass `-p` explicitly so it's unmistakable).
+- Always use the project name `-p zz-throwaway-dbas-testenv` (the compose file also sets
+  `name: zz-throwaway-dbas-testenv`, but pass `-p` explicitly so it's unmistakable).
 - Host ports are deliberately off the ECM/live ranges: **9591** (web, vs live
   9191), **5436** (postgres, vs 5432). ECM uses 6100/6143/6101.
-- All volumes/network are project-scoped (`dbas-testenv_*`).
+- All volumes/network are project-scoped (`zz-throwaway-dbas-testenv_*`).
 - **Tear down with `-v`** when done — it's throwaway.
 
 ---
 
-## Version policy — the test env tracks `dispatcharr:latest`
+## Version policy — the test env is pinned to Dispatcharr 0.35.1 by digest
 
-**PO decision, bead `enhancedchannelmanager-xvuk1`:** this directory tracks
-`dispatcharr:latest` **literally**. Not a pinned version bumped by hand.
+**Bead `enhancedchannelmanager-h7xxj.3` (v0.19.0 grooming, 2026-12-30)** reverses
+the earlier track-`latest` decision of bead `enhancedchannelmanager-xvuk1`. The
+v0.19.0 Dispatcharr features are proven against recorded 0.35.1 fixtures, and a
+floating tag can move out from under a fixture without anyone noticing.
 
-- `docker-compose.dbas-sync-test.yml` (A + B) and `docker-compose.xc-provider.yml`
-  (P) both default to `ghcr.io/dispatcharr/dispatcharr:${DISPATCHARR_VERSION:-latest}`.
-  `ghcr.io` is the registry the operator's production Dispatcharr pulls from, so
-  the test env and production resolve the same artifact.
-- **Latest is the default so nobody has to remember a flag.** The old
-  `DISPATCHARR_VERSION=0.28.2` instructions are gone; do not reinstate them.
-- **To reproduce an old finding deliberately**, pass the override:
-  `DISPATCHARR_VERSION=0.28.2 docker compose ... up -d`.
-- `:latest` is only as fresh as your last pull — `docker compose ... pull` first
-  when you mean to be current.
-- **Every validation run reads and reports the version it actually ran against**,
-  from `GET /api/core/version/` on each node. Tracking a floating tag means the
-  platform can move mid-flight: it did on 2026-08-20, when `latest` went from
-  `0.28.2` (image `1f55137b`) to `0.29.0` (image `3621ebe3`,
-  digest `sha256:df768adc…`, identical on docker.io and ghcr.io). **A run that
-  cannot name its Dispatcharr is not a result.**
-- **Do not read `/api/version`'s `git_commit` as proof of what is running** —
+- All three compose files (`docker-compose.dbas-test.yml`,
+  `docker-compose.dbas-sync-test.yml` A + B, `docker-compose.xc-provider.yml` P)
+  default to
+  `${DISPATCHARR_IMAGE:-ghcr.io/dispatcharr/dispatcharr@sha256:0885574e929b77e7b7d2f5ab9715b0b731dc84757411a9543aeb6acef35673f5}`,
+  the 0.35.1 index digest recorded in `docs/dispatcharr_api.md`.
+  `backend/tests/unit/test_h7xxj3_harness_pin_and_v019_fixtures.py` fails if any
+  of them goes back to a tag.
+- **Override with a full image reference**, preferably a digest:
+  `DISPATCHARR_IMAGE=ghcr.io/dispatcharr/dispatcharr@sha256:<other> docker compose ... up -d`.
+  Resolve a tag to its digest with `docker buildx imagetools inspect`.
+  `DISPATCHARR_VERSION` is retired and ignored. `docker compose` auto-loads
+  `.env` from this directory for **every** compose file here, so a stray
+  `DISPATCHARR_IMAGE` in a local `.env` moves all three stacks.
+- **Pull by digest only.** `docker compose ... pull` with the default fetches the
+  digest, never a tag. Do not pull or retag `ghcr.io/dispatcharr/dispatcharr:dev`
+  or `:latest` on a shared host: other containers may run from those tags.
+- **Every run still reads and records the version it ran against**, into the
+  run's own output directory, never into the repo:
+
+  ```bash
+  python3 record-run-version.py http://127.0.0.1:9591 <run-output-dir> \
+      --container zz-throwaway-dbas-testenv-dispatcharr-web-1
+  ```
+
+  It writes `dispatcharr-version.json` (the literal `/api/core/version/` body,
+  the requested image and the running container's repo digests) and exits 2
+  without writing anything if it cannot read a version. A run that cannot name
+  its Dispatcharr is not a result. `validate-version-behaviors.py` and
+  `capture-snapshot.sh` keep reading the version themselves too.
+- **Do not read `/api/version`'s `git_commit` as proof of what is running**:
   that is baked-in build metadata and has misled three engineers on this work.
   Checksum the deployed files instead (see the HANDOVER verification table).
 
-State it as an invariant, not a file list — the compose files were three
-examples of the property, not the whole of it:
+### Project names and one-at-a-time proofs
 
-> **No live default anywhere in `tests/dbas-test-env/` (or the docs describing
-> it) pins a Dispatcharr version. The default is always `latest`, and anything
-> that needs to know the version READS it from the running instance's version
-> endpoint and records what it saw.**
+The compose files default their project names to `zz-throwaway-dbas-testenv`,
+`zz-throwaway-dbas-sync-testenv` and `zz-throwaway-dbas-xc-provider`, so every
+container, volume and network they create is visibly disposable. Volumes made
+before this change live under the old `dbas-*` names; pass `-p` with the old
+name if you mean to reuse one.
 
-What that covers today, all swept 2026-08-20:
+**Live proofs run one at a time.** The host ports (9591/5436, 9601/5446,
+9602/5447, 9603/5448) are fixed, so a second concurrent run of the same file
+either fails to bind or, worse, reads the first run's instance. Finish, read the
+result to the end, and `down -v` before starting the next proof. Never run a
+reset or cleanup against a stack while a proof is reading it.
 
-| Where | Was | Now |
-|---|---|---|
-| `docker-compose.dbas-test.yml` | `:${DISPATCHARR_VERSION:-0.26.0}` (x2) | `ghcr.io/…:${DISPATCHARR_VERSION:-latest}` |
-| `docker-compose.dbas-sync-test.yml` | `:${DISPATCHARR_VERSION:-0.26.0}` (x2) | same |
-| `docker-compose.xc-provider.yml` | `:${DISPATCHARR_VERSION:-0.28.2}` (x2) | same |
-| `.env.example` | `DISPATCHARR_VERSION=0.26.0` | commented out — and note `docker compose` auto-loads `.env` here for **every** compose file, so a stray value pins all three stacks |
-| `validate-version-behaviors.py` | `EXPECTED_VERSION = os.environ.get(…, "0.26.0")`, asserted | reads the version, stamps it on the report, and **hard-fails** if it cannot |
-| `capture-snapshot.sh` | stamped `version pin: ${DISPATCHARR_VERSION:-0.26.0}` into every manifest | stamps the version it actually read, or the literal `unknown (…)` — never a guess |
-| `seed/edge_supplement.py` | prose asserting a "pinned 0.26.0 schema" | prose pointing at the running schema |
-| `docs/testing/dbas-test-env.md` | a "Version pin" table + bump procedure | a version-policy section carrying this invariant |
+### History
 
-Remaining mentions of `0.26.0` / `0.28.2` in this directory are **history or
-opt-in override examples** — a past validation run, the retired default being
-described as retired, or a commented-out `DISPATCHARR_VERSION=0.28.2` showing
-how to reproduce an old finding. None of them is a live default.
-
-`.env.example` no longer sets `DISPATCHARR_VERSION` either. Note that
-`docker compose` auto-loads `.env` from this directory for **every** compose
-file here, so a stray value in a local `.env` pins the sync stack and the XC
-provider too — not just the file you think you are running.
+Between bead `xvuk1` (2026-08-20) and bead `h7xxj.3` this directory tracked
+`latest` literally, and the version moved mid-flight once: on 2026-08-20
+`latest` went from `0.28.2` (image `1f55137b`) to `0.29.0` (image `3621ebe3`,
+digest `sha256:df768adc…`). Older mentions of `0.26.0` / `0.28.2` / `0.29.0` /
+`latest` further down this file are history or recorded observations, not
+defaults.
 
 ---
 
@@ -96,17 +103,17 @@ provider too — not just the file you think you are running.
 ```bash
 cd tests/dbas-test-env
 cp .env.example .env            # optional: customize ports/creds (NOT the version)
-docker compose -p dbas-testenv -f docker-compose.dbas-test.yml pull   # if you mean to be current
+docker compose -p zz-throwaway-dbas-testenv -f docker-compose.dbas-test.yml pull   # pulls the pinned digest
 
-docker compose -p dbas-testenv -f docker-compose.dbas-test.yml up -d
+docker compose -p zz-throwaway-dbas-testenv -f docker-compose.dbas-test.yml up -d
 # wait for the web healthcheck (GET /api/core/version/) to go healthy:
-docker compose -p dbas-testenv -f docker-compose.dbas-test.yml ps
+docker compose -p zz-throwaway-dbas-testenv -f docker-compose.dbas-test.yml ps
 ```
 
 ## Validate the running version's behaviors
 
 This is the ground-truth probe — confirms the 0.23.0-era behaviors ECM encodes
-still hold on whatever `latest` currently resolves to, and records the response
+still hold on the pinned image, and records the response
 shapes the CI fake must reproduce. **Read and record the version first**; the
 probe's result is meaningless without it:
 
@@ -148,16 +155,15 @@ dump on demand.
 ## Tear down
 
 ```bash
-docker compose -p dbas-testenv -f docker-compose.dbas-test.yml down -v
+docker compose -p zz-throwaway-dbas-testenv -f docker-compose.dbas-test.yml down -v
 ```
 
 ---
 
 ## First-bring-up validation checklist (do this on every platform move)
 
-Because this stack tracks `latest`, "once per version bump" is not a thing you
-get told about — re-run this checklist whenever `docker compose pull` brings
-something new down, and record the version it ran against. The compose env vars
+Re-run this checklist whenever the pinned digest (or your `DISPATCHARR_IMAGE`
+override) changes, and record the version it ran against. The compose env vars
 and the edge-supplement endpoint/field names were **best-effort against the
 0.26.0 schema** this file used to pin and must be confirmed against the running
 image. None of this could be live-verified at authoring time (no
@@ -167,6 +173,9 @@ Dispatcharr reachable from the authoring sandbox).
       `DISPATCHARR_SUPERUSER_PASSWORD` actually create the first admin on the
       running image. If not, do the first-run wizard once, then capture a
       snapshot so the admin is baked into the seed.
+      **Measured on the pinned 0.35.1 (bead `h7xxj.3`): they do not.** The
+      admin login was refused until one was created inside the web container:
+      `docker exec zz-throwaway-dbas-testenv-dispatcharr-web-1 sh -c 'cd /app && export DJANGO_SECRET_KEY="$(tr -d "\r\n" < /data/jwt)" && DJANGO_SUPERUSER_USERNAME=<made-up> DJANGO_SUPERUSER_PASSWORD=<made-up> DJANGO_SUPERUSER_EMAIL=<made-up>@example.invalid python manage.py createsuperuser --noinput'`.
 - [ ] **`entrypoint.celery.sh` path** exists in the running image
       (`/app/docker/entrypoint.celery.sh`).
 - [ ] **`validate-version-behaviors.py` runs clean** — any WARN is a drift
@@ -201,14 +210,14 @@ it has **two tiers** (see `docs/testing/dbas-test-env.md` →
 
 ```bash
 cd tests/dbas-test-env
-docker compose -p dbas-sync-testenv -f docker-compose.dbas-sync-test.yml up -d
-docker compose -p dbas-sync-testenv -f docker-compose.dbas-sync-test.yml ps
+docker compose -p zz-throwaway-dbas-sync-testenv -f docker-compose.dbas-sync-test.yml up -d
+docker compose -p zz-throwaway-dbas-sync-testenv -f docker-compose.dbas-sync-test.yml ps
 # A = source  -> host 9601 (pg 5446);  B = dest -> host 9602 (pg 5447)
 # In-cluster, A reaches B at  http://dispatcharr-b-web:9191  (the SyncTarget base_url
 # analogue — exercises the SSRF chokepoint on B's url).
 
 # Tear down (throwaway):
-docker compose -p dbas-sync-testenv -f docker-compose.dbas-sync-test.yml down -v
+docker compose -p zz-throwaway-dbas-sync-testenv -f docker-compose.dbas-sync-test.yml down -v
 ```
 
 ### Live B-only validation recipe (VALIDATED 2026-07-27, bead `7ipq2.2`)
@@ -234,7 +243,7 @@ docker run -d --name dispatcharr-b-7ipq2 \
   -e DISPATCHARR_ENV=aio \
   -e REDIS_HOST=localhost \
   -e CELERY_BROKER_URL=redis://localhost:6379/0 \
-  ghcr.io/dispatcharr/dispatcharr:latest
+  ghcr.io/dispatcharr/dispatcharr@sha256:0885574e929b77e7b7d2f5ab9715b0b731dc84757411a9543aeb6acef35673f5
 
 # Wait until healthy:
 until curl -fsS http://127.0.0.1:9292/api/core/version/; do sleep 5; done
@@ -314,10 +323,10 @@ Same non-negotiable rules as the single-instance stack, with **distinct**
 project name / ports / volumes so all three (ECM, single-instance, two-instance)
 can coexist:
 
-- Project name `-p dbas-sync-testenv`.
+- Project name `-p zz-throwaway-dbas-sync-testenv`.
 - Host ports **9601/5446** (A) and **9602/5447** (B) — off ECM's 6100/6143/6101,
   the live 9191, and the single-instance stack's 9591/5436.
-- Volumes/network are project-scoped (`dbas-sync-testenv_*`).
+- Volumes/network are project-scoped (`zz-throwaway-dbas-sync-testenv_*`).
 - Tear down with `-v` — throwaway.
 
 ---
@@ -348,7 +357,7 @@ production ECM is never repointed.
 
 ```bash
 cd tests/dbas-test-env
-docker compose -p dbas-sync-testenv \
+docker compose -p zz-throwaway-dbas-sync-testenv \
   -f docker-compose.dbas-sync-test.yml up -d
 # A = http://127.0.0.1:9601 (in-cluster: dispatcharr-a-web:9191)
 # B = http://127.0.0.1:9602 (in-cluster: dispatcharr-b-web:9191)
@@ -368,7 +377,7 @@ file server works:
 
 ```bash
 docker run -d --name provider-xdmru \
-  --network dbas-sync-testenv_default --network-alias provider-xdmru \
+  --network zz-throwaway-dbas-sync-testenv_default --network-alias provider-xdmru \
   -v "$PWD/provider:/usr/share/nginx/html:ro" nginx:alpine
 # provider/playlist.m3u   — a handful of #EXTINF entries in 2-3 group-titles
 # provider/epg.xml        — XMLTV whose channel ids match the tvg-id values
@@ -382,7 +391,7 @@ docker build -t ecm-xdmru:<sha> \
   --build-arg RELEASE_CHANNEL=test -f Dockerfile .
 
 docker run -d --name ecm-xdmru \
-  --network dbas-sync-testenv_default \
+  --network zz-throwaway-dbas-sync-testenv_default \
   -p 127.0.0.1:6300:6300 -v ecm-xdmru-config:/config \
   -e ECM_PORT=6300 -e ECM_HTTPS_PORT=6343 -e CONFIG_DIR=/config \
   --add-host host.docker.internal:host-gateway ecm-xdmru:<sha>
@@ -481,8 +490,8 @@ For logos, compare the **bytes**, not the record — that is what `cfxml` is
 about, and confirm ECM's own upload dir is still empty:
 
 ```bash
-docker exec dbas-sync-testenv-dispatcharr-a-web-1 md5sum /data/logos/*
-docker exec dbas-sync-testenv-dispatcharr-b-web-1 md5sum /data/logos/*
+docker exec zz-throwaway-dbas-sync-testenv-dispatcharr-a-web-1 md5sum /data/logos/*
+docker exec zz-throwaway-dbas-sync-testenv-dispatcharr-b-web-1 md5sum /data/logos/*
 curl -s -H "Authorization: Bearer $TOKB" \
   http://127.0.0.1:9602/api/channels/logos/1/cache/ | md5sum
 docker exec ecm-xdmru ls -la /config/uploads/logos/     # must be EMPTY
@@ -544,10 +553,10 @@ The `boz2h` run compared 244 files this way: 244 OK, 0 mismatched, 0 absent.
 ### Reset B to empty rather than reasoning about accumulated state
 
 ```bash
-docker compose -p dbas-sync-testenv -f docker-compose.dbas-sync-test.yml \
+docker compose -p zz-throwaway-dbas-sync-testenv -f docker-compose.dbas-sync-test.yml \
   rm -sf dispatcharr-b-web dispatcharr-b-celery dispatcharr-b-db dispatcharr-b-redis
-docker volume rm dbas-sync-testenv_dbas-sync-b-data dbas-sync-testenv_dbas-sync-b-pg
-docker compose -p dbas-sync-testenv -f docker-compose.dbas-sync-test.yml up -d \
+docker volume rm zz-throwaway-dbas-sync-testenv_dbas-sync-b-data zz-throwaway-dbas-sync-testenv_dbas-sync-b-pg
+docker compose -p zz-throwaway-dbas-sync-testenv -f docker-compose.dbas-sync-test.yml up -d \
   dispatcharr-b-db dispatcharr-b-redis dispatcharr-b-web dispatcharr-b-celery
 # then re-create B's superuser (see the 0.28.2 createsuperuser gotcha above)
 ```
@@ -621,7 +630,7 @@ whole thing down below.
 ```bash
 docker rm -f ecm-xdmru provider-xdmru
 docker volume rm ecm-xdmru-config
-docker compose -p dbas-sync-testenv -f docker-compose.dbas-sync-test.yml down -v
+docker compose -p zz-throwaway-dbas-sync-testenv -f docker-compose.dbas-sync-test.yml down -v
 docker image rm ecm-xdmru:<sha>     # optional
 ```
 
@@ -765,11 +774,11 @@ vacuous. This is the fourth time `/api/version` has misled someone on this work
 | What | Host URL | In-cluster address | Container | Credentials |
 |---|---|---|---|---|
 | **ECM** (under test) | `http://127.0.0.1:6400` | — | `ecm-docenv` | `ecm-demo-admin` / `Docs-Demo-Not-Real-2026!` |
-| **Dispatcharr A** — source | `http://127.0.0.1:9601` | `http://dispatcharr-a-web:9191` | `dbas-sync-testenv-dispatcharr-a-web-1` | `ecmtest-a` / `ecmtestpass-a` |
-| **Dispatcharr B** — sync destination | `http://127.0.0.1:9602` | `http://dispatcharr-b-web:9191` | `dbas-sync-testenv-dispatcharr-b-web-1` | `ecmtest-b` / `ecmtestpass-b` |
-| **provider-northwind** (nginx origin, KEPT) | *no host port* | `http://provider-northwind/` | `dbas-xc-provider-provider-northwind-1` | none |
+| **Dispatcharr A** — source | `http://127.0.0.1:9601` | `http://dispatcharr-a-web:9191` | `zz-throwaway-dbas-sync-testenv-dispatcharr-a-web-1` | `ecmtest-a` / `ecmtestpass-a` |
+| **Dispatcharr B** — sync destination | `http://127.0.0.1:9602` | `http://dispatcharr-b-web:9191` | `zz-throwaway-dbas-sync-testenv-dispatcharr-b-web-1` | `ecmtest-b` / `ecmtestpass-b` |
+| **provider-northwind** (nginx origin, KEPT) | *no host port* | `http://provider-northwind/` | `zz-throwaway-dbas-xc-provider-provider-northwind-1` | none |
 | **The live XC provider** | — | — | — | **from the PO, out of band. Not recorded here.** |
-| ~~Dispatcharr P~~ — **RETIRED, stopped** | ~~`http://127.0.0.1:9603`~~ | — | `dbas-xc-provider-dispatcharr-p-*` (all `Exited`) | — |
+| ~~Dispatcharr P~~ — **RETIRED, stopped** | ~~`http://127.0.0.1:9603`~~ | — | `zz-throwaway-dbas-xc-provider-dispatcharr-p-*` (all `Exited`) | — |
 
 Postgres ports: A `5446`, B `5447` (P `5448`, stopped). The three throwaway
 credential pairs above are still deliberately fake-looking and are still safe to
@@ -896,7 +905,7 @@ profile whose enabled set is a strict subset (`Kids & Family`, 20 of 132).
 
 ## What was retired, what was kept, and why
 
-**RETIRED — Dispatcharr P** (`dbas-xc-provider-dispatcharr-p-web / -celery /
+**RETIRED — Dispatcharr P** (`zz-throwaway-dbas-xc-provider-dispatcharr-p-web / -celery /
 -db / -redis`). Its only job was to be a believable fake XC server. The live
 account does that job for real, so P has no remaining purpose, and it was four
 containers plus two Postgres volumes of overhead.
@@ -914,15 +923,15 @@ no script or recipe outside this README, brings P up.
 **P's containers were STOPPED, not destroyed, and its volumes were left in
 place.** Reconstructing P from scratch is manual work driven by prose in this
 file, so destroying it is a one-way door that nobody asked for. Bringing it back
-is `docker compose -p dbas-xc-provider -f docker-compose.xc-provider.yml start
+is `docker compose -p zz-throwaway-dbas-xc-provider -f docker-compose.xc-provider.yml start
 dispatcharr-p-db dispatcharr-p-redis dispatcharr-p-web dispatcharr-p-celery`.
 Destroying it for real is a separate, deliberate step:
 
 ```bash
 cd tests/dbas-test-env
-docker compose -p dbas-xc-provider -f docker-compose.xc-provider.yml rm -sf \
+docker compose -p zz-throwaway-dbas-xc-provider -f docker-compose.xc-provider.yml rm -sf \
   dispatcharr-p-web dispatcharr-p-celery dispatcharr-p-db dispatcharr-p-redis
-docker volume rm dbas-xc-provider_dbas-xc-p-data dbas-xc-provider_dbas-xc-p-pg
+docker volume rm zz-throwaway-dbas-xc-provider_dbas-xc-p-data zz-throwaway-dbas-xc-provider_dbas-xc-p-pg
 ```
 
 `docker-compose.xc-provider.yml` and `northwind-fixture.py` **stay committed**.
@@ -973,25 +982,25 @@ documented. Point it at `http://dispatcharr-b-web:9191` with B's credentials.
 
 ```bash
 cd tests/dbas-test-env
-docker compose -p dbas-sync-testenv -f docker-compose.dbas-sync-test.yml \
+docker compose -p zz-throwaway-dbas-sync-testenv -f docker-compose.dbas-sync-test.yml \
   rm -sf dispatcharr-b-web dispatcharr-b-celery dispatcharr-b-db dispatcharr-b-redis
-docker volume rm dbas-sync-testenv_dbas-sync-b-data dbas-sync-testenv_dbas-sync-b-pg
-docker compose -p dbas-sync-testenv -f docker-compose.dbas-sync-test.yml up -d \
+docker volume rm zz-throwaway-dbas-sync-testenv_dbas-sync-b-data zz-throwaway-dbas-sync-testenv_dbas-sync-b-pg
+docker compose -p zz-throwaway-dbas-sync-testenv -f docker-compose.dbas-sync-test.yml up -d \
   dispatcharr-b-db dispatcharr-b-redis dispatcharr-b-web dispatcharr-b-celery
 
 until curl -fsS http://127.0.0.1:9602/api/core/version/ >/dev/null; do sleep 5; done
-docker exec dbas-sync-testenv-dispatcharr-b-web-1 sh -c '
+docker exec zz-throwaway-dbas-sync-testenv-dispatcharr-b-web-1 sh -c '
   cd /app && export DJANGO_SECRET_KEY="$(tr -d "\r\n" < /data/jwt)" && \
   DJANGO_SUPERUSER_USERNAME=ecmtest-b \
   DJANGO_SUPERUSER_PASSWORD=ecmtestpass-b \
   DJANGO_SUPERUSER_EMAIL=ecmtest-b@example.invalid \
   python manage.py createsuperuser --noinput'
-docker exec dbas-sync-testenv-dispatcharr-b-redis-1 \
+docker exec zz-throwaway-dbas-sync-testenv-dispatcharr-b-redis-1 \
   redis-cli DEL ':1:coresettings:group:stream_settings'
 ```
 
-**Pass no version flag** — the compose default is `latest`, which is what A is
-on. Confirm it anyway and record what you saw.
+**Pass no image override**: the compose default is the pinned 0.35.1 digest.
+Confirm it anyway and record what you saw.
 
 ---
 
@@ -1188,24 +1197,25 @@ harmless and are what makes P reconstructable.
 ```bash
 cd tests/dbas-test-env
 
-# A and B (no version flag — the compose default is `latest`):
-docker compose -p dbas-sync-testenv -f docker-compose.dbas-sync-test.yml up -d
+# A and B (no image override: the compose default is the pinned digest):
+docker compose -p zz-throwaway-dbas-sync-testenv -f docker-compose.dbas-sync-test.yml up -d
 
 # the nginx origin ONLY — do NOT start the retired P services:
 NORTHWIND_FIXTURE_DIR=/home/lecaptainc/ecm-docenv-fixture \
-  docker compose -p dbas-xc-provider -f docker-compose.xc-provider.yml up -d provider-northwind
+  docker compose -p zz-throwaway-dbas-xc-provider -f docker-compose.xc-provider.yml up -d provider-northwind
 
 docker start ecm-docenv
 until curl -fsS http://127.0.0.1:6400/api/health/ready >/dev/null; do sleep 3; done
 ```
 
-All persistent state is in named volumes. A bare `up -d` reuses the cached
-`latest` deliberately, so a cold restart cannot move the platform under a
-screenshot run. If ECM's container is gone rather than stopped:
+All persistent state is in named volumes. The image is pinned by digest, so a
+cold restart cannot move the platform under a screenshot run. A documentation
+environment created before bead `h7xxj.3` lives under the old `dbas-*` project
+names: pass those with `-p` to bring it back, or the new names start empty. If ECM's container is gone rather than stopped:
 
 ```bash
 docker run -d --name ecm-docenv \
-  --network dbas-sync-testenv_default \
+  --network zz-throwaway-dbas-sync-testenv_default \
   -p 127.0.0.1:6400:6400 \
   -e ECM_PORT=6400 -e ECM_HTTPS_PORT=6443 -e CONFIG_DIR=/config -e PUID=1000 -e PGID=1000 \
   -v ecm-docenv-config:/config \
@@ -1221,14 +1231,14 @@ docker rm -f ecm-docenv
 docker volume rm ecm-docenv-config
 
 cd tests/dbas-test-env
-docker compose -p dbas-xc-provider  -f docker-compose.xc-provider.yml  down -v
-docker compose -p dbas-sync-testenv -f docker-compose.dbas-sync-test.yml down -v
+docker compose -p zz-throwaway-dbas-xc-provider  -f docker-compose.xc-provider.yml  down -v
+docker compose -p zz-throwaway-dbas-sync-testenv -f docker-compose.dbas-sync-test.yml down -v
 
 rm -rf /home/lecaptainc/ecm-docenv-fixture
 ```
 
-Tear down `dbas-xc-provider` **before** `dbas-sync-testenv` — it attaches to
-`dbas-sync-testenv_default` as an external network, and Docker will refuse to
+Tear down `zz-throwaway-dbas-xc-provider` **before** `zz-throwaway-dbas-sync-testenv` — it attaches to
+`zz-throwaway-dbas-sync-testenv_default` as an external network, and Docker will refuse to
 remove a network that still has endpoints on it.
 
 **AND: delete the live XC M3U account (id 4) and EPG source (id 3) from
@@ -1258,7 +1268,7 @@ part of this environment.
 | The nginx origin still serves, and can still 404 | From inside A: `local.m3u` 200, `local-epg.xml` 200, a bogus path **404**, and `stream/valley-public.ts` **404** — the deliberate offline known-bad. Both poles. |
 | Dispatcharr P is really down | All four P containers `Exited`; from inside A, `http://dispatcharr-p-web:9191/api/core/version/` gives curl exit 6 (could not resolve host). |
 | No committed artifact carries a credential | `grep -F` for the password, the username as a whole word, the provider host, `/live/`, `http://` and `https://` across `xc-stream-census.json` → **0 hits each**. **The grep instrument was smoke-tested both poles** on the same file: a known-present string returns 491 lines, a nonsense string returns 0. The full staged diff was swept the same way before commit. |
-| Production is untouched | `ecm-ecm-1`, `ecm-ecm-mcp-1` and the operator's `dispatcharr` were never addressed by any command in this run; the only containers written to were `ecm-docenv`, `dbas-sync-testenv-*` and `dbas-xc-provider-*`. |
+| Production is untouched | `ecm-ecm-1`, `ecm-ecm-mcp-1` and the operator's `dispatcharr` were never addressed by any command in this run; the only containers written to were `ecm-docenv`, `zz-throwaway-dbas-sync-testenv-*` and `zz-throwaway-dbas-xc-provider-*`. |
 
 ## What this environment still does NOT cover
 

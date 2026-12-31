@@ -25,31 +25,37 @@
 # fully-isolated stacks. A = the sync SOURCE, B = the sync DESTINATION (managed
 # replica). One-way only (A -> B); B never writes back to A (ADR-013 S3).
 #
-# Version — TRACKS `latest` LITERALLY (PO decision, bead
-# enhancedchannelmanager-xvuk1)
+# Version — PINNED to Dispatcharr 0.35.1 BY DIGEST (bead
+# enhancedchannelmanager-h7xxj.3, v0.19.0 grooming 2026-12-30; this reverses the
+# earlier track-`latest` decision of bead enhancedchannelmanager-xvuk1)
 # -----------------------------------------------------------------------------
-# Both instances run `ghcr.io/dispatcharr/dispatcharr:${DISPATCHARR_VERSION:-latest}`.
-# `latest` is the DEFAULT so nobody has to remember a flag, and ghcr.io is the
-# registry the operator's production Dispatcharr actually pulls from, so the test
-# env and production resolve the same artifact.
+# Default image: ghcr.io/dispatcharr/dispatcharr@sha256:0885574e929b77e7b7d2f5ab9715b0b731dc84757411a9543aeb6acef35673f5
+# (the 0.35.1 index digest recorded in docs/dispatcharr_api.md). A digest
+# cannot float, so a run is reproducible and the v0.19.0 recorded fixtures in
+# backend/tests/fixtures/ match what this stack serves. Every compose file in
+# tests/dbas-test-env/ carries the same default.
 #
-#   * To deliberately reproduce an OLD finding, pass the override explicitly:
-#       DISPATCHARR_VERSION=0.28.2 docker compose -p dbas-sync-testenv ... up -d
-#   * `:latest` is only as fresh as your last pull. `docker compose up` reuses a
-#     locally-cached `latest`; run `docker compose ... pull` first when you mean
-#     to be current.
-#   * BECAUSE the tag floats, every validation run MUST read and report the
-#     version it actually ran against:
+#   * Override with a FULL image reference, never by editing this file:
+#       DISPATCHARR_IMAGE=ghcr.io/dispatcharr/dispatcharr@sha256:<other> \
+#         docker compose -p zz-throwaway-dbas-sync-testenv ... up -d
+#     Prefer a digest there too (resolve a tag with
+#     `docker buildx imagetools inspect`). DISPATCHARR_VERSION is retired and
+#     ignored.
+#   * Every run still READS and RECORDS the version it ran against, into the
+#     run's own output (not the repo):
 #       curl -s http://127.0.0.1:9601/api/core/version/
 #     A run that cannot name its Dispatcharr is not a result.
+#   * Live proofs run ONE AT A TIME: the host ports below are fixed, so two
+#     concurrent runs of this file collide (or worse, one proof reads the
+#     other's instance).
 #
 # Mixed-version A/B sync is a SEPARATE matrix dimension and is out of scope for
 # this scaffold — A and B are the SAME version here.
 #
 # Isolation contract (NON-NEGOTIABLE — must never touch ecm-ecm-1 OR the single-
-# instance dbas-testenv stack)
+# instance zz-throwaway-dbas-testenv stack)
 # -----------------------------------------------------------------------------
-#   * ALWAYS run with the distinct project name:  -p dbas-sync-testenv
+#   * ALWAYS run with the distinct project name:  -p zz-throwaway-dbas-sync-testenv
 #   * Instance A host ports: web 9601, pg 5446.
 #   * Instance B host ports: web 9602, pg 5447.
 #     (Deliberately away from ECM's 6100/6143/6101, the operator's live 9191, AND
@@ -58,19 +64,19 @@
 #     by service DNS `dispatcharr-b-web:9191` — the in-cluster analogue of the
 #     SyncTarget base_url; the SSRF chokepoint is exercised against that URL).
 #   * Tear DOWN when done:
-#       docker compose -p dbas-sync-testenv -f docker-compose.dbas-sync-test.yml down -v
+#       docker compose -p zz-throwaway-dbas-sync-testenv -f docker-compose.dbas-sync-test.yml down -v
 # =============================================================================
 
-name: dbas-sync-testenv
+name: zz-throwaway-dbas-sync-testenv
 
 x-dispatcharr-web: &dispatcharr-web-base
-  image: ghcr.io/dispatcharr/dispatcharr:${DISPATCHARR_VERSION:-latest}
+  image: ${DISPATCHARR_IMAGE:-ghcr.io/dispatcharr/dispatcharr@sha256:0885574e929b77e7b7d2f5ab9715b0b731dc84757411a9543aeb6acef35673f5}
   restart: "no"
   extra_hosts:
     - "host.docker.internal:host-gateway"
 
 x-dispatcharr-celery: &dispatcharr-celery-base
-  image: ghcr.io/dispatcharr/dispatcharr:${DISPATCHARR_VERSION:-latest}
+  image: ${DISPATCHARR_IMAGE:-ghcr.io/dispatcharr/dispatcharr@sha256:0885574e929b77e7b7d2f5ab9715b0b731dc84757411a9543aeb6acef35673f5}
   restart: "no"
   entrypoint: ["/app/docker/entrypoint.celery.sh"]
   extra_hosts:

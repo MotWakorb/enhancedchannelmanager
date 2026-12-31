@@ -46,7 +46,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SEED_DIR="${SCRIPT_DIR}/seed"
 COMPOSE_FILE="${SCRIPT_DIR}/docker-compose.dbas-test.yml"
-PROJECT="${DBAS_TEST_PROJECT:-dbas-testenv}"
+PROJECT="${DBAS_TEST_PROJECT:-zz-throwaway-dbas-testenv}"
 OUT="${SEED_DIR}/dispatcharr-seed.sql.gz"
 MANIFEST="${SEED_DIR}/SNAPSHOT_MANIFEST.txt"
 

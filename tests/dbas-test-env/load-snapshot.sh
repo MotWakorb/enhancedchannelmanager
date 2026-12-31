@@ -11,7 +11,7 @@
 # the web/celery services should be RESTARTED after a raw DB load so they pick
 # up the restored schema/data.
 #
-#   docker compose -p dbas-testenv -f docker-compose.dbas-test.yml up -d
+#   docker compose -p zz-throwaway-dbas-testenv -f docker-compose.dbas-test.yml up -d
 #   ./load-snapshot.sh                # loads snapshot + edge supplement
 #   ./load-snapshot.sh --no-edge      # snapshot only
 #
@@ -21,7 +21,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SEED_DIR="${SCRIPT_DIR}/seed"
 COMPOSE_FILE="${SCRIPT_DIR}/docker-compose.dbas-test.yml"
-PROJECT="${DBAS_TEST_PROJECT:-dbas-testenv}"
+PROJECT="${DBAS_TEST_PROJECT:-zz-throwaway-dbas-testenv}"
 SNAP="${SEED_DIR}/dispatcharr-seed.sql.gz"
 
 WITH_EDGE=1

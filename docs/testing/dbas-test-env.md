@@ -24,46 +24,35 @@ This environment provides a **live** Dispatcharr to test against, so the
 round-trip can be exercised for real before the importers
 (`.10`/`.11`/`.14`/`.15`/`.18`/`l1p4p`) ship.
 
-## Version policy — this environment tracks `latest`
+## Version policy — pinned to Dispatcharr 0.35.1 by digest
 
-**PO decision, bead `enhancedchannelmanager-xvuk1`:** `tests/dbas-test-env/`
-tracks `dispatcharr:latest` **literally**. There is no pinned version and no
-bump procedure, because there is nothing to bump.
+**Bead `enhancedchannelmanager-h7xxj.3` (v0.19.0 grooming, 2026-12-30)**
+reverses the track-`latest` decision of bead `enhancedchannelmanager-xvuk1`:
+the v0.19.0 Dispatcharr features are proven against recorded 0.35.1 fixtures,
+and a floating tag can move out from under a fixture unnoticed.
 
 | What | Value | Source |
 |------|-------|--------|
-| Image | `ghcr.io/dispatcharr/dispatcharr:${DISPATCHARR_VERSION:-latest}` | all three compose files in `tests/dbas-test-env/` |
-| Registry | `ghcr.io` | the registry the operator's production Dispatcharr pulls from, so the test env and production resolve the same artifact |
+| Image | `${DISPATCHARR_IMAGE:-ghcr.io/dispatcharr/dispatcharr@sha256:0885574e…35673f5}` | all three compose files in `tests/dbas-test-env/`; the full digest is in `docs/dispatcharr_api.md` |
+| Override (opt-in) | `DISPATCHARR_IMAGE=<full reference, preferably a digest>` | `DISPATCHARR_VERSION` is retired and ignored |
+| Project names | `zz-throwaway-dbas-testenv`, `zz-throwaway-dbas-sync-testenv`, `zz-throwaway-dbas-xc-provider` | the `name:` key of each compose file |
 | Behavioral floor in ECM code | `0.23.0+` | `config.py` throttle; `auth/providers/dispatcharr.py` users/me |
-| Version-detect endpoint | `GET /api/core/version/` | spike `tsfv0` — **read it, every run** |
-| Override (opt-in) | `DISPATCHARR_VERSION=<old>` | only to deliberately reproduce an old finding |
-
-ECM encodes a 0.23.0+ **floor**; whatever `latest` currently resolves to is the
-**target**. The invariant that replaces the old pin:
-
-> **No live default anywhere in `tests/dbas-test-env/` — or in this document —
-> pins a Dispatcharr version. The default is always `latest`, and anything that
-> needs to know the version READS it from the running instance's version
-> endpoint and records what it saw.**
+| Version-detect endpoint | `GET /api/core/version/` | spike `tsfv0`: **read it, every run** |
+| Guard | `backend/tests/unit/test_h7xxj3_harness_pin_and_v019_fixtures.py` | fails if a compose default goes back to a tag |
 
 Three consequences worth stating plainly:
 
-- **`:latest` is only as fresh as your last pull.** `docker compose up` reuses a
-  locally-cached `latest`; run `docker compose ... pull` when you mean to be
-  current, then re-read every version endpoint.
+- **A result that cannot name its platform is still not a result.** Run
+  `tests/dbas-test-env/record-run-version.py <base-url> <run-output-dir>` at the
+  start of every run; it writes `dispatcharr-version.json` into the run's own
+  output (never the repo) and exits 2 if it cannot read a version.
+  `validate-version-behaviors.py` and `capture-snapshot.sh` read it themselves too.
 - **`docker compose` auto-loads `.env` from that directory for every compose
-  file in it.** A stray `DISPATCHARR_VERSION` in a local `.env` pins all three
-  stacks, not just the one you are running. `.env.example` ships it commented
-  out for exactly this reason.
-- **A result that cannot name its platform is not a result.** Quote the version
-  you read alongside any finding. `validate-version-behaviors.py` hard-fails
-  rather than reporting probe results it cannot attribute, and
-  `capture-snapshot.sh` stamps the version it read into the snapshot manifest
-  (or the literal word `unknown` — never a guess).
-
-As of 2026-08-20, `latest` was Dispatcharr **0.29.0** (image `3621ebe3`, digest
-`sha256:df768adc…`, identical on docker.io and ghcr.io). That is a recorded
-observation, not a pin — re-read it rather than trusting this line.
+  file in it.** A stray `DISPATCHARR_IMAGE` in a local `.env` moves all three
+  stacks, not just the one you are running.
+- **Live proofs run one at a time.** Host ports are fixed per file, so a second
+  concurrent run collides with, or reads, the first. Read each proof to the end
+  and `down -v` before the next.
 
 ## Topology: why modular, not all-in-one
 
@@ -229,7 +218,7 @@ prerequisite; none of this could be live-validated at authoring time):
       `tests/dbas-test-env/README.md` → "First-bring-up validation checklist"
       against a live instance BEFORE trusting the two-stack, recording the
       version that instance reported.
-- [ ] **Bring up `docker-compose.dbas-sync-test.yml`** (`-p dbas-sync-testenv`)
+- [ ] **Bring up `docker-compose.dbas-sync-test.yml`** (`-p zz-throwaway-dbas-sync-testenv`)
       and confirm A (9601) + B (9602) both reach `healthy`, with B reachable from
       A at `http://dispatcharr-b-web:9191` (the `SyncTarget.base_url` analogue).
 - [ ] **Capture the WRITE-API contract fixtures** from live B: the shapes the
