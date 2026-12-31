@@ -709,6 +709,24 @@ export async function releaseCustomChannelGroup(id: number): Promise<ChannelGrou
   return fetchJson(`${API_BASE}/channel-groups/${id}/release-custom`, { method: 'POST' });
 }
 
+/**
+ * Save the channel group order (bead cajrr; Dispatcharr 0.35+): the category
+ * order IPTV apps show. The groups given take the places they hold now; every
+ * other group, hidden and empty ones included, keeps its place. Writes to
+ * Dispatcharr immediately.
+ */
+export async function saveChannelGroupOrder(groupIds: number[]): Promise<{ status: string; group_ids: number[] }> {
+  return fetchJson(`${API_BASE}/channel-groups/order`, {
+    method: 'POST',
+    body: JSON.stringify({ group_ids: groupIds }),
+  });
+}
+
+/** Clear the saved order of every channel group (bead cajrr). Writes immediately. */
+export async function resetChannelGroupOrder(): Promise<{ status: string }> {
+  return fetchJson(`${API_BASE}/channel-groups/order/reset`, { method: 'POST' });
+}
+
 export async function getOrphanedChannelGroups(): Promise<{
   orphaned_groups: { id: number; name: string }[];
   total_groups: number;

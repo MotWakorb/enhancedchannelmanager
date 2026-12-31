@@ -47,6 +47,11 @@ MCP_ALLOWED_ROUTES: frozenset[tuple[str, str]] = frozenset({
     # refresh). Neither route takes a body field; any is refused by name.
     ("POST", "/api/channel-groups/{group_id}/claim-custom"),
     ("POST", "/api/channel-groups/{group_id}/release-custom"),
+    # bead cajrr: save or reset the channel group order (the category order
+    # IPTV apps show). The order route accepts only ``group_ids`` and always
+    # sends Dispatcharr the complete list; reset accepts no field.
+    ("POST", "/api/channel-groups/order"),
+    ("POST", "/api/channel-groups/order/reset"),
     ("GET", "/api/channel-merges"),
     ("POST", "/api/channel-merges"),
     ("POST", "/api/channel-merges/{merge_id}/accept"),

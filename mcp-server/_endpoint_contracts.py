@@ -546,6 +546,19 @@ ENDPOINTS: dict[str, Endpoint] = {
         method="POST",
         path="/api/channel-groups/{group_id}/release-custom",
     ),
+    # bead cajrr: save or reset the channel group order. The order route
+    # accepts only group_ids; reset accepts no field.
+    "groups_order": Endpoint(
+        name="groups_order",
+        method="POST",
+        path="/api/channel-groups/order",
+        request_fields=frozenset({"group_ids"}),
+    ),
+    "groups_order_reset": Endpoint(
+        name="groups_order_reset",
+        method="POST",
+        path="/api/channel-groups/order/reset",
+    ),
     "groups_orphaned": Endpoint(
         name="groups_orphaned",
         method="GET",

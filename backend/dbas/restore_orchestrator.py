@@ -1551,6 +1551,21 @@ def _importer_step_builders() -> dict[str, ImporterCallable]:
             remap=ctx.remap,
             is_dry_run=ctx.is_dry_run,
         )
+        if _selected(ctx, EntityType.CHANNEL_GROUP) and not ctx.is_dry_run:
+            # bead cajrr: re-apply the archive's group order after the id remap.
+            from channel_group_order_restore import apply_archived_group_order
+
+            def _restored_as(row: dict, _destination: list[dict]) -> int | None:
+                source_id = row.get("id")
+                if not isinstance(source_id, int) or isinstance(source_id, bool):
+                    return None
+                return ctx.remap.resolve(EntityType.CHANNEL_GROUP, source_id)
+
+            note = await apply_archived_group_order(
+                ctx.client, _entities(ctx, EntityType.CHANNEL_GROUP), _restored_as,
+            )
+            if note:
+                ctx.report.notes.append(note)
         return None
 
     async def _channel_profiles(ctx: ApplyContext) -> list[dict] | None:

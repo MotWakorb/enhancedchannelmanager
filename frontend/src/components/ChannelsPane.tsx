@@ -31,6 +31,7 @@ import {
   customGroupAction,
   type CustomGroupAction,
 } from './channelGroupCustom';
+import { compareGroupsForPane, moveGroupInOrder } from './channelGroupOrder';
 import { logger } from '../utils/logger';
 import { uploadLogoConfirmingReplace } from '../utils/logoUpload';
 import { getStreamDragData, hasStreamDragData, clearStreamDragData } from '../utils/dragStore';
@@ -189,6 +190,26 @@ export const IRREVERSIBLE_IN_EDIT_MODE_NOTE =
 export const KEEP_CURRENT_NUMBERS_SUBLABEL =
   'Display only: the new group position is not saved, and a page reload puts ' +
   'it back. Renumber to make the move durable.';
+
+/**
+ * Bead enhancedchannelmanager-cajrr. Policy (replaces zll44's choice not to
+ * persist the group order): on a Dispatcharr that
+ * can save the group order (0.35+), a group move is saved to Dispatcharr's
+ * `sort_order` when it is dropped, and the Reorder Group dialog stays as an
+ * option for renumbering. "Keep current numbers" then writes nothing more, and
+ * the position it shows IS saved. {@link KEEP_CURRENT_NUMBERS_SUBLABEL} stays
+ * for a Dispatcharr that cannot save the order, where the zll44 claims still
+ * hold.
+ */
+export const KEEP_CURRENT_NUMBERS_SAVED_SUBLABEL =
+  'Channel numbers stay as they are. The new group position is already saved ' +
+  'to Dispatcharr, so it survives a reload.';
+
+/** Dialog note when the move was saved on drop (bead cajrr). */
+export const GROUP_ORDER_SAVED_NOTE =
+  'The new group position is saved to Dispatcharr when you drop the group, ' +
+  'and IPTV apps list their categories in this order. Discard and Cancel do ' +
+  'not move it back. Renumbering below is optional and staged.';
 
 
 interface ChannelsPaneProps {
@@ -849,6 +870,18 @@ interface DroppableGroupHeaderProps {
   /** The claim or release item this group's menu offers (bead 7bn6e). */
   customAction?: CustomGroupAction;
   onCustomAction?: () => void;
+  /** Keyboard alternative to dragging, and Reset (bead cajrr). */
+  orderActions?: GroupOrderActions;
+}
+
+/** The group menu's order items (bead cajrr). */
+interface GroupOrderActions {
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  /** Why the order cannot be saved on this Dispatcharr; null when it can. */
+  disabledReason: string | null;
+  onMove: (delta: -1 | 1) => void;
+  onReset: () => void;
 }
 
 const DroppableGroupHeader = memo(function DroppableGroupHeader({
@@ -881,6 +914,7 @@ const DroppableGroupHeader = memo(function DroppableGroupHeader({
   isCustom = false,
   customAction,
   onCustomAction,
+  orderActions,
 }: DroppableGroupHeaderProps) {
   const droppableId = `group-${groupId}`;
   const { isOver, setNodeRef } = useDroppable({
@@ -891,6 +925,9 @@ const DroppableGroupHeader = memo(function DroppableGroupHeader({
   const [streamDragOver, setStreamDragOver] = useState(false);
   const [groupMenuOpen, setGroupMenuOpen] = useState(false);
   const [sortSubMenuOpen, setSortSubMenuOpen] = useState(false);
+  // Reset asks twice: the first click arms it and says what it does (bead cajrr).
+  const [resetOrderArmed, setResetOrderArmed] = useState(false);
+  useEffect(() => { if (!groupMenuOpen) setResetOrderArmed(false); }, [groupMenuOpen]);
   const groupMenuBtnRef = useRef<HTMLButtonElement>(null);
   const groupMenuDropdownRef = useRef<HTMLDivElement>(null);
   const [menuPosition, setMenuPosition] = useState<{ top: number; left: number } | null>(null);
@@ -1022,7 +1059,8 @@ const DroppableGroupHeader = memo(function DroppableGroupHeader({
   // Claim/release (bead 7bn6e): offered whenever the group has an action,
   // disabled with its reason rather than hidden.
   const canCustom = groupId !== 'ungrouped' && !!customAction && !!onCustomAction;
-  const hasGroupMenuItems = hasMemberActions || canRename || canDelete || canCustom;
+  const canOrder = groupId !== 'ungrouped' && !!orderActions;
+  const hasGroupMenuItems = hasMemberActions || canRename || canDelete || canCustom || canOrder;
 
   return (
     <div
@@ -1345,9 +1383,75 @@ const DroppableGroupHeader = memo(function DroppableGroupHeader({
                   )}
                 </>
               )}
-              {canDelete && onDeleteGroup && (
+              {/* Move Up / Move Down / Reset (bead cajrr): the keyboard
+                  alternative to dragging a group. Saved to Dispatcharr when
+                  chosen; disabled with the reason on an older Dispatcharr. */}
+              {canOrder && orderActions && (
                 <>
                   {(hasMemberActions || canRename || canCustom) && <div className="group-menu-divider" />}
+                  <button
+                    className="group-menu-item"
+                    onClick={() => { setGroupMenuOpen(false); orderActions.onMove(-1); }}
+                    disabled={orderActions.disabledReason !== null || !orderActions.canMoveUp}
+                    title={orderActions.disabledReason ?? (orderActions.canMoveUp ? undefined : 'Already the first group.')}
+                    data-testid="group-order-move-up"
+                  >
+                    <span className="material-icons">arrow_upward</span>
+                    <span>Move Group Up</span>
+                  </button>
+                  <button
+                    className="group-menu-item"
+                    onClick={() => { setGroupMenuOpen(false); orderActions.onMove(1); }}
+                    disabled={orderActions.disabledReason !== null || !orderActions.canMoveDown}
+                    title={orderActions.disabledReason ?? (orderActions.canMoveDown ? undefined : 'Already the last group.')}
+                    data-testid="group-order-move-down"
+                  >
+                    <span className="material-icons">arrow_downward</span>
+                    <span>Move Group Down</span>
+                  </button>
+                  {resetOrderArmed ? (
+                    <>
+                      <div className="group-menu-reason" data-testid="group-order-reset-warning">
+                        Every group loses its saved position and follows its lowest channel number, in ECM and in IPTV apps.
+                      </div>
+                      <button
+                        className="group-menu-item danger"
+                        onClick={() => { setGroupMenuOpen(false); orderActions.onReset(); }}
+                        data-testid="group-order-reset-confirm"
+                      >
+                        <span className="material-icons">restart_alt</span>
+                        <span>Reset Order of All Groups</span>
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      className="group-menu-item"
+                      onClick={() => setResetOrderArmed(true)}
+                      disabled={orderActions.disabledReason !== null}
+                      title={orderActions.disabledReason ?? undefined}
+                      data-testid="group-order-reset"
+                    >
+                      <span className="material-icons">restart_alt</span>
+                      <span>Reset Group Order…</span>
+                    </button>
+                  )}
+                  {orderActions.disabledReason !== null ? (
+                    <div className="group-menu-reason" data-testid="group-order-reason">
+                      {orderActions.disabledReason}
+                    </div>
+                  ) : (
+                    <ImmediateActionNote
+                      what="Moving or resetting groups"
+                      detail="The order is written to Dispatcharr when you choose it."
+                      compact
+                      testId="group-order-immediate-note"
+                    />
+                  )}
+                </>
+              )}
+              {canDelete && onDeleteGroup && (
+                <>
+                  {(hasMemberActions || canRename || canCustom || canOrder) && <div className="group-menu-divider" />}
                   <button
                     className="group-menu-item danger"
                     onClick={() => { setGroupMenuOpen(false); onDeleteGroup(); }}
@@ -1644,6 +1748,48 @@ export function ChannelsPane({
     }
   };
 
+  // Group order (bead cajrr). Policy: every group move saves
+  // Dispatcharr's sort_order. The pane sends the groups it shows; the backend
+  // keeps every other group in its place and sends Dispatcharr the full list.
+  const groupOrderSupport = groupCapabilities?.group_order ?? null;
+  const groupOrderBlockedReason: string | null = groupOrderSupport?.supported
+    ? null
+    : groupOrderSupport?.reason
+      ?? 'ECM could not check whether this Dispatcharr can save the group order.';
+
+  /** Show `nextOrder`, save it, and put `previousOrder` back if the save fails. */
+  const saveGroupOrder = async (nextOrder: number[], previousOrder: number[]): Promise<boolean> => {
+    setGroupOrder(nextOrder);
+    try {
+      await api.saveChannelGroupOrder(nextOrder);
+    } catch (err) {
+      logger.error('Failed to save the channel group order:', err);
+      setGroupOrder(previousOrder);
+      const message = err instanceof Error ? err.message : String(err);
+      notifications.error(`${message} The previous group order is back.`, 'Group Order Not Saved');
+      return false;
+    }
+    try {
+      await onChannelGroupsChange?.();
+    } catch (err) {
+      logger.warn('Saved the group order but could not reload the groups:', err);
+    }
+    return true;
+  };
+
+  const handleResetGroupOrder = async () => {
+    try {
+      await api.resetChannelGroupOrder();
+      setGroupOrder([]);
+      notifications.success('Groups now follow their lowest channel number.', 'Group Order Reset');
+      await onChannelGroupsChange?.();
+    } catch (err) {
+      logger.error('Failed to reset the channel group order:', err);
+      const message = err instanceof Error ? err.message : String(err);
+      notifications.error(message, 'Group Order Not Reset');
+    }
+  };
+
   // Stream group drop state (for bulk channel creation)
   const [streamGroupDragOver, setStreamGroupDragOver] = useState(false);
   // Track which group drop zone is being hovered (for positional drops)
@@ -1800,6 +1946,8 @@ export function ChannelsPane({
     suggestedStartingNumber: number | null;
     precedingGroupName: string | null;
     precedingGroupMaxChannel: number | null;
+    /** The move was saved to Dispatcharr on drop (bead cajrr). */
+    orderSaved: boolean;
   } | null>(null);
   const [groupReorderNumberingOption, setGroupReorderNumberingOption] = useState<'keep' | 'suggested' | 'custom'>('suggested');
   const [groupReorderCustomNumber, setGroupReorderCustomNumber] = useState<string>('');
@@ -4119,12 +4267,14 @@ export function ChannelsPane({
           if (aIndex !== -1) return -1;
           if (bIndex !== -1) return 1;
         }
-        // Default: sort by lowest channel number
-        const aMin = channelsByGroup[a.id]?.[0]?.channel_number ?? 9999;
-        const bMin = channelsByGroup[b.id]?.[0]?.channel_number ?? 9999;
-        return aMin - bMin;
+        // Default: Dispatcharr's saved order, then lowest channel number
+        // (bead cajrr) -- the order IPTV apps list the categories in.
+        return compareGroupsForPane(a, b, (g) => channelsByGroup[g.id]?.[0]?.channel_number ?? null);
       });
   }, [channelGroups, channelsByGroup, groupOrder]);
+
+  // The groups the pane orders, in the order shown (bead cajrr).
+  const shownGroupIds = useMemo(() => sortedChannelGroups.map((g) => g.id), [sortedChannelGroups]);
 
   // Every staged channel by group, ignoring search and filters: a release is
   // refused while ANY channel remains, so its reason must count them all
@@ -4371,6 +4521,15 @@ export function ChannelsPane({
           suggestedStartingNumber = 1;
         }
 
+        // Save the move to Dispatcharr now (bead cajrr); the dialog below is
+        // only for renumbering. A failed save puts the order back and closes it.
+        const orderSaved = groupOrderBlockedReason === null;
+        if (orderSaved) {
+          void saveGroupOrder(newOrder, groupOrder).then((ok) => {
+            if (!ok) handleGroupReorderCancel();
+          });
+        }
+
         // Show the group reorder modal
         setGroupReorderData({
           groupId: activeGroupNumId,
@@ -4380,6 +4539,7 @@ export function ChannelsPane({
           suggestedStartingNumber,
           precedingGroupName,
           precedingGroupMaxChannel,
+          orderSaved,
         });
         setGroupReorderNumberingOption('suggested');
         setGroupReorderCustomNumber(suggestedStartingNumber?.toString() ?? '');
@@ -5879,6 +6039,18 @@ export function ChannelsPane({
           onCustomAction={group && canChangeGroupsAndProfiles
             ? () => { void handleCustomGroupAction(group, group.is_custom === true ? 'release' : 'claim'); }
             : undefined}
+          orderActions={group && canChangeGroupsAndProfiles && shownGroupIds.includes(group.id)
+            ? {
+              canMoveUp: shownGroupIds.indexOf(group.id) > 0,
+              canMoveDown: shownGroupIds.indexOf(group.id) < shownGroupIds.length - 1,
+              disabledReason: groupOrderBlockedReason,
+              onMove: (delta) => {
+                const next = moveGroupInOrder(shownGroupIds, group.id, delta);
+                if (next !== shownGroupIds) void saveGroupOrder(next, groupOrder);
+              },
+              onReset: () => { void handleResetGroupOrder(); },
+            }
+            : undefined}
         />
         {isExpanded && isEmpty && (
           <div className="group-channels empty-group-placeholder">
@@ -7248,6 +7420,14 @@ export function ChannelsPane({
                   Preceding group ends at channel {groupReorderData.precedingGroupMaxChannel}
                 </p>
               )}
+              {/* bead cajrr: say whether the move itself was saved. */}
+              {groupReorderData.orderSaved ? (
+                <ImmediateActionNote what="Moving a group" detail={GROUP_ORDER_SAVED_NOTE} testId="group-reorder-saved-note" />
+              ) : (
+                <p className="group-range-info" data-testid="group-reorder-unsaved-reason">
+                  {groupOrderBlockedReason}
+                </p>
+              )}
             </div>
 
             <div className="cross-group-move-options">
@@ -7267,11 +7447,14 @@ export function ChannelsPane({
                   <span className="material-icons">numbers</span>
                   <div className="move-option-text">
                     <strong>Keep current numbers</strong>
-                    {/* bead enhancedchannelmanager-zll44 — see
-                        KEEP_CURRENT_NUMBERS_SUBLABEL. This is the one option
-                        in this dialog that writes nothing, so it is the one
-                        that has to say so. */}
-                    <span>{KEEP_CURRENT_NUMBERS_SUBLABEL}</span>
+                    {/* bead enhancedchannelmanager-zll44, superseded for a
+                        Dispatcharr that saves the order by bead cajrr (PO
+                        decision 2026-12-30) — see both sub-label constants. */}
+                    <span>
+                      {groupReorderData.orderSaved
+                        ? KEEP_CURRENT_NUMBERS_SAVED_SUBLABEL
+                        : KEEP_CURRENT_NUMBERS_SUBLABEL}
+                    </span>
                   </div>
                 </label>
 
@@ -7342,7 +7525,7 @@ export function ChannelsPane({
                 className="modal-btn modal-btn-secondary"
                 onClick={handleGroupReorderCancel}
               >
-                Cancel
+                {groupReorderData.orderSaved ? 'Skip Renumbering' : 'Cancel'}
               </button>
               <button
                 className="modal-btn modal-btn-primary"

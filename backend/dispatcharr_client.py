@@ -1983,6 +1983,18 @@ class DispatcharrClient:
         response.raise_for_status()
         return response.json()
 
+    async def reorder_channel_groups(self, group_ids: list[int]) -> None:
+        """Replace the channel group order (Dispatcharr 0.35+; 204, no body).
+
+        A FULL replace: every group not listed loses its rank, and an empty
+        list un-ranks every group. Callers send the complete list
+        (``channel_group_order``, bead cajrr).
+        """
+        response = await self._request(
+            "POST", "/api/channels/groups/reorder/", json={"group_ids": list(group_ids)}
+        )
+        response.raise_for_status()
+
     # -------------------------------------------------------------------------
     # Streams
     # -------------------------------------------------------------------------

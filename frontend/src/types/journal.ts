@@ -20,6 +20,8 @@ export type JournalActionType =
   | 'group_claim_custom'
   /** A channel group's custom mark released (bead 7bn6e). */
   | 'group_release_custom'
+  | 'group_reorder'
+  | 'group_order_reset'
   /**
    * A pending merge the operator accepted that ECM could NOT apply to
    * Dispatcharr — the stream name matched zero or several streams, or the

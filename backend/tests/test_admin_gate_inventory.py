@@ -758,10 +758,19 @@ _CUSTOM_CHANNEL_GROUPS = {
     ("POST", "/api/channel-groups/{group_id}/release-custom"),
 }
 
+# bead cajrr: save or reset the channel group order. Admin-only with the
+# channel-group refusal; the MCP reorder_channel_groups and
+# reset_channel_group_order tools call both.
+_CHANNEL_GROUP_ORDER = {
+    ("POST", "/api/channel-groups/order"),
+    ("POST", "/api/channel-groups/order/reset"),
+}
+
 MCP_ADMITTED: frozenset = frozenset(
     _CHANNEL_AUTOMATION
     | _LIVE_STREAM_CONTROL
     | _CUSTOM_CHANNEL_GROUPS
+    | _CHANNEL_GROUP_ORDER
     | _EVENT_SYNC_CONFIGURATION
     | _INSTALL_WIDE_WRITES
     | _INSTALL_WIDE_WRITES_5K016

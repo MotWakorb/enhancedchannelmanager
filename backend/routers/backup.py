@@ -9791,6 +9791,11 @@ async def _restore_channel_groups(items: list) -> dict:
             reason = upstream_error_detail(e) or "check server logs for details"
             warnings.append("Failed to create channel group %s: %s" % (name, reason))
     logger.info("[BACKUP] Channel groups restore: created %d new groups, kept %d existing", created, len(existing))
+    # bead cajrr: re-apply the backup's group order (Dispatcharr 0.35+), matched by name.
+    from channel_group_order_restore import apply_archived_group_order, destination_id_by_name
+    order_warning = await apply_archived_group_order(client, items, destination_id_by_name)
+    if order_warning:
+        warnings.append(order_warning)
     return {"warnings": warnings}
 
 

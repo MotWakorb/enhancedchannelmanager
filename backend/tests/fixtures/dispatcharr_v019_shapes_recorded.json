@@ -3763,6 +3763,114 @@
      ]
     }
    }
+  },
+  "channel_group_order_xc_categories": {
+   "provenance": "live",
+   "feature_beads": [
+    "cajrr"
+   ],
+   "note": "Recorded 2026-12-31 on a throwaway Dispatcharr 0.35.1 (compose project zz-throwaway-groups, image by the pinned digest), driven through ECM's own POST /api/channel-groups/order and /order/reset routes with the real DispatcharrClient. A synthetic Xtream Codes user (made-up credentials, not recorded) read get_live_categories after each step; the query's credentials are left out of 'path'. Only groups with visible channels are categories: Synthetic Sports (id 2, lowest channel 101) and Synthetic News (id 3, lowest channel 201). ECM's request bodies were [2, 3] then [3, 2]; ecm_order is the complete list ECM sent. The reload read came from a fresh request after the second save. After the reset no group had a rank and the categories followed the lowest channel number.",
+   "exchanges": {
+    "xc_categories_before": {
+     "method": "GET",
+     "path": "/player_api.php?action=get_live_categories",
+     "status_code": 200,
+     "body": [
+      {
+       "category_id": "3",
+       "category_name": "Synthetic News",
+       "parent_id": 0
+      },
+      {
+       "category_id": "2",
+       "category_name": "Synthetic Sports",
+       "parent_id": 0
+      }
+     ]
+    },
+    "xc_categories_after_sports_first": {
+     "method": "GET",
+     "path": "/player_api.php?action=get_live_categories",
+     "status_code": 200,
+     "body": [
+      {
+       "category_id": "2",
+       "category_name": "Synthetic Sports",
+       "parent_id": 0
+      },
+      {
+       "category_id": "3",
+       "category_name": "Synthetic News",
+       "parent_id": 0
+      }
+     ],
+     "ecm_order": [
+      4,
+      2,
+      3,
+      5,
+      1
+     ]
+    },
+    "xc_categories_after_news_first": {
+     "method": "GET",
+     "path": "/player_api.php?action=get_live_categories",
+     "status_code": 200,
+     "body": [
+      {
+       "category_id": "3",
+       "category_name": "Synthetic News",
+       "parent_id": 0
+      },
+      {
+       "category_id": "2",
+       "category_name": "Synthetic Sports",
+       "parent_id": 0
+      }
+     ],
+     "ecm_order": [
+      4,
+      3,
+      2,
+      5,
+      1
+     ]
+    },
+    "xc_categories_reload_after_news_first": {
+     "method": "GET",
+     "path": "/player_api.php?action=get_live_categories",
+     "status_code": 200,
+     "body": [
+      {
+       "category_id": "3",
+       "category_name": "Synthetic News",
+       "parent_id": 0
+      },
+      {
+       "category_id": "2",
+       "category_name": "Synthetic Sports",
+       "parent_id": 0
+      }
+     ]
+    },
+    "xc_categories_after_reset": {
+     "method": "GET",
+     "path": "/player_api.php?action=get_live_categories",
+     "status_code": 200,
+     "body": [
+      {
+       "category_id": "2",
+       "category_name": "Synthetic Sports",
+       "parent_id": 0
+      },
+      {
+       "category_id": "3",
+       "category_name": "Synthetic News",
+       "parent_id": 0
+      }
+     ]
+    }
+   }
   }
  }
 }

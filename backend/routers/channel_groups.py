@@ -33,7 +33,12 @@ from channel_group_custom import (
     is_upstream_release_refusal,
     release_refusal_detail,
 )
-from dispatcharr_feature_gates import CHANNEL_GROUP_CUSTOM, dispatcharr_feature_support
+from dispatcharr_feature_gates import (
+    CHANNEL_GROUP_CUSTOM,
+    CHANNEL_GROUP_ORDER,
+    dispatcharr_feature_support,
+)
+from channel_group_order import GroupOrderError, effective_group_order, merge_group_order
 from channel_group_reparent import (
     UNGROUPED_TARGET_GROUP_NAME,
     UngroupedTargetUnavailable,
@@ -299,11 +304,111 @@ def _custom_journal_row(group_id: int, group: dict, *, claimed: bool) -> object:
 async def get_channel_group_capabilities():
     """Which group features this Dispatcharr has, each with the reason when not.
 
-    Read-only. ``custom_groups``: claim and release (0.33+).
+    Read-only. ``custom_groups``: claim and release (0.33+). ``group_order``:
+    saving the group order (0.35+, bead cajrr).
     """
     client = get_client()
     custom = await dispatcharr_feature_support(client, CHANNEL_GROUP_CUSTOM)
-    return {"custom_groups": custom.as_dict()}
+    order = await dispatcharr_feature_support(client, CHANNEL_GROUP_ORDER)
+    return {"custom_groups": custom.as_dict(), "group_order": order.as_dict()}
+
+
+# ---------------------------------------------------------------------------
+# Group order (bead cajrr)
+# ---------------------------------------------------------------------------
+
+def _requested_group_ids(body: dict) -> list[int]:
+    ids = body.get("group_ids")
+    if not isinstance(ids, list) or not all(
+        isinstance(gid, int) and not isinstance(gid, bool) for gid in ids
+    ):
+        raise HTTPException(status_code=422, detail="group_ids must be a list of channel group ids.")
+    return ids
+
+
+async def _send_group_order(client, group_ids: list[int], what: str) -> None:
+    try:
+        await client.reorder_channel_groups(group_ids)
+    except Exception as e:
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[GROUPS] %s refused by Dispatcharr: %s", what, redact_exception_text(e))
+            raise mapped
+        logger.error("[GROUPS] %s failed: %s", what, redact_exception(e))
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
+async def _current_group_order(client) -> list[int]:
+    try:
+        return effective_group_order(await client.get_channel_groups())
+    except Exception as e:
+        logger.error("[GROUPS] Could not read the channel groups to order them: %s", redact_exception(e))
+        mapped = upstream_http_exception(e)
+        raise mapped if mapped is not None else HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.post("/order", dependencies=[_ADMIN_GROUP_WRITE])
+async def save_channel_group_order(http_request: Request):
+    """Save the channel group order to Dispatcharr (0.35+): the category order IPTV apps show.
+
+    Body ``{"group_ids": [...]}``: the groups to place, in order. They take the
+    slots they hold in the complete current order and every other group,
+    hidden and empty ones included, keeps its slot; the complete list is
+    always sent, never a partial or empty one. Reset is its own route.
+    """
+    body = await _refuse_body_fields(http_request, frozenset({"group_ids"}))
+    requested = _requested_group_ids(body)
+    client = get_client()
+    await _require_feature(client, CHANNEL_GROUP_ORDER)
+    current = await _current_group_order(client)
+    try:
+        new_order = merge_group_order(current, requested)
+    except GroupOrderError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    await _send_group_order(client, new_order, "Group order save")
+    logger.info("[GROUPS] Saved the order of %s channel group(s)", len(new_order))
+    row = journal.log_entry(
+        category="channel",
+        action_type="group_reorder",
+        entity_id=None,
+        entity_name="Channel group order",
+        description=f"Saved the order of {len(new_order)} channel groups",
+        before_value={"group_ids": current},
+        after_value={"group_ids": new_order},
+        user_initiated=True,
+    )
+    return journal_residue.respond(
+        {"status": "saved", "group_ids": new_order}, [row],
+        context="save channel group order", log_tag="GROUPS",
+    )
+
+
+@router.post("/order/reset", dependencies=[_ADMIN_GROUP_WRITE])
+async def reset_channel_group_order(http_request: Request):
+    """Reset the channel group order (0.35+): every group loses its rank.
+
+    Groups then follow their lowest channel number, as before any order was
+    saved. The only route that sends Dispatcharr an empty list.
+    """
+    await _refuse_body_fields(http_request, frozenset())
+    client = get_client()
+    await _require_feature(client, CHANNEL_GROUP_ORDER)
+    current = await _current_group_order(client)
+    await _send_group_order(client, [], "Group order reset")
+    logger.info("[GROUPS] Reset the channel group order")
+    row = journal.log_entry(
+        category="channel",
+        action_type="group_order_reset",
+        entity_id=None,
+        entity_name="Channel group order",
+        description="Reset the channel group order; groups follow their lowest channel number",
+        before_value={"group_ids": current},
+        after_value={"group_ids": []},
+        user_initiated=True,
+    )
+    return journal_residue.respond(
+        {"status": "reset"}, [row], context="reset channel group order", log_tag="GROUPS",
+    )
 
 
 @router.post("/{group_id}/claim-custom", dependencies=[_ADMIN_GROUP_WRITE])

@@ -84,6 +84,8 @@ const ACTION_TYPE_LABELS: Record<string, string> = {
   // bead 7bn6e: worded by effect, as the group badge is.
   group_claim_custom: 'Group Kept on M3U Refresh',
   group_release_custom: 'Group Released',
+  group_reorder: 'Group Order Saved',
+  group_order_reset: 'Group Order Reset',
 };
 
 // Format action type for display
@@ -428,6 +430,8 @@ export function JournalTab() {
             { value: 'reorder', label: 'Reorder' },
             { value: 'group_claim_custom', label: ACTION_TYPE_LABELS.group_claim_custom },
             { value: 'group_release_custom', label: ACTION_TYPE_LABELS.group_release_custom },
+            { value: 'group_reorder', label: ACTION_TYPE_LABELS.group_reorder },
+            { value: 'group_order_reset', label: ACTION_TYPE_LABELS.group_order_reset },
             {
               value: 'merge_unapplied',
               label: ACTION_TYPE_LABELS.merge_unapplied,
