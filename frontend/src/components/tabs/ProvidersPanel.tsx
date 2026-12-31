@@ -96,6 +96,7 @@ import type {
   ProviderHeatmapRow,
   ProviderBitrateRow,
 } from '../../types';
+import { ProviderAccountInfoSection } from './ProviderAccountInfoSection';
 import './ProvidersPanel.css';
 
 const WINDOW_OPTIONS: Array<{ value: ProviderStatsWindow; label: string }> = [
@@ -604,6 +605,9 @@ export function ProvidersPanel() {
           Loading provider statistics…
         </div>
       )}
+
+      {/* Provider account expiry and connection limits (bead h7xxj.2). */}
+      <ProviderAccountInfoSection />
 
       {/* 1) Channel events by provider — multi-series line chart
             (bd-ov5vb + bd-1x5v0). Label changed from "Buffering" to

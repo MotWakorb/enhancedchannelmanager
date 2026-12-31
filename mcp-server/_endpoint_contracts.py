@@ -846,6 +846,17 @@ ENDPOINTS: dict[str, Endpoint] = {
         path="/api/m3u/accounts/{account_id}/hash-key",
         request_fields=frozenset({"hash_key"}),
     ),
+    # bead h7xxj.2: provider account info, allow-listed fields only.
+    "m3u_provider_account_info": Endpoint(
+        name="m3u_provider_account_info",
+        method="GET",
+        path="/api/m3u/provider-account-info",
+    ),
+    "m3u_refresh_account_info": Endpoint(
+        name="m3u_refresh_account_info",
+        method="POST",
+        path="/api/m3u/accounts/{account_id}/profiles/{profile_id}/refresh-account-info",
+    ),
     "m3u_delete_account": Endpoint(
         name="m3u_delete_account",
         method="DELETE",

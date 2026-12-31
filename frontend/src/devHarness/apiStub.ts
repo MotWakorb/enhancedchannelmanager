@@ -422,6 +422,7 @@ export const STUB_ROUTES: StubRoute[] = [
       fields: ['name', 'url', 'tvg_id', 'm3u_id', 'group'], global_default: 'url',
       effect: 'Dispatcharr recomputes the identity of every stream of this account at once (this account only).',
     },
+    refresh_account_info: { supported: true, reason: null, dispatcharr_version: '0.35.1', min_dispatcharr_version: '0.35' },
   } },
   { match: /\/api\/m3u\/accounts\/\d+\/delete-preview/, body: {
     account_id: 1, account_name: 'Synthetic Provider', deletes_orphaned_groups: true,

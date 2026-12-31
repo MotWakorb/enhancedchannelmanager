@@ -2165,8 +2165,9 @@ class DispatcharrClient:
 
         register_sensitive_values_from_object(accounts)
         logger.debug("[DISPATCHARR] Dispatcharr returned %s M3U accounts", len(accounts))
+        # Id and name only: the server URL names the provider (bead h7xxj.2).
         for account in accounts:
-            logger.debug("[DISPATCHARR]   M3U Account: id=%s, name=%s, server_url=%s", account.get('id'), account.get('name'), account.get('server_url'))
+            logger.debug("[DISPATCHARR]   M3U Account: id=%s, name=%s", account.get('id'), account.get('name'))
         return accounts
 
     async def get_all_m3u_group_settings(self, accounts: Optional[list] = None) -> dict:
@@ -2429,6 +2430,20 @@ class DispatcharrClient:
         response = await self._request(
             "GET", f"/api/m3u/accounts/{account_id}/auto-created-channels-count/"
         )
+        response.raise_for_status()
+        return response.json()
+
+    async def refresh_m3u_account_info(self, profile_id: int) -> dict:
+        """Ask Dispatcharr to refresh a provider's account info (bead h7xxj.2).
+
+        ``POST /api/m3u/refresh-account-info/{profile_id}/`` (Dispatcharr 0.35+,
+        Xtream Codes accounts only), keyed by M3U PROFILE id. Answers 202 and
+        refreshes asynchronously: the result lands on the profile
+        (``custom_properties.user_info``, ``last_refresh``, ``exp_date``), with
+        the provider username and password in clear. 400 for a non-XC account,
+        404 for an unknown profile. Raises on a non-2xx.
+        """
+        response = await self._request("POST", f"/api/m3u/refresh-account-info/{profile_id}/")
         response.raise_for_status()
         return response.json()
 

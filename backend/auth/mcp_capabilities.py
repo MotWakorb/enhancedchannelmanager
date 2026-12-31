@@ -128,12 +128,16 @@ MCP_ALLOWED_ROUTES: frozenset[tuple[str, str]] = frozenset({
     # field by name (422), so it cannot reach the account's credentials the way
     # the refused whole-account PATCH could.
     ("PUT", "/api/m3u/accounts/{account_id}/hash-key"),
+    # bead h7xxj.2: provider account info (allow-listed fields only) and its
+    # operator-triggered refresh.
+    ("POST", "/api/m3u/accounts/{account_id}/profiles/{profile_id}/refresh-account-info"),
     ("PATCH", "/api/m3u/accounts/{account_id}/group-settings"),
     ("GET", "/api/m3u/changes/exclusions"),
     ("PATCH", "/api/m3u/changes/exclusions"),
     ("GET", "/api/m3u/changes/groups"),
     ("GET", "/api/m3u/digest/settings"),
     ("PUT", "/api/m3u/digest/settings"),
+    ("GET", "/api/m3u/provider-account-info"),
     ("POST", "/api/m3u/refresh"),
     ("POST", "/api/m3u/refresh/{account_id}"),
     ("POST", "/api/normalization/apply-to-channels"),

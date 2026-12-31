@@ -3022,7 +3022,7 @@
    "feature_beads": [
     "h7xxj.2"
    ],
-   "note": "POST refresh-account-info/{profile_id}/ is keyed by M3U PROFILE id: 202 for an XC account, 400 for a non-XC account, 404 for an unknown profile. The result lands asynchronously in the profile's custom_properties (user_info, server_info, last_refresh, auth_timestamp) and in profile.exp_date. user_info carries the provider username AND password in clear: the values here are the made-up credentials of a synthetic XC origin (password replaced by a placeholder in this file) (a static player_api.php on the throwaway network), never a real provider's. Two more leak paths seen here: the admin account read echoes the password at top level, and when the XC M3U refresh failed (the static origin answers every action with the same body) last_message quoted the provider's whole player_api response, credentials included.",
+   "note": "POST refresh-account-info/{profile_id}/ is keyed by M3U PROFILE id: 202 for an XC account, 400 for a non-XC account, 404 for an unknown profile. The result lands asynchronously in the profile's custom_properties (user_info, server_info, last_refresh, auth_timestamp) and in profile.exp_date. user_info carries the provider username AND password in clear: the values here are the made-up credentials of a synthetic XC origin (password replaced by a placeholder in this file) (a static player_api.php on the throwaway network), never a real provider's. Two more leak paths seen here: the admin account read echoes the password at top level, and when the XC M3U refresh failed (the static origin answers every action with the same body) last_message quoted the provider's whole player_api response, credentials included. Second recording (bead h7xxj.2, compose project zz-throwaway-m3uacct): the XC origin is a second Dispatcharr 0.35.1 serving its own Xtream Codes API (apps/output/views.py xc_get_info) to a synthetic user example-user with stream_limit 2, so user_info is a real XC implementation's reply: exp_date is a unix string 90 days ahead, max_connections the user's stream_limit, is_trial and created_at null, server_info.url the provider host (p-web). Creating the XC account already filled user_info and last_refresh; the refresh landed in about 0.5 s; two refreshes in quick succession both answered 202.",
    "exchanges": {
     "xc_account_create": {
      "method": "POST",
@@ -3270,6 +3270,138 @@
         "account_type": "XC",
         "is_xtream_codes": true
        }
+      }
+     ]
+    },
+    "xc_server_profiles_before_refresh": {
+     "method": "GET",
+     "path": "/api/m3u/accounts/5/profiles/",
+     "status_code": 200,
+     "body": [
+      {
+       "id": 5,
+       "name": "Synth XC Default",
+       "max_streams": 2,
+       "is_active": true,
+       "is_default": true,
+       "current_viewers": 0,
+       "search_pattern": "^(.*)$",
+       "replace_pattern": "$1",
+       "custom_properties": {
+        "user_info": {
+         "auth": 1,
+         "status": "Active",
+         "message": "Dispatcharr XC API",
+         "exp_date": "1806482012",
+         "is_trial": null,
+         "password": "<synthetic-xc-password>",
+         "username": "example-user",
+         "created_at": null,
+         "active_cons": "0",
+         "max_connections": "2",
+         "allowed_output_formats": [
+          "ts",
+          "mp4",
+          "m3u8"
+         ]
+        },
+        "server_info": {
+         "url": "p-web",
+         "port": "9191",
+         "time_now": "2026-12-31 08:33:32",
+         "timezone": "UTC",
+         "rtmp_port": null,
+         "https_port": null,
+         "timestamp_now": 1798706012,
+         "server_protocol": "http"
+        },
+        "last_refresh": "2026-12-31T08:33:32.150947Z",
+        "auth_timestamp": 1798706012.150959
+       },
+       "exp_date": "2027-03-31T08:33:32Z",
+       "account": {
+        "id": 5,
+        "name": "Synth XC",
+        "account_type": "XC",
+        "is_xtream_codes": true
+       }
+      }
+     ]
+    },
+    "xc_server_refresh_account_info": {
+     "method": "POST",
+     "path": "/api/m3u/refresh-account-info/5/",
+     "status_code": 202,
+     "body": {
+      "success": true,
+      "message": "Account info refresh initiated for profile Synth XC Default."
+     }
+    },
+    "xc_server_profile_after_refresh": {
+     "method": "GET",
+     "path": "/api/m3u/accounts/5/profiles/5/",
+     "status_code": 200,
+     "body": {
+      "id": 5,
+      "name": "Synth XC Default",
+      "max_streams": 2,
+      "is_active": true,
+      "is_default": true,
+      "current_viewers": 0,
+      "search_pattern": "^(.*)$",
+      "replace_pattern": "$1",
+      "custom_properties": {
+       "user_info": {
+        "auth": 1,
+        "status": "Active",
+        "message": "Dispatcharr XC API",
+        "exp_date": "1806482019",
+        "is_trial": null,
+        "password": "<synthetic-xc-password>",
+        "username": "example-user",
+        "created_at": null,
+        "active_cons": "0",
+        "max_connections": "2",
+        "allowed_output_formats": [
+         "ts",
+         "mp4",
+         "m3u8"
+        ]
+       },
+       "server_info": {
+        "url": "p-web",
+        "port": "9191",
+        "time_now": "2026-12-31 08:33:39",
+        "timezone": "UTC",
+        "rtmp_port": null,
+        "https_port": null,
+        "timestamp_now": 1798706019,
+        "server_protocol": "http"
+       },
+       "last_refresh": "2026-12-31T08:33:39.569693Z",
+       "auth_timestamp": 1798706019.5697
+      },
+      "exp_date": "2027-03-31T08:33:39Z",
+      "account": {
+       "id": 5,
+       "name": "Synth XC",
+       "account_type": "XC",
+       "is_xtream_codes": true
+      }
+     }
+    },
+    "xc_server_refresh_account_info_twice": {
+     "method": "POST",
+     "path": "/api/m3u/refresh-account-info/5/ (x2)",
+     "status_code": 202,
+     "body": [
+      {
+       "success": true,
+       "message": "Account info refresh initiated for profile Synth XC Default."
+      },
+      {
+       "success": true,
+       "message": "Account info refresh initiated for profile Synth XC Default."
       }
      ]
     }

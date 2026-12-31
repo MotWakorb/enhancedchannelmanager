@@ -157,6 +157,42 @@ async def resolve_hash_key_preview(arguments: dict) -> dict:
     }
 
 
+def _profile_info_line(profile: dict, warning_days) -> str:
+    """One profile's account info as a line of text: allow-listed fields only."""
+    name = profile.get("profile_name") or f"profile {profile.get('profile_id')}"
+    expiry = profile.get("expiry")
+    days = profile.get("days_until_expiry")
+    expires_at = profile.get("expires_at")
+    if expiry == "unknown" or (expiry not in ("none",) and not expires_at):
+        expiry_text = "expiry unknown"
+    elif expiry == "none":
+        expiry_text = "provider reports no expiry date"
+    elif expiry == "expired":
+        expiry_text = f"EXPIRED {expires_at}"
+    else:
+        expiry_text = f"expires {expires_at} (in {days} days)"
+        if expiry == "soon":
+            expiry_text = f"WARNING: {expiry_text}, within {warning_days} days"
+    max_c, active_c = profile.get("max_connections"), profile.get("active_connections")
+    if max_c is None and active_c is None:
+        connections = "connections unknown"
+    else:
+        connections = (
+            f"{'unknown' if active_c is None else active_c} active / "
+            f"{'unknown' if max_c is None else max_c} max connections"
+        )
+        connections = connections.replace(" active / ", " active, ").replace(" max connections", " max")
+    status = profile.get("provider_status") or "status unknown"
+    trial = " (trial)" if profile.get("is_trial") else ""
+    refreshed = profile.get("refreshed_at") or "never refreshed"
+    if refreshed != "never refreshed":
+        refreshed = f"last refreshed {refreshed}"
+    return (
+        f"  - {name} [profile {profile.get('profile_id')}]: {status}{trial}; "
+        f"{expiry_text}; {connections}; {refreshed}"
+    )
+
+
 def register(mcp: FastMCP):
     @mcp.tool()
     async def get_m3u_change_exclusions() -> str:
@@ -831,6 +867,73 @@ def register(mcp: FastMCP):
             f"'{name}' now identifies its streams by {now} (was {before}). "
             f"Dispatcharr started the rehash of this account's streams. {result.get('effect') or ''}"
         ).strip()
+
+    @mcp.tool()
+    async def get_provider_account_info() -> str:
+        """Expiry and connection limits of every Xtream Codes M3U account's profiles.
+
+        Reads what Dispatcharr stored the last time the provider was asked; does
+        not contact the provider. Shows expiry (with a warning as it nears),
+        active and max connections, the provider's status and when it was last
+        refreshed. Unknown values are said as unknown, never 0.
+        """
+        try:
+            client = get_ecm_client()
+            data = await client.call_endpoint(ENDPOINTS["m3u_provider_account_info"])
+        except Exception as e:
+            logger.error("[MCP] get_provider_account_info failed: %s", e)
+            return f"Error reading provider account info: {e}"
+        if not isinstance(data, dict):
+            return "Unexpected response reading provider account info."
+        accounts = data.get("accounts") or []
+        if not accounts:
+            return "No Xtream Codes M3U accounts."
+        warning_days = data.get("expiry_warning_days", 7)
+        lines = []
+        refresh = data.get("refresh") or {}
+        if not refresh.get("supported"):
+            lines.append(f"Refreshing is not available: {refresh.get('reason') or 'unsupported'}")
+        for account in accounts:
+            if not isinstance(account, dict):
+                continue
+            state = "" if account.get("is_active", True) else " (inactive)"
+            lines.append(f"{account.get('account_name') or 'Unnamed'} [account {account.get('account_id')}]{state}")
+            for profile in account.get("profiles") or []:
+                if isinstance(profile, dict):
+                    lines.append(_profile_info_line(profile, warning_days))
+        return "\n".join(lines)
+
+    @mcp.tool()
+    async def refresh_provider_account_info(account_id: int, profile_id: int) -> str:
+        """Ask the provider for one M3U profile's account info now (Xtream Codes, Dispatcharr 0.35+).
+
+        This contacts the provider and spends one of its connections, so call it
+        only when the operator asks for fresh numbers. Answers with the updated
+        expiry and connections, or says the result was not reported yet.
+
+        Args:
+            account_id: The M3U account ID.
+            profile_id: The M3U profile ID within that account.
+        """
+        try:
+            client = get_ecm_client()
+            result = await client.call_endpoint(
+                ENDPOINTS["m3u_refresh_account_info"],
+                path_args={"account_id": account_id, "profile_id": profile_id},
+                timeout=60.0,
+            )
+        except Exception as e:
+            logger.error("[MCP] refresh_provider_account_info failed: %s", e)
+            return f"Error refreshing the account info of M3U profile {profile_id}: {e}"
+        if not isinstance(result, dict) or not isinstance(result.get("profile"), dict):
+            return f"Account info refresh of profile {profile_id} requested; unexpected response."
+        line = _profile_info_line(result["profile"], 7)
+        if result.get("status") == "updated":
+            return f"Account info updated for {result.get('account_name') or 'the account'}:\n{line}"
+        return (
+            "Account info refresh requested, but Dispatcharr has not reported the result "
+            f"yet. Last known:\n{line}"
+        )
 
     @mcp.tool()
     async def get_m3u_digest_settings() -> str:
