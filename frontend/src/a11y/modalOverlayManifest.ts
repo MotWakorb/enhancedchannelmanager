@@ -46,6 +46,7 @@ export const MODAL_OVERLAY_MANIFEST: readonly ModalOverlayManifestEntry[] = [
   { identity: 'components/HistoryToolbar.tsx#1', owner: 'overlay', role: 'dialog', modal: 'true', name: 'named', relation: 'root', family: 'history', focus: 'managed-helper' },
   { identity: 'components/ImportDummyEPGModal.tsx#1', owner: 'overlay', role: 'dialog', modal: 'true', name: 'named', relation: 'root', family: 'dummy-epg', focus: 'managed-helper' },
   { identity: 'components/LogoModal.tsx#1', owner: 'overlay', role: 'dialog', modal: 'true', name: 'named', relation: 'root', family: 'standalone-logo', focus: 'managed-helper' },
+  { identity: 'components/M3UAccountDeleteDialog.tsx#1', owner: 'overlay', role: 'dialog', modal: 'true', name: 'named', relation: 'root', family: 'm3u', focus: 'managed-helper' },
   { identity: 'components/M3UAccountModal.tsx#1', owner: 'overlay', role: 'dialog', modal: 'true', name: 'named', relation: 'root', family: 'm3u', focus: 'managed-helper' },
   { identity: 'components/M3UFiltersModal.tsx#1', owner: 'overlay', role: 'dialog', modal: 'true', name: 'named', relation: 'root', family: 'm3u', focus: 'managed-helper' },
   { identity: 'components/M3UGroupsModal.tsx#1', owner: 'overlay', role: 'dialog', modal: 'true', name: 'named', relation: 'root', family: 'm3u', focus: 'managed-helper' },

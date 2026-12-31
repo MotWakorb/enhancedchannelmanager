@@ -922,6 +922,27 @@ export interface DeleteM3UAccountResult {
   message?: string;
 }
 
+/**
+ * What deleting an M3U account removes besides the account (bead h7xxj.1).
+ * `count` is a number only when `status` is `counted`; otherwise it is null
+ * and `reason` says why, so an untaken count is never shown as 0.
+ */
+export interface M3UAccountDeletePreview {
+  account_id: number;
+  account_name: string | null;
+  auto_created_channels: {
+    status: 'counted' | 'unsupported' | 'unavailable';
+    count: number | null;
+    sample_names: string[];
+    reason: string | null;
+  };
+  deletes_orphaned_groups: boolean;
+}
+
+export async function getM3UAccountDeletePreview(id: number): Promise<M3UAccountDeletePreview> {
+  return fetchJson(`${API_BASE}/m3u/accounts/${id}/delete-preview`, { cache: 'no-store' });
+}
+
 export async function deleteM3UAccount(id: number): Promise<DeleteM3UAccountResult> {
   return fetchJson(`${API_BASE}/m3u/accounts/${id}`, {
     method: 'DELETE',

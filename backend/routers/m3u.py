@@ -27,6 +27,7 @@ from config import (
 )
 from channel_group_delete import group_delete_failure_detail, read_group_name
 from dispatcharr_client import get_client, upstream_http_exception
+from dispatcharr_feature_gates import M3U_AUTO_CREATED_CHANNELS_COUNT, dispatcharr_feature_support
 from log_utils import (
     journal_url_origin,
     redact_exception,
@@ -1223,6 +1224,71 @@ def _delete_account_snapshots(account_id: int) -> None:
             "[M3U] Account %s was deleted, but its change snapshots could not be removed: %s",
             account_id, redact_exception(snapshot_err),
         )
+
+
+async def _auto_created_channels_preview(client, account_id: int) -> dict:
+    """The auto-created channels a delete of ``account_id`` removes (h7xxj.1).
+
+    ``count`` is an integer only when Dispatcharr counted; otherwise it is
+    ``None`` with a ``reason``, never 0, so nobody reads "nothing removed" into
+    a count that was never taken.
+    """
+    support = await dispatcharr_feature_support(client, M3U_AUTO_CREATED_CHANNELS_COUNT)
+    if support.version_known and not support.supported:
+        return {"status": "unsupported", "count": None, "sample_names": [], "reason": support.reason}
+
+    def _unavailable(reason: str) -> dict:
+        return {"status": "unavailable", "count": None, "sample_names": [], "reason": reason}
+
+    try:
+        payload = await client.get_m3u_auto_created_channels_count(account_id)
+    except httpx.HTTPStatusError as e:
+        status = e.response.status_code
+        logger.warning("[M3U] Auto-created channel count for account %s failed: HTTP %s", account_id, status)
+        return _unavailable(f"Dispatcharr did not return the count (HTTP {status}).")
+    except Exception as e:  # noqa: BLE001 - the preview degrades to "unknown"
+        logger.warning(
+            "[M3U] Auto-created channel count for account %s failed: %s", account_id, redact_exception(e),
+        )
+        return _unavailable("Dispatcharr could not be reached for the count.")
+    count = payload.get("count") if isinstance(payload, dict) else None
+    if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+        logger.warning("[M3U] Auto-created channel count for account %s was malformed", account_id)
+        return _unavailable("Dispatcharr returned a count ECM could not read.")
+    names = payload.get("sample_names")
+    samples = [n for n in names if isinstance(n, str)][:5] if isinstance(names, list) else []
+    return {"status": "counted", "count": count, "sample_names": samples, "reason": None}
+
+
+@router.get("/accounts/{account_id}/delete-preview")
+async def preview_m3u_account_delete(account_id: int):
+    """What deleting an M3U account removes besides the account (bead h7xxj.1).
+
+    Read-only. Dispatcharr deletes every channel it auto-created from the
+    account; channels made by hand are kept, though they lose this account's
+    streams. ECM then deletes the account's channel groups that no other M3U
+    account uses. ``auto_created_channels.status`` is ``counted``,
+    ``unsupported`` (Dispatcharr before 0.35) or ``unavailable`` (the count
+    could not be read); only ``counted`` carries a count.
+    """
+    logger.debug("[M3U] GET /api/m3u/accounts/%s/delete-preview", account_id)
+    client = get_client()
+    try:
+        account = await client.get_m3u_account(account_id)
+    except Exception as e:
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[M3U] Delete preview of account %s rejected by Dispatcharr: %s", account_id, redact_log_diagnostic(str(e)))
+            raise mapped
+        logger.error("[M3U] Failed to read M3U account %s for its delete preview: %s", account_id, redact_exception(e))
+        raise HTTPException(status_code=500, detail="Internal server error")
+    name = account.get("name") if isinstance(account, dict) else None
+    return {
+        "account_id": account_id,
+        "account_name": name if isinstance(name, str) else None,
+        "auto_created_channels": await _auto_created_channels_preview(client, account_id),
+        "deletes_orphaned_groups": True,
+    }
 
 
 @router.delete("/accounts/{account_id}")

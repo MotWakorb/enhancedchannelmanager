@@ -414,6 +414,10 @@ export const STUB_ROUTES: StubRoute[] = [
   { match: /\/api\/providers\/group-settings/, body: envelope([]) },
   { match: /\/api\/providers\/catchup-status/, body: {} },
   { match: /\/api\/providers/, body: envelope(stubM3UAccounts) },
+  { match: /\/api\/m3u\/accounts\/\d+\/delete-preview/, body: {
+    account_id: 1, account_name: 'Synthetic Provider', deletes_orphaned_groups: true,
+    auto_created_channels: { status: 'counted', count: 3, sample_names: ['BBC One HD (London)', 'ITV1 HD', 'Channel 4 HD'], reason: null },
+  } },
   { match: /\/api\/m3u\/accounts\/\d+\/groups/, body: envelope([
     { id: 1, name: 'UK | ENTERTAINMENT', enabled: true, channel_group_id: 1, auto_sync: true, custom_properties: null, stream_count: 210, auto_channel_sync: true },
     { id: 2, name: 'UK | SPORTS', enabled: false, channel_group_id: null, auto_sync: false, custom_properties: null, stream_count: 64, auto_channel_sync: false },

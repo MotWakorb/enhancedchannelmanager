@@ -117,6 +117,7 @@ MCP_ALLOWED_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("PUT", "/api/event-sync/team-aliases"),
     ("GET", "/api/journal"),
     ("GET", "/api/m3u/accounts/{account_id}"),
+    ("GET", "/api/m3u/accounts/{account_id}/delete-preview"),
     ("PATCH", "/api/m3u/accounts/{account_id}/group-settings"),
     ("GET", "/api/m3u/changes/exclusions"),
     ("PATCH", "/api/m3u/changes/exclusions"),

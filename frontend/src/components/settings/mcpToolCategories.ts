@@ -110,7 +110,7 @@ export const MCP_TOOL_CATEGORIES: McpToolCategory[] = [
     tools: [
       { name: 'bulk_update_m3u_group_settings', desc: 'Enable or disable multiple stream groups on an M3U account at once.' },
       { name: 'create_m3u_account', desc: 'Create a new M3U provider account; not usable over MCP (add it in M3U Manager).' },
-      { name: 'delete_m3u_account', desc: 'Delete an M3U account and all its streams; not usable over MCP (delete it in M3U Manager).' },
+      { name: 'delete_m3u_account', desc: 'Preview what deleting an M3U account removes (its streams, the channels Dispatcharr auto-created from it, unshared groups); the delete itself is not usable over MCP (delete it in M3U Manager).' },
       { name: 'get_m3u_account', desc: 'Get detailed information about a specific M3U account.' },
       { name: 'get_m3u_change_exclusions', desc: 'Read the saved M3U Changes display exclusions.' },
       { name: 'get_m3u_digest_settings', desc: 'Get M3U digest email/Discord/webhook notification settings.' },

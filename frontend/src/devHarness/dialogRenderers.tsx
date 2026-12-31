@@ -41,6 +41,7 @@ import { GuideMigrationModal } from '../components/GuideMigrationModal'
 import { HistoryToolbar } from '../components/HistoryToolbar'
 import { ImportDummyEPGModal } from '../components/ImportDummyEPGModal'
 import { LogoModal } from '../components/LogoModal'
+import { M3UAccountDeleteDialog } from '../components/M3UAccountDeleteDialog'
 import { M3UAccountModal } from '../components/M3UAccountModal'
 import { M3UFiltersModal } from '../components/M3UFiltersModal'
 import { M3UGroupsModal } from '../components/M3UGroupsModal'
@@ -343,6 +344,12 @@ const RENDERERS = {
 
   'logo-editor': {
     render: () => <LogoModal isOpen onClose={stub.noop} onSaved={stub.noop} logo={stub.logos[0]} />,
+  },
+
+  'm3u-account-delete': {
+    render: () => (
+      <M3UAccountDeleteDialog account={stub.m3uAccounts[0]} onCancel={stub.noop} onConfirm={stub.noop} />
+    ),
   },
 
   'm3u-account': {

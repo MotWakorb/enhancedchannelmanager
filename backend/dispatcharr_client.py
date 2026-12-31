@@ -2409,6 +2409,20 @@ class DispatcharrClient:
         register_sensitive_values_from_object(account)
         return account
 
+    async def get_m3u_auto_created_channels_count(self, account_id: int) -> dict:
+        """How many channels Dispatcharr auto-created from an M3U account.
+
+        ``GET /api/m3u/accounts/{id}/auto-created-channels-count/`` (Dispatcharr
+        0.35+, admin login) -> ``{"count": 3, "sample_names": [...]}`` with at
+        most five names. Deleting the account deletes exactly these channels
+        (bead h7xxj.1). Raises on a non-2xx.
+        """
+        response = await self._request(
+            "GET", f"/api/m3u/accounts/{account_id}/auto-created-channels-count/"
+        )
+        response.raise_for_status()
+        return response.json()
+
     async def delete_m3u_account(self, account_id: int) -> None:
         """Delete an M3U account."""
         response = await self._request("DELETE", f"/api/m3u/accounts/{account_id}/")

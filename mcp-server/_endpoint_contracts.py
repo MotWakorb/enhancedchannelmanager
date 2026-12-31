@@ -828,6 +828,11 @@ ENDPOINTS: dict[str, Endpoint] = {
         # the tool sends ``server_url`` (bead lp8jp).
         request_fields=frozenset({"name", "server_url", "password", "is_active"}),
     ),
+    "m3u_delete_preview": Endpoint(
+        name="m3u_delete_preview",
+        method="GET",
+        path="/api/m3u/accounts/{account_id}/delete-preview",
+    ),
     "m3u_delete_account": Endpoint(
         name="m3u_delete_account",
         method="DELETE",
