@@ -1260,12 +1260,17 @@ result.
 | Endpoint | Description |
 |-|-|
 | `GET /api/channel-profiles` | List all channel profiles |
-| `POST /api/channel-profiles` | Create channel profile |
+| `POST /api/channel-profiles` | Create channel profile, with every channel enabled or with none (`start_empty`, below) |
+| `GET /api/channel-profiles/create-options` | Whether a new profile may start empty on the connected Dispatcharr. Read-only |
 | `GET /api/channel-profiles/{id}` | Get channel profile |
 | `PATCH /api/channel-profiles/{id}` | Update channel profile |
 | `DELETE /api/channel-profiles/{id}` | Delete channel profile |
 | `PATCH /api/channel-profiles/{id}/channels/bulk-update` | Bulk enable/disable channels for a profile |
 | `PATCH /api/channel-profiles/{id}/channels/{cid}` | Enable/disable a single channel for a profile |
+
+**Starting a profile empty** (bead `enhancedchannelmanager-2qhk4`, Dispatcharr 0.30+). `POST /api/channel-profiles` takes `name` (string, required) and an optional boolean `start_empty`. Omitted, `null` or `false` creates the profile as before: Dispatcharr enables every existing channel in it. `true` creates it with no channels enabled, read back from Dispatcharr as `channels: []`. Dispatcharr before 0.30 ignores `start_empty` and would enable every channel anyway, so ECM answers `true` there with **409** and a `detail` naming the version it needs and the version it found, and sends nothing; it does the same when it cannot read the Dispatcharr version. A non-boolean `start_empty` (for example the string `"true"`) is a **422**. Other body fields still reach Dispatcharr for a human caller. The MCP service key may send only `name` and `start_empty`; any other field is refused with **403** naming it, before anything reaches Dispatcharr, in every auth posture.
+
+`GET /api/channel-profiles/create-options` returns `{"start_empty": {"supported", "reason", "dispatcharr_version", "min_dispatcharr_version"}}`. `supported` is `false`, with a sentence in `reason`, when Dispatcharr is older than 0.30 or its version could not be read; the Channel Profiles dialog then shows the "No channels" choice disabled with that reason.
 
 ## Stream Profiles
 

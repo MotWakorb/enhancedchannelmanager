@@ -594,8 +594,9 @@ If running ECM locally, use `localhost` as your host. If the MCP container is on
 | `delete_all_notifications` | Clear all notifications |
 | `list_alert_methods` | List configured alert methods (Discord, Telegram, email, ntfy) |
 | `test_alert_method` | Send a test notification through an alert method. **Not usable over MCP** (build 0089): the endpoint refuses the MCP service key with `403`, by design. An admin runs the test from Settings > Alert Methods |
-| **Profiles (3)** | |
+| **Profiles (4)** | |
 | `list_channel_profiles` | List channel profiles |
+| `create_channel_profile` | Create a channel profile with every channel enabled (default) or with none (`start_empty`, Dispatcharr 0.30+) |
 | `list_stream_profiles` | List stream profiles |
 | `apply_profile_to_channels` | Bulk-assign a profile to channels |
 | **Normalization (3)** | |

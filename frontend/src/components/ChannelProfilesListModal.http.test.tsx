@@ -131,6 +131,14 @@ beforeEach(async () => {
   if (!address || typeof address === 'string') throw new Error('Expected TCP address');
   const origin = `http://127.0.0.1:${address.port}`;
   vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+    // Bead 2qhk4: the modal also asks whether a profile may start empty. That
+    // read is not membership traffic, so it is answered here and kept out of
+    // this peer's request and connection accounting.
+    if (String(input).endsWith('/channel-profiles/create-options')) {
+      return Promise.resolve(new Response(JSON.stringify({ start_empty: {
+        supported: true, reason: null, dispatcharr_version: '0.35.1', min_dispatcharr_version: '0.30',
+      } }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    }
     trace.push({ event: 'fetch', at: Date.now(), method: init?.method ?? 'GET', path: String(input) });
     const request = nativeFetch(new URL(String(input), origin), init);
     activeFetches.add(request);

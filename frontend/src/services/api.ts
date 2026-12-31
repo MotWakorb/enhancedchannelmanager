@@ -2398,7 +2398,21 @@ export async function getChannelProfile(id: number, options?: { fresh?: boolean;
   return fetchJson(`${path}/${id}`, options?.fresh || headers ? { cache: 'no-store', headers } : undefined);
 }
 
-export async function createChannelProfile(data: { name: string }): Promise<ChannelProfile> {
+/** Whether a new channel profile may start empty on this Dispatcharr (bead 2qhk4). */
+export interface ChannelProfileCreateOptions {
+  start_empty: {
+    supported: boolean;
+    reason: string | null;
+    dispatcharr_version: string | null;
+    min_dispatcharr_version: string;
+  };
+}
+
+export async function getChannelProfileCreateOptions(): Promise<ChannelProfileCreateOptions> {
+  return fetchJson(`${API_BASE}/channel-profiles/create-options`, { cache: 'no-store' });
+}
+
+export async function createChannelProfile(data: { name: string; start_empty?: boolean }): Promise<ChannelProfile> {
   return fetchJson(`${API_BASE}/channel-profiles`, {
     method: 'POST',
     body: JSON.stringify(data),

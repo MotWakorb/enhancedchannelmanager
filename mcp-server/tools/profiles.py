@@ -1,10 +1,12 @@
 """Channel and stream profile tools."""
 import logging
 
+import httpx
 from mcp.server.fastmcp import FastMCP
 
 from _endpoint_contracts import ENDPOINTS
 from ecm_client import get_ecm_client
+from tools._mcp_refusal import is_mcp_refusal
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +33,66 @@ def register(mcp: FastMCP):
         except Exception as e:
             logger.error("[MCP] list_channel_profiles failed: %s", e)
             return f"Error listing channel profiles: {e}"
+
+    @mcp.tool()
+    async def create_channel_profile(name: str, start_empty: bool | None = None) -> str:
+        """Create a channel profile, with every channel enabled or with none.
+
+        By default (``start_empty`` omitted) the new profile enables every
+        existing channel, as profile creation always has. ``start_empty=True``
+        creates it with no channels enabled, so you can then enable just the
+        ones you want with ``apply_profile_to_channels`` instead of disabling
+        the rest. Starting empty needs Dispatcharr 0.30 or later; on an older
+        Dispatcharr ECM refuses it with the reason and creates nothing.
+
+        Args:
+            name: Name of the new channel profile.
+            start_empty: True to start with no channels enabled; False or
+                omitted to enable every existing channel.
+        """
+        body: dict = {"name": name}
+        if start_empty is not None:
+            body["start_empty"] = start_empty
+        try:
+            client = get_ecm_client()
+            profile = await client.call_endpoint(ENDPOINTS["channel_profiles_create"], body=body)
+        except Exception as e:
+            cause = e.__cause__
+            status = cause.response.status_code if isinstance(cause, httpx.HTTPStatusError) else None
+            if is_mcp_refusal(e):
+                logger.info("[MCP] create_channel_profile refused to the MCP key (403)")
+                return (
+                    f"ECM refused to create channel profile '{name}' for the MCP key. "
+                    "Nothing was created. An ECM admin can create it in Channel Profiles."
+                )
+            if status == 409:
+                try:
+                    reason = cause.response.json().get("detail")
+                except Exception:
+                    reason = None
+                return (
+                    f"ECM did not create channel profile '{name}': "
+                    f"{reason or 'this Dispatcharr cannot start a profile empty.'} "
+                    "Nothing was created."
+                )
+            logger.error("[MCP] create_channel_profile failed: %s", e)
+            return f"Error creating channel profile '{name}': {e}"
+
+        profile = profile if isinstance(profile, dict) else {}
+        channels = profile.get("channels")
+        pid = profile.get("id", "?")
+        shown = profile.get("name", name)
+        if not isinstance(channels, list):
+            return f"Created channel profile '{shown}' (id={pid}); ECM could not read how many channels it enables."
+        if not channels:
+            return (
+                f"Created channel profile '{shown}' (id={pid}) with no channels enabled. "
+                "Enable channels in it with apply_profile_to_channels."
+            )
+        text = f"Created channel profile '{shown}' (id={pid}) with {len(channels)} channels enabled."
+        if start_empty:
+            text += " It was asked to start empty but is not empty; check the Dispatcharr version."
+        return text
 
     @mcp.tool()
     async def list_stream_profiles() -> str:

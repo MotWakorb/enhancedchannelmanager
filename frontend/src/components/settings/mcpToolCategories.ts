@@ -291,6 +291,7 @@ export const MCP_TOOL_CATEGORIES: McpToolCategory[] = [
     desc: 'Channel/stream profiles, bulk assign',
     tools: [
       { name: 'apply_profile_to_channels', desc: 'Bulk-assign a channel profile to multiple channels.' },
+      { name: 'create_channel_profile', desc: 'Create a channel profile with every channel enabled, or with none (start_empty, Dispatcharr 0.30+).' },
       { name: 'list_channel_profiles', desc: 'List all channel profiles (configuration presets for channels).' },
       { name: 'list_stream_profiles', desc: 'List all stream profiles (FFmpeg/transcoding presets for streams).' },
     ],

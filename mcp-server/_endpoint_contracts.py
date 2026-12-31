@@ -1028,6 +1028,14 @@ ENDPOINTS: dict[str, Endpoint] = {
         method="GET",
         path="/api/stream-profiles/locked-report",
     ),
+    "channel_profiles_create": Endpoint(
+        name="channel_profiles_create",
+        method="POST",
+        path="/api/channel-profiles",
+        # Backend body is ``ChannelProfileCreateRequest``; the MCP key may
+        # send only these two fields (bead 2qhk4).
+        request_fields=frozenset({"name", "start_empty"}),
+    ),
     "channel_profiles_bulk_update": Endpoint(
         name="channel_profiles_bulk_update",
         method="PATCH",

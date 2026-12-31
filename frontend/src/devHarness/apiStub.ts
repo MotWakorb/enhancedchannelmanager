@@ -373,6 +373,9 @@ export const STUB_ROUTES: StubRoute[] = [
   { match: /\/api\/channel-groups\/hidden/, body: envelope([]) },
   { match: /\/api\/channel-groups\/auto-created/, body: envelope([]) },
   { match: /\/api\/channel-groups/, body: envelope(stubChannelGroups) },
+  { match: /\/api\/channel-profiles\/create-options/, body: { start_empty: {
+    supported: true, reason: null, dispatcharr_version: '0.35.1', min_dispatcharr_version: '0.30',
+  } } },
   { match: /\/api\/channel-profiles/, body: envelope(stubChannelProfiles) },
   { match: /\/api\/channels\/logos/, body: envelope(stubLogos) },
   { match: /\/api\/channels\/export-csv/, body: 'name,number\nBBC One HD (London),101\n' },

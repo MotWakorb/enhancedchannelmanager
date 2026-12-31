@@ -30,6 +30,28 @@
   gap: 0.5rem;
 }
 
+/* Bead 2qhk4: the "Starts with" choice under the name field. */
+.profile-start-choice {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  font-size: var(--type-body-size);
+  color: var(--text-secondary);
+}
+
+.profile-start-choice label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  color: var(--text-primary);
+}
+
+.profile-start-empty-reason {
+  margin: 0;
+  font-size: var(--type-body-size);
+  color: var(--text-muted);
+}
+
 /* Control: body role's SIZE only, authored weight kept. 14px -> 13px. */
 .create-input {
   flex: 1;
