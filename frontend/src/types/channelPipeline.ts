@@ -92,6 +92,7 @@ export type ActionType =
   | 'unassign_profile'
   | 'unassign_channel_profile'
   | 'set_channel_number'
+  | 'set_radio'
   | 'set_variable'
   | 'remove_from_channel'
   | 'set_stream_priority'
@@ -124,6 +125,8 @@ export interface Action {
   tvg_id_mode?: TvgIdMode;
   channel_number?: string | number;
   value?: string;
+  /** set_radio (bead svpj0): true marks the channel as radio, false as not radio. Default true. */
+  is_radio?: boolean;
   epg_id?: number;
   profile_id?: number;
   channel_profile_ids?: number[];

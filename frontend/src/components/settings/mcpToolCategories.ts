@@ -52,7 +52,7 @@ export const MCP_TOOL_CATEGORIES: McpToolCategory[] = [
       { name: 'remove_stream_from_channel', desc: 'Remove a stream from a channel.' },
       { name: 'reorder_streams', desc: 'Reorder streams within a channel.' },
       { name: 'set_logo_from_epg', desc: 'Set channel logos from their linked EPG icon_url.' },
-      { name: 'update_channel', desc: 'Update an existing channel.' },
+      { name: 'update_channel', desc: 'Update an existing channel, including its radio flag (is_radio).' },
     ],
   },
   {
@@ -103,6 +103,7 @@ export const MCP_TOOL_CATEGORIES: McpToolCategory[] = [
       { name: 'probe_streams', desc: 'Start a background probe of all streams to check their health.' },
       { name: 'reset_probe_state', desc: 'Force-reset the probe state if it appears stuck.' },
       { name: 'search_streams', desc: 'Search for streams by name across all providers.' },
+      { name: 'set_stream_radio', desc: 'Mark a custom stream as radio or not (Dispatcharr 0.32+); provider streams are refused with the reason.' },
     ],
   },
   {

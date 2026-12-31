@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 CHANNEL_PROFILE_START_EMPTY = "channel_profile_start_empty"
 M3U_AUTO_CREATED_CHANNELS_COUNT = "m3u_auto_created_channels_count"
+RADIO_FLAG = "radio_flag"
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,12 @@ FEATURE_GATES: dict[str, FeatureGate] = {
     ),
     M3U_AUTO_CREATED_CHANNELS_COUNT: FeatureGate(
         since=(0, 35), what="Counting the channels Dispatcharr auto-created from an M3U account",
+    ),
+    # Bead svpj0: Stream.is_radio, Channel.is_radio, ChannelOverride.is_radio and
+    # the read-only effective_is_radio arrived in Dispatcharr 0.32.0 (channels
+    # migration 0039_add_radio_fields). 0.28 drops the unknown field silently.
+    RADIO_FLAG: FeatureGate(
+        since=(0, 32), what="Marking channels and streams as radio",
     ),
 }
 

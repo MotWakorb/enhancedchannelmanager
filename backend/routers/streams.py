@@ -11,11 +11,13 @@ from enum import Enum
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, StrictBool
 
-from auth import ResolveIsHumanAdminIfEnabled
+from auth import RequireAdminIfEnabled, ResolveIsHumanAdminIfEnabled
 from cache import get_cache
-from dispatcharr_client import get_client
+from channel_radio import PROVIDER_STREAM_RADIO_REASON, stream_radio_refusal
+from dispatcharr_client import get_client, upstream_http_exception
+from dispatcharr_feature_gates import RADIO_FLAG, dispatcharr_feature_support
 from log_utils import redact_exception, redact_exception_text
 from provider_stream_scan import scan_pages, scan_provider_streams
 from services.m3u_account_read import m3u_accounts_read_shape
@@ -427,6 +429,99 @@ def _start_stale_ids_refresh() -> asyncio.Task:
         task.add_done_callback(_on_stale_ids_refresh_done)
         _stale_ids_refresh_task = task
     return task
+
+
+class StreamRadioRequest(BaseModel):
+    """Body of ``PATCH /api/streams/{stream_id}/radio`` (bead svpj0).
+
+    Only ``is_radio`` may be sent. Any other field is refused by name for every
+    caller, the MCP sidecar included, before Dispatcharr is called.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    is_radio: StrictBool
+
+
+@router.get("/api/streams/radio-support")
+async def get_stream_radio_support():
+    """Say whether this Dispatcharr can mark channels and streams as radio.
+
+    Read-only (bead svpj0). ``radio.supported`` is false, with a ``reason``,
+    when Dispatcharr is older than 0.32 or its version cannot be read.
+    ``provider_stream_reason`` is why a provider stream's flag is read-only.
+    """
+    support = await dispatcharr_feature_support(get_client(), RADIO_FLAG)
+    return {
+        "radio": support.as_dict(),
+        "provider_stream_reason": PROVIDER_STREAM_RADIO_REASON,
+    }
+
+
+@router.patch("/api/streams/{stream_id}/radio")
+async def set_stream_radio(stream_id: int, body: StreamRadioRequest, _admin=RequireAdminIfEnabled):
+    """Mark a custom stream as radio, or not (bead svpj0). Admin only.
+
+    Refused, with nothing sent to Dispatcharr: any field but ``is_radio``
+    (422, named); a provider stream, whose flag Dispatcharr resets from the
+    provider on every M3U refresh (409, with the reason); a Dispatcharr older
+    than 0.32 or of unknown version, which would drop the field silently (409).
+    """
+    from routers.channels import journal_rows_for
+
+    extra = sorted(set(body.model_dump(exclude_unset=True)) - {"is_radio"})
+    if extra:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Only is_radio can be changed here; refused: {', '.join(extra)}. "
+                "Nothing was changed."
+            ),
+        )
+    client = get_client()
+    support = await dispatcharr_feature_support(client, RADIO_FLAG)
+    if not support.supported:
+        logger.info("[STREAMS] Refused stream %s radio write: %s", stream_id, support.reason)
+        raise HTTPException(status_code=409, detail=support.reason)
+    try:
+        stream = await client.get_stream(stream_id)
+        refusal = stream_radio_refusal(stream)
+        if refusal:
+            logger.info("[STREAMS] Refused radio write on provider stream %s", stream_id)
+            raise HTTPException(status_code=409, detail=refusal)
+        before = bool(stream.get("is_radio"))
+        result = await client.update_stream(stream_id, {"is_radio": body.is_radio})
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[STREAMS] Stream %s radio write rejected by Dispatcharr: %s", stream_id, redact_exception_text(e))
+            raise mapped
+        logger.error("[STREAMS] Failed to set radio on stream %s: %s", stream_id, redact_exception(e))
+        raise HTTPException(status_code=500, detail="Internal server error")
+    if isinstance(result, dict):
+        # Provider stream URLs can carry logins; this route never returns one.
+        result = {key: value for key, value in result.items() if key not in ("url", "stream_hash")}
+    logger.info("[STREAMS] Stream %s radio %s -> %s", stream_id, before, body.is_radio)
+    rows = []
+    if before != body.is_radio:
+        name = stream.get("name") or "Unnamed stream"
+        rows.append({
+            # Streams have no journal category of their own; a custom stream
+            # belongs to Dispatcharr's custom M3U account.
+            "category": "m3u",
+            "action_type": "update",
+            "entity_id": stream_id,
+            "entity_name": name,
+            "description": (
+                f"Marked stream '{name}' as radio" if body.is_radio
+                else f"Marked stream '{name}' as not radio"
+            ),
+            "before_value": {"is_radio": before},
+            "after_value": {"is_radio": body.is_radio},
+        })
+    return journal_rows_for(rows, result, context=f"stream {stream_id} radio")
 
 
 @router.get("/api/streams/stale-ids")

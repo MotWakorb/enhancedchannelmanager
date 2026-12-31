@@ -73,6 +73,29 @@ from smart_sort_evaluator import (
 
 logger = logging.getLogger(__name__)
 
+
+def non_reversible_radio_warnings(channel_ids) -> list[dict]:
+    """The run warning for radio flags set on auto-created channels (bead svpj0).
+
+    Such a flag lives on Dispatcharr's channel override. The pre-run snapshot
+    leaves auto-created channels out and the field rollback does not restore an
+    override, so the run says plainly that rollback will not undo it.
+    """
+    ids = sorted(channel_ids or [])
+    if not ids:
+        return []
+    return [{
+        "type": "non_reversible_radio_changes",
+        "count": len(ids),
+        "channel_ids": ids,
+        "message": (
+            f"This run set the radio flag on {len(ids)} channel(s) Dispatcharr "
+            "auto-created. That flag is kept on the channel override, so "
+            "Rollback and Undo will NOT restore it; change it back in the "
+            "channel editor."
+        ),
+    }]
+
 #: A rule's required M3U account that Dispatcharr no longer lists. The rule
 #: keeps its ID (``missing_provider_ids``); the operator text has no number.
 MISSING_M3U_ACCOUNT = "an M3U account that is not in Dispatcharr"
@@ -1290,6 +1313,9 @@ class ChannelPipelineEngine:
                     f"stream/field changes this run made."
                 ),
             })
+        run_warnings.extend(non_reversible_radio_warnings(
+            results.pop("non_reversible_radio_channel_ids", set())
+        ))
         # GH #720 Part B (4b): channels whose profiles applied but the pipeline-
         # ownership marker write failed — precedence not established. A run-level
         # WARNING (the assignment succeeded, so the run stays completed, NOT
@@ -2522,6 +2548,12 @@ class ChannelPipelineEngine:
                             "epg_data_id": ch.get("epg_data_id"),
                             "tvg_id": ch.get("tvg_id"),
                         }
+                        # Bead svpj0: put the radio flag back when the
+                        # snapshot captured it (manual channels only; an
+                        # auto-created channel's override is never written
+                        # here, and effective_is_radio is never sent).
+                        if "is_radio" in ch:
+                            payload["is_radio"] = bool(ch["is_radio"])
                         # Dispatcharr's channel serializer refuses a null
                         # group (no allow_null), so a snapshot channel that
                         # had none, its group already deleted before the
@@ -4510,6 +4542,9 @@ class ChannelPipelineEngine:
             # DISCLOSE that rollback/undo will not restore channel-profile
             # membership. A set (transient) — converted + popped before return.
             "non_reversible_channel_ids": set(),
+            # Bead svpj0: auto-created channels whose radio override this run
+            # set; disclosed as not undone by rollback.
+            "non_reversible_radio_channel_ids": set(),
             # GH #720 Part B (4b): channels whose profile applied but the
             # ownership marker write failed — surfaced as a run-level warning.
             "profile_ownership_unestablished_channel_ids": set(),
@@ -5043,6 +5078,9 @@ class ChannelPipelineEngine:
                 # could not enforce a new channel's default membership is not green.
                 results["non_reversible_channel_ids"].update(
                     exec_ctx.non_reversible_channel_ids
+                )
+                results.setdefault("non_reversible_radio_channel_ids", set()).update(
+                    exec_ctx.non_reversible_radio_channel_ids
                 )
                 results["profile_ownership_unestablished_channel_ids"].update(
                     exec_ctx.profile_ownership_unestablished_channel_ids
@@ -6689,6 +6727,9 @@ class ChannelPipelineEngine:
             results.setdefault("non_reversible_channel_ids", set()).update(
                 exec_ctx.non_reversible_channel_ids
             )
+            results.setdefault("non_reversible_radio_channel_ids", set()).update(
+                exec_ctx.non_reversible_radio_channel_ids
+            )
             results.setdefault("profile_ownership_unestablished_channel_ids", set()).update(
                 exec_ctx.profile_ownership_unestablished_channel_ids
             )
@@ -8202,6 +8243,11 @@ class ChannelPipelineEngine:
                     "tvg_id": ch.get("tvg_id"),
                     "stream_ids": stream_ids,
                 }
+                # Bead svpj0: the radio flag, on a Dispatcharr that has it
+                # (0.32+). Captured only when the read carried the field, so
+                # a restore never sends it to a Dispatcharr that would drop it.
+                if "is_radio" in ch:
+                    entry["is_radio"] = bool(ch.get("is_radio"))
                 if ch.get("auto_created", False):
                     # Only reachable via the include set: an event_sync
                     # MASTER-group channel. Flag it so restore_snapshot

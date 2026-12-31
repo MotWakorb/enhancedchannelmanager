@@ -465,7 +465,7 @@ The table below covers the most-used tools. **Settings > MCP Integration > Avail
 | `list_channels` | List channels with optional group/search/stream count filtering |
 | `get_channel` | Get detailed channel info (streams, EPG, logo) |
 | `create_channel` | Create a new channel |
-| `update_channel` | Update channel name, number, or group (a number change takes `expected_number`, the number you last read) |
+| `update_channel` | Update channel name, number, group or radio flag (`is_radio`, Dispatcharr 0.32+); a number change takes `expected_number`, the number you last read |
 | `delete_channel` | Delete a channel |
 | `bulk_delete_channels` | Delete multiple channels at once |
 | `add_stream_to_channel` | Add a stream to a channel |
@@ -494,7 +494,7 @@ The table below covers the most-used tools. **Settings > MCP Integration > Avail
 | `get_groups_with_streams` | List groups with stream count info |
 | `get_stream_warning_exclusions` | List groups the channels-without-streams warning skips |
 | `update_stream_warning_exclusions` | Add or remove groups the channels-without-streams warning skips |
-| **Streams (18)** | |
+| **Streams (19)** | |
 | `list_streams` | List streams with group/provider/search filtering |
 | `search_streams` | Search streams by name across all providers |
 | `get_streams_by_ids` | Fetch detailed info for specific stream IDs |
@@ -513,6 +513,7 @@ The table below covers the most-used tools. **Settings > MCP Integration > Avail
 | `fuzzy_match_stream` | Find best fuzzy match for a stream name |
 | `preview_fuzzy_matches` | Preview scored stream→channel fuzzy matches without writing anything |
 | `match_streams_to_channels` | Match streams to channels by name similarity |
+| `set_stream_radio` | Mark a custom stream as radio or not (Dispatcharr 0.32+); a provider stream is refused with the reason |
 | **M3U** | |
 | `list_m3u_accounts` | List all M3U provider accounts |
 | `get_m3u_account` | Get detailed account info |

@@ -62,6 +62,7 @@ import { naturalCompare } from '../utils/naturalSort';
 import { compareChannelNames, type ChannelSortOrder } from '../utils/channelSort';
 import { getDateLocale } from '../utils/formatting';
 import { useCopyFeedback } from '../hooks/useCopyFeedback';
+import { streamRadioDisabledReason } from '../utils/radioFlag';
 import { useNotifications } from '../contexts/NotificationContext';
 import { describeDedupDropReport } from './dedupDropMessages';
 import type { DedupDropReport } from '../hooks/useDedupOnDrop';
@@ -2525,6 +2526,28 @@ export function ChannelsPane({
       });
     } catch (err) {
       logger.error('Failed to clear stream stats:', err);
+    }
+  };
+
+  // Bead svpj0: mark a custom stream as radio, or not. Saved at once (a
+  // stream is not part of Edit Mode's staged channel edits), so the button is
+  // disabled in Edit Mode; ECM refuses provider streams with the reason.
+  const handleToggleStreamRadio = async (stream: Stream) => {
+    const next = stream.is_radio !== true;
+    try {
+      const updated = await api.setStreamRadio(stream.id, next);
+      const value = typeof updated?.is_radio === 'boolean' ? updated.is_radio : next;
+      setChannelStreams((prev) => prev.map((s) => (s.id === stream.id ? { ...s, is_radio: value } : s)));
+      notifications.success(
+        `"${stream.name}" is ${value ? 'now marked as radio' : 'no longer marked as radio'}.`,
+        'Radio flag',
+      );
+    } catch (err) {
+      logger.error('Failed to set the stream radio flag:', err);
+      notifications.error(
+        err instanceof Error ? err.message : 'ECM could not change the radio flag.',
+        'Radio flag not changed',
+      );
     }
   };
 
@@ -6007,6 +6030,8 @@ export function ChannelsPane({
                                           streamStats={streamStatsMap.get(stream.id) ?? null}
                                           strikeThreshold={strikeThreshold}
                                           isStale={staleStreamIds.has(stream.id)}
+                                          onToggleRadio={handleToggleStreamRadio}
+                                          radioDisabledReason={streamRadioDisabledReason(stream, { isAdmin, isEditMode })}
                                         />
                                       </div>
                                     ))}
@@ -6031,6 +6056,8 @@ export function ChannelsPane({
                                       streamStats={streamStatsMap.get(stream.id) ?? null}
                                       strikeThreshold={strikeThreshold}
                                       isStale={staleStreamIds.has(stream.id)}
+                                      onToggleRadio={handleToggleStreamRadio}
+                                      radioDisabledReason={streamRadioDisabledReason(stream, { isAdmin, isEditMode })}
                                     />
                                   </div>
                                 ))}
@@ -6845,6 +6872,9 @@ export function ChannelsPane({
             if (changes.epg_data_id !== undefined) {
               const epgName = changes.epg_data_id ? epgData.find((e) => e.id === changes.epg_data_id)?.name : null;
               changeDescriptions.push(epgName ? `EPG to "${epgName}"` : 'removed EPG');
+            }
+            if (changes.is_radio !== undefined) {
+              changeDescriptions.push(changes.is_radio ? 'marked as radio' : 'marked as not radio');
             }
             if (changes.stream_profile_id !== undefined) {
               const profileName = changes.stream_profile_id ? streamProfiles.find((p) => p.id === changes.stream_profile_id)?.name : null;

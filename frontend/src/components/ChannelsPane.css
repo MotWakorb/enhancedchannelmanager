@@ -2027,6 +2027,39 @@
   font-size: var(--icon-action);
 }
 
+/* Radio flag toggle on a stream row (bead svpj0). Always visible: whether a
+   stream is radio is state, not a hover affordance. Disabled with the reason
+   in its tooltip for provider streams, non-admins and Edit Mode. */
+.radio-toggle-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.25rem;
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  border-radius: 4px;
+  transition: color 0.15s, background 0.15s;
+}
+
+.radio-toggle-btn[aria-pressed="true"] {
+  color: var(--text-primary);
+}
+
+.radio-toggle-btn:hover:not(:disabled) {
+  background: var(--bg-tertiary);
+}
+
+.radio-toggle-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.radio-toggle-btn .material-icons {
+  font-size: var(--icon-action);
+}
+
 /* Stream Metadata Tags */
 .stream-metadata {
   display: inline-flex;

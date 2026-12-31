@@ -5,6 +5,7 @@ import { CSS } from '@dnd-kit/utilities';
 import type { Stream, StreamStats } from '../types';
 import { openInVLC } from '../utils/vlc';
 import { CatchupBadge } from './CatchupBadge';
+import { RadioBadge } from './RadioBadge';
 
 export interface StreamListItemProps {
   stream: Stream;
@@ -27,6 +28,13 @@ export interface StreamListItemProps {
    * trusting `stream.is_stale`, which may lag that cache.
    */
   isStale?: boolean;
+  /**
+   * Bead enhancedchannelmanager-svpj0: mark the stream as radio, or not. Only
+   * a custom stream can change; the button shows `radioDisabledReason` and is
+   * disabled when it is set. Omitted: no radio button.
+   */
+  onToggleRadio?: (stream: Stream) => void;
+  radioDisabledReason?: string | null;
 }
 
 export const StreamListItem = memo(function StreamListItem({
@@ -41,7 +49,9 @@ export const StreamListItem = memo(function StreamListItem({
   showStreamUrls = true,
   streamStats,
   strikeThreshold = 0,
-  isStale = false
+  isStale = false,
+  onToggleRadio,
+  radioDisabledReason = null,
 }: StreamListItemProps) {
   const {
     attributes,
@@ -171,6 +181,8 @@ export const StreamListItem = memo(function StreamListItem({
         {/* Catch-up (timeshift) support — bead enhancedchannelmanager-sy1sz.
             Renders only when Dispatcharr flags the stream is_catchup. */}
         <CatchupBadge isCatchup={stream.is_catchup} catchupDays={stream.catchup_days} />
+        {/* Radio stream — bead enhancedchannelmanager-svpj0. */}
+        <RadioBadge isRadio={stream.is_radio} />
         {/* Probe status indicator for failed/timeout */}
         {streamStats && (streamStats.probe_status === 'failed' || streamStats.probe_status === 'timeout') && (
           <span
@@ -281,6 +293,21 @@ export const StreamListItem = memo(function StreamListItem({
           aria-label="Reset probe status"
         >
           <span className="material-icons" aria-hidden="true">restart_alt</span>
+        </button>
+      )}
+      {onToggleRadio && (
+        <button
+          className="radio-toggle-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleRadio(stream);
+          }}
+          disabled={radioDisabledReason !== null}
+          aria-pressed={stream.is_radio === true}
+          title={radioDisabledReason ?? (stream.is_radio ? 'Mark as not radio' : 'Mark as radio')}
+          aria-label={stream.is_radio ? 'Mark stream as not radio' : 'Mark stream as radio'}
+        >
+          <span className="material-icons" aria-hidden="true">{stream.is_radio ? 'radio' : 'radio_button_unchecked'}</span>
         </button>
       )}
       {onCopyUrl && (

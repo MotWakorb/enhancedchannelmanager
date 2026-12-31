@@ -505,8 +505,9 @@ One consequence that surprises people: a `createChannel` records itself as its o
 
 `updateChannel`'s `data`, and the body of `PATCH /api/channels/{id}`, are **free-form dicts forwarded to Dispatcharr wholesale.** There is no allowlist and no schema. Whatever keys you send are what Dispatcharr receives.
 
-Two key-level checks exist, and they are the only ones:
+Three key-level checks exist, and they are the only ones:
 
+- `is_radio` (Dispatcharr 0.32 or later, bead `enhancedchannelmanager-svpj0`), on both paths, is the channel's **effective** radio flag. ECM checks the Dispatcharr version first and refuses with `409` and the reason on an older one. On a manual channel ECM writes it to the channel's own `is_radio`. On a channel Dispatcharr auto-created, whose own `is_radio` an M3U refresh resets, ECM writes it to `override.is_radio` instead, so it lasts; `null` there clears the override field and the channel follows its stream again. A non-boolean value is `422`. `effective_is_radio` is Dispatcharr's read-only resolved value: a body that carries it, at the top level or inside `override`, is refused with `422` naming the field, before any upstream call. A body without `is_radio` never reads the version and never touches the flag.
 - `channel_number`, on both paths, is held to ECM's canonical channel-number contract. Setting it also requires a baseline: `expectedNumber` beside `data` on the bulk path, and an `expectedNumber` key in the body on `PATCH`, which ECM removes before forwarding. See [Numbering baselines](#numbering-baselines-required-on-every-numbering-write-to-an-existing-channel).
 - `channel_group_id`, on the **bulk path only**, is rejected if it is still a negative staging placeholder.
 
@@ -1091,6 +1092,20 @@ MCP mirror: `list_event_sync_exclusions` / `create_event_sync_exclusion` / `dele
 | `GET /api/streams` | List streams (paginated, searchable, filterable) |
 | `POST /api/streams/by-ids` | Get streams by specific IDs |
 | `GET /api/stream-groups` | List stream groups with stream counts |
+| `GET /api/streams/radio-support` | Whether the connected Dispatcharr can mark channels and streams as radio (`radio: {supported, reason, ...}`), and the text ECM shows for a provider stream (`provider_stream_reason`). Read-only |
+| `PATCH /api/streams/{id}/radio` | Mark a **custom** stream as radio, or not. Body `{"is_radio": true}`; see below |
+
+### `PATCH /api/streams/{id}/radio`
+
+Bead `enhancedchannelmanager-svpj0`. Admin-only when authentication is enabled; the MCP service key may call it (`set_stream_radio`).
+
+| Status | When |
+|-|-|
+| `200` | The stream was updated. The body is the Dispatcharr stream without `url` and `stream_hash`. A Journal row records the old and new flag. |
+| `409` | The connected Dispatcharr is older than 0.32, or the stream is a **provider** stream (`is_custom` false). Dispatcharr resets a provider stream's flag from the provider on every M3U refresh, so ECM refuses the change and the detail says to mark the channel as radio instead. Nothing is written. |
+| `422` | `is_radio` is missing or not a JSON boolean, or the body carries any other field (named in the detail). Nothing is read or written. |
+
+Dispatcharr writes `radio="true"` for a channel whose effective flag is true in its M3U output, and lists it as `radio_streams` in its XC API.
 
 ## M3U
 

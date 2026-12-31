@@ -750,9 +750,17 @@ _LIVE_STREAM_CONTROL = {
     ("POST", "/api/stats/channels/{channel_id}/switch-stream"),
 }
 
+# bead svpj0: the radio flag on a custom stream. Admin-only, and the MCP
+# set_stream_radio tool calls it. The route refuses every field but is_radio
+# by name and a provider stream with the reason, for every caller.
+_STREAM_RADIO_FLAG = {
+    ("PATCH", "/api/streams/{stream_id}/radio"),
+}
+
 MCP_ADMITTED: frozenset = frozenset(
     _CHANNEL_AUTOMATION
     | _LIVE_STREAM_CONTROL
+    | _STREAM_RADIO_FLAG
     | _EVENT_SYNC_CONFIGURATION
     | _INSTALL_WIDE_WRITES
     | _INSTALL_WIDE_WRITES_5K016

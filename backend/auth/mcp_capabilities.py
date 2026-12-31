@@ -190,7 +190,11 @@ MCP_ALLOWED_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("GET", "/api/stream-stats/summary"),
     ("GET", "/api/streams"),
     ("POST", "/api/streams/by-ids"),
+    # bead svpj0: the set_stream_radio tool. The route changes only is_radio on
+    # a custom stream; any other field is refused by name for every caller,
+    # provider streams are refused with the reason.
     ("GET", "/api/streams/stale-ids"),
+    ("PATCH", "/api/streams/{stream_id}/radio"),
     ("GET", "/api/sync-targets"),
     ("GET", "/api/sync-targets/{target_id}"),
     ("GET", "/api/tags/groups"),

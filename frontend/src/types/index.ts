@@ -20,6 +20,14 @@ export interface Channel {
   // the flag wins (a channel can have days:0 but is_catchup:true).
   is_catchup?: boolean;
   catchup_days?: number;
+  // Dispatcharr 0.32+ radio flag (bead enhancedchannelmanager-svpj0). `is_radio`
+  // is the channel's own value (an M3U refresh resets it on a channel
+  // Dispatcharr auto-created); `override.is_radio` is the user override that
+  // wins over it; `effective_is_radio` is Dispatcharr's resolved value, read
+  // only. Absent on an older Dispatcharr. Use `channelIsRadio()` to read it.
+  is_radio?: boolean;
+  effective_is_radio?: boolean;
+  override?: { is_radio?: boolean | null; [field: string]: unknown } | null;
   // Client-side only: temporary logo URL for staged channels before commit
   _stagedLogoUrl?: string;
 }
@@ -192,6 +200,10 @@ export interface Stream {
   // flag wins (a stream can have days:0 but is_catchup:true).
   is_catchup?: boolean;
   catchup_days?: number;
+  // Dispatcharr 0.32+ radio flag (bead enhancedchannelmanager-svpj0). Absent on
+  // an older Dispatcharr. Only a custom stream's flag can be changed: a
+  // provider stream's is reset from the provider on every M3U refresh.
+  is_radio?: boolean;
 }
 
 // Response shape for GET /api/streams/stale-ids — the cached, paged-scan
