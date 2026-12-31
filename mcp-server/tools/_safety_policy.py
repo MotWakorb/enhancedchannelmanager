@@ -83,6 +83,8 @@ update_m3u_account update_m3u_digest_settings update_m3u_group_settings
 update_normalization_group update_normalization_rule update_sync_target update_tag update_tag_group
 switch_to_next_stream switch_to_stream
 get_stream_warning_exclusions update_stream_warning_exclusions
+claim_custom_channel_group release_custom_channel_group
+reorder_channel_groups reset_channel_group_order
 """.split())
 
 _READ_ONLY_TOOLS = frozenset(name for name in _ALL_TOOLS if name.startswith((
@@ -107,6 +109,7 @@ _DESTRUCTIVE_TOOLS = frozenset(name for name in _ALL_TOOLS if name.startswith((
     "probe_streams", "run_channel_pipeline", "run_auto_creation",
     "mark_notifications_read", "generate_dummy_epg", "add_tags_to_group",
     "reorder_streams", "set_logo_from_epg", "update_channel",
+    "reorder_channel_groups",
 })
 
 SAFETY_INVENTORY: dict[str, ToolSafety] = {

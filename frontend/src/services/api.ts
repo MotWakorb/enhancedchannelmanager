@@ -1,6 +1,7 @@
 import type {
   Channel,
   ChannelGroup,
+  ChannelGroupCapabilities,
   ChannelProfile,
   MergeChannelsRequest,
   Stream,
@@ -685,6 +686,45 @@ export async function updateChannelGroup(id: number, data: Partial<ChannelGroup>
 
 export async function deleteChannelGroup(id: number): Promise<void> {
   await fetchJson(`${API_BASE}/channel-groups/${id}`, { method: 'DELETE' });
+}
+
+/** Which group features this Dispatcharr has, each with the reason when not (beads 7bn6e, cajrr). */
+export async function getChannelGroupCapabilities(): Promise<ChannelGroupCapabilities> {
+  return fetchJson(`${API_BASE}/channel-groups/capabilities`);
+}
+
+/**
+ * Mark a group custom, so an M3U refresh never removes it (bead 7bn6e).
+ * Writes to Dispatcharr immediately.
+ */
+export async function claimCustomChannelGroup(id: number): Promise<ChannelGroup> {
+  return fetchJson(`${API_BASE}/channel-groups/${id}/claim-custom`, { method: 'POST' });
+}
+
+/**
+ * Remove a group's custom mark (bead 7bn6e). Refused (409) while the group has
+ * channels; the error message names them.
+ */
+export async function releaseCustomChannelGroup(id: number): Promise<ChannelGroup> {
+  return fetchJson(`${API_BASE}/channel-groups/${id}/release-custom`, { method: 'POST' });
+}
+
+/**
+ * Save the channel group order (bead cajrr; Dispatcharr 0.35+): the category
+ * order IPTV apps show. The groups given take the places they hold now; every
+ * other group, hidden and empty ones included, keeps its place. Writes to
+ * Dispatcharr immediately.
+ */
+export async function saveChannelGroupOrder(groupIds: number[]): Promise<{ status: string; group_ids: number[] }> {
+  return fetchJson(`${API_BASE}/channel-groups/order`, {
+    method: 'POST',
+    body: JSON.stringify({ group_ids: groupIds }),
+  });
+}
+
+/** Clear the saved order of every channel group (bead cajrr). Writes immediately. */
+export async function resetChannelGroupOrder(): Promise<{ status: string }> {
+  return fetchJson(`${API_BASE}/channel-groups/order/reset`, { method: 'POST' });
 }
 
 export async function getOrphanedChannelGroups(): Promise<{

@@ -166,6 +166,33 @@ export interface ChannelGroup {
   name: string;
   channel_count: number;
   is_auto_sync?: boolean;
+  /**
+   * Dispatcharr 0.33+: the group is custom, so an M3U refresh never removes it
+   * (bead 7bn6e). ECM labels it by that effect, "Kept on M3U refresh". Absent
+   * on older Dispatcharr.
+   */
+  is_custom?: boolean;
+  /**
+   * Dispatcharr 0.35+: the group's rank in the category order IPTV apps show
+   * (bead cajrr); null when unranked. Read-only upstream.
+   */
+  sort_order?: number | null;
+  /** Dispatcharr 0.35+: the lowest visible channel number in the group. */
+  min_channel_number?: number | null;
+}
+
+/** Whether the connected Dispatcharr has a feature, and why not (bead 2qhk4 shape). */
+export interface DispatcharrFeatureSupport {
+  supported: boolean;
+  reason: string | null;
+  dispatcharr_version: string | null;
+  min_dispatcharr_version: string;
+}
+
+/** GET /api/channel-groups/capabilities (beads 7bn6e, cajrr). */
+export interface ChannelGroupCapabilities {
+  custom_groups: DispatcharrFeatureSupport;
+  group_order?: DispatcharrFeatureSupport;
 }
 
 export interface Stream {

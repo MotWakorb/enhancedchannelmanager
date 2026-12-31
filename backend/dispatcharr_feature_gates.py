@@ -28,6 +28,8 @@ logger = logging.getLogger(__name__)
 
 CHANNEL_PROFILE_START_EMPTY = "channel_profile_start_empty"
 M3U_AUTO_CREATED_CHANNELS_COUNT = "m3u_auto_created_channels_count"
+CHANNEL_GROUP_CUSTOM = "channel_group_custom"
+CHANNEL_GROUP_ORDER = "channel_group_order"
 
 
 @dataclass(frozen=True)
@@ -44,6 +46,14 @@ FEATURE_GATES: dict[str, FeatureGate] = {
     ),
     M3U_AUTO_CREATED_CHANNELS_COUNT: FeatureGate(
         since=(0, 35), what="Counting the channels Dispatcharr auto-created from an M3U account",
+    ),
+    # bead 7bn6e: claim-custom / unclaim-custom on channel groups.
+    CHANNEL_GROUP_CUSTOM: FeatureGate(
+        since=(0, 33), what="Keeping a channel group on M3U refresh (custom groups)",
+    ),
+    # bead cajrr: POST /api/channels/groups/reorder/ and the sort_order field.
+    CHANNEL_GROUP_ORDER: FeatureGate(
+        since=(0, 35), what="Saving the channel group order",
     ),
 }
 

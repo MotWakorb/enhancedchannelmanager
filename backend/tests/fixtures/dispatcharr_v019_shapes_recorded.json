@@ -3525,6 +3525,352 @@
      }
     }
    }
+  },
+  "channel_group_custom_refresh_survival": {
+   "provenance": "live",
+   "feature_beads": [
+    "7bn6e"
+   ],
+   "note": "Recorded 2026-12-31 on a throwaway Dispatcharr 0.35.1 (compose project zz-throwaway-groups, image by the pinned digest) with a synthetic M3U served by a sibling nginx. The M3U account's stale_stream_days was set to 0 so provider cleanup ran on the next refresh. Synthetic Movies (id 4) had been claimed custom and was empty; Synthetic Weather (id 6) was an empty provider group that was not custom. Both were then dropped from the playlist and the account refreshed. Dispatcharr's celery log: \"Found 2 stale group relationships for account 2: ['Synthetic Weather', 'Synthetic Movies']\" then \"Deleted 1 orphaned groups that had no remaining associations: ['Synthetic Weather']\". The claimed empty group survived the refresh with no provider row; the unclaimed one was deleted.",
+   "exchanges": {
+    "groups_list_before_refresh": {
+     "method": "GET",
+     "path": "/api/channels/groups/",
+     "status_code": 200,
+     "body": [
+      {
+       "id": 1,
+       "name": "Default Group",
+       "sort_order": 4,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": false,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 1,
+         "enabled": true,
+         "auto_channel_sync": false,
+         "auto_sync_channel_start": null,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": false,
+         "last_seen": "2026-12-31T08:40:28.933821Z",
+         "stream_count": 0
+        }
+       ]
+      },
+      {
+       "id": 2,
+       "name": "Synthetic Sports",
+       "sort_order": 2,
+       "min_channel_number": 101.0,
+       "channel_count": 1,
+       "is_custom": true,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 2,
+         "enabled": true,
+         "auto_channel_sync": false,
+         "auto_sync_channel_start": null,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": false,
+         "last_seen": "2026-12-31T08:40:28.933821Z",
+         "stream_count": 2
+        }
+       ]
+      },
+      {
+       "id": 3,
+       "name": "Synthetic News",
+       "sort_order": 1,
+       "min_channel_number": 201.0,
+       "channel_count": 1,
+       "is_custom": true,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 3,
+         "enabled": true,
+         "auto_channel_sync": false,
+         "auto_sync_channel_start": null,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": false,
+         "last_seen": "2026-12-31T08:40:28.933821Z",
+         "stream_count": 1
+        }
+       ]
+      },
+      {
+       "id": 4,
+       "name": "Synthetic Movies",
+       "sort_order": 0,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": true,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 4,
+         "enabled": true,
+         "auto_channel_sync": false,
+         "auto_sync_channel_start": null,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": false,
+         "last_seen": "2026-12-31T08:40:28.933821Z",
+         "stream_count": 1
+        }
+       ]
+      },
+      {
+       "id": 5,
+       "name": "Zeta Custom",
+       "sort_order": 3,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": true,
+       "m3u_account_count": 0,
+       "m3u_accounts": []
+      },
+      {
+       "id": 6,
+       "name": "Synthetic Weather",
+       "sort_order": null,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": false,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 6,
+         "enabled": true,
+         "auto_channel_sync": false,
+         "auto_sync_channel_start": null,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": false,
+         "last_seen": "2026-12-31T08:40:28.933821Z",
+         "stream_count": 1
+        }
+       ]
+      }
+     ]
+    },
+    "m3u_refresh": {
+     "method": "POST",
+     "path": "/api/m3u/refresh/2/",
+     "status_code": 202,
+     "body": {
+      "success": true,
+      "message": "M3U account 2 refresh initiated."
+     }
+    },
+    "groups_list_after_refresh": {
+     "method": "GET",
+     "path": "/api/channels/groups/",
+     "status_code": 200,
+     "body": [
+      {
+       "id": 1,
+       "name": "Default Group",
+       "sort_order": 4,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": false,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 1,
+         "enabled": true,
+         "auto_channel_sync": false,
+         "auto_sync_channel_start": null,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": false,
+         "last_seen": "2026-12-31T08:41:02.892981Z",
+         "stream_count": 0
+        }
+       ]
+      },
+      {
+       "id": 2,
+       "name": "Synthetic Sports",
+       "sort_order": 2,
+       "min_channel_number": 101.0,
+       "channel_count": 1,
+       "is_custom": true,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 2,
+         "enabled": true,
+         "auto_channel_sync": false,
+         "auto_sync_channel_start": null,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": false,
+         "last_seen": "2026-12-31T08:41:02.892981Z",
+         "stream_count": 2
+        }
+       ]
+      },
+      {
+       "id": 3,
+       "name": "Synthetic News",
+       "sort_order": 1,
+       "min_channel_number": 201.0,
+       "channel_count": 1,
+       "is_custom": true,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 3,
+         "enabled": true,
+         "auto_channel_sync": false,
+         "auto_sync_channel_start": null,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": false,
+         "last_seen": "2026-12-31T08:41:02.892981Z",
+         "stream_count": 1
+        }
+       ]
+      },
+      {
+       "id": 4,
+       "name": "Synthetic Movies",
+       "sort_order": 0,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": true,
+       "m3u_account_count": 0,
+       "m3u_accounts": []
+      },
+      {
+       "id": 5,
+       "name": "Zeta Custom",
+       "sort_order": 3,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": true,
+       "m3u_account_count": 0,
+       "m3u_accounts": []
+      }
+     ]
+    }
+   }
+  },
+  "channel_group_order_xc_categories": {
+   "provenance": "live",
+   "feature_beads": [
+    "cajrr"
+   ],
+   "note": "Recorded 2026-12-31 on a throwaway Dispatcharr 0.35.1 (compose project zz-throwaway-groups, image by the pinned digest), driven through ECM's own POST /api/channel-groups/order and /order/reset routes with the real DispatcharrClient. A synthetic Xtream Codes user (made-up credentials, not recorded) read get_live_categories after each step; the query's credentials are left out of 'path'. Only groups with visible channels are categories: Synthetic Sports (id 2, lowest channel 101) and Synthetic News (id 3, lowest channel 201). ECM's request bodies were [2, 3] then [3, 2]; ecm_order is the complete list ECM sent. The reload read came from a fresh request after the second save. After the reset no group had a rank and the categories followed the lowest channel number.",
+   "exchanges": {
+    "xc_categories_before": {
+     "method": "GET",
+     "path": "/player_api.php?action=get_live_categories",
+     "status_code": 200,
+     "body": [
+      {
+       "category_id": "3",
+       "category_name": "Synthetic News",
+       "parent_id": 0
+      },
+      {
+       "category_id": "2",
+       "category_name": "Synthetic Sports",
+       "parent_id": 0
+      }
+     ]
+    },
+    "xc_categories_after_sports_first": {
+     "method": "GET",
+     "path": "/player_api.php?action=get_live_categories",
+     "status_code": 200,
+     "body": [
+      {
+       "category_id": "2",
+       "category_name": "Synthetic Sports",
+       "parent_id": 0
+      },
+      {
+       "category_id": "3",
+       "category_name": "Synthetic News",
+       "parent_id": 0
+      }
+     ],
+     "ecm_order": [
+      4,
+      2,
+      3,
+      5,
+      1
+     ]
+    },
+    "xc_categories_after_news_first": {
+     "method": "GET",
+     "path": "/player_api.php?action=get_live_categories",
+     "status_code": 200,
+     "body": [
+      {
+       "category_id": "3",
+       "category_name": "Synthetic News",
+       "parent_id": 0
+      },
+      {
+       "category_id": "2",
+       "category_name": "Synthetic Sports",
+       "parent_id": 0
+      }
+     ],
+     "ecm_order": [
+      4,
+      3,
+      2,
+      5,
+      1
+     ]
+    },
+    "xc_categories_reload_after_news_first": {
+     "method": "GET",
+     "path": "/player_api.php?action=get_live_categories",
+     "status_code": 200,
+     "body": [
+      {
+       "category_id": "3",
+       "category_name": "Synthetic News",
+       "parent_id": 0
+      },
+      {
+       "category_id": "2",
+       "category_name": "Synthetic Sports",
+       "parent_id": 0
+      }
+     ]
+    },
+    "xc_categories_after_reset": {
+     "method": "GET",
+     "path": "/player_api.php?action=get_live_categories",
+     "status_code": 200,
+     "body": [
+      {
+       "category_id": "2",
+       "category_name": "Synthetic Sports",
+       "parent_id": 0
+      },
+      {
+       "category_id": "3",
+       "category_name": "Synthetic News",
+       "parent_id": 0
+      }
+     ]
+    }
+   }
   }
  }
 }

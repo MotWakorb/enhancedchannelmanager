@@ -58,8 +58,9 @@ export const MCP_TOOL_CATEGORIES: McpToolCategory[] = [
   {
     category: 'Groups',
     icon: 'folder',
-    desc: 'CRUD, hidden, orphaned, auto-created',
+    desc: 'CRUD, hidden, orphaned, auto-created, kept on M3U refresh, order',
     tools: [
+      { name: 'claim_custom_channel_group', desc: 'Keep a channel group on every M3U refresh, even when it is empty.' },
       { name: 'create_channel_group', desc: 'Create a new channel group.' },
       { name: 'delete_channel_group', desc: 'Delete a channel group, optionally deleting all its channels with it.' },
       { name: 'delete_orphaned_groups', desc: 'Delete orphaned channel groups (groups with no channels assigned).' },
@@ -70,6 +71,9 @@ export const MCP_TOOL_CATEGORIES: McpToolCategory[] = [
       { name: 'get_stream_warning_exclusions', desc: 'List the channel groups the channels-without-streams warning skips.' },
       { name: 'list_channel_groups', desc: 'List all channel groups with their channel counts.' },
       { name: 'rename_channel_group', desc: 'Rename a channel group. Only the name can change.' },
+      { name: 'reorder_channel_groups', desc: 'Save the channel group order (the category order IPTV apps show). Groups not listed keep their places. Asks for confirmation.' },
+      { name: 'reset_channel_group_order', desc: 'Clear the saved group order; groups follow their lowest channel number. Asks for confirmation.' },
+      { name: 'release_custom_channel_group', desc: 'Stop keeping an empty channel group on M3U refresh. Refused, naming them, while it has channels.' },
       { name: 'update_stream_warning_exclusions', desc: 'Add or remove groups the channels-without-streams warning skips.' },
     ],
   },

@@ -534,6 +534,31 @@ ENDPOINTS: dict[str, Endpoint] = {
         # bead hjtln.11: the route deletes the channels behind its own guard.
         query_params=frozenset({"delete_channels"}),
     ),
+    # bead 7bn6e: claim or release a group's custom mark (kept on M3U
+    # refresh). Neither route takes a body field.
+    "groups_claim_custom": Endpoint(
+        name="groups_claim_custom",
+        method="POST",
+        path="/api/channel-groups/{group_id}/claim-custom",
+    ),
+    "groups_release_custom": Endpoint(
+        name="groups_release_custom",
+        method="POST",
+        path="/api/channel-groups/{group_id}/release-custom",
+    ),
+    # bead cajrr: save or reset the channel group order. The order route
+    # accepts only group_ids; reset accepts no field.
+    "groups_order": Endpoint(
+        name="groups_order",
+        method="POST",
+        path="/api/channel-groups/order",
+        request_fields=frozenset({"group_ids"}),
+    ),
+    "groups_order_reset": Endpoint(
+        name="groups_order_reset",
+        method="POST",
+        path="/api/channel-groups/order/reset",
+    ),
     "groups_orphaned": Endpoint(
         name="groups_orphaned",
         method="GET",

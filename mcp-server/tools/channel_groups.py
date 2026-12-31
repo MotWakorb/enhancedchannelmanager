@@ -126,6 +126,101 @@ def register(mcp: FastMCP):
             return f"Error renaming channel group {group_id}: {e}"
 
     @mcp.tool()
+    async def claim_custom_channel_group(group_id: int) -> str:
+        """Mark a channel group custom, so an M3U refresh never removes it.
+
+        EFFECT: Dispatcharr keeps the group on every M3U refresh, even when it
+        is empty or its provider stops sending it ("Kept on M3U refresh" in
+        ECM). Every group a channel is saved into is already custom. Needs
+        Dispatcharr 0.33 or later; ECM refuses with the reason otherwise.
+
+        Args:
+            group_id: The channel group ID (from list_channel_groups)
+        """
+        try:
+            client = get_ecm_client()
+            result = await client.call_endpoint(
+                ENDPOINTS["groups_claim_custom"], path_args={"group_id": group_id},
+            )
+            name = result.get("name", group_id) if isinstance(result, dict) else group_id
+            return f"Channel group {name} (id={group_id}) is custom: kept on M3U refresh."
+        except Exception as e:
+            logger.error("[MCP] claim_custom_channel_group failed: %s", e)
+            return f"Error claiming channel group {group_id} as custom: {e}"
+
+    @mcp.tool()
+    async def release_custom_channel_group(group_id: int) -> str:
+        """Release a channel group's custom mark, so provider cleanup may remove it.
+
+        EFFECT: only an EMPTY group can be released. Released, a group no M3U
+        provider sends any more can be removed by the next M3U refresh. When the
+        group still has channels, ECM refuses and names them (the first ten,
+        with the total). Needs Dispatcharr 0.33 or later.
+
+        Args:
+            group_id: The channel group ID (from list_channel_groups)
+        """
+        try:
+            client = get_ecm_client()
+            result = await client.call_endpoint(
+                ENDPOINTS["groups_release_custom"], path_args={"group_id": group_id},
+            )
+            name = result.get("name", group_id) if isinstance(result, dict) else group_id
+            return (
+                f"Channel group {name} (id={group_id}) released: it is no longer kept "
+                "on M3U refresh."
+            )
+        except Exception as e:
+            logger.error("[MCP] release_custom_channel_group failed: %s", e)
+            return f"Error releasing channel group {group_id}: {e}"
+
+    @mcp.tool()
+    async def reorder_channel_groups(group_ids: list[int]) -> str:
+        """Save the channel group order: the category order IPTV apps show.
+
+        EFFECT: the groups listed take, in the order given, the places they
+        hold now; every other group (hidden and empty ones included) keeps its
+        place. ECM sends Dispatcharr the complete order. Listing every group
+        sets the whole order. Needs Dispatcharr 0.35 or later. To clear the
+        order, use reset_channel_group_order.
+
+        Args:
+            group_ids: Channel group IDs (from list_channel_groups), in their new order
+        """
+        if not group_ids:
+            return (
+                "Error: give at least one group id. To clear the order of every "
+                "group, use reset_channel_group_order."
+            )
+        try:
+            client = get_ecm_client()
+            result = await client.call_endpoint(ENDPOINTS["groups_order"], body={"group_ids": group_ids})
+            order = result.get("group_ids", []) if isinstance(result, dict) else []
+            return (
+                f"Saved the order of {len(order)} channel groups: "
+                f"{', '.join(str(g) for g in order)}."
+            )
+        except Exception as e:
+            logger.error("[MCP] reorder_channel_groups failed: %s", e)
+            return f"Error saving the channel group order: {e}"
+
+    @mcp.tool()
+    async def reset_channel_group_order() -> str:
+        """Reset the channel group order for every group.
+
+        EFFECT: no group keeps a saved place; groups then follow their
+        lowest channel number, in ECM and in the category list IPTV apps
+        show. Needs Dispatcharr 0.35 or later.
+        """
+        try:
+            client = get_ecm_client()
+            await client.call_endpoint(ENDPOINTS["groups_order_reset"])
+            return "Reset the channel group order: groups now follow their lowest channel number."
+        except Exception as e:
+            logger.error("[MCP] reset_channel_group_order failed: %s", e)
+            return f"Error resetting the channel group order: {e}"
+
+    @mcp.tool()
     async def get_orphaned_groups() -> str:
         """List channel groups that exist in Dispatcharr but have no channels assigned in ECM."""
         try:
