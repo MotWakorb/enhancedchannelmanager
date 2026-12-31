@@ -562,7 +562,7 @@ If running ECM locally, use `localhost` as your host. If the MCP container is on
 | `list_task_schedules` | List schedules for a task |
 | `create_task_schedule` | Create a schedule for a task (interval / daily / weekly / biweekly / monthly) |
 | `delete_task_schedule` | Delete a schedule |
-| **Stats (14)** | |
+| **Stats (16)** | |
 | `get_channel_stats` | Channel viewing stats and active viewers |
 | `get_top_watched` | Most-watched channels by viewing time |
 | `get_bandwidth` | Bandwidth usage (today, week, month, all-time) |
@@ -576,6 +576,8 @@ If running ECM locally, use `localhost` as your host. If the MCP container is on
 | `get_user_channel_breakdown` | Per-channel watch-time breakdown for a specific user |
 | `get_provider_stats` | Per-provider statistics |
 | `get_activity` | Recent system activity (channel start/stop, buffering, client connections) |
+| `switch_to_next_stream` | Switch a playing channel to its next stream; every viewer switches at once (journaled) |
+| `switch_to_stream` | Switch a playing channel to one of its own streams; every viewer switches at once (journaled) |
 | `compute_stream_sort` | Compute optimal stream sort order (resolution, bitrate, video codec, etc.) |
 | **System (10)** | |
 | `get_settings` | ECM settings overview |

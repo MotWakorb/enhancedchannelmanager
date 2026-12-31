@@ -1041,6 +1041,20 @@ ENDPOINTS: dict[str, Endpoint] = {
         method="GET",
         path="/api/stats/channels",
     ),
+    # bead hg8sd: live stream control. ``channel_id`` is the integer channel
+    # id; switch-stream takes ``stream_id`` only (the route refuses ``url``
+    # and every other field by name).
+    "stats_next_stream": Endpoint(
+        name="stats_next_stream",
+        method="POST",
+        path="/api/stats/channels/{channel_id}/next-stream",
+    ),
+    "stats_switch_stream": Endpoint(
+        name="stats_switch_stream",
+        method="POST",
+        path="/api/stats/channels/{channel_id}/switch-stream",
+        request_fields=frozenset({"stream_id"}),
+    ),
     "stats_top_watched": Endpoint(
         name="stats_top_watched",
         method="GET",

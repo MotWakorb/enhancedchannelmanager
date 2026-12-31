@@ -96,6 +96,76 @@ def register(mcp: FastMCP):
             logger.error("[MCP] get_channel_stats failed: %s", e)
             return f"Error getting channel stats: {e}"
 
+    def _stream_switch_result(result) -> str:
+        if not isinstance(result, dict):
+            return "Stream switch confirmed."
+        return (
+            f"Stream switch {result.get('status', 'confirmed')}: channel {result.get('channel_id')} "
+            f"is now playing stream {result.get('active_stream_id')} "
+            f"(was stream {result.get('previous_stream_id')})."
+        )
+
+    @mcp.tool()
+    async def switch_to_next_stream(channel_id: int) -> str:
+        """Switch a channel that is playing right now to its next assigned stream.
+
+        EFFECT: every viewer of the channel immediately starts watching the
+        next stream in the channel's stream order (wrapping to the first). The
+        picture may stall for a moment while it switches. Nothing is saved: the
+        channel's stream list and order are unchanged, and the next channel
+        start uses the first stream again. Journaled, attributed to MCP.
+
+        The channel must be playing and have more than one stream. The result
+        is read back from the live channel: "confirmed", or an error saying the
+        switch failed (502) or was not confirmed (504). It is never retried.
+
+        Args:
+            channel_id: The integer channel ID (as in list_channels), not the
+                proxy UUID.
+        """
+        try:
+            client = get_ecm_client()
+            result = await client.call_endpoint(
+                ENDPOINTS["stats_next_stream"], path_args={"channel_id": channel_id}, timeout=60,
+            )
+            return _stream_switch_result(result)
+        except Exception as e:
+            logger.error("[MCP] switch_to_next_stream failed: %s", e)
+            return f"Error switching channel {channel_id} to its next stream: {e}"
+
+    @mcp.tool()
+    async def switch_to_stream(channel_id: int, stream_id: int) -> str:
+        """Switch a channel that is playing right now to one of its own streams.
+
+        EFFECT: every viewer of the channel immediately starts watching
+        stream_id instead. The picture may stall for a moment while it
+        switches. Nothing is saved: the channel's stream list and order are
+        unchanged. Journaled, attributed to MCP.
+
+        stream_id must be one of the channel's assigned streams (see
+        get_streams_for_channel); ECM refuses any other stream, and there is
+        no way to play an arbitrary URL. The result is read back from the live
+        channel: "confirmed", or an error saying the switch failed (502) or was
+        not confirmed (504). It is never retried.
+
+        Args:
+            channel_id: The integer channel ID (as in list_channels), not the
+                proxy UUID.
+            stream_id: The ID of a stream assigned to that channel.
+        """
+        try:
+            client = get_ecm_client()
+            result = await client.call_endpoint(
+                ENDPOINTS["stats_switch_stream"],
+                path_args={"channel_id": channel_id},
+                body={"stream_id": stream_id},
+                timeout=60,
+            )
+            return _stream_switch_result(result)
+        except Exception as e:
+            logger.error("[MCP] switch_to_stream failed: %s", e)
+            return f"Error switching channel {channel_id} to stream {stream_id}: {e}"
+
     @mcp.tool()
     async def get_top_watched(limit: int = 10) -> str:
         """Get the most-watched channels ranked by total viewing time.

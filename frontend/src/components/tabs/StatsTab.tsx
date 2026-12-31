@@ -28,6 +28,7 @@ import { ProvidersPanel } from './ProvidersPanel';
 import { ProviderStreamUsagePanel } from './ProviderStreamUsagePanel';
 import { AttributionBadge } from '../AttributionBadge';
 import { ChannelStatsDetailModal } from '../ChannelStatsDetailModal';
+import { ChannelStreamControls } from './ChannelStreamControls';
 import type { Viewer } from '../../types';
 import './StatsTab.css';
 import { RouteHeaderSlot } from '../RouteHeaderSlots';
@@ -248,7 +249,8 @@ function formatProgramTime(date: Date): string {
 interface StatsTabProps {
   /**
    * Stopping a channel or disconnecting a viewer ends playback for whoever is
-   * watching, so both are admin-only (bead vrjwg). False for a signed-in
+   * watching, so both are admin-only (bead vrjwg), and so is switching a
+   * playing channel's stream (bead hg8sd). False for a signed-in
    * non-administrator.
    */
   canStopPlayback?: boolean;
@@ -286,7 +288,7 @@ export function StatsTab({ canStopPlayback = true }: StatsTabProps = {}) {
   // the channel logo (#1); the URL is resolved via channelLogoMap (logo_id -> url),
   // plus tvg_id/epg_data_id so the Currently Showing row can join the active
   // stream (keyed by UUID only) to its EPG guide programs.
-  const channelNameMap = useRef<Map<string, { id: number; name: string; number: number | null; logo_id: number | null; tvg_id: string | null; epg_data_id: number | null }>>(new Map());
+  const channelNameMap = useRef<Map<string, { id: number; name: string; number: number | null; logo_id: number | null; tvg_id: string | null; epg_data_id: number | null; streams: number[] }>>(new Map());
   const channelLogoMap = useRef<Map<number, string>>(new Map());
   const streamProfileMap = useRef<Map<string, string>>(new Map());
 
@@ -315,7 +317,7 @@ export function StatsTab({ canStopPlayback = true }: StatsTabProps = {}) {
     const startTime = Date.now();
 
     try {
-      const map = new Map<string, { id: number; name: string; number: number | null; logo_id: number | null; tvg_id: string | null; epg_data_id: number | null }>();
+      const map = new Map<string, { id: number; name: string; number: number | null; logo_id: number | null; tvg_id: string | null; epg_data_id: number | null; streams: number[] }>();
       let page = 1;
       let hasMore = true;
       const pageSize = 500;
@@ -324,7 +326,7 @@ export function StatsTab({ canStopPlayback = true }: StatsTabProps = {}) {
         const result = await api.getChannels({ page, pageSize });
         for (const ch of result.results || []) {
           if (ch.uuid) {
-            map.set(ch.uuid, { id: ch.id, name: ch.name, number: ch.channel_number, logo_id: ch.logo_id, tvg_id: ch.tvg_id, epg_data_id: ch.epg_data_id });
+            map.set(ch.uuid, { id: ch.id, name: ch.name, number: ch.channel_number, logo_id: ch.logo_id, tvg_id: ch.tvg_id, epg_data_id: ch.epg_data_id, streams: ch.streams ?? [] });
           }
         }
         hasMore = result.next !== null;
@@ -1230,6 +1232,13 @@ export function StatsTab({ canStopPlayback = true }: StatsTabProps = {}) {
                         {expandedChannels.has(channel.channel_id) ? 'expand_less' : 'expand_more'}
                       </span>
                     </button>
+                    <ChannelStreamControls
+                      channelId={lookupData?.id ?? null}
+                      assignedStreamIds={lookupData?.streams ?? []}
+                      activeStreamId={channel.stream_id ?? null}
+                      canSwitch={canStopPlayback}
+                      onSwitched={() => fetchData(false)}
+                    />
                     <button
                       className="stop-btn"
                       onClick={() => handleStopChannel(channel.channel_id)}

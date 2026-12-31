@@ -145,6 +145,11 @@ MCP_ALLOWED_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("GET", "/api/stats/bandwidth"),
     ("GET", "/api/stats/channel-bandwidth"),
     ("GET", "/api/stats/channels"),
+    # bead hg8sd (Policy: full MCP access for live stream control). Switching a
+    # playing channel's stream; the route refuses ``url`` and every field but
+    # ``stream_id`` by name for every caller, the sidecar included.
+    ("POST", "/api/stats/channels/{channel_id}/next-stream"),
+    ("POST", "/api/stats/channels/{channel_id}/switch-stream"),
     ("GET", "/api/stats/popularity/channel/{channel_id}"),
     ("GET", "/api/stats/popularity/rankings"),
     ("GET", "/api/stats/popularity/trending"),

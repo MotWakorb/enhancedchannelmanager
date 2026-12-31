@@ -2550,6 +2550,35 @@ export async function getSystemEvents(params?: {
 }
 
 /**
+ * Outcome of a live stream switch (bead hg8sd), read back from the playing
+ * channel. A 502 (`failed`) or 504 (`unconfirmed`) arrives as an HttpError
+ * whose `detail` has this same shape.
+ */
+export interface StreamSwitchResult {
+  status: 'confirmed' | 'failed' | 'unconfirmed';
+  channel_id: number;
+  stream_id: number | null;
+  previous_stream_id: number | null;
+  active_stream_id: number | null;
+  message: string;
+}
+
+/** Switch a playing channel to its next assigned stream. `channelId` is the integer id. */
+export async function switchToNextStream(channelId: number): Promise<StreamSwitchResult> {
+  return fetchJson(`${API_BASE}/stats/channels/${channelId}/next-stream`, {
+    method: 'POST',
+  });
+}
+
+/** Switch a playing channel to one of its assigned streams. */
+export async function switchToStream(channelId: number, streamId: number): Promise<StreamSwitchResult> {
+  return fetchJson(`${API_BASE}/stats/channels/${channelId}/switch-stream`, {
+    method: 'POST',
+    body: JSON.stringify({ stream_id: streamId }),
+  });
+}
+
+/**
  * Stop a channel and release all associated resources.
  */
 export async function stopChannel(channelId: number | string): Promise<{ success: boolean }> {

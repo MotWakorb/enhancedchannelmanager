@@ -739,8 +739,18 @@ _INSTALL_WIDE_WRITES_5K016 = {
     ("PATCH", "/api/notifications/mark-all-read"),
 }
 
+# bead hg8sd: switching a playing channel's stream. Admin-only with a named
+# refusal, and the MCP switch_to_next_stream / switch_to_stream tools call both
+# routes (Policy: full MCP access for live stream control). The routes refuse
+# every request field but stream_id by name, for every caller.
+_LIVE_STREAM_CONTROL = {
+    ("POST", "/api/stats/channels/{channel_id}/next-stream"),
+    ("POST", "/api/stats/channels/{channel_id}/switch-stream"),
+}
+
 MCP_ADMITTED: frozenset = frozenset(
     _CHANNEL_AUTOMATION
+    | _LIVE_STREAM_CONTROL
     | _EVENT_SYNC_CONFIGURATION
     | _INSTALL_WIDE_WRITES
     | _INSTALL_WIDE_WRITES_5K016

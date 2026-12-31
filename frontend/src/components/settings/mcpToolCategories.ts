@@ -240,7 +240,7 @@ export const MCP_TOOL_CATEGORIES: McpToolCategory[] = [
   {
     category: 'Stats',
     icon: 'analytics',
-    desc: 'Top watched, bandwidth, popularity, viewers',
+    desc: 'Top watched, bandwidth, popularity, viewers, live stream switching',
     tools: [
       { name: 'get_activity', desc: 'Get recent system activity events (channel start/stop, buffering, client connections).' },
       { name: 'get_bandwidth', desc: 'Get current bandwidth usage statistics across all channels.' },
@@ -255,6 +255,8 @@ export const MCP_TOOL_CATEGORIES: McpToolCategory[] = [
       { name: 'get_user_channel_breakdown', desc: 'Get a per-channel watch-time breakdown for one user.' },
       { name: 'get_user_watch_time', desc: 'Get per-user watch-time totals.' },
       { name: 'get_watch_history', desc: 'Get recent channel watch history with optional filters.' },
+      { name: 'switch_to_next_stream', desc: 'Switch a playing channel to its next stream. Every viewer of it switches at once.' },
+      { name: 'switch_to_stream', desc: 'Switch a playing channel to one of its own streams. Every viewer of it switches at once.' },
     ],
   },
   {

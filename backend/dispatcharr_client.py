@@ -754,6 +754,15 @@ def validate_stop_identifier(identifier: int | str) -> str:
     return identifier
 
 
+def _json_object_or_empty(response: httpx.Response) -> dict:
+    """The response's JSON object, or ``{}`` when it has none (bead hg8sd)."""
+    try:
+        body = response.json()
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
 # ---------------------------------------------------------------------------
 # Dispatcharr version advisory (ADR-014 option c, bead ax0kf)
 #
@@ -3547,6 +3556,35 @@ class DispatcharrClient:
         response = await self._request("POST", f"/proxy/ts/stop_client/{channel_id}")
         response.raise_for_status()
         return response.json() if response.content else {"success": True}
+
+    # bead hg8sd: live stream control. Both return ``(status_code, body)``
+    # instead of raising on a non-2xx answer, because the status IS the
+    # outcome: 0.35.1 answers 502 when the owning worker reported a failed
+    # switch and 504 when it never answered (apps/proxy/live_proxy/views.py,
+    # change_stream and next_stream). A transport error still raises; the
+    # caller reads the channel back to learn what happened. The bodies carry
+    # the stream URL (``url`` / ``new_url``), which can embed provider
+    # credentials: callers must not pass them on.
+
+    async def next_stream(self, channel_uuid: str) -> tuple[int, dict]:
+        """Switch a playing channel to the next stream assigned to it."""
+        channel_uuid = validate_stop_identifier(channel_uuid)
+        response = await self._request("POST", f"/proxy/ts/next_stream/{channel_uuid}")
+        return response.status_code, _json_object_or_empty(response)
+
+    async def change_stream(self, channel_uuid: str, stream_id: int) -> tuple[int, dict]:
+        """Switch a playing channel to ``stream_id``.
+
+        Sends ``stream_id`` and nothing else. Upstream also accepts a bare
+        ``url`` (and plays it), which ECM never forwards.
+        """
+        channel_uuid = validate_stop_identifier(channel_uuid)
+        if isinstance(stream_id, bool) or not isinstance(stream_id, int) or stream_id <= 0:
+            raise ValueError("stream_id must be a positive integer")
+        response = await self._request(
+            "POST", f"/proxy/ts/change_stream/{channel_uuid}", json={"stream_id": stream_id},
+        )
+        return response.status_code, _json_object_or_empty(response)
 
     # -------------------------------------------------------------------------
     # DBAS Restore — User Agents / Core Settings / DVR Rules / Comskip
