@@ -1200,7 +1200,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "72ae6b8047ebe64aee163a505946fd1b7de4c21868125048d90f459d917b3d2d",
+      "sha256": "ba6eddc3c984a5148b471364e8726d1b29dcae85205f2ba5c340dacb74cadd2a",
       "type": "file"
     },
     {
@@ -1374,7 +1374,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "d7e005959c8a4c7ef85c57b5e881e5664732905bd767a5b3a5e5125f79295400",
+      "sha256": "e040060584f343e184b6a2e82bc4ae167b35776590cc0e7005057a5ebf734c6b",
       "type": "file"
     },
     {
@@ -2130,7 +2130,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "2f4834d59389c2c0e208ba17890c0f312fe8aaea2cdd629fbaff5c929e2040ff",
+      "sha256": "65a18d76c0168830e6428e0d18ef216482506540b0de9a5db55197931c32b6ae",
       "type": "file"
     },
     {
@@ -13945,5 +13945,21 @@
     "previous_manifest_sha256": "11c4589338d40432e00d00117bb11cc32aab2c9c29d979a6d81bd99ba25ad2b9",
     "scope": "Bead board publish step and PR-blocking repository-wide scan (beads c0tw8, 103my, f4ohc; base 13f5a765a, the 0.19.0-0002 merge). The new board publish and scan scripts, their allow-list and reviewed baseline, the Release Cut Gate and Backend Tests workflow steps, their tests and docs are under scripts, .github, backend/tests, docs and the repository root, none of which is inventoried. Inventoried source changes are the version touchpoints listed in changed_files (backend/main.py, backend/routers/backup.py and frontend/package.json), which move to 0.19.0-0003. No inventoried file is added or removed, and no adaptation note changes. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
     "version": "0.19.0-0003"
+  },
+  "codeql_full_pr_analysis_and_harness_pin": {
+    "added_files": [],
+    "base_commit": "ae43f1b13de7d1788bfcc9c396a2a492fea9675d",
+    "beads": [
+      "enhancedchannelmanager-j14yr",
+      "enhancedchannelmanager-h7xxj.3"
+    ],
+    "changed_files": {
+      "backend/main.py": "72ae6b8047ebe64aee163a505946fd1b7de4c21868125048d90f459d917b3d2d",
+      "backend/routers/backup.py": "d7e005959c8a4c7ef85c57b5e881e5664732905bd767a5b3a5e5125f79295400",
+      "frontend/package.json": "2f4834d59389c2c0e208ba17890c0f312fe8aaea2cdd629fbaff5c929e2040ff"
+    },
+    "previous_manifest_sha256": "99c5df6450b3659d880525f5cee988fdf003a4eef8df8eaf6344425a707de725",
+    "scope": "Full CodeQL analysis on pull requests with a fail-closed delta-zero gate and a post-merge dev check, and the throwaway Dispatcharr test harness pinned to 0.35.1 with recorded v0.19.0 fixtures (beads j14yr, h7xxj.3; base ae43f1b13, the 0.19.0-0003 merge). The workflow change, the new gate script, the harness compose files and helper, their fixtures, tests and docs are under .github, scripts, tests, backend/tests and docs, none of which is inventoried. Inventoried source changes are the version touchpoints listed in changed_files (backend/main.py, backend/routers/backup.py and frontend/package.json), which move to 0.19.0-0004. No inventoried file is added or removed, and no adaptation note changes. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
+    "version": "0.19.0-0004"
   }
 }

@@ -628,10 +628,62 @@ NON_ADMIN_LOGIN_NOTICE_SYNC_EXCLUSION_ROLLBACK_REFUSAL_AND_LOCKED_STREAM_PROFILE
 )
 
 
+CODEQL_FULL_PR_ANALYSIS_AND_HARNESS_PIN_CHANGED_FILES = frozenset(
+    VERSION_TOUCHPOINTS
+)
+
+
+def _before_codeql_full_pr_analysis_and_harness_pin(manifest):
+    key = "codeql_full_pr_analysis_and_harness_pin"
+    update = manifest[key]
+    assert update["base_commit"] == "ae43f1b13de7d1788bfcc9c396a2a492fea9675d"
+    assert update["beads"] == [
+        "enhancedchannelmanager-j14yr",
+        "enhancedchannelmanager-h7xxj.3",
+    ]
+    assert update["version"] == "0.19.0-0004"
+    assert update["previous_manifest_sha256"] == (
+        "99c5df6450b3659d880525f5cee988fdf003a4eef8df8eaf6344425a707de725"
+    )
+    assert update["added_files"] == []
+    assert "changed_adaptation_reasons" not in update
+    assert (
+        set(update["changed_files"])
+        == CODEQL_FULL_PR_ANALYSIS_AND_HARNESS_PIN_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1311
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_codeql_full_pr_analysis_and_harness_pin_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_codeql_full_pr_analysis_and_harness_pin(manifest)
+    result = verifier.verify(ROOT, manifest)
+    key = "codeql_full_pr_analysis_and_harness_pin"
+    assert result[key] == manifest[key]
+
+
 BOARD_PUBLISH_SCAN_AND_PR_SCAN_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_board_publish_scan_and_pr_scan(manifest):
+    manifest = _before_codeql_full_pr_analysis_and_harness_pin(manifest)
     key = "board_publish_scan_and_pr_scan"
     update = manifest[key]
     assert update["base_commit"] == "13f5a765a3fb82fdc61f2f4c610b50460be52379"
