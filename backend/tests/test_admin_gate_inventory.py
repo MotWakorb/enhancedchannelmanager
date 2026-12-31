@@ -750,9 +750,18 @@ _LIVE_STREAM_CONTROL = {
     ("POST", "/api/stats/channels/{channel_id}/switch-stream"),
 }
 
+# bead p85z2: an M3U account's stream identity fields (hash_key). Admin-only
+# with a named refusal; the MCP set_m3u_account_hash_key tool calls it
+# (Policy: MCP has full access to it). The route refuses every field but hash_key by
+# name, for every caller, so it cannot reach the account's credentials.
+_M3U_STREAM_IDENTITY = {
+    ("PUT", "/api/m3u/accounts/{account_id}/hash-key"),
+}
+
 MCP_ADMITTED: frozenset = frozenset(
     _CHANNEL_AUTOMATION
     | _LIVE_STREAM_CONTROL
+    | _M3U_STREAM_IDENTITY
     | _EVENT_SYNC_CONFIGURATION
     | _INSTALL_WIDE_WRITES
     | _INSTALL_WIDE_WRITES_5K016

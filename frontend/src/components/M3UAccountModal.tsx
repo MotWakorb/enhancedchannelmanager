@@ -13,6 +13,29 @@ import './M3UAccountModal.css';
 // What the backend shows in place of a credential in a URL (obfuscate.REDACTED).
 const REDACTION_MASK = '***REDACTED***';
 
+// The stream identity fields Dispatcharr knows, in display order (bead p85z2).
+const HASH_KEY_FIELD_LABELS: Record<string, string> = {
+  name: 'Name',
+  url: 'URL',
+  tvg_id: 'TVG ID',
+  m3u_id: 'M3U account (keeps streams distinct from other accounts)',
+  group: 'Group',
+};
+const HASH_KEY_FIELDS = Object.keys(HASH_KEY_FIELD_LABELS);
+
+/** The known fields a stored hash key names, in display order. */
+function hashKeyFields(raw: string | null | undefined): string[] {
+  const named = new Set((raw ?? '').split(',').map((f) => f.trim()).filter(Boolean));
+  return HASH_KEY_FIELDS.filter((f) => named.has(f));
+}
+
+/** Whether two hash keys name the same field set (order does not matter to Dispatcharr). */
+function sameHashKey(a: string | null, b: string | null | undefined): boolean {
+  const left = hashKeyFields(a);
+  const right = hashKeyFields(b);
+  return left.length === right.length && left.every((f, i) => f === right[i]);
+}
+
 // UI-only account type that includes HDHR (which gets converted to STD for API)
 type UIAccountType = M3UAccountType | 'HDHR';
 
@@ -72,6 +95,15 @@ export const M3UAccountModal = memo(function M3UAccountModal({
   const [autoEnableSeries, setAutoEnableSeries] = useState(false);
   const [isActive, setIsActive] = useState(true);
 
+  // Stream identity fields (bead p85z2). null options = not read (yet or at all).
+  const [hashKeyOptions, setHashKeyOptions] = useState<api.M3UAccountOptions['hash_key'] | null>(null);
+  const [hashKeyOptionsFailed, setHashKeyOptionsFailed] = useState(false);
+  const [useGlobalHashKey, setUseGlobalHashKey] = useState(true);
+  const [hashKeySelection, setHashKeySelection] = useState<string[]>([]);
+  // Set when a save would change an existing account's fields: the modal then
+  // asks for confirmation, stating the rehash and its effect, before saving.
+  const [confirmingRehash, setConfirmingRehash] = useState(false);
+
   // File upload state
   const [uploadedFileName, setUploadedFileName] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -103,6 +135,8 @@ export const M3UAccountModal = memo(function M3UAccountModal({
         setAutoEnableVod(account.auto_enable_new_groups_vod);
         setAutoEnableSeries(account.auto_enable_new_groups_series);
         setIsActive(account.is_active);
+        setUseGlobalHashKey(!account.hash_key);
+        setHashKeySelection(hashKeyFields(account.hash_key));
 
         // Detect if this is an HD Homerun account (STD with lineup.m3u URL).
         // Deliberately the narrow lineup test, not `isHDHomerunUrl` — HD
@@ -137,11 +171,54 @@ export const M3UAccountModal = memo(function M3UAccountModal({
         setAutoEnableVod(false);
         setAutoEnableSeries(false);
         setIsActive(true);
+        setUseGlobalHashKey(true);
+        setHashKeySelection([]);
       }
+      setConfirmingRehash(false);
       clearError();
       setServerGroupDropdownOpen(false);
     }
   }, [isOpen, account, clearError]);
+
+  // What this Dispatcharr supports for stream identity fields (bead p85z2).
+  // Read once per open; a failure leaves the control disabled with the reason.
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    setHashKeyOptionsFailed(false);
+    (async () => {
+      try {
+        const options = await api.getM3UAccountOptions();
+        if (!cancelled) setHashKeyOptions(options?.hash_key ?? null);
+        if (!cancelled && !options?.hash_key) setHashKeyOptionsFailed(true);
+      } catch (err) {
+        logger.warn('Could not read M3U account options:', err);
+        if (!cancelled) {
+          setHashKeyOptions(null);
+          setHashKeyOptionsFailed(true);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
+
+  const hashKeySupported = hashKeyOptions?.supported === true;
+  const hashKeyDisabledReason = hashKeyOptionsFailed
+    ? 'ECM could not read whether this Dispatcharr supports it, so it cannot be changed here now.'
+    : hashKeyOptions && !hashKeyOptions.supported
+      ? hashKeyOptions.reason || 'This Dispatcharr does not support it.'
+      : null;
+  const wantedHashKey = useGlobalHashKey ? null : hashKeySelection.join(',');
+  const hashKeyChanged = isEdit && hashKeySupported && !sameHashKey(wantedHashKey, account?.hash_key);
+
+  const toggleHashKeyField = (field: string, checked: boolean) => {
+    setConfirmingRehash(false);
+    setHashKeySelection((current) =>
+      HASH_KEY_FIELDS.filter((f) => (f === field ? checked : current.includes(f))),
+    );
+  };
 
   // Close server group dropdown on outside click
   useEffect(() => {
@@ -226,6 +303,18 @@ export const M3UAccountModal = memo(function M3UAccountModal({
       }
     }
 
+    if (hashKeySupported && !useGlobalHashKey && hashKeySelection.length === 0) {
+      setError("Choose at least one field that identifies streams, or use Dispatcharr's global default.");
+      return;
+    }
+
+    // Changing an existing account's fields rehashes its streams: ask first.
+    if (hashKeyChanged && !confirmingRehash) {
+      clearError();
+      setConfirmingRehash(true);
+      return;
+    }
+
     await execute(async () => {
       // Convert HDHR to STD with constructed URL
       const apiAccountType: M3UAccountType = accountType === 'HDHR' ? 'STD' : accountType;
@@ -256,6 +345,12 @@ export const M3UAccountModal = memo(function M3UAccountModal({
       if (accountType === 'XC') {
         if (usernameChanged) data.username = username.trim() || null;
         if (passwordChanged) data.password = password.trim() || null;
+      }
+
+      // Sent only when it changes something: on edit a changed field set
+      // (confirmed above), on create a choice other than the global default.
+      if (hashKeySupported && (isEdit ? hashKeyChanged : wantedHashKey !== null)) {
+        data.hash_key = wantedHashKey;
       }
 
       if (isEdit) {
@@ -627,15 +722,102 @@ export const M3UAccountModal = memo(function M3UAccountModal({
             </label>
           </div>
 
+          <div className="form-group-divider" />
+
+          {/* Advanced: stream identity fields (bead p85z2) */}
+          <div className="modal-section" data-testid="m3u-hash-key-section">
+            <div className="modal-section-title">Advanced</div>
+            <div className="modal-form-group">
+              <label id="m3u-hash-key-label">Fields that identify a stream</label>
+              <div className="radio-group" role="radiogroup" aria-labelledby="m3u-hash-key-label">
+                <label className="radio-label">
+                  <input
+                    type="radio"
+                    name="hashKeyMode"
+                    checked={useGlobalHashKey}
+                    disabled={!hashKeySupported || loading}
+                    onChange={() => {
+                      setConfirmingRehash(false);
+                      setUseGlobalHashKey(true);
+                    }}
+                  />
+                  <span>
+                    Use Dispatcharr&apos;s global default
+                    {hashKeyOptions?.global_default ? ` (currently ${hashKeyOptions.global_default})` : ''}
+                  </span>
+                </label>
+                <label className="radio-label">
+                  <input
+                    type="radio"
+                    name="hashKeyMode"
+                    checked={!useGlobalHashKey}
+                    disabled={!hashKeySupported || loading}
+                    onChange={() => {
+                      setConfirmingRehash(false);
+                      setUseGlobalHashKey(false);
+                      if (hashKeySelection.length === 0) {
+                        setHashKeySelection(hashKeyFields(hashKeyOptions?.global_default));
+                      }
+                    }}
+                  />
+                  <span>Choose fields for this account</span>
+                </label>
+              </div>
+              {!useGlobalHashKey && (
+                <div className="m3u-hash-key-fields">
+                  {HASH_KEY_FIELDS.map((field) => (
+                    <label key={field} className="modal-checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={hashKeySelection.includes(field)}
+                        disabled={!hashKeySupported || loading}
+                        onChange={(e) => toggleHashKeyField(field, e.target.checked)}
+                      />
+                      <span>{HASH_KEY_FIELD_LABELS[field]}</span>
+                    </label>
+                  ))}
+                </div>
+              )}
+              {hashKeyDisabledReason ? (
+                <span className="form-hint form-hint-warning" data-testid="m3u-hash-key-unavailable">
+                  Not available: {hashKeyDisabledReason}
+                </span>
+              ) : (
+                <span className="form-hint">
+                  Streams that match on every chosen field count as the same stream. Changing this
+                  affects new refreshes only; it does not remove duplicate streams that already exist.
+                </span>
+              )}
+            </div>
+          </div>
+
+          {confirmingRehash && (
+            <div className="modal-form-group" role="alert" data-testid="m3u-rehash-confirm">
+              <span className="form-hint form-hint-warning">
+                Saving changes which fields identify this account&apos;s streams, from{' '}
+                {account?.hash_key || "Dispatcharr's global default"} to{' '}
+                {wantedHashKey || "Dispatcharr's global default"}. {hashKeyOptions?.effect}
+              </span>
+            </div>
+          )}
+
           {error && <div className="error-message">{error}</div>}
         </div>
 
         <div className="modal-footer">
-          <button className="modal-btn modal-btn-secondary" onClick={onClose} disabled={loading}>
-            Cancel
+          <button
+            className="modal-btn modal-btn-secondary"
+            onClick={confirmingRehash ? () => setConfirmingRehash(false) : onClose}
+            disabled={loading}
+          >
+            {confirmingRehash ? 'Back' : 'Cancel'}
           </button>
           <button className="modal-btn modal-btn-primary" onClick={handleSave} disabled={loading}>
-            {loading ? 'Saving...' : isEdit ? 'Save Changes' : 'Create Account'}
+            {loading
+              ? 'Saving...'
+              : confirmingRehash
+                ? 'Rehash streams and save'
+                : isEdit ? 'Save Changes' : 'Create Account'}
           </button>
         </div>
       </div>

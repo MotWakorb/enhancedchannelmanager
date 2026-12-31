@@ -1,6 +1,6 @@
 """Which Dispatcharr features the connected Dispatcharr has, by its version.
 
-Beads 2qhk4 and h7xxj.1. A Dispatcharr too old for a feature ignores a field
+Beads 2qhk4, h7xxj.1 and p85z2. A Dispatcharr too old for a feature ignores a field
 it does not know (0.28 drops unknown create fields without an error) or has no
 such route. Sending the request anyway either fails or silently does
 something else, so ECM checks the version first and, when the feature is
@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 CHANNEL_PROFILE_START_EMPTY = "channel_profile_start_empty"
 M3U_AUTO_CREATED_CHANNELS_COUNT = "m3u_auto_created_channels_count"
+M3U_ACCOUNT_HASH_KEY = "m3u_account_hash_key"
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,9 @@ FEATURE_GATES: dict[str, FeatureGate] = {
     ),
     M3U_AUTO_CREATED_CHANNELS_COUNT: FeatureGate(
         since=(0, 35), what="Counting the channels Dispatcharr auto-created from an M3U account",
+    ),
+    M3U_ACCOUNT_HASH_KEY: FeatureGate(
+        since=(0, 33), what="Choosing which fields identify an M3U account's streams",
     ),
 }
 

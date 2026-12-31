@@ -120,6 +120,7 @@ export const MCP_TOOL_CATEGORIES: McpToolCategory[] = [
       { name: 'list_m3u_change_groups', desc: 'List recorded groups and saved exclusions for the M3U Changes view.' },
       { name: 'refresh_all_m3u', desc: 'Refresh all M3U accounts to fetch the latest stream lists.' },
       { name: 'refresh_m3u', desc: 'Refresh a specific M3U account to fetch the latest stream list.' },
+      { name: 'set_m3u_account_hash_key', desc: 'Choose which fields identify an M3U account\'s streams, or its global default; Dispatcharr rehashes that account and may merge (delete) streams that become identical. Asks for confirmation first.' },
       { name: 'set_m3u_account_priority', desc: 'Set (or clear) an M3U account Smart Sort priority; refused over MCP when authentication is on (set it in M3U Manager).' },
       { name: 'update_m3u_account', desc: 'Update an existing M3U account.' },
       { name: 'update_m3u_change_exclusions', desc: 'Save M3U Changes view exclusions using add/remove deltas.' },

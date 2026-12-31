@@ -833,6 +833,19 @@ ENDPOINTS: dict[str, Endpoint] = {
         method="GET",
         path="/api/m3u/accounts/{account_id}/delete-preview",
     ),
+    # bead p85z2: stream identity fields. The route refuses every field but
+    # hash_key by name (backend routers/m3u.py set_m3u_account_hash_key).
+    "m3u_account_options": Endpoint(
+        name="m3u_account_options",
+        method="GET",
+        path="/api/m3u/account-options",
+    ),
+    "m3u_set_hash_key": Endpoint(
+        name="m3u_set_hash_key",
+        method="PUT",
+        path="/api/m3u/accounts/{account_id}/hash-key",
+        request_fields=frozenset({"hash_key"}),
+    ),
     "m3u_delete_account": Endpoint(
         name="m3u_delete_account",
         method="DELETE",

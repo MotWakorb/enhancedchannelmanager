@@ -142,6 +142,35 @@ not *provider failover*.
 account's active profiles, rewriting stream URLs per profile's pattern so
 probes go through the correct endpoint.
 
+### Choose which fields identify a stream (advanced)
+
+Dispatcharr decides whether a playlist entry is the same stream as one it already
+has by comparing a few fields. By default every account uses Dispatcharr's global
+setting; an account can choose its own (Dispatcharr 0.33 or later).
+
+1. Open the account with **Edit**, and scroll to **Advanced**.
+2. Under **Fields that identify a stream**, keep **Use Dispatcharr's global
+   default** (the dialog shows its current value), or pick **Choose fields for
+   this account** and tick one or more of Name, URL, TVG ID, M3U account and
+   Group.
+3. Click **Save Changes**. If the fields changed, the dialog says what Dispatcharr
+   will do. Click **Rehash streams and save** to go ahead, or **Back**.
+
+**Result:** Dispatcharr recomputes the identity of every stream of this account at
+once; other accounts are not touched. Streams keep their IDs and their channels,
+unless two of them become identical under the new fields. Dispatcharr then merges
+them: it deletes one and moves its channels to the one it keeps, so a channel that
+had both keeps one. Changing back later does not undo a merge: the deleted entry
+comes back on the next refresh as a new stream that is in no channel.
+
+This does not clean up duplicates you already have, and it does not merge streams
+across accounts. Tick **M3U account** to keep this account's streams apart from
+identical entries in other accounts. The change is recorded in the Journal with
+the old and new fields. While Dispatcharr refreshes the account, the change is
+refused and nothing is changed. On an older Dispatcharr the control is shown
+disabled with the reason. A backup restore puts each account's fields back before
+the account first refreshes.
+
 ### Delete an account
 
 1. Click **Delete account** on the account's row.

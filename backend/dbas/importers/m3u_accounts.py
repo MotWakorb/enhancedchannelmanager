@@ -158,6 +158,7 @@ from credential_sentinel import (
     value_at_path,
 )
 from dbas.archive_keys import as_int
+from dbas.dispatcharr_validation import m3u_hash_key_unknown_fields, parse_m3u_hash_key
 from dbas.restore_contracts import (
     EntityType,
     FailureDetail,
@@ -310,6 +311,82 @@ NEVER_CONVERGE_FIELDS: frozenset[str] = frozenset(
 # known to have differed, and a counter that can never reach zero is noise
 # rather than a signal.
 _ALWAYS_WRITE_UNREADABLE_FIELDS: frozenset[str] = frozenset({"password"})
+
+
+# ---------------------------------------------------------------------------
+# STREAM IDENTITY FIELDS (``hash_key``, bead ``…-p85z2``)
+# ---------------------------------------------------------------------------
+#
+# Dispatcharr 0.33+ returns an account's ``hash_key`` at top level (the fields
+# that identify its streams; ``null`` = the global default) and mirrors it in
+# ``custom_properties.hash_key``. Only the typed field is written: Dispatcharr
+# drops ``custom_properties.hash_key`` on create and update (0.35.1
+# ``apps/m3u/serializers.py``). So the payload carries the typed field, cleaned
+# with the shared validator, and never the mirror. Field ORDER is not a
+# difference: Dispatcharr hashes the fields sorted.
+#
+# The create carries it, so the key is set before the account's first refresh
+# (this importer never refreshes; the deferred phase does, later). A value the
+# destination cannot take would be a 400 on a FATAL category, so unknown fields
+# are dropped, and a value with nothing usable is not sent (global default),
+# each with a note.
+_HASH_KEY = "hash_key"
+
+
+def _clean_hash_key(payload: dict) -> None:
+    """Normalize ``payload``'s hash key in place and drop its mirror.
+
+    ``None``/blank stays ``None`` (the global default; convergence can then
+    clear a destination override). A value with no known field is removed:
+    what the source meant cannot be sent, so it is neither created nor
+    converged.
+    """
+    custom = payload.get("custom_properties")
+    if isinstance(custom, dict) and _HASH_KEY in custom:
+        payload["custom_properties"] = {k: v for k, v in custom.items() if k != _HASH_KEY}
+    if _HASH_KEY not in payload:
+        return
+    raw = payload[_HASH_KEY]
+    fields, _unknown = parse_m3u_hash_key(raw)
+    if fields:
+        payload[_HASH_KEY] = ",".join(fields)
+    elif raw is None or (isinstance(raw, str) and not raw.replace(",", "").strip()):
+        payload[_HASH_KEY] = None
+    else:
+        del payload[_HASH_KEY]
+
+
+def _hash_key_notes(archive_account: dict, label: str) -> list[str]:
+    """Report notes for a backup hash key this importer had to clean (names only)."""
+    raw = archive_account.get(_HASH_KEY)
+    unknown = m3u_hash_key_unknown_fields(raw)
+    if not unknown:
+        return []
+    named = ", ".join(u[:40] for u in unknown[:5])
+    fields, _ = parse_m3u_hash_key(raw)
+    if fields:
+        return [
+            "M3U account '%s': its stream hash key names field(s) this Dispatcharr does "
+            "not know (%s); they were dropped and the account uses %s."
+            % (label, named, ",".join(fields))
+        ]
+    return [
+        "M3U account '%s': its stream hash key names only field(s) this Dispatcharr "
+        "does not know (%s), so the account was created on the global default hash "
+        "key instead." % (label, named)
+    ]
+
+
+def _hash_key_not_applied_note(payload: dict, created, label: str) -> list[str]:
+    """A note when a destination ignored the hash key: it has no such field (pre-0.33)."""
+    if not payload.get(_HASH_KEY) or not isinstance(created, dict) or _HASH_KEY in created:
+        return []
+    return [
+        "M3U account '%s': the backup chose which fields identify its streams "
+        "(hash key %s), but this Dispatcharr has no per-account hash key (it needs "
+        "Dispatcharr 0.33 or later), so the account uses the global default."
+        % (label, payload[_HASH_KEY])
+    ]
 
 
 class M3uImportResult(BaseModel):
@@ -559,6 +636,7 @@ def _build_create_payload(
     # written afterwards through their own endpoints, and reported there
     # (``m3u_account_profiles``, bead 56kbr).
     stripped, _ = resolve_profile_pattern_placeholders(stripped)
+    _clean_hash_key(stripped)
     return stripped, redacted_fields, user_agent_resolved, server_group_dropped
 
 
@@ -595,7 +673,16 @@ def _values_converged(key: str, source_value, dest_value) -> bool:
     ECM can make every key the source sets true on the replica; it cannot make
     the replica's extra keys go away through this endpoint.
     """
+    if key == _HASH_KEY:
+        # Bead p85z2: the same field set in another order, and null versus
+        # "", are the same choice to Dispatcharr.
+        return frozenset(parse_m3u_hash_key(source_value)[0]) == frozenset(
+            parse_m3u_hash_key(dest_value)[0]
+        )
     if key == "custom_properties":
+        if isinstance(source_value, dict) and _HASH_KEY in source_value:
+            # The mirror of the typed field, which a PATCH cannot write.
+            source_value = {k: v for k, v in source_value.items() if k != _HASH_KEY}
         if not isinstance(source_value, dict):
             return source_value == dest_value
         if not isinstance(dest_value, dict):
@@ -1157,6 +1244,7 @@ async def import_m3u_accounts(
                 "connection limits with other accounts." % label
             )
 
+        report.notes.extend(_hash_key_notes(archive_account, label))
         if is_dry_run:
             cat.would_create += 1
             # The PREVIEW of a redacted artifact was byte-identical to a
@@ -1196,8 +1284,13 @@ async def import_m3u_accounts(
                 )
             continue
 
+        # The global default is the absence of an override: not sent on create.
+        create_payload = (
+            {k: v for k, v in payload.items() if k != _HASH_KEY}
+            if payload.get(_HASH_KEY) is None else payload
+        )
         try:
-            created = await client.create_m3u_account(payload)
+            created = await client.create_m3u_account(create_payload)
         except Exception as exc:
             reason = _failure_reason_for(exc)
             cat.failed += 1
@@ -1216,6 +1309,7 @@ async def import_m3u_accounts(
 
         dest_id = created.get("id") if isinstance(created, dict) else None
         cat.created += 1
+        report.notes.extend(_hash_key_not_applied_note(payload, created, label))
         if dest_id is not None:
             dest_id = int(dest_id)
             if source_id is not None:

@@ -943,6 +943,30 @@ export async function getM3UAccountDeletePreview(id: number): Promise<M3UAccount
   return fetchJson(`${API_BASE}/m3u/accounts/${id}/delete-preview`, { cache: 'no-store' });
 }
 
+/** Whether a Dispatcharr feature is available, and why not (beads 2qhk4, p85z2, h7xxj.2). */
+export interface DispatcharrFeatureSupport {
+  supported: boolean;
+  reason: string | null;
+  dispatcharr_version: string | null;
+  min_dispatcharr_version: string;
+}
+
+/** What this Dispatcharr supports for M3U accounts (beads p85z2, h7xxj.2). */
+export interface M3UAccountOptions {
+  hash_key: DispatcharrFeatureSupport & {
+    /** The fields in display order: name, url, tvg_id, m3u_id, group. */
+    fields: string[];
+    /** Dispatcharr's global default field list; null when unreadable or unset. */
+    global_default: string | null;
+    /** What changing an account's fields does, measured on Dispatcharr 0.35.1. */
+    effect: string;
+  };
+}
+
+export async function getM3UAccountOptions(): Promise<M3UAccountOptions> {
+  return fetchJson(`${API_BASE}/m3u/account-options`, { cache: 'no-store' });
+}
+
 export async function deleteM3UAccount(id: number): Promise<DeleteM3UAccountResult> {
   return fetchJson(`${API_BASE}/m3u/accounts/${id}`, {
     method: 'DELETE',

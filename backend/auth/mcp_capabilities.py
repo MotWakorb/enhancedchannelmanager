@@ -120,8 +120,14 @@ MCP_ALLOWED_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("GET", "/api/event-sync/team-aliases"),
     ("PUT", "/api/event-sync/team-aliases"),
     ("GET", "/api/journal"),
+    ("GET", "/api/m3u/account-options"),
     ("GET", "/api/m3u/accounts/{account_id}"),
     ("GET", "/api/m3u/accounts/{account_id}/delete-preview"),
+    # bead p85z2. Policy: MCP has full access to an account's stream
+    # identity fields. The route takes hash_key only and refuses every other
+    # field by name (422), so it cannot reach the account's credentials the way
+    # the refused whole-account PATCH could.
+    ("PUT", "/api/m3u/accounts/{account_id}/hash-key"),
     ("PATCH", "/api/m3u/accounts/{account_id}/group-settings"),
     ("GET", "/api/m3u/changes/exclusions"),
     ("PATCH", "/api/m3u/changes/exclusions"),

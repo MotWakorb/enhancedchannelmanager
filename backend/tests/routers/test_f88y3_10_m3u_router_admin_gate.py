@@ -148,6 +148,9 @@ ALREADY_GATED = {
     ("POST", "/api/m3u/accounts/{account_id}/group-auto-sync-toggle"),
     ("PATCH", "/api/m3u/changes/exclusions"),
     ("POST", "/api/m3u/digest/test"),
+    # bead p85z2: an account's stream identity fields, behind its own named
+    # admin gate (tests/routers/test_p85z2_m3u_hash_key.py).
+    ("PUT", "/api/m3u/accounts/{account_id}/hash-key"),
 }
 
 # The routes the shipped MCP tools drive on this router. Pinned so the sidecar
