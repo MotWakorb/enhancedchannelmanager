@@ -209,6 +209,8 @@ SETTINGS_FIELD_LABELS: dict[str, str] = {
     "stream_sort_strategy": "Smart Sort strategy",
     "stream_sort_tie_order": "Smart Sort tie order",
     "stream_user_agent": "Stream user-agent",
+    "stream_warning_excluded_groups": "Groups left out of the channels-without-streams warning",
+    "stream_warning_exclusions_dropped": "Dropped channels-without-streams warning exclusions",
     "strike_threshold": "Strike threshold",
     "telemetry_client_errors_enabled": "Client error telemetry enabled",
     "telemetry_write_interval": "Telemetry write interval (seconds)",

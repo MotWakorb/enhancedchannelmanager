@@ -860,6 +860,16 @@ class DispatcharrSettings(BaseModel):
     # — validated + journaled there), never by the general settings form.
     # Ships EMPTY by design: aliases are corpus-gated (docs/event_sync.md).
     event_sync_team_aliases: list[dict] = []
+    # Channel groups the Channels pane's "channels without streams" warning
+    # skips (bead r8wd3). Each is {"id": int, "name": str}; an entry applies
+    # only while Dispatcharr's group with that id still has that name, and is
+    # re-bound by name or dropped otherwise (stream_warning_exclusions.py).
+    # Written ONLY through PUT /api/channel-groups/stream-warning-exclusions;
+    # the settings form never sends it and the save carries it over.
+    stream_warning_excluded_groups: list[dict] = []
+    # Entries ECM dropped because they no longer resolve, each with a
+    # "reason", shown until an admin dismisses them.
+    stream_warning_exclusions_dropped: list[dict] = []
     # Auto-creation pre-run snapshot retention (ADR-010 §D7 / uc51o.3). Two
     # bounds, whichever fires first, pruned by CleanupTask BEFORE the VACUUM
     # step. Without these, a per-run ~570-channel snapshot captured on every

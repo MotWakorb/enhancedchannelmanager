@@ -68,6 +68,8 @@ import type { DedupDropReport } from '../hooks/useDedupOnDrop';
 import { useDropdown } from '../hooks/useDropdown';
 import { useModal } from '../hooks/useModal';
 import { useNormalizePreview } from '../hooks/useNormalizePreview';
+import { useStreamWarningExclusions } from '../hooks/useStreamWarningExclusions';
+import { computeMissingStreamsWarning } from '../utils/missingStreamsWarning';
 import { ChannelListItem } from './ChannelListItem';
 import { StreamListItem } from './StreamListItem';
 import { ShowMoreRows } from './ShowMoreRows';
@@ -1615,6 +1617,12 @@ export function ChannelsPane({
 
   // Normalize names modal state
   const normalizeModal = useModal();
+  // bead r8wd3: groups the "channels without streams" warning skips.
+  const streamWarningExcludedGroups = useStreamWarningExclusions();
+  const streamWarningExcludedIds = useMemo(
+    () => new Set(streamWarningExcludedGroups.map(group => group.id)),
+    [streamWarningExcludedGroups],
+  );
   const findDuplicatesModal = useModal();
 
   // bd-eio04.13 — per-row would-normalize indicator deep-link target.
@@ -5932,6 +5940,7 @@ export function ChannelsPane({
                         return stats?.probe_status === 'success' && stats.is_low_bitrate;
                       })}
                       staleStreamCount={channel.streams.filter(streamId => staleStreamIds.has(streamId)).length}
+                      streamWarningExcluded={channel.channel_group_id !== null && streamWarningExcludedIds.has(channel.channel_group_id)}
                       onPreviewChannel={() => handlePreviewChannel(channel)}
                       proposedNormalizedName={(() => {
                         const preview = normalizePreviews.get(channel.id);
@@ -6105,16 +6114,19 @@ export function ChannelsPane({
             {channels.length}
           </span>
           {(() => {
-            const channelsMissingStreams = channels.filter(ch => ch.streams.length === 0);
-            const missingStreamsCount = channelsMissingStreams.length;
+            // bead r8wd3: channels in an excluded group are meant to sit
+            // without streams, so they neither count nor expand here.
+            // Ungrouped channels (no group) always count.
+            const {
+              count: missingStreamsCount,
+              groupIds: groupsWithMissingStreams,
+              hasUngrouped,
+            } = computeMissingStreamsWarning(channels, streamWarningExcludedIds);
             if (missingStreamsCount === 0) return null;
-
-            // Get unique group IDs that have channels missing streams
-            const groupsWithMissingStreams = new Set(
-              channelsMissingStreams.map(ch => ch.channel_group_id).filter((id): id is number => id !== null)
-            );
-            // Include ungrouped (null group) as group ID 0 for expansion
-            const hasUngrouped = channelsMissingStreams.some(ch => ch.channel_group_id === null);
+            const excludedCount = streamWarningExcludedIds.size;
+            const excludedHint = excludedCount > 0
+              ? ` (${excludedCount} group${excludedCount !== 1 ? 's' : ''} excluded)`
+              : '';
 
             const handleExpandMissingGroups = () => {
               setExpandedGroups(prev => {
@@ -6132,11 +6144,16 @@ export function ChannelsPane({
             return (
               <button
                 className="missing-streams-alert"
-                title={`${missingStreamsCount} channel${missingStreamsCount !== 1 ? 's' : ''} without streams - click to expand affected groups`}
+                title={`${missingStreamsCount} channel${missingStreamsCount !== 1 ? 's' : ''} without streams${excludedHint} - click to expand affected groups`}
                 onClick={handleExpandMissingGroups}
               >
                 <span className="material-icons">warning</span>
                 {missingStreamsCount}
+                {excludedCount > 0 && (
+                  <span className="missing-streams-excluded-hint">
+                    {excludedCount} group{excludedCount !== 1 ? 's' : ''} excluded
+                  </span>
+                )}
               </button>
             );
           })()}

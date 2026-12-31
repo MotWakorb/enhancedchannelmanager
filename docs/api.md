@@ -60,6 +60,7 @@ When authentication is on, a write that changes something every user shares is a
 | Routes | Refusal names |
 |-|-|
 | `POST /api/channel-groups`, `PATCH` and `DELETE /api/channel-groups/{id}`, `DELETE /api/channel-groups/orphaned`, `POST /api/channel-groups/{id}/restore` | change channel groups |
+| `PUT /api/channel-groups/stream-warning-exclusions` | change which channel groups the channels-without-streams warning skips |
 | `POST /api/channel-profiles`, `PATCH` and `DELETE /api/channel-profiles/{id}`, `PATCH /api/channel-profiles/{id}/channels/bulk-update` and `/channels/{channel_id}`, and the same two under `/api/created-channel-profiles` | change channel profiles |
 | `POST /api/stream-profiles` | create stream profiles |
 | `POST /api/epg/sources`, `PATCH` and `DELETE /api/epg/sources/{id}` | change EPG sources |
@@ -575,6 +576,8 @@ Two consequences for a caller:
 | `POST /api/channel-groups/{id}/restore` | Restore a hidden channel group |
 | `GET /api/channel-groups/auto-created` | List groups with auto-created channels |
 | `GET /api/channel-groups/with-streams` | List groups that have channels with streams |
+| `GET /api/channel-groups/stream-warning-exclusions` | The channel groups the Channels pane's "channels without streams" warning skips: `{"groups": [{"id", "name"}], "dropped": [{"id", "name", "reason"}]}`. Every read checks the stored `{id, name}` pairs against Dispatcharr's groups: an entry applies only while its id still has its name; otherwise it moves to the one group with that name (a restore onto another Dispatcharr), or is dropped into `dropped` with the reason, never applied to whatever group now holds the id. `dropped` stays until dismissed. `503` when Dispatcharr's groups cannot be read (no unchecked list is returned). Bead `enhancedchannelmanager-r8wd3` |
+| `PUT /api/channel-groups/stream-warning-exclusions` | Change that list: `{"group_ids": [...]}` replaces it, `{"add": [...], "remove": [...]}` edits it, `{"dismiss_dropped": true}` clears the drop notices (combinable with either). Every id must be a Dispatcharr group (else `400`, nothing changed); its current name is stored. At most 500 groups. Admin-only when authentication is on; journaled. Both routes are on the MCP allow-list and no field is refused to the MCP key (`get_stream_warning_exclusions`, `update_stream_warning_exclusions`). A rename through `PATCH /api/channel-groups/{id}` keeps an excluded group excluded; a rename made directly in Dispatcharr cannot be told from a reused id, so the entry is dropped with a notice |
 
 ### `DELETE /api/channel-groups/{id}`
 

@@ -2068,6 +2068,42 @@ export interface EPGGridWindowSupport {
   max_span_hours: number;
 }
 
+// Channel groups the Channels pane's "channels without streams" warning skips
+// (bead enhancedchannelmanager-r8wd3). The list is checked against Dispatcharr
+// on every read: ids are current, and entries that no longer resolve are in
+// `dropped` with the reason until an admin dismisses them.
+export interface StreamWarningExcludedGroup {
+  id: number;
+  name: string;
+}
+
+export interface StreamWarningDroppedExclusion extends StreamWarningExcludedGroup {
+  reason: string;
+}
+
+export interface StreamWarningExclusions {
+  groups: StreamWarningExcludedGroup[];
+  dropped: StreamWarningDroppedExclusion[];
+}
+
+export const STREAM_WARNING_EXCLUSIONS_CHANGED_EVENT = 'ecm:stream-warning-exclusions-changed';
+
+export async function getStreamWarningExclusions(): Promise<StreamWarningExclusions> {
+  return fetchJson(`${API_BASE}/channel-groups/stream-warning-exclusions`);
+}
+
+export async function updateStreamWarningExclusions(
+  update: { group_ids?: number[]; add?: number[]; remove?: number[]; dismiss_dropped?: boolean },
+): Promise<StreamWarningExclusions> {
+  const result = await fetchJson<StreamWarningExclusions>(`${API_BASE}/channel-groups/stream-warning-exclusions`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(update),
+  });
+  window.dispatchEvent(new CustomEvent(STREAM_WARNING_EXCLUSIONS_CHANGED_EVENT));
+  return result;
+}
+
 // Whether the connected Dispatcharr accepts a guide window (bead g5leo).
 export async function getEPGGridWindowSupport(): Promise<EPGGridWindowSupport> {
   return fetchJson(`${API_BASE}/epg/grid/window-support`);

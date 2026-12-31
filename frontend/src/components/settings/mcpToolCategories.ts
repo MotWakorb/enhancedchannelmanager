@@ -67,8 +67,10 @@ export const MCP_TOOL_CATEGORIES: McpToolCategory[] = [
       { name: 'get_groups_with_streams', desc: 'List channel groups with their stream count information.' },
       { name: 'get_hidden_groups', desc: 'List channel groups that are hidden from the UI.' },
       { name: 'get_orphaned_groups', desc: 'List channel groups that exist in Dispatcharr but have no channels assigned in ECM.' },
+      { name: 'get_stream_warning_exclusions', desc: 'List the channel groups the channels-without-streams warning skips.' },
       { name: 'list_channel_groups', desc: 'List all channel groups with their channel counts.' },
       { name: 'rename_channel_group', desc: 'Rename a channel group. Only the name can change.' },
+      { name: 'update_stream_warning_exclusions', desc: 'Add or remove groups the channels-without-streams warning skips.' },
     ],
   },
   {
