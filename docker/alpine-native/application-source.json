@@ -3186,7 +3186,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/M3UAccountDeleteDialog.tsx",
-      "sha256": "2c973ac70d4a088572207726e1654c4b2e79706b2635bdf20fe130c9496c94f1",
+      "sha256": "6636744e6f72ff6f0bfd717c8bddf3d346d6120d00a178b1f6c3e45ef9bc657e",
       "type": "file"
     },
     {
@@ -14182,6 +14182,19 @@
     },
     "previous_manifest_sha256": "4afee100842cb27878da5d39370dee58bb265debf0e34380f6e85a36316b860b",
     "scope": "First batch of Dispatcharr 0.19.0 features: live stream control, start-empty channel profiles, the M3U account delete count, the Guide date range and channel-group exclusions from the channels-without-streams warning (beads hg8sd, 2qhk4, h7xxj.1, g5leo, r8wd3; base 5374fc159, the 0.19.0-0004 merge). hg8sd adds backend/stream_control.py and the next-stream and switch-stream routes in backend/routers/stats.py, the Dispatcharr calls in backend/dispatcharr_client.py, frontend/src/components/tabs/ChannelStreamControls.tsx on the Stats Active Channels card, and the MCP switch_to_next_stream and switch_to_stream tools in mcp-server/tools/stats.py. 2qhk4 and h7xxj.1 add backend/dispatcharr_feature_gates.py (Dispatcharr features by reported version), start_empty and the create-options route in backend/routers/profiles.py with the Starts with choice in frontend/src/components/ChannelProfilesListModal.tsx and the MCP create_channel_profile tool in mcp-server/tools/profiles.py, and the delete-preview route in backend/routers/m3u.py with frontend/src/components/M3UAccountDeleteDialog.tsx and the delete_m3u_account preview count in mcp-server/tools/m3u.py. g5leo adds backend/epg_grid_window.py and the windowed grid and window-support routes in backend/routers/epg.py, frontend/src/utils/guideWindow.ts and the Guide date control in frontend/src/components/tabs/GuideTab.tsx, and start, end and channel_profile_id on the MCP get_epg_grid tool in mcp-server/tools/epg.py. r8wd3 adds backend/stream_warning_exclusions.py and backend/routers/stream_warning_exclusions.py (registered in backend/routers/__init__.py, the setting in backend/config.py), frontend/src/components/settings/StreamWarningExclusionsSection.tsx, frontend/src/hooks/useStreamWarningExclusions.ts and frontend/src/utils/missingStreamsWarning.ts with the Channels pane warning, and the MCP get_stream_warning_exclusions and update_stream_warning_exclusions tools in mcp-server/tools/stream_warning_exclusions.py. The MCP allow-list and refused fields are in backend/auth/mcp_capabilities.py, the tool endpoints in mcp-server/_endpoint_contracts.py, their classification in mcp-server/tools/_safety_policy.py and the Settings tool grid in frontend/src/components/settings/mcpToolCategories.ts. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json, which move to 0.19.0-0005). Twenty-three inventoried files are added, listed in added_files; none is removed, and no adaptation note changes. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
+    "version": "0.19.0-0005"
+  },
+  "m3u_delete_dialog_type_scale_owner": {
+    "added_files": [],
+    "base_commit": "49ca06101dc062d87c1daa7513fe117e53d558b9",
+    "beads": [
+      "enhancedchannelmanager-h7xxj.1"
+    ],
+    "changed_files": {
+      "frontend/src/components/M3UAccountDeleteDialog.tsx": "2c973ac70d4a088572207726e1654c4b2e79706b2635bdf20fe130c9496c94f1"
+    },
+    "previous_manifest_sha256": "b4d2d9375cabb5aa0a717cf5d2e0b52739b16091f138edb6e7e8f4e27fffa90b",
+    "scope": "Type-scale owner for the M3U account delete confirmation (bead h7xxj.1; base 49ca06101, the 0.19.0-0005 release prep). The four paragraphs of frontend/src/components/M3UAccountDeleteDialog.tsx take the modal-description body role instead of rendering as bare 16px paragraphs, which the backend-free modal typography inventory refused once the dialog joined the harness catalog. e2e/visual/modal-typography-inventory.spec.ts pins the catalog at 93; it is under e2e, which is not inventoried. The only inventoried change is the file listed in changed_files; the version stays 0.19.0-0005, so no version touchpoint changes. No inventoried file is added or removed, and no adaptation note changes. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
     "version": "0.19.0-0005"
   }
 }

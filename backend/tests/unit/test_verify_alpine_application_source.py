@@ -628,6 +628,54 @@ NON_ADMIN_LOGIN_NOTICE_SYNC_EXCLUSION_ROLLBACK_REFUSAL_AND_LOCKED_STREAM_PROFILE
 )
 
 
+M3U_DELETE_DIALOG_TYPE_SCALE_OWNER_CHANGED_FILES = frozenset(
+    {"frontend/src/components/M3UAccountDeleteDialog.tsx"}
+)
+
+
+def _before_m3u_delete_dialog_type_scale_owner(manifest):
+    key = "m3u_delete_dialog_type_scale_owner"
+    update = manifest[key]
+    assert update["base_commit"] == "49ca06101dc062d87c1daa7513fe117e53d558b9"
+    assert update["beads"] == ["enhancedchannelmanager-h7xxj.1"]
+    assert update["version"] == "0.19.0-0005"
+    assert update["previous_manifest_sha256"] == (
+        "b4d2d9375cabb5aa0a717cf5d2e0b52739b16091f138edb6e7e8f4e27fffa90b"
+    )
+    assert update["added_files"] == []
+    assert "changed_adaptation_reasons" not in update
+    assert (
+        set(update["changed_files"])
+        == M3U_DELETE_DIALOG_TYPE_SCALE_OWNER_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1334
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_m3u_delete_dialog_type_scale_owner_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_m3u_delete_dialog_type_scale_owner(manifest)
+    result = verifier.verify(ROOT, manifest)
+    key = "m3u_delete_dialog_type_scale_owner"
+    assert result[key] == manifest[key]
+
+
 DISPATCHARR_V019_FEATURES_BATCH1_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -705,6 +753,7 @@ DISPATCHARR_V019_FEATURES_BATCH1_ADDED_FILES = frozenset(
 
 
 def _before_dispatcharr_v019_features_batch1(manifest):
+    manifest = _before_m3u_delete_dialog_type_scale_owner(manifest)
     key = "dispatcharr_v019_features_batch1"
     update = manifest[key]
     assert update["base_commit"] == "5374fc1594c686c66376108b824d8f73b4cee94f"

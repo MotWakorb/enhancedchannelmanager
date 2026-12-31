@@ -104,15 +104,15 @@ export function M3UAccountDeleteDialog({
           <h2 id={titleId}>Delete M3U account</h2>
         </div>
         <div className="modal-body">
-          <p>
+          <p className="modal-description">
             Delete <strong>{account.name}</strong> and all of its streams?
           </p>
           {/* Always mounted, so screen readers announce the settled count. */}
-          <p id={statusId} role="status" aria-live="polite">
+          <p className="modal-description" id={statusId} role="status" aria-live="polite">
             {autoCreatedChannelsSentence(state)}
           </p>
-          <p>Channels you created yourself are kept, but lose this account&apos;s streams.</p>
-          <p>ECM also deletes this account&apos;s channel groups that no other M3U account uses.</p>
+          <p className="modal-description">Channels you created yourself are kept, but lose this account&apos;s streams.</p>
+          <p className="modal-description">ECM also deletes this account&apos;s channel groups that no other M3U account uses.</p>
         </div>
         <div className="modal-footer">
           <button type="button" className="btn-secondary" onClick={onCancel}>
