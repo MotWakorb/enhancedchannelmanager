@@ -70,6 +70,13 @@ from concurrency import run_cpu_bound
 from config import get_settings
 from csv_handler import parse_csv, generate_csv, generate_template, CSVParseError
 from database import get_session
+from dispatcharr_backups import (
+    AUTO_BACKUP_CHANNEL_THRESHOLD,
+    TRIGGER_BULK_CHANNEL_EDIT,
+    bulk_operation_channel_count,
+    describe_outcome,
+    ensure_backup_before,
+)
 from dispatcharr_feature_gates import RADIO_FLAG, dispatcharr_feature_support
 from dispatcharr_client import (
     LogoFileExistsError,
@@ -985,6 +992,14 @@ class BulkCommitRequest(BaseModel):
     profileRecoveryOperator: Optional[str] = None
     profileRecoveryDestination: Optional[str] = None
     returnSettledOperationIndexes: bool = False
+    # Bead ppx8o. A commit touching dispatcharr_backups.AUTO_BACKUP_CHANNEL_THRESHOLD
+    # or more channels takes a Dispatcharr backup first. True proceeds without
+    # one after a failed backup (journaled, attributed to the caller).
+    proceedWithoutDispatcharrBackup: bool = False
+    # Channels the whole Apply All touches, when the client splits it into
+    # several requests under one X-ECM-Batch-Id. It can only raise the count
+    # the server computes for this request, never lower it.
+    sessionChannelCount: Optional[int] = Field(default=None, ge=0)
 
     @model_validator(mode="after")
     def _validate_temp_channel_dependencies(self):
@@ -3121,6 +3136,21 @@ async def bulk_commit_operations(request: BulkCommitRequest, http_request: Reque
     elif request.profileRecoveryDestination is not None:
         raise HTTPException(409, "Profile recovery requires the original ECM operator.")
 
+    # Bead ppx8o: a bulk edit touching 50 or more channels takes a Dispatcharr
+    # backup first, and nothing is enqueued until Dispatcharr reports it done.
+    # One Apply All shares its X-ECM-Batch-Id across requests; the first one
+    # covers the rest.
+    pre_operation_backup = None
+    touched = max(bulk_operation_channel_count(request.operations), request.sessionChannelCount or 0)
+    if touched >= AUTO_BACKUP_CHANNEL_THRESHOLD:
+        pre_operation_backup = await ensure_backup_before(
+            f"The bulk channel edit ({touched} channels)",
+            trigger=TRIGGER_BULK_CHANNEL_EDIT,
+            proceed_without_backup=request.proceedWithoutDispatcharrBackup,
+            override="proceedWithoutDispatcharrBackup",
+            coverage_key=f"bulk-commit:{request_batch_id}" if request_batch_id else None,
+        )
+
     # Enqueue the actual commit as a supervised background task.
     _prune_old_bulk_commit_jobs()
     job_id = uuid.uuid4().hex
@@ -3158,17 +3188,17 @@ async def bulk_commit_operations(request: BulkCommitRequest, http_request: Reque
     task.add_done_callback(_BULK_COMMIT_BACKGROUND_TASKS.discard)
 
     logger.info("[CHANNELS-BULK] Job %s enqueued (%s operations)", job_id, op_count)
-    return JSONResponse(
-        status_code=202,
-        content={
-            "job_id": job_id,
-            "status": "running",
-            "message": (
-                f"Bulk commit started; poll /api/channels/bulk-commit/{job_id} "
-                "for status"
-            ),
-        },
-    )
+    content = {
+        "job_id": job_id,
+        "status": "running",
+        "message": (
+            f"Bulk commit started; poll /api/channels/bulk-commit/{job_id} "
+            "for status"
+        ),
+    }
+    if pre_operation_backup is not None:
+        content["dispatcharrBackup"] = describe_outcome(pre_operation_backup)
+    return JSONResponse(status_code=202, content=content)
 
 
 @router.get("/bulk-commit/{job_id}")

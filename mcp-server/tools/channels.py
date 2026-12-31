@@ -7,7 +7,7 @@ from mcp.server.fastmcp import FastMCP
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from _endpoint_contracts import ENDPOINTS
-from ecm_client import get_ecm_client
+from ecm_client import LONG_TIMEOUT, get_ecm_client
 from tools import _guardrails
 
 logger = logging.getLogger(__name__)
@@ -255,8 +255,11 @@ async def _bulk_commit_with_wait(client, payload: dict) -> dict:
     and async paths so callers can stay agnostic. Raises on poll timeout or
     backend-reported failure.
     """
+    # Bead ppx8o: a commit touching 50 or more channels first waits (up to
+    # 240 s) for a Dispatcharr backup, so the POST gets the long timeout; the
+    # default 30 s would give up on a request whose commit then runs anyway.
     response = await client.call_endpoint(
-        ENDPOINTS["channels_bulk_commit"], body=payload
+        ENDPOINTS["channels_bulk_commit"], body=payload, timeout=LONG_TIMEOUT,
     )
     if not isinstance(response, dict) or response.get("status") != "running":
         return response if isinstance(response, dict) else {}
@@ -1610,6 +1613,7 @@ def register(mcp: FastMCP):
         validate_only: bool = False,
         continue_on_error: bool = False,
         consolidate: bool = False,
+        proceed_without_dispatcharr_backup: bool = False,
     ) -> str:
         """Commit a batch of channel operations atomically.
 
@@ -1648,6 +1652,13 @@ def register(mcp: FastMCP):
                 operations before executing (e.g. multiple updateChannel ops on
                 the same channel are folded into one). Backend default False —
                 operations are executed as given.
+            proceed_without_dispatcharr_backup: A batch touching 50 or more
+                channels first makes Dispatcharr take a backup of its whole
+                database, and nothing is applied until that backup completes.
+                If the backup fails, NOTHING is applied and this tool reports
+                the reason. Only then, and only if the operator agrees to go
+                ahead with no backup, call again with this set to True. That
+                choice is journaled as made by MCP. Never set it pre-emptively.
         """
         try:
             client = get_ecm_client()
@@ -1657,6 +1668,8 @@ def register(mcp: FastMCP):
                 "continueOnError": continue_on_error,
                 "consolidate": consolidate,
             }
+            if proceed_without_dispatcharr_backup:
+                payload["proceedWithoutDispatcharrBackup"] = True
             if groups_to_create is not None:
                 payload["groupsToCreate"] = groups_to_create
             # bd-ggxks: helper handles both the validateOnly sync path and
@@ -1792,6 +1805,14 @@ def register(mcp: FastMCP):
             return "\n".join(lines)
         except Exception as e:
             logger.error("[MCP] bulk_commit_channels failed: %s", e)
+            if "dispatcharr_backup_failed" in str(e):
+                return (
+                    "Bulk commit NOT applied: ECM could not take the Dispatcharr backup "
+                    f"it takes before a bulk edit of 50 or more channels. {e}\n"
+                    "Nothing was changed. Tell the operator why; only if they agree to "
+                    "go ahead without a backup, call bulk_commit_channels again with "
+                    "proceed_without_dispatcharr_backup=True."
+                )
             return f"Error in bulk commit: {e}"
 
     @mcp.tool()

@@ -457,6 +457,16 @@ export const STUB_ROUTES: StubRoute[] = [
   { match: /\/api\/tasks/, body: envelope(stubTasks) },
 
   // --- backup / restore / sync targets ----------------------------------
+  // Bead ppx8o: Dispatcharr's own backups (Settings > Backup & Restore card).
+  { match: /\/api\/dispatcharr-backups$/, method: 'GET', body: {
+    support: { supported: true, reason: null, dispatcharr_version: '0.35.1', min_dispatcharr_version: '0.15' },
+    settings: { automatic_retention: 5, bulk_channel_threshold: 50, wait_seconds: 240 },
+    backups: [
+      { name: 'dispatcharr-backup-2026.12.31.01.37.48.zip', size: 53751, created: NOW,
+        taken_by_ecm: { kind: 'automatic', trigger: 'bulk_channel_edit' } },
+      { name: 'dispatcharr-backup-2026.12.30.03.00.00.zip', size: 2048000, created: NOW, taken_by_ecm: null },
+    ],
+  } },
   { match: /\/api\/backup\/saved/, body: envelope([
     { filename: 'ecm-backup-2026-07-28.zip', size_bytes: 4_812_390, created_at: NOW, kind: 'manual', size: 4_812_390, name: 'ecm-backup-2026-07-28.zip' },
     { filename: 'ecm-backup-2026-07-21.zip', size_bytes: 4_508_112, created_at: NOW, kind: 'scheduled', size: 4_508_112, name: 'ecm-backup-2026-07-21.zip' },

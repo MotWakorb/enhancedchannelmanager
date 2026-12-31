@@ -2,7 +2,10 @@
  * Journal types for tracking changes to channels, EPG sources, and M3U accounts.
  */
 
-export type JournalCategory = 'channel' | 'epg' | 'm3u' | 'watch' | 'task' | 'auto_creation' | 'event_sync';
+export type JournalCategory =
+  | 'channel' | 'epg' | 'm3u' | 'watch' | 'task' | 'auto_creation' | 'event_sync'
+  /** Dispatcharr's own backups taken, downloaded, pruned or skipped by ECM (bead ppx8o). */
+  | 'dispatcharr_backup';
 
 export type MutationSource = 'ui' | 'mcp_ai' | 'scheduler' | 'auto_creation';
 
@@ -46,7 +49,13 @@ export type JournalActionType =
   | 'complete'
   | 'cancel'
   | 'fail'
-  | 'error';
+  | 'error'
+  /** Bead ppx8o: ECM downloaded a Dispatcharr backup through its proxy. */
+  | 'download'
+  /** Bead ppx8o: the Dispatcharr backup before a risky operation failed, which was blocked. */
+  | 'backup_failed'
+  /** Bead ppx8o: the operator (or MCP) went ahead without a Dispatcharr backup. */
+  | 'backup_skipped';
 
 export interface JournalEntry {
   id: number;

@@ -1,6 +1,6 @@
 """Which Dispatcharr features the connected Dispatcharr has, by its version.
 
-Beads 2qhk4, h7xxj.1, p85z2 and h7xxj.2. A Dispatcharr too old for a feature ignores a field
+Beads 2qhk4, h7xxj.1, p85z2, h7xxj.2 and ppx8o. A Dispatcharr too old for a feature ignores a field
 it does not know (0.28 drops unknown create fields without an error) or has no
 such route. Sending the request anyway either fails or silently does
 something else, so ECM checks the version first and, when the feature is
@@ -33,6 +33,7 @@ CHANNEL_GROUP_ORDER = "channel_group_order"
 RADIO_FLAG = "radio_flag"
 M3U_ACCOUNT_HASH_KEY = "m3u_account_hash_key"
 M3U_REFRESH_ACCOUNT_INFO = "m3u_refresh_account_info"
+DISPATCHARR_NATIVE_BACKUP = "dispatcharr_native_backup"
 
 
 @dataclass(frozen=True)
@@ -69,6 +70,12 @@ FEATURE_GATES: dict[str, FeatureGate] = {
     ),
     M3U_REFRESH_ACCOUNT_INFO: FeatureGate(
         since=(0, 35), what="Refreshing a provider's account info (expiry and connections)",
+    ),
+    # Bead ppx8o: /api/backups/ (create, status, list, download) first shipped
+    # in Dispatcharr v0.15.0 (absent from v0.14.0's source tree). Before it,
+    # the routes fall through to the SPA and answer HTML, not an error.
+    DISPATCHARR_NATIVE_BACKUP: FeatureGate(
+        since=(0, 15), what="Taking and downloading Dispatcharr's own backups",
     ),
 }
 

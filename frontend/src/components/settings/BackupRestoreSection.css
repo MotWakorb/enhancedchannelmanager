@@ -368,3 +368,11 @@
   line-height: var(--type-body-line-height);
   color: var(--text-secondary, #888);
 }
+
+/* Dispatcharr's own backups card (bead ppx8o) */
+.dispatcharr-backups-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}

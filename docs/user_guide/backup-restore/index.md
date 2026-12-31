@@ -16,6 +16,7 @@ The UX label for this feature is **Backup & Restore**. The internal acronym DBAS
 | Upload backups to S3, WebDAV, or Google Drive | [Configure cloud destinations](configure-cloud-destinations.md) |
 | Diagnose a failed restore | [Troubleshoot a restore](troubleshoot-restore.md) |
 | Keep a standby instance automatically in sync | [Cross-Instance Sync](cross-instance-sync.md) |
+| Undo a bulk edit or restore with Dispatcharr's own backup | [Dispatcharr backups](dispatcharr-backups.md) |
 
 ---
 
@@ -31,6 +32,7 @@ The UX label for this feature is **Backup & Restore**. The internal acronym DBAS
 | [Troubleshoot a Restore](troubleshoot-restore.md) | Failure modes, log patterns, rollback-incomplete recovery, logo misses. |
 | [Migrate to a New Install](migrate-to-a-new-install.md) | End-to-end migration: backup on old install, install on new host, restore, verify. |
 | [Cross-Instance Sync](cross-instance-sync.md) | One-way A→B config replication for DR standbys and multi-instance setups. |
+| [Dispatcharr Backups](dispatcharr-backups.md) | ECM backup vs Dispatcharr backup; the Dispatcharr backup ECM takes before a DBAS restore or a bulk edit of 50+ channels; recovery steps. |
 
 ---
 

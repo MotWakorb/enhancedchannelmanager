@@ -12,6 +12,7 @@ import { SyncTargetsCard } from './SyncTargetsCard';
 import { CloudTargetsCard } from './CloudTargetsCard';
 import { BackupScheduleBanner } from './BackupScheduleBanner';
 import { OutboundPolicyCard } from './OutboundPolicyCard';
+import { DispatcharrBackupsCard } from './DispatcharrBackupsCard';
 import { getDateLocale } from '../../utils/formatting';
 import './BackupRestoreSection.css';
 
@@ -336,6 +337,13 @@ export function BackupRestoreSection({ isAdmin }: Props) {
             not restore ECM's own rules or task schedules.
           </li>
           <li>
+            <strong>Dispatcharr Backup</strong>: Dispatcharr&apos;s own full database backup, made
+            and kept by Dispatcharr. It brings back everything in Dispatcharr exactly as it was,
+            including what ECM never touches, but nothing of ECM&apos;s own. ECM takes one before
+            a DBAS restore and before large bulk channel edits; you restore one in
+            Dispatcharr&apos;s own Settings, Backups page, not in ECM.
+          </li>
+          <li>
             <strong>Full Backup (legacy .zip)</strong>: a copy of ECM's own settings and database,
             including its rules and task schedules, plus uploaded logos. Download Full Backup makes
             one today, and a Full Backup from this build restores on this build or a later one.
@@ -636,6 +644,9 @@ export function BackupRestoreSection({ isAdmin }: Props) {
           Restore from artifact...
         </button>
       </div>
+
+      {/* Dispatcharr's own backups: list, take, download (bead ppx8o) */}
+      <DispatcharrBackupsCard />
 
       {/* Full ZIP Restore */}
       <div className="backup-card">

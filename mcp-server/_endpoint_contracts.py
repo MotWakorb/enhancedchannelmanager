@@ -288,8 +288,27 @@ ENDPOINTS: dict[str, Endpoint] = {
         # discriminated union lives *inside* ``operations`` (a list), so the
         # contract test only needs to check these top-level names.
         request_fields=frozenset(
-            {"operations", "groupsToCreate", "validateOnly", "continueOnError", "consolidate"}
+            {"operations", "groupsToCreate", "validateOnly", "continueOnError", "consolidate",
+             # bead ppx8o: the explicit override after a failed Dispatcharr backup.
+             "proceedWithoutDispatcharrBackup"}
         ),
+    ),
+    # -- bead ppx8o: Dispatcharr-native backups. MCP may list and take one,
+    # and follow it with the status route; it never downloads one.
+    "dispatcharr_backups_list": Endpoint(
+        name="dispatcharr_backups_list",
+        method="GET",
+        path="/api/dispatcharr-backups",
+    ),
+    "dispatcharr_backups_create": Endpoint(
+        name="dispatcharr_backups_create",
+        method="POST",
+        path="/api/dispatcharr-backups",
+    ),
+    "dispatcharr_backups_status": Endpoint(
+        name="dispatcharr_backups_status",
+        method="GET",
+        path="/api/dispatcharr-backups/status/{task_id}",
     ),
     # -- enhancedchannelmanager-l3jf7: channel CSV export/import/preview ---
     # export-csv (GET, returns text/csv, not JSON) and import-csv (POST,
