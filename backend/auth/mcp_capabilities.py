@@ -43,6 +43,10 @@ MCP_ALLOWED_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("GET", "/api/channel-groups/with-streams"),
     ("DELETE", "/api/channel-groups/{group_id}"),
     ("PATCH", "/api/channel-groups/{group_id}"),
+    # bead 7bn6e: claim or release a group's custom mark (kept on M3U
+    # refresh). Neither route takes a body field; any is refused by name.
+    ("POST", "/api/channel-groups/{group_id}/claim-custom"),
+    ("POST", "/api/channel-groups/{group_id}/release-custom"),
     ("GET", "/api/channel-merges"),
     ("POST", "/api/channel-merges"),
     ("POST", "/api/channel-merges/{merge_id}/accept"),

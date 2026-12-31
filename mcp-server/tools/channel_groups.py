@@ -126,6 +126,55 @@ def register(mcp: FastMCP):
             return f"Error renaming channel group {group_id}: {e}"
 
     @mcp.tool()
+    async def claim_custom_channel_group(group_id: int) -> str:
+        """Mark a channel group custom, so an M3U refresh never removes it.
+
+        EFFECT: Dispatcharr keeps the group on every M3U refresh, even when it
+        is empty or its provider stops sending it ("Kept on M3U refresh" in
+        ECM). Every group a channel is saved into is already custom. Needs
+        Dispatcharr 0.33 or later; ECM refuses with the reason otherwise.
+
+        Args:
+            group_id: The channel group ID (from list_channel_groups)
+        """
+        try:
+            client = get_ecm_client()
+            result = await client.call_endpoint(
+                ENDPOINTS["groups_claim_custom"], path_args={"group_id": group_id},
+            )
+            name = result.get("name", group_id) if isinstance(result, dict) else group_id
+            return f"Channel group {name} (id={group_id}) is custom: kept on M3U refresh."
+        except Exception as e:
+            logger.error("[MCP] claim_custom_channel_group failed: %s", e)
+            return f"Error claiming channel group {group_id} as custom: {e}"
+
+    @mcp.tool()
+    async def release_custom_channel_group(group_id: int) -> str:
+        """Release a channel group's custom mark, so provider cleanup may remove it.
+
+        EFFECT: only an EMPTY group can be released. Released, a group no M3U
+        provider sends any more can be removed by the next M3U refresh. When the
+        group still has channels, ECM refuses and names them (the first ten,
+        with the total). Needs Dispatcharr 0.33 or later.
+
+        Args:
+            group_id: The channel group ID (from list_channel_groups)
+        """
+        try:
+            client = get_ecm_client()
+            result = await client.call_endpoint(
+                ENDPOINTS["groups_release_custom"], path_args={"group_id": group_id},
+            )
+            name = result.get("name", group_id) if isinstance(result, dict) else group_id
+            return (
+                f"Channel group {name} (id={group_id}) released: it is no longer kept "
+                "on M3U refresh."
+            )
+        except Exception as e:
+            logger.error("[MCP] release_custom_channel_group failed: %s", e)
+            return f"Error releasing channel group {group_id}: {e}"
+
+    @mcp.tool()
     async def get_orphaned_groups() -> str:
         """List channel groups that exist in Dispatcharr but have no channels assigned in ECM."""
         try:

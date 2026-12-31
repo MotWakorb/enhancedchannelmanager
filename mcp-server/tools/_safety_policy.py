@@ -83,6 +83,7 @@ update_m3u_account update_m3u_digest_settings update_m3u_group_settings
 update_normalization_group update_normalization_rule update_sync_target update_tag update_tag_group
 switch_to_next_stream switch_to_stream
 get_stream_warning_exclusions update_stream_warning_exclusions
+claim_custom_channel_group release_custom_channel_group
 """.split())
 
 _READ_ONLY_TOOLS = frozenset(name for name in _ALL_TOOLS if name.startswith((

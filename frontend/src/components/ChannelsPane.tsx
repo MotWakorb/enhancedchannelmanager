@@ -22,9 +22,15 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import type { Channel, ChannelGroup, ChannelProfile, Stream, StreamStats, M3UAccount, M3UGroupSetting, Logo, SavePointSummary, EPGData, EPGSource, StreamProfile, ChannelListFilterSettings, SortMode, StagedSideEffects, StageUpdateChannelOptions, StageDeleteChannelOptions, DuplicateNumberAcknowledgement } from '../types';
+import type { Channel, ChannelGroup, ChannelGroupCapabilities, ChannelProfile, Stream, StreamStats, M3UAccount, M3UGroupSetting, Logo, SavePointSummary, EPGData, EPGSource, StreamProfile, ChannelListFilterSettings, SortMode, StagedSideEffects, StageUpdateChannelOptions, StageDeleteChannelOptions, DuplicateNumberAcknowledgement } from '../types';
 import { EMPTY_STAGED_SIDE_EFFECTS } from '../types/editMode';
 import { ImmediateActionNote } from './ImmediateActionNote';
+import {
+  CUSTOM_GROUP_BADGE,
+  CUSTOM_GROUP_BADGE_TITLE,
+  customGroupAction,
+  type CustomGroupAction,
+} from './channelGroupCustom';
 import { logger } from '../utils/logger';
 import { uploadLogoConfirmingReplace } from '../utils/logoUpload';
 import { getStreamDragData, hasStreamDragData, clearStreamDragData } from '../utils/dragStore';
@@ -838,6 +844,11 @@ interface DroppableGroupHeaderProps {
   enabledCriteria?: Record<'resolution' | 'bitrate' | 'framerate' | 'video_codec' | 'm3u_priority' | 'audio_channels' | 'custom_streams' | 'catchup', boolean>;
   failedChannelCount?: number;
   successChannelCount?: number;
+  /** Dispatcharr keeps the group on M3U refresh (bead 7bn6e). */
+  isCustom?: boolean;
+  /** The claim or release item this group's menu offers (bead 7bn6e). */
+  customAction?: CustomGroupAction;
+  onCustomAction?: () => void;
 }
 
 const DroppableGroupHeader = memo(function DroppableGroupHeader({
@@ -867,6 +878,9 @@ const DroppableGroupHeader = memo(function DroppableGroupHeader({
   enabledCriteria = { resolution: true, bitrate: true, framerate: true, video_codec: false, m3u_priority: false, audio_channels: false, custom_streams: false, catchup: false },
   failedChannelCount = 0,
   successChannelCount = 0,
+  isCustom = false,
+  customAction,
+  onCustomAction,
 }: DroppableGroupHeaderProps) {
   const droppableId = `group-${groupId}`;
   const { isOver, setNodeRef } = useDroppable({
@@ -1005,7 +1019,10 @@ const DroppableGroupHeader = memo(function DroppableGroupHeader({
   const canRename = groupId !== 'ungrouped' && !!onRenameGroup;
   const canDelete = isManualGroup && !!onDeleteGroup;
   const hasMemberActions = canProbe || canSortStreams || canSortAndRenumber;
-  const hasGroupMenuItems = hasMemberActions || canRename || canDelete;
+  // Claim/release (bead 7bn6e): offered whenever the group has an action,
+  // disabled with its reason rather than hidden.
+  const canCustom = groupId !== 'ungrouped' && !!customAction && !!onCustomAction;
+  const hasGroupMenuItems = hasMemberActions || canRename || canDelete || canCustom;
 
   return (
     <div
@@ -1094,6 +1111,15 @@ const DroppableGroupHeader = memo(function DroppableGroupHeader({
       {isAutoSync && (
         <span className="group-auto-sync-badge" title="Auto-populated by channel sync">
           Auto-Sync
+        </span>
+      )}
+      {isCustom && (
+        <span
+          className="group-custom-badge"
+          title={CUSTOM_GROUP_BADGE_TITLE}
+          data-testid="group-custom-badge"
+        >
+          {CUSTOM_GROUP_BADGE}
         </span>
       )}
       <span className="group-count">{channelCount}</span>
@@ -1287,9 +1313,41 @@ const DroppableGroupHeader = memo(function DroppableGroupHeader({
                 </>
               )}
               {/* Delete */}
-              {canDelete && onDeleteGroup && (
+              {/* Keep on M3U refresh / Release (bead 7bn6e). Disabled with
+                  the reason, never hidden: an old Dispatcharr, or a group
+                  that still has channels. */}
+              {canCustom && customAction && onCustomAction && (
                 <>
                   {(hasMemberActions || canRename) && <div className="group-menu-divider" />}
+                  <button
+                    className="group-menu-item"
+                    onClick={() => { setGroupMenuOpen(false); onCustomAction(); }}
+                    disabled={customAction.disabledReason !== null}
+                    title={customAction.disabledReason ?? undefined}
+                    data-testid={`group-custom-${customAction.kind}`}
+                  >
+                    <span className="material-icons">
+                      {customAction.kind === 'claim' ? 'push_pin' : 'remove_circle_outline'}
+                    </span>
+                    <span>{customAction.label}</span>
+                  </button>
+                  {customAction.disabledReason !== null ? (
+                    <div className="group-menu-reason" data-testid="group-custom-reason">
+                      {customAction.disabledReason}
+                    </div>
+                  ) : (
+                    <ImmediateActionNote
+                      what={customAction.kind === 'claim' ? 'Keeping a group' : 'Releasing a group'}
+                      detail="It is written to Dispatcharr when you choose it."
+                      compact
+                      testId="custom-group-immediate-note"
+                    />
+                  )}
+                </>
+              )}
+              {canDelete && onDeleteGroup && (
+                <>
+                  {(hasMemberActions || canRename || canCustom) && <div className="group-menu-divider" />}
                   <button
                     className="group-menu-item danger"
                     onClick={() => { setGroupMenuOpen(false); onDeleteGroup(); }}
@@ -1551,6 +1609,40 @@ export function ChannelsPane({
   // Copy to clipboard feedback state
   const { copySuccess, copyError, handleCopy } = useCopyFeedback();
   const notifications = useNotifications();
+
+  // Which group features this Dispatcharr has (beads 7bn6e, cajrr). Null until
+  // read, or when the read failed: the controls then show that reason.
+  const [groupCapabilities, setGroupCapabilities] = useState<ChannelGroupCapabilities | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    Promise.resolve()
+      .then(() => api.getChannelGroupCapabilities())
+      .then((caps) => { if (!cancelled) setGroupCapabilities(caps ?? null); })
+      .catch((err) => {
+        logger.warn('Could not read channel group capabilities:', err);
+        if (!cancelled) setGroupCapabilities(null);
+      });
+    return () => { cancelled = true; };
+  }, []);
+
+  // Claim or release a group's custom mark (bead 7bn6e). Written to
+  // Dispatcharr immediately; a refused release's message names the channels.
+  const handleCustomGroupAction = async (group: ChannelGroup, kind: 'claim' | 'release') => {
+    try {
+      if (kind === 'claim') {
+        await api.claimCustomChannelGroup(group.id);
+        notifications.success(`'${group.name}' is kept on M3U refresh.`, 'Group Kept');
+      } else {
+        await api.releaseCustomChannelGroup(group.id);
+        notifications.success(`'${group.name}' is no longer kept on M3U refresh.`, 'Group Released');
+      }
+      await onChannelGroupsChange?.();
+    } catch (err) {
+      logger.error(`Failed to ${kind} custom group:`, err);
+      const message = err instanceof Error ? err.message : String(err);
+      notifications.error(message, kind === 'claim' ? 'Could Not Keep Group' : 'Could Not Release Group');
+    }
+  };
 
   // Stream group drop state (for bulk channel creation)
   const [streamGroupDragOver, setStreamGroupDragOver] = useState(false);
@@ -4034,6 +4126,20 @@ export function ChannelsPane({
       });
   }, [channelGroups, channelsByGroup, groupOrder]);
 
+  // Every staged channel by group, ignoring search and filters: a release is
+  // refused while ANY channel remains, so its reason must count them all
+  // (bead 7bn6e).
+  const allChannelsByGroupId = useMemo(() => {
+    const byGroup = new Map<number, Channel[]>();
+    for (const channel of localChannels) {
+      if (channel.channel_group_id == null) continue;
+      const list = byGroup.get(channel.channel_group_id);
+      if (list) list.push(channel);
+      else byGroup.set(channel.channel_group_id, [channel]);
+    }
+    return byGroup;
+  }, [localChannels]);
+
   // All groups sorted alphabetically with natural sort (for filter dropdown - includes empty groups)
   const allGroupsSorted = useMemo(() => {
     return [...channelGroups].sort((a, b) => naturalCompare(a.name, b.name));
@@ -5766,6 +5872,13 @@ export function ChannelsPane({
           enabledCriteria={channelDefaults?.streamSortEnabled}
           failedChannelCount={groupFailedChannelCount}
           successChannelCount={groupSuccessChannelCount}
+          isCustom={group?.is_custom === true}
+          customAction={group && canChangeGroupsAndProfiles
+            ? customGroupAction(group, allChannelsByGroupId.get(group.id) ?? [], groupCapabilities?.custom_groups ?? null)
+            : undefined}
+          onCustomAction={group && canChangeGroupsAndProfiles
+            ? () => { void handleCustomGroupAction(group, group.is_custom === true ? 'release' : 'claim'); }
+            : undefined}
         />
         {isExpanded && isEmpty && (
           <div className="group-channels empty-group-placeholder">

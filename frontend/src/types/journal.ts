@@ -16,6 +16,10 @@ export type JournalActionType =
   /** A playing channel switched to another of its streams (bead hg8sd). */
   | 'stream_switch'
   | 'reorder'
+  /** A channel group marked custom: kept on M3U refresh (bead 7bn6e). */
+  | 'group_claim_custom'
+  /** A channel group's custom mark released (bead 7bn6e). */
+  | 'group_release_custom'
   /**
    * A pending merge the operator accepted that ECM could NOT apply to
    * Dispatcharr — the stream name matched zero or several streams, or the

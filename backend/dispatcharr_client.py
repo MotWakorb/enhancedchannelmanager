@@ -1963,6 +1963,26 @@ class DispatcharrClient:
         response = await self._request("DELETE", f"/api/channels/groups/{group_id}/")
         response.raise_for_status()
 
+    async def claim_custom_channel_group(self, group_id: int) -> dict:
+        """Mark a group custom, so provider cleanup never removes it (0.33+).
+
+        Returns the group. Bead 7bn6e; recorded in
+        ``dispatcharr_v019_shapes_recorded.json``.
+        """
+        response = await self._request("POST", f"/api/channels/groups/{group_id}/claim-custom/")
+        response.raise_for_status()
+        return response.json()
+
+    async def unclaim_custom_channel_group(self, group_id: int) -> dict:
+        """Remove a group's custom mark (0.33+). Returns the group.
+
+        Dispatcharr refuses with a generic 400 while the group still has
+        channels; that raises ``httpx.HTTPStatusError``.
+        """
+        response = await self._request("POST", f"/api/channels/groups/{group_id}/unclaim-custom/")
+        response.raise_for_status()
+        return response.json()
+
     # -------------------------------------------------------------------------
     # Streams
     # -------------------------------------------------------------------------

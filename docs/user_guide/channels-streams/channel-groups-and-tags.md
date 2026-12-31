@@ -11,7 +11,7 @@ Most of this article is about channel groups. The last section says what tags ar
 
 ### Read the group structure in the Channels panel
 
-Each group header carries, left to right: the group name, an **Auto-Sync** badge if it applies, the channel count, a green count of channels with working streams, a red count of channels with failed streams, and the group's channel number range (for example `#9900–9901`).
+Each group header carries, left to right: the group name, an **Auto-Sync** badge if it applies, a **Kept on M3U refresh** badge if it applies (see below), the channel count, a green count of channels with working streams, a red count of channels with failed streams, and the group's channel number range (for example `#9900–9901`).
 
 **Result:** The Channels panel orders groups by the *lowest channel number* in each group, not alphabetically. A group whose channels start at 1 sits above one whose channels start at 9900, regardless of names. The group filter dropdown at the top of the panel is the exception: it lists every group in alphabetical order, including empty ones.
 
@@ -48,6 +48,17 @@ The classifications are exclusive, so a group counted as Auto Channel is not als
 **Result:** All three show up in the pending-change count and the Exit Edit Mode ledger, and are only sent to Dispatcharr on **Apply All**. Each is undoable and discardable like any other staged change, **Create** included: **Cancel** and **Discard** now take a newly created group back with them. A batch containing nothing but staged group creations still commits and exits Edit Mode correctly, rather than reading as a no-op and leaving the session open. **Delete Group** only appears on manual groups, so you cannot accidentally delete a group your provider is still populating.
 
 The **Group actions** menu also holds **Probe Group**, **Sort Streams** and **Sort & Renumber** for the group's channels.
+
+### Keep a group on M3U refresh
+
+Dispatcharr 0.33 and later can keep a group on every M3U refresh, even when the group is empty or your provider stops sending it. ECM shows that with a **Kept on M3U refresh** badge on the group header. Dispatcharr calls such a group *custom*, and marks one for you whenever a channel is saved into it, so most of your groups carry the badge. It is not the same thing as the **Show Manual Groups** filter above, which is about whether an M3U provider supplies the group.
+
+1. With Edit Mode on, open the group's **Group actions** menu (the ⋮).
+2. Choose **Keep on M3U refresh** to add the mark, or **Release (stop keeping on M3U refresh)** to remove it.
+
+**Result:** The change is written to Dispatcharr when you choose it; it is not staged, and **Discard** does not undo it. Both are recorded in the Journal. Only an **empty** group can be released. On a group that still has channels, **Release** is disabled and the menu says why, naming its channels (the first ten, then how many more). If Dispatcharr refuses a release anyway, for example because of channels ECM cannot see, the error names the channels ECM found. On a Dispatcharr older than 0.33 both items are disabled and say which version is needed.
+
+A released group that no provider sends any more can be removed by the next M3U refresh.
 
 ### Move channels into a different group
 

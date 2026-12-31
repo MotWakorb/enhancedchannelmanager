@@ -59,7 +59,7 @@ When authentication is on, a write that changes something every user shares is a
 
 | Routes | Refusal names |
 |-|-|
-| `POST /api/channel-groups`, `PATCH` and `DELETE /api/channel-groups/{id}`, `DELETE /api/channel-groups/orphaned`, `POST /api/channel-groups/{id}/restore` | change channel groups |
+| `POST /api/channel-groups`, `PATCH` and `DELETE /api/channel-groups/{id}`, `DELETE /api/channel-groups/orphaned`, `POST /api/channel-groups/{id}/restore`, `POST /api/channel-groups/{id}/claim-custom` and `/release-custom` | change channel groups |
 | `PUT /api/channel-groups/stream-warning-exclusions` | change which channel groups the channels-without-streams warning skips |
 | `POST /api/channel-profiles`, `PATCH` and `DELETE /api/channel-profiles/{id}`, `PATCH /api/channel-profiles/{id}/channels/bulk-update` and `/channels/{channel_id}`, and the same two under `/api/created-channel-profiles` | change channel profiles |
 | `POST /api/stream-profiles` | create stream profiles |
@@ -571,6 +571,9 @@ Two consequences for a caller:
 | `POST /api/channel-groups` | Create group |
 | `PATCH /api/channel-groups/{id}` | Update group. The MCP service key may send only `name`; any other field gets `403` naming it (bead `enhancedchannelmanager-spdn1`) |
 | `DELETE /api/channel-groups/{id}` | Delete group |
+| `GET /api/channel-groups/capabilities` | Which group features the connected Dispatcharr has: `{"custom_groups": {supported, reason, dispatcharr_version, min_dispatcharr_version}}`. `custom_groups` needs Dispatcharr 0.33; `supported` is false with a `reason` on an older or unreadable version. Read-only (bead `enhancedchannelmanager-7bn6e`) |
+| `POST /api/channel-groups/{id}/claim-custom` | Mark a group custom so an M3U refresh never removes it, even when empty (Dispatcharr 0.33+ `claim-custom`). No body field is accepted: any is refused by name with `422`, for every caller. `409` with the reason, and nothing sent, on a Dispatcharr before 0.33 or one whose version ECM cannot read. Returns the group (`is_custom: true`) plus `journalRowsUnwritten`; journaled as `group_claim_custom`. Admin-only; on the MCP allow-list (`claim_custom_channel_group`). Bead `enhancedchannelmanager-7bn6e` |
+| `POST /api/channel-groups/{id}/release-custom` | Remove the custom mark (Dispatcharr `unclaim-custom`). Only an empty group can be released: Dispatcharr refuses otherwise with a generic error naming no channel, so ECM lists the group's channels itself and answers `409` with `{"message", "channels": [{id, name, channel_number}], "channel_count"}`, naming at most 10 with the total (`channel_count` is `null` when ECM cannot find the channels Dispatcharr counted). Same body, version and journal rules as claim (`group_release_custom`); MCP tool `release_custom_channel_group` |
 | `GET /api/channel-groups/orphaned` | List orphaned groups (no streams, channels, or M3U association) |
 | `DELETE /api/channel-groups/orphaned` | Delete orphaned groups (optionally specify group IDs) |
 | `GET /api/channel-groups/hidden` | List hidden channel groups |

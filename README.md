@@ -482,10 +482,12 @@ The table below covers the most-used tools. **Settings > MCP Integration > Avail
 | `bulk_add_streams_to_channel` | Add multiple streams to a channel in one backend call (single Dispatcharr roundtrip) |
 | `bulk_assign_epg` | Assign EPG IDs (tvg_id) to multiple channels |
 | `set_logo_from_epg` | Set channel logos from their linked EPG entry's icon_url |
-| **Groups (11)** | |
+| **Groups (13)** | |
 | `list_channel_groups` | List all groups with channel counts |
 | `create_channel_group` | Create a new group |
 | `rename_channel_group` | Rename a group (only its name changes) |
+| `claim_custom_channel_group` | Keep a group on every M3U refresh, even when empty (Dispatcharr 0.33+) |
+| `release_custom_channel_group` | Stop keeping an empty group on M3U refresh; refused, naming them, while it has channels |
 | `get_orphaned_groups` | Find groups with no channels |
 | `delete_channel_group` | Delete a group, optionally deleting its channels |
 | `delete_orphaned_groups` | Delete groups with no channels assigned |

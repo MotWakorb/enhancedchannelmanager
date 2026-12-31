@@ -750,9 +750,18 @@ _LIVE_STREAM_CONTROL = {
     ("POST", "/api/stats/channels/{channel_id}/switch-stream"),
 }
 
+# bead 7bn6e: claim or release a channel group's custom mark. Admin-only with
+# the channel-group refusal, and the MCP claim_custom_channel_group /
+# release_custom_channel_group tools call both. No body field is accepted.
+_CUSTOM_CHANNEL_GROUPS = {
+    ("POST", "/api/channel-groups/{group_id}/claim-custom"),
+    ("POST", "/api/channel-groups/{group_id}/release-custom"),
+}
+
 MCP_ADMITTED: frozenset = frozenset(
     _CHANNEL_AUTOMATION
     | _LIVE_STREAM_CONTROL
+    | _CUSTOM_CHANNEL_GROUPS
     | _EVENT_SYNC_CONFIGURATION
     | _INSTALL_WIDE_WRITES
     | _INSTALL_WIDE_WRITES_5K016

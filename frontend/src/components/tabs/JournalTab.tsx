@@ -81,6 +81,9 @@ const ACTION_TYPE_LABELS: Record<string, string> = {
   // With it they are the same string by construction, so a future rewording
   // moves both at once.
   bulk_merge_incomplete: 'Bulk Merge Incomplete',
+  // bead 7bn6e: worded by effect, as the group badge is.
+  group_claim_custom: 'Group Kept on M3U Refresh',
+  group_release_custom: 'Group Released',
 };
 
 // Format action type for display
@@ -423,6 +426,8 @@ export function JournalTab() {
             { value: 'stream_reorder', label: 'Stream Reorder' },
             { value: 'stream_switch', label: 'Stream Switch' },
             { value: 'reorder', label: 'Reorder' },
+            { value: 'group_claim_custom', label: ACTION_TYPE_LABELS.group_claim_custom },
+            { value: 'group_release_custom', label: ACTION_TYPE_LABELS.group_release_custom },
             {
               value: 'merge_unapplied',
               label: ACTION_TYPE_LABELS.merge_unapplied,
