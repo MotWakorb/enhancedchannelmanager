@@ -103,3 +103,39 @@ async def test_an_empty_list_is_refused_without_a_call():
         )
     assert "reset_channel_group_order" in result[0][0].text
     assert client.call_endpoint.await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_an_install_with_more_than_500_groups_can_set_its_whole_order():
+    """Integration check for build 0.19.0-0006. The destructive-batch cap (500)
+    bounds how many targets one call may touch, but this tool always rewrites
+    the rank of EVERY group whatever it lists (ECM sends Dispatcharr the
+    complete order), so the cap bounded nothing and only stopped an install
+    with 500+ groups from setting its whole order. Splitting the list, as the
+    cap's refusal advised, does not give the same order either: each part is
+    placed into the slots its own members hold."""
+    mcp = _registry()
+    client = AsyncMock()
+    ids = list(range(600, 0, -1))
+    client.call_endpoint.return_value = {"status": "saved", "group_ids": ids}
+    with patch("tools.channel_groups.get_ecm_client", return_value=client):
+        preview = (await mcp.call_tool("reorder_channel_groups", {"group_ids": ids}))[0][0].text
+        assert "hard cap" not in preview, preview
+        assert "PREVIEW ONLY" in preview
+        assert client.call_endpoint.await_count == 0
+        result = await mcp.call_tool(
+            "reorder_channel_groups", {"group_ids": ids, "confirmation_token": _token(preview)},
+        )
+    assert client.call_endpoint.await_args.kwargs == {"body": {"group_ids": ids}}
+    assert result[0][0].text.startswith("Saved the order of 600 channel groups")
+
+
+@pytest.mark.asyncio
+async def test_the_batch_cap_still_applies_to_other_destructive_tools():
+    # Same module, same field name: the exemption is for one tool, not a field.
+    mcp = _registry()
+    client = AsyncMock()
+    with patch("tools.channel_groups.get_ecm_client", return_value=client):
+        result = (await mcp.call_tool("delete_orphaned_groups", {"group_ids": list(range(1, 601))}))[0][0].text
+    assert "the hard cap is 500" in result, result
+    assert client.call_endpoint.await_count == 0

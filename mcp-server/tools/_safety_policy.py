@@ -129,6 +129,14 @@ CONFIRMATION_TTL_SECONDS = 300
 DESTRUCTIVE_BATCH_HARD_CAP = 500
 NONCE_LEDGER_MAX_ENTRIES = 256
 _SIGNING_KEY = secrets.token_bytes(32)
+# Tools whose write always covers the whole set, however many ids the call
+# lists, so the destructive-batch cap bounds nothing for them and would only
+# stop a large install from using them. reorder_channel_groups (bead cajrr):
+# ECM sends Dispatcharr the complete group order on every save, and the backend
+# refuses any id that is not a current group and any repeat, so a list can never
+# be longer than the install's group count. The preview and confirmation token
+# still apply.
+_BATCH_CAP_EXEMPT_TOOLS = frozenset({"reorder_channel_groups"})
 _LEGACY_CONTENT_GUARDED_TOOLS = frozenset({
     "bulk_delete_channels", "clear_auto_created", "bulk_merge_duplicate_channels",
 })
@@ -521,7 +529,7 @@ def install_safety_policy(mcp) -> None:
                 refusal = missing_number_baseline(arguments)
                 if refusal:
                     return present(refusal)
-            oversized = _oversized_batch(arguments)
+            oversized = None if _name in _BATCH_CAP_EXEMPT_TOOLS else _oversized_batch(arguments)
             if oversized:
                 field, count = oversized
                 return present(
@@ -552,7 +560,7 @@ def install_safety_policy(mcp) -> None:
             if resolved is None:
                 return present("Confirmation token was already used or is unknown; request a new preview.")
             resolved_count = _resolved_count(resolved, server_planned=server_planned)
-            if resolved_count >= DESTRUCTIVE_BATCH_HARD_CAP:
+            if resolved_count >= DESTRUCTIVE_BATCH_HARD_CAP and _name not in _BATCH_CAP_EXEMPT_TOOLS:
                 return present(
                     f"Refusing destructive batch: resolved target set contains {resolved_count} items; "
                     f"the hard cap is {DESTRUCTIVE_BATCH_HARD_CAP}. Narrow the operation."

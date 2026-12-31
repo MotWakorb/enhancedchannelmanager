@@ -300,3 +300,30 @@ class TestAdminAndSidecar:
         assert response.status_code == 422, response.text
         assert "sort_order" in response.json()["detail"]
         assert dispatcharr.sent() == []
+
+
+@pytest.mark.asyncio
+class TestMoreThan500Groups:
+    """Integration check for build 0.19.0-0006: the MCP tool once capped a call
+    at 500 group ids, while ECM always sends Dispatcharr the complete list. The
+    UI route has no such cap: an install with 600 groups saves a full order and
+    a single move, and Dispatcharr receives all 600 either way."""
+
+    @pytest.fixture
+    def many(self, dispatcharr):
+        groups = [_g(gid, f"Synth Group {gid}", None, float(gid), 1) for gid in range(1, 601)]
+        dispatcharr.client.get_channel_groups = AsyncMock(side_effect=lambda: [dict(g) for g in groups])
+        return dispatcharr
+
+    async def test_a_full_600_group_order_is_saved(self, async_client, many):
+        reversed_ids = list(range(600, 0, -1))
+        response = await async_client.post(ORDER_PATH, json={"group_ids": reversed_ids})
+        assert response.status_code == 200, response.text
+        assert many.sent() == [reversed_ids]
+
+    async def test_one_move_among_600_sends_all_600(self, async_client, many):
+        response = await async_client.post(ORDER_PATH, json={"group_ids": [600, 1]})
+        assert response.status_code == 200, response.text
+        sent = many.sent()[0]
+        assert len(sent) == 600
+        assert sent[0] == 600 and sent[-1] == 1
