@@ -9,15 +9,17 @@ from ecm_client import get_ecm_client
 logger = logging.getLogger(__name__)
 
 
-async def _build_channel_uuid_map(client) -> dict:
-    """Fetch all channels and map ``uuid -> {"id", "name"}``.
+# At most this many EPG entries are looked up one by one per get_epg_grid
+# call to name channels whose own tvg_id differs from their entry's. Past it a
+# programme keeps its tvg_id as its label rather than the call growing with
+# the channel count.
+_MAX_EPG_ENTRY_LOOKUPS = 50
 
-    Dispatcharr EPG grid program items key the channel by ``channel_uuid``
-    (NOT ``channel_id`` / ``channel_name``), so the grid renderer resolves
-    names and the channel-id filter through the channel list (lq38l.13 #3).
-    A failed lookup degrades to an empty map (caller falls back to the uuid).
-    """
-    uuid_map: dict = {}
+
+async def _list_channels(client) -> list[dict]:
+    """Every channel, page by page. A failed lookup degrades to ``[]`` so the
+    caller still returns the schedule, labelled by tvg_id."""
+    channels: list[dict] = []
     try:
         page = 1
         while True:
@@ -31,15 +33,85 @@ async def _build_channel_uuid_map(client) -> dict:
                 batch = result
             if not batch:
                 break
-            for c in batch:
-                if isinstance(c, dict) and c.get("uuid"):
-                    uuid_map[c["uuid"]] = {"id": c.get("id"), "name": c.get("name")}
+            channels.extend(c for c in batch if isinstance(c, dict))
             if not (isinstance(result, dict) and result.get("next")):
                 break
             page += 1
     except Exception as e:  # degrade gracefully
         logger.warning("[MCP] could not resolve channel names for EPG grid: %s", e)
-    return uuid_map
+    return channels
+
+
+def _channel_value(channel: dict, field: str):
+    """The channel's effective value when Dispatcharr reports one (0.35+
+    overrides on auto-created channels), else its own."""
+    return channel.get(f"effective_{field}") or channel.get(field)
+
+
+async def _channels_by_programme_key(client, programmes: list[dict]) -> dict:
+    """Map each programme's channel key to the channels it belongs to.
+
+    Dispatcharr's grid rows carry ``tvg_id`` and no channel id (bead
+    enhancedchannelmanager-13dj6; recorded shape in
+    backend/tests/fixtures/dispatcharr_v019_shapes_recorded.json). A stored
+    programme's ``tvg_id`` is the tvg_id of the EPG entry the channel is linked
+    to, and one entry can feed several channels. A generated programme, for a
+    channel with no EPG, has the channel's uuid as its ``tvg_id``. So a key
+    matches a channel's uuid, the channel's own tvg_id, or the tvg_id of its
+    linked EPG entry; the entry is looked up only when the cheaper matches
+    leave a programme unnamed, and only for channels that could explain it.
+    ``channel_uuid`` on a row is matched as a uuid too, for older shapes.
+    """
+    channels = await _list_channels(client)
+    index: dict[str, list[dict]] = {}
+
+    def add(key, channel):
+        if key:
+            entries = index.setdefault(str(key), [])
+            if not any(c is channel for c in entries):
+                entries.append(channel)
+
+    for channel in channels:
+        add(channel.get("uuid"), channel)
+        add(_channel_value(channel, "tvg_id"), channel)
+
+    programme_keys = {str(p.get("tvg_id")) for p in programmes if p.get("tvg_id")}
+    unmatched = {key for key in programme_keys if key not in index}
+    if not unmatched:
+        return index
+
+    # A channel whose own tvg_id already names some programme is taken as
+    # explained; only the others can be the channel behind an unmatched key.
+    entry_ids: list = []
+    for channel in channels:
+        entry_id = _channel_value(channel, "epg_data_id")
+        own_tvg_id = _channel_value(channel, "tvg_id")
+        if entry_id is None or (own_tvg_id and str(own_tvg_id) in programme_keys):
+            continue
+        if entry_id not in entry_ids:
+            entry_ids.append(entry_id)
+    for entry_id in entry_ids[:_MAX_EPG_ENTRY_LOOKUPS]:
+        try:
+            entry = await client.call_endpoint(
+                ENDPOINTS["epg_data_get"], path_args={"data_id": entry_id},
+            )
+        except Exception as e:  # degrade gracefully
+            logger.warning("[MCP] could not read EPG entry %s for the EPG grid: %s", entry_id, e)
+            continue
+        tvg_id = entry.get("tvg_id") if isinstance(entry, dict) else None
+        if not tvg_id or str(tvg_id) not in unmatched:
+            continue
+        for channel in channels:
+            if _channel_value(channel, "epg_data_id") == entry_id:
+                add(tvg_id, channel)
+    return index
+
+
+def _programme_channels(programme: dict, index: dict) -> list[dict]:
+    for key in (programme.get("tvg_id"), programme.get("channel_uuid")):
+        if key and str(key) in index:
+            return index[str(key)]
+    return []
 
 
 def register(mcp: FastMCP):
@@ -621,17 +693,18 @@ def register(mcp: FastMCP):
             else:
                 result = await client.call_endpoint(ENDPOINTS["epg_grid"])
 
-            # Backend returns the raw Dispatcharr grid, whose program items key
-            # the channel by ``channel_uuid`` (not channel_id / channel_name).
-            # Resolve names + the channel-id filter through the channel list.
+            # Backend returns the raw Dispatcharr grid. Its programme rows name
+            # the channel only through ``tvg_id`` (see
+            # _channels_by_programme_key), so names and the channel-id filter
+            # are resolved through the channel list.
             programs = result if isinstance(result, list) else result.get("data", result.get("programs", []))
 
-            uuid_map = await _build_channel_uuid_map(client)
+            index = await _channels_by_programme_key(client, programs)
 
             if channel_id is not None:
                 programs = [
                     p for p in programs
-                    if (uuid_map.get(p.get("channel_uuid"), {}).get("id") == channel_id)
+                    if any(c.get("id") == channel_id for c in _programme_channels(p, index))
                     or channel_id in (p.get("channel_id"), p.get("channel"))
                 ]
 
@@ -640,11 +713,12 @@ def register(mcp: FastMCP):
 
             lines = [f"EPG Schedule ({min(len(programs), limit)} programs):"]
             for p in programs[:limit]:
-                ch_info = uuid_map.get(p.get("channel_uuid"), {})
+                names = [c.get("name") for c in _programme_channels(p, index) if c.get("name")]
                 channel = (
-                    ch_info.get("name")
+                    ", ".join(names)
                     or p.get("channel_name")
                     or p.get("channel")
+                    or p.get("tvg_id")
                     or p.get("channel_uuid")
                     or "Unknown"
                 )

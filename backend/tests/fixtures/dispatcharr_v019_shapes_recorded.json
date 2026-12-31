@@ -4275,6 +4275,98 @@
      ]
     }
    }
+  },
+  "epg_grid_channel_identity": {
+   "provenance": "live",
+   "feature_beads": [
+    "13dj6"
+   ],
+   "note": "Captured on a separate throwaway stack (compose project zz-throwaway-pipefix, same pinned 0.35.1 digest, synthetic M3U and XMLTV) to show how a grid row names its channel. Rows carry tvg_id and no channel id or channel_uuid. A stored programme (integer id) carries the tvg_id of the EPG entry the channel is linked to, which need not equal the channel's own tvg_id: here channel 2 has tvg_id synth.unrelated and epg_data_id 2, and entry 2 has tvg_id synth.news.two, the value its programmes carry. A generated programme (string id) carries the uuid of a channel without EPG. The channel slice keeps only the identity fields; other fields were dropped, not edited.",
+   "exchanges": {
+    "epg_grid_rows_by_kind": {
+     "method": "GET",
+     "path": "/api/epg/grid/",
+     "status_code": 200,
+     "body": {
+      "data": [
+       {
+        "id": 8,
+        "start_time": "2026-12-31T11:00:00Z",
+        "end_time": "2026-12-31T12:00:00Z",
+        "title": "Synth Bulletin synth.news.two -1",
+        "sub_title": null,
+        "description": null,
+        "tvg_id": "synth.news.two",
+        "season": null,
+        "episode": null,
+        "is_new": false,
+        "is_live": false,
+        "is_premiere": false,
+        "is_finale": false
+       },
+       {
+        "id": "dummy-standard-11-20261231T120000",
+        "start_time": "2026-12-31T12:00:00+00:00",
+        "end_time": "2026-12-31T16:00:00+00:00",
+        "title": "Pipe Synth Sports",
+        "description": "Lunchtime Laziness with Pipe Synth Sports",
+        "tvg_id": "06c7a2b9-f229-42b4-aa7e-618e49ddf121",
+        "sub_title": null,
+        "custom_properties": null,
+        "season": null,
+        "episode": null,
+        "is_new": false,
+        "is_live": false,
+        "is_premiere": false,
+        "is_finale": false
+       }
+      ]
+     },
+     "truncated": {
+      "field": "data",
+      "kept": 2,
+      "total_in_live_response": 80
+     }
+    },
+    "channel_linked_to_epg_entry": {
+     "method": "GET",
+     "path": "/api/channels/channels/2/",
+     "status_code": 200,
+     "body": {
+      "id": 2,
+      "name": "Synth News Two",
+      "uuid": "58884c4b-7fe8-40c2-a85f-38b32a8afbef",
+      "tvg_id": "synth.unrelated",
+      "epg_data_id": 2,
+      "effective_tvg_id": "synth.unrelated",
+      "effective_epg_data_id": 2
+     },
+     "truncated": {
+      "field": "body",
+      "kept_fields": [
+       "effective_epg_data_id",
+       "effective_tvg_id",
+       "epg_data_id",
+       "id",
+       "name",
+       "tvg_id",
+       "uuid"
+      ]
+     }
+    },
+    "epg_entry": {
+     "method": "GET",
+     "path": "/api/epg/epgdata/2/",
+     "status_code": 200,
+     "body": {
+      "id": 2,
+      "tvg_id": "synth.news.two",
+      "name": "Synth News Two",
+      "icon_url": null,
+      "epg_source": 1
+     }
+    }
+   }
   }
  }
 }
