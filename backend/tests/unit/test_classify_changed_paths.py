@@ -889,9 +889,14 @@ def _expected_verdict_manifest():
     expected.add(("build.yml", ("jobs", "security-scan-mcp", "if"), code_true))
     for job in ("build-amd64", "build-arm64", "build-mcp-amd64", "build-mcp-arm64"):
         expected.add(("build.yml", ("jobs", job, "if"), code_true))
+    delta_zero = (
+        code_true
+        + " && (github.event_name == 'pull_request'"
+        + " || (github.event_name == 'push' && github.ref == 'refs/heads/dev'))"
+    )
     for index, value in enumerate(
-        (code_false, code_true, code_true, code_true, code_true,
-         code_true + " && github.event_name == 'pull_request'", code_always)
+        (code_false, code_true, code_true, code_true, code_true, code_true,
+         delta_zero, code_always)
     ):
         expected.add(("build.yml", ("jobs", "codeql-analysis", "steps", index, "if"), value))
     expected.add(

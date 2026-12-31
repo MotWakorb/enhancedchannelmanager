@@ -1,0 +1,78 @@
+[
+  {
+    "ref": "refs/pull/1312/merge",
+    "commit_sha": "1004ec9e0233fd5587d155d9573ec356b639a9ab",
+    "analysis_key": ".github/workflows/build.yml:codeql-analysis",
+    "environment": "{\"language\":\"python\"}",
+    "error": "",
+    "category": "/language:python",
+    "created_at": "2026-12-30T09:26:53Z",
+    "results_count": 1,
+    "rules_count": 169,
+    "id": 2513739639,
+    "sarif_id": "2630f132-0433-11f2-93ce-1c914a666133",
+    "tool": {
+      "name": "CodeQL",
+      "version": "2.27.7"
+    },
+    "deletable": true,
+    "warning": ""
+  },
+  {
+    "ref": "refs/pull/1312/merge",
+    "commit_sha": "1004ec9e0233fd5587d155d9573ec356b639a9ab",
+    "analysis_key": ".github/workflows/build.yml:codeql-analysis",
+    "environment": "{\"language\":\"javascript-typescript\"}",
+    "error": "",
+    "category": "/language:javascript-typescript",
+    "created_at": "2026-12-30T09:24:42Z",
+    "results_count": 0,
+    "rules_count": 201,
+    "id": 2513728482,
+    "sarif_id": "d787ab70-0432-11f2-849f-630e9cba3ef1",
+    "tool": {
+      "name": "CodeQL",
+      "version": "2.27.7"
+    },
+    "deletable": true,
+    "warning": ""
+  },
+  {
+    "ref": "refs/pull/1312/merge",
+    "commit_sha": "534d4403a3241febc73a965675cce80ea42d2aca",
+    "analysis_key": ".github/workflows/build.yml:codeql-analysis",
+    "environment": "{\"language\":\"python\"}",
+    "error": "",
+    "category": "/language:python",
+    "created_at": "2026-12-30T08:04:59Z",
+    "results_count": 5,
+    "rules_count": 169,
+    "id": 2513345232,
+    "sarif_id": "b4ff11c0-0427-11f2-8c2d-0c7b2ca63ecd",
+    "tool": {
+      "name": "CodeQL",
+      "version": "2.27.7"
+    },
+    "deletable": false,
+    "warning": ""
+  },
+  {
+    "ref": "refs/pull/1312/merge",
+    "commit_sha": "534d4403a3241febc73a965675cce80ea42d2aca",
+    "analysis_key": ".github/workflows/build.yml:codeql-analysis",
+    "environment": "{\"language\":\"javascript-typescript\"}",
+    "error": "",
+    "category": "/language:javascript-typescript",
+    "created_at": "2026-12-30T08:03:15Z",
+    "results_count": 0,
+    "rules_count": 201,
+    "id": 2513337079,
+    "sarif_id": "76ae73ac-0427-11f2-81d1-a67016da3a77",
+    "tool": {
+      "name": "CodeQL",
+      "version": "2.27.7"
+    },
+    "deletable": false,
+    "warning": ""
+  }
+]
