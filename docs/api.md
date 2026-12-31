@@ -60,6 +60,7 @@ When authentication is on, a write that changes something every user shares is a
 | Routes | Refusal names |
 |-|-|
 | `POST /api/channel-groups`, `PATCH` and `DELETE /api/channel-groups/{id}`, `DELETE /api/channel-groups/orphaned`, `POST /api/channel-groups/{id}/restore` | change channel groups |
+| `PUT /api/channel-groups/stream-warning-exclusions` | change which channel groups the channels-without-streams warning skips |
 | `POST /api/channel-profiles`, `PATCH` and `DELETE /api/channel-profiles/{id}`, `PATCH /api/channel-profiles/{id}/channels/bulk-update` and `/channels/{channel_id}`, and the same two under `/api/created-channel-profiles` | change channel profiles |
 | `POST /api/stream-profiles` | create stream profiles |
 | `POST /api/epg/sources`, `PATCH` and `DELETE /api/epg/sources/{id}` | change EPG sources |
@@ -576,6 +577,8 @@ Two consequences for a caller:
 | `POST /api/channel-groups/{id}/restore` | Restore a hidden channel group |
 | `GET /api/channel-groups/auto-created` | List groups with auto-created channels |
 | `GET /api/channel-groups/with-streams` | List groups that have channels with streams |
+| `GET /api/channel-groups/stream-warning-exclusions` | The channel groups the Channels pane's "channels without streams" warning skips: `{"groups": [{"id", "name"}], "dropped": [{"id", "name", "reason"}]}`. Every read checks the stored `{id, name}` pairs against Dispatcharr's groups: an entry applies only while its id still has its name; otherwise it moves to the one group with that name (a restore onto another Dispatcharr), or is dropped into `dropped` with the reason, never applied to whatever group now holds the id. `dropped` stays until dismissed. `503` when Dispatcharr's groups cannot be read (no unchecked list is returned). Bead `enhancedchannelmanager-r8wd3` |
+| `PUT /api/channel-groups/stream-warning-exclusions` | Change that list: `{"group_ids": [...]}` replaces it, `{"add": [...], "remove": [...]}` edits it, `{"dismiss_dropped": true}` clears the drop notices (combinable with either). Every id must be a Dispatcharr group (else `400`, nothing changed); its current name is stored. At most 500 groups. Admin-only when authentication is on; journaled. Both routes are on the MCP allow-list and no field is refused to the MCP key (`get_stream_warning_exclusions`, `update_stream_warning_exclusions`). A rename through `PATCH /api/channel-groups/{id}` keeps an excluded group excluded; a rename made directly in Dispatcharr cannot be told from a reused id, so the entry is dropped with a notice |
 
 ### `DELETE /api/channel-groups/{id}`
 
@@ -1182,7 +1185,8 @@ or digest notifications.
 | `POST /api/epg/import` | Trigger EPG import |
 | `GET /api/epg/data` | Search EPG data (paginated) |
 | `GET /api/epg/data/{id}` | Get individual EPG data entry |
-| `GET /api/epg/grid` | Get EPG program grid for guide view |
+| `GET /api/epg/grid` | Programmes overlapping a time window, a bare JSON list. No parameters: the last hour and the next 24 hours (unchanged). `start` / `end` (ISO 8601; a value without an offset is UTC; an omitted `end` is `start` + 24 h) choose another window, bounded to the Guide's range: start at most 3 days before now, end at most 7 days after now, span at most 31 hours; outside that, or malformed, gets `400` naming the bound. `channel_profile_id` (integer ≥ 1) keeps only channels enabled in that profile. A window or profile needs Dispatcharr 0.31.0 or later: on an older one, or when ECM cannot read the Dispatcharr version, the answer is `409` with the reason, never the default window passed off as the one asked for (bead `enhancedchannelmanager-g5leo`). Allow-listed for the MCP key; the `get_epg_grid` tool sends all three |
+| `GET /api/epg/grid/window-support` | `{"supported", "reason", "dispatcharr_version", "min_dispatcharr_version", "max_past_hours", "max_future_hours", "max_span_hours"}`: whether the connected Dispatcharr accepts a guide window (the version read is cached for 5 minutes; a failed read is not cached). The Guide disables its date picker with `reason` when `supported` is false. Not on the MCP allow-list |
 | `POST /api/epg/match` | Match channels to EPG rows (`{"channel_ids", "epg_source_ids"}`); returns `exact` / `multiple` / `none` buckets, a `summary`, and `shared_epg_links` (selected channels already sharing one `epg_data_id`). Each match carries `match_source`: `"name"`, or `"stream_call_sign"` for a lead seeded only by a call sign on the channel's streams. A channel whose best match is such a lead has `requires_review: true` and is always in `multiple`, never `exact`, even as the only candidate; clients must not auto-assign it. Responses are cached for 5 minutes; the cache is dropped on EPG source changes and on any channel write ECM makes that sets `epg_data_id` or deletes a channel. Writes made outside ECM (Dispatcharr's own UI or API) are not seen, so a match can show the old links for up to 5 minutes after one |
 | `GET /api/epg/lcn` | Get LCN (Logical Channel Number) for a TVG-ID |
 | `POST /api/epg/lcn/batch` | Batch LCN lookup for multiple TVG-IDs |

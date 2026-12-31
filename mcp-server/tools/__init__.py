@@ -25,6 +25,8 @@ from . import (
     # ti939.4.2 — appended at the END (not beside channel_pipeline) to stay
     # clear of the in-flight exclusions PR's insertion point.
     event_sync_aliases,
+    # bead r8wd3 — appended at the END to keep the integration merge mechanical.
+    stream_warning_exclusions,
 )
 
 _MODULES = [
@@ -49,6 +51,7 @@ _MODULES = [
     sync_targets,
     channels_csv,
     event_sync_aliases,
+    stream_warning_exclusions,
 ]
 
 

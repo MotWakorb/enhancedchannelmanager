@@ -46,6 +46,35 @@ With no profile checked, ECM leaves a new channel's profile visibility
 to Dispatcharr, unless you pick profiles in the create dialog or a
 Channel Pipeline rule with a **Set Channel Profile** action sets them.
 
+### Stop counting event channels in the "channels without streams" warning
+
+Some channels sit without streams on purpose, such as event channels between
+events (made by Event Sync or by Teamarr). They inflate the Channels pane's
+amber **channels without streams** count.
+
+1. Go to **Settings → Channel Defaults**.
+2. Under **Channels Without Streams Warning**, open **Groups the warning
+   skips** and check each group whose channels may sit without streams.
+   Each change saves at once; the page's **Save Settings** button is not
+   needed.
+
+**Result:** the Channels pane's count, and the groups its warning expands,
+leave out channels in those groups. When nothing else is missing streams the
+warning disappears. While any group is excluded the warning also says how many,
+for example **1 group excluded**. A channel in an excluded group still shows
+**0 streams**, in the neutral style and without the amber row edge. Channels
+with no group always count. Stream probing and the other stream diagnostics
+are not affected. Only an admin can change the list.
+
+The list follows its groups by name and id. Renaming a group in ECM keeps it
+excluded. After restoring a backup onto another Dispatcharr, where the same
+group has a different id, ECM finds it by name. If a group is gone, or its
+id now belongs to a differently named group (which is also what a rename made
+directly in Dispatcharr looks like), ECM stops excluding it rather than guess,
+and lists it here with the reason until you select **Dismiss**. Add it again
+if it should still be excluded. The list is part of ECM's settings, so backups
+include it.
+
 ### Tune EPG auto-match confidence
 
 1. Go to **Settings → Channel Defaults**.

@@ -36,6 +36,10 @@ MCP_ALLOWED_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("GET", "/api/channel-groups/hidden"),
     ("DELETE", "/api/channel-groups/orphaned"),
     ("GET", "/api/channel-groups/orphaned"),
+    # bead r8wd3: the channels-without-streams warning's excluded groups. MCP
+    # may read and edit the whole list; no field is refused to it.
+    ("GET", "/api/channel-groups/stream-warning-exclusions"),
+    ("PUT", "/api/channel-groups/stream-warning-exclusions"),
     ("GET", "/api/channel-groups/with-streams"),
     ("DELETE", "/api/channel-groups/{group_id}"),
     ("PATCH", "/api/channel-groups/{group_id}"),

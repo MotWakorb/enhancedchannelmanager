@@ -146,6 +146,14 @@
   font-size: var(--icon-badge);
 }
 
+/* bead r8wd3: "N groups excluded" beside the count, muted so the count stays
+   the signal. */
+.missing-streams-alert .missing-streams-excluded-hint {
+  margin-left: 0.25rem;
+  color: var(--text-secondary);
+  font-weight: normal;
+}
+
 .failed-streams-alert {
   display: inline-flex;
   align-items: center;

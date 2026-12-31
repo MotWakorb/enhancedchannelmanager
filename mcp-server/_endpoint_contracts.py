@@ -652,7 +652,7 @@ ENDPOINTS: dict[str, Endpoint] = {
         name="epg_grid",
         method="GET",
         path="/api/epg/grid",
-        query_params=frozenset({"start", "end"}),
+        query_params=frozenset({"start", "end", "channel_profile_id"}),
     ),
     "dummy_epg_list_profiles": Endpoint(
         name="dummy_epg_list_profiles",
@@ -1613,5 +1613,18 @@ ENDPOINTS: dict[str, Endpoint] = {
         path="/api/event-sync/team-aliases",
         request_fields=frozenset({"groups"}),  # TeamAliasesUpdateRequest
         response_fields=frozenset({"groups"}),
+    ),
+    # bead r8wd3: groups the channels-without-streams warning skips.
+    "stream_warning_exclusions_get": Endpoint(
+        name="stream_warning_exclusions_get",
+        method="GET",
+        path="/api/channel-groups/stream-warning-exclusions",
+    ),
+    "stream_warning_exclusions_update": Endpoint(
+        name="stream_warning_exclusions_update",
+        method="PUT",
+        path="/api/channel-groups/stream-warning-exclusions",
+        # StreamWarningExclusionsUpdate; the tool sends deltas, never group_ids.
+        request_fields=frozenset({"add", "remove", "dismiss_dropped"}),
     ),
 }

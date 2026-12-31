@@ -1631,7 +1631,7 @@ class TestGetEPGGrid:
 
         assert response.status_code == 200
         assert response.json() == {"channels": ["ch1"], "programmes": ["prog1"]}
-        mock_client.get_epg_grid.assert_called_once_with(start=None, end=None)
+        mock_client.get_epg_grid.assert_called_once_with()
 
     @pytest.mark.asyncio
     async def test_handles_timeout(self, async_client):

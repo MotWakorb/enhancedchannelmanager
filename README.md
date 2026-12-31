@@ -480,7 +480,7 @@ If running ECM locally, use `localhost` as your host. If the MCP container is on
 | `bulk_add_streams_to_channel` | Add multiple streams to a channel in one backend call (single Dispatcharr roundtrip) |
 | `bulk_assign_epg` | Assign EPG IDs (tvg_id) to multiple channels |
 | `set_logo_from_epg` | Set channel logos from their linked EPG entry's icon_url |
-| **Groups (9)** | |
+| **Groups (11)** | |
 | `list_channel_groups` | List all groups with channel counts |
 | `create_channel_group` | Create a new group |
 | `rename_channel_group` | Rename a group (only its name changes) |
@@ -490,6 +490,8 @@ If running ECM locally, use `localhost` as your host. If the MCP container is on
 | `get_hidden_groups` | List hidden channel groups |
 | `get_auto_created_groups` | List auto-created groups |
 | `get_groups_with_streams` | List groups with stream count info |
+| `get_stream_warning_exclusions` | List groups the channels-without-streams warning skips |
+| `update_stream_warning_exclusions` | Add or remove groups the channels-without-streams warning skips |
 | **Streams (18)** | |
 | `list_streams` | List streams with group/provider/search filtering |
 | `search_streams` | Search streams by name across all providers |
@@ -531,7 +533,7 @@ If running ECM locally, use `localhost` as your host. If the MCP container is on
 | `match_channels_epg` | Auto-match channels to EPG data |
 | `link_channel_epg` | Link a channel to a chosen EPG candidate so its guide data attaches |
 | `refresh_all_epg` | Refresh multiple or all EPG sources at once |
-| `get_epg_grid` | What's on TV now — EPG schedule grid |
+| `get_epg_grid` | What's on TV now, or in a chosen window (`start`/`end`, `channel_profile_id`; Dispatcharr 0.31.0+) — EPG schedule grid |
 | `list_sd_lineups` | List the active Schedules Direct lineups for an SD EPG source |
 | `search_sd_lineups` | Search Schedules Direct headends/lineups by country + postal code |
 | `add_sd_lineup` | Add a Schedules Direct lineup to the account (rate-limited) |

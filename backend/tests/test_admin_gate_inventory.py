@@ -682,6 +682,8 @@ _INSTALL_WIDE_WRITES = {
     ("DELETE", "/api/channel-groups/{group_id}"),
     ("DELETE", "/api/channel-groups/orphaned"),
     ("POST", "/api/channel-groups/{group_id}/restore"),
+    # bead r8wd3: which groups the channels-without-streams warning skips.
+    ("PUT", "/api/channel-groups/stream-warning-exclusions"),
     ("POST", "/api/channel-profiles"),
     ("PATCH", "/api/channel-profiles/{profile_id}"),
     ("DELETE", "/api/channel-profiles/{profile_id}"),

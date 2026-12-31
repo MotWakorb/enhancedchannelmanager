@@ -12,12 +12,24 @@ elsewhere actually landed.
 
 1. Open **Guide** (under **Insights** in the sidebar).
 2. Use the controls above the grid to scope what you're looking at:
-   - **Date** jumps to a specific day: Yesterday, Today, Tomorrow, and a few
-     days ahead.
+   - **Date** picks the day to show: two days back (the day before
+     Yesterday, Yesterday), Today, Tomorrow, and up to five days ahead. Guide
+     asks Dispatcharr for that day's programmes, from midnight your time to
+     6 AM the next morning, so a late **Start** hour still fills the grid.
+     A day Dispatcharr holds no guide data for says **No programme data**,
+     which is different from the **Loading programmes** line and from a
+     **Could not load programmes** error. Past days only show what
+     Dispatcharr still keeps; how far back that reaches is Dispatcharr's EPG
+     history setting.
+     Choosing a day needs Dispatcharr 0.31.0 or later. On an older
+     Dispatcharr, or when ECM cannot read the Dispatcharr version, **Date**
+     is disabled with the reason shown under the controls, and the grid
+     shows the last hour and the next 24 hours.
    - **Start** jumps the visible window to a starting hour.
    - **Profile** filters to one of your configured Channel Profiles (the same
      profiles used to scope outputs like Plex or HDHomeRun), or **All
-     Channels**.
+     Channels**. It filters the channel rows in your browser, so it works
+     with any Dispatcharr version.
    - **Group** filters to a single channel group. The two small icons next to
      it switch between **filter mode** (hides other groups) and **jump mode**
      (scrolls the grid to that group without hiding the rest).
@@ -62,7 +74,8 @@ programming yet. Run the **EPG Refresh** task (**Settings → Scheduled Tasks
 new match's programme listings in, then use Guide's Refresh button to load
 them into the grid. See [Matching channels to EPG
 data](../epg/channel-to-epg-matching.md#make-the-match-show-up-in-guide) for
-the same step in the bulk-matching flow.
+the same step in the bulk-matching flow. Refresh reloads the day you have
+selected.
 
 ![Edit Channel dialog opened from the Guide grid, showing Channel #, Channel Name, TVG-ID with Get from EPG, Gracenote Station ID, EPG Data source search, and Stream Profile](../../images/user_guide/guide/3-edit-channel-modal.png)
 

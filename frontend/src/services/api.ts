@@ -2064,12 +2064,70 @@ export async function getEPGData(params?: {
   return fetchJson(`${API_BASE}/epg/data${query}`);
 }
 
-// EPG Grid (programs for previous hour + next 24 hours)
-// Uses Dispatcharr's /api/epg/grid/ endpoint which automatically filters to:
-// - Programs ending after 1 hour ago
-// - Programs starting before 24 hours from now
-export async function getEPGGrid(): Promise<EPGProgram[]> {
-  return fetchJson(`${API_BASE}/epg/grid`);
+// EPG Grid: programmes overlapping a time window. With no window, Dispatcharr's
+// default: the last hour and the next 24 hours (the Stats tab relies on that).
+// A start/end window needs Dispatcharr 0.31.0 or later; ECM answers 409 with the
+// reason on an older one, and refuses (400) a window outside the Guide's range
+// (bead enhancedchannelmanager-g5leo).
+export async function getEPGGrid(
+  window?: { start: Date; end: Date },
+  options?: { signal?: AbortSignal },
+): Promise<EPGProgram[]> {
+  const query = window
+    ? buildQuery({ start: window.start.toISOString(), end: window.end.toISOString() })
+    : '';
+  return fetchJson(`${API_BASE}/epg/grid${query}`, options?.signal ? { signal: options.signal } : undefined);
+}
+
+export interface EPGGridWindowSupport {
+  supported: boolean;
+  reason: string | null;
+  dispatcharr_version: string | null;
+  min_dispatcharr_version: string;
+  max_past_hours: number;
+  max_future_hours: number;
+  max_span_hours: number;
+}
+
+// Channel groups the Channels pane's "channels without streams" warning skips
+// (bead enhancedchannelmanager-r8wd3). The list is checked against Dispatcharr
+// on every read: ids are current, and entries that no longer resolve are in
+// `dropped` with the reason until an admin dismisses them.
+export interface StreamWarningExcludedGroup {
+  id: number;
+  name: string;
+}
+
+export interface StreamWarningDroppedExclusion extends StreamWarningExcludedGroup {
+  reason: string;
+}
+
+export interface StreamWarningExclusions {
+  groups: StreamWarningExcludedGroup[];
+  dropped: StreamWarningDroppedExclusion[];
+}
+
+export const STREAM_WARNING_EXCLUSIONS_CHANGED_EVENT = 'ecm:stream-warning-exclusions-changed';
+
+export async function getStreamWarningExclusions(): Promise<StreamWarningExclusions> {
+  return fetchJson(`${API_BASE}/channel-groups/stream-warning-exclusions`);
+}
+
+export async function updateStreamWarningExclusions(
+  update: { group_ids?: number[]; add?: number[]; remove?: number[]; dismiss_dropped?: boolean },
+): Promise<StreamWarningExclusions> {
+  const result = await fetchJson<StreamWarningExclusions>(`${API_BASE}/channel-groups/stream-warning-exclusions`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(update),
+  });
+  window.dispatchEvent(new CustomEvent(STREAM_WARNING_EXCLUSIONS_CHANGED_EVENT));
+  return result;
+}
+
+// Whether the connected Dispatcharr accepts a guide window (bead g5leo).
+export async function getEPGGridWindowSupport(): Promise<EPGGridWindowSupport> {
+  return fetchJson(`${API_BASE}/epg/grid/window-support`);
 }
 
 // Get LCN (Logical Channel Number / Gracenote ID) for a TVG-ID from EPG sources

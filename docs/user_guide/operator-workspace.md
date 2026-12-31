@@ -199,7 +199,10 @@ count and exactly one highest-priority state:
 6. healthy
 
 The accessible names follow the same pattern, such as **0 streams; no streams
-assigned**, **1 stream; failed probe**, or **1 stream; healthy**. The icon and
+assigned**, **1 stream; failed probe**, or **1 stream; healthy**. A channel
+in a group excluded from the channels-without-streams warning (**Settings →
+Channel Defaults**) reads **0 streams; group excluded from the without-streams
+warning**, in the neutral style. The icon and
 text alternative carry the meaning; color alone does not. Probe details,
 resolution badges, timeouts, and strike information belong with a channel's
 assigned streams, not in the Streams inventory.

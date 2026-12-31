@@ -7,12 +7,13 @@ import { PrintGuideModal } from '../PrintGuideModal';
 import { CustomSelect } from '../CustomSelect';
 import { getDateLocale } from '../../utils/formatting';
 import { getProgramStart, getProgramEnd, buildProgramsByTvgId } from '../../utils/epgProgram';
+import { getDayWindow, GUIDE_HOURS_TO_SHOW } from '../../utils/guideWindow';
 import './GuideTab.css';
 
 // Constants for grid layout
 const SLOT_WIDTH_PX = 200; // Width of each 30-minute slot
 const SLOT_MINUTES = 30;
-const HOURS_TO_SHOW = 6; // Total hours to display in grid
+const HOURS_TO_SHOW = GUIDE_HOURS_TO_SHOW; // Total hours to display in grid
 const ROW_HEIGHT = 60; // Height of each channel row in pixels
 const OVERSCAN_COUNT = 5; // Number of extra rows to render above/below viewport
 
@@ -23,6 +24,11 @@ const getLocalDateString = (date: Date): string => {
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
 };
+
+type ProgramsStatus =
+  | { state: 'loading'; date: string }
+  | { state: 'ready'; date: string }
+  | { state: 'error'; date: string; message: string };
 
 interface GuideTabProps {
   // Optional: pass existing data from parent to avoid re-fetching
@@ -67,8 +73,16 @@ export function GuideTab({
   // Print modal state
   const [showPrintModal, setShowPrintModal] = useState(false);
 
-  // Loading state
+  // Loading state: `loading` covers the guide's own metadata (profiles,
+  // groups, window support); `programsStatus` covers the selected day's programmes.
   const [loading, setLoading] = useState(true);
+  const [windowSupport, setWindowSupport] = useState<api.EPGGridWindowSupport | null>(null);
+  const [windowSupportKnown, setWindowSupportKnown] = useState(false);
+  const [programsStatus, setProgramsStatus] = useState<ProgramsStatus>({ state: 'loading', date: '' });
+  // Only the newest request may write programmes: a slow answer for a date the
+  // user has already moved away from is dropped (and aborted), never shown.
+  const programsRequestSeq = useRef(0);
+  const programsAbort = useRef<AbortController | null>(null);
   const notifications = useNotifications();
 
   // Held in a ref so the mount-only data-load effect doesn't list it as a
@@ -222,28 +236,29 @@ export function GuideTab({
     if (propLogos) setLogos(propLogos);
   }, [propLogos]);
 
-  // Load guide-specific data (programs, profiles, groups) once on mount. These
-  // are never passed as props. We deliberately do NOT depend on
-  // propChannels/propLogos here: doing so re-ran this whole effect — including
-  // the expensive getEPGGrid() — every time App's progressive loads updated
-  // those props, resetting `loading` to true on each pass. Landing directly on
-  // the Guide tab (before App's channel/logo loads settle) left it stuck on
-  // "Loading guide data..." forever. Channels/logos come from the sync effects
-  // above; we self-fetch them only when the parent didn't supply them at all.
+  // Load guide-specific metadata (profiles, groups, window support) once on
+  // mount. These are never passed as props. We deliberately do NOT depend on
+  // propChannels/propLogos here: doing so re-ran this whole effect every time
+  // App's progressive loads updated those props, resetting `loading` to true
+  // on each pass. Landing directly on the Guide tab (before App's channel/logo
+  // loads settle) left it stuck on "Loading guide data..." forever.
+  // Channels/logos come from the sync effects above; we self-fetch them only
+  // when the parent didn't supply them at all. Programmes load per selected
+  // day in the effect below.
   useEffect(() => {
     let cancelled = false;
     const loadData = async () => {
       setLoading(true);
       try {
-        const [programsData, profilesData, groupsData] = await Promise.all([
-          api.getEPGGrid(),
+        const [profilesData, groupsData, supportData] = await Promise.all([
           api.getChannelProfiles(),
           api.getChannelGroups(),
+          api.getEPGGridWindowSupport().catch(() => null),
         ]);
         if (cancelled) return;
-        setPrograms(programsData);
-        setChannelProfiles(profilesData);
-        setChannelGroups(groupsData);
+        setChannelProfiles(profilesData ?? []);
+        setChannelGroups(groupsData ?? []);
+        setWindowSupport(supportData ?? null);
 
         // Fallback for standalone use (no parent-provided data).
         if (!hasChannelProp.current) {
@@ -259,7 +274,10 @@ export function GuideTab({
           notificationsRef.current.error(err instanceof Error ? err.message : 'Failed to load guide data', 'Guide');
         }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setWindowSupportKnown(true);
+          setLoading(false);
+        }
       }
     };
 
@@ -267,18 +285,45 @@ export function GuideTab({
     return () => { cancelled = true; };
   }, []);
 
-  // Refresh programs only
-  const handleRefresh = useCallback(async () => {
-    setLoading(true);
+  const windowSupported = windowSupport?.supported === true;
+  const todayValue = getLocalDateString(new Date());
+  // An older Dispatcharr serves only now-1h..now+24h, so only today is real.
+  const effectiveDate = windowSupported ? selectedDate : todayValue;
+
+  // Load the programmes for the selected day. Without window support the
+  // request is Dispatcharr's default window, unchanged.
+  const loadPrograms = useCallback(async (date: string, supported: boolean) => {
+    const seq = ++programsRequestSeq.current;
+    programsAbort.current?.abort();
+    const controller = new AbortController();
+    programsAbort.current = controller;
+    setProgramsStatus({ state: 'loading', date });
     try {
-      const programsData = await api.getEPGGrid();
-      setPrograms(programsData);
+      const programsData = supported
+        ? await api.getEPGGrid(getDayWindow(date), { signal: controller.signal })
+        : await api.getEPGGrid();
+      if (seq !== programsRequestSeq.current) return;
+      setPrograms(programsData ?? []);
+      setProgramsStatus({ state: 'ready', date });
     } catch (err) {
-      notifications.error(err instanceof Error ? err.message : 'Failed to refresh program data', 'Guide');
-    } finally {
-      setLoading(false);
+      if (seq !== programsRequestSeq.current) return;
+      const message = err instanceof Error ? err.message : 'Failed to load programme data';
+      setPrograms([]);
+      setProgramsStatus({ state: 'error', date, message });
     }
-  }, [notifications]);
+  }, []);
+
+  useEffect(() => {
+    if (!windowSupportKnown) return;
+    void loadPrograms(effectiveDate, windowSupported);
+  }, [windowSupportKnown, windowSupported, effectiveDate, loadPrograms]);
+
+  useEffect(() => () => programsAbort.current?.abort(), []);
+
+  // Refresh the selected day's programmes
+  const handleRefresh = useCallback(() => {
+    void loadPrograms(effectiveDate, windowSupported);
+  }, [loadPrograms, effectiveDate, windowSupported]);
 
   // Synchronized scrolling between header and content, plus virtualization scroll tracking
   const handleContentScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
@@ -448,6 +493,9 @@ export function GuideTab({
     return options;
   }, []);
 
+  const dateLabel = (value: string): string =>
+    dateOptions.find(opt => opt.value === value)?.label ?? value;
+
   // Get hour options (12-hour format)
   const hourOptions = useMemo(() => {
     return Array.from({ length: 24 }, (_, i) => {
@@ -557,8 +605,12 @@ export function GuideTab({
         <div className="control-group">
           <label>Date:</label>
           <CustomSelect
-            value={selectedDate}
+            value={effectiveDate}
             onChange={(val) => setSelectedDate(val)}
+            ariaLabel="Guide date"
+            ariaDescribedBy={windowSupportKnown && !windowSupported ? 'guide-date-unavailable' : undefined}
+            disabled={!windowSupportKnown || !windowSupported}
+            focusableWhenDisabled
             options={dateOptions.map(opt => ({
               value: opt.value,
               label: opt.label,
@@ -641,10 +693,10 @@ export function GuideTab({
         <button
           className="refresh-btn"
           onClick={handleRefresh}
-          disabled={loading}
+          disabled={loading || programsStatus.state === 'loading'}
           title="Refresh program data"
         >
-          <span className={`material-icons ${loading ? 'spinning-cw' : ''}`}>refresh</span>
+          <span className={`material-icons ${loading || programsStatus.state === 'loading' ? 'spinning-cw' : ''}`}>refresh</span>
           Refresh
         </button>
 
@@ -658,6 +710,34 @@ export function GuideTab({
         </button>
 
       </div>
+
+      {windowSupportKnown && !windowSupported && (
+        <p id="guide-date-unavailable" className="guide-window-notice" role="note">
+          {windowSupport?.reason
+            ?? 'ECM could not check whether Dispatcharr accepts a guide time window, so the guide shows the last hour and the next 24 hours.'}
+        </p>
+      )}
+
+      {/* Programme status for the selected day: loading, failed, or no data.
+          Each is distinct so an empty day never reads as "still loading". */}
+      {windowSupportKnown && programsStatus.state === 'loading' && (
+        <p className="guide-programs-status" role="status" data-state="loading">
+          <span className="material-icons spinning" aria-hidden="true">sync</span>
+          Loading programmes for {dateLabel(programsStatus.date)}...
+        </p>
+      )}
+      {programsStatus.state === 'error' && (
+        <p className="guide-programs-status guide-programs-error" role="alert" data-state="error">
+          <span className="material-icons" aria-hidden="true">error</span>
+          Could not load programmes for {dateLabel(programsStatus.date)}: {programsStatus.message}
+        </p>
+      )}
+      {programsStatus.state === 'ready' && programs.length === 0 && (
+        <p className="guide-programs-status" role="status" data-state="empty">
+          <span className="material-icons" aria-hidden="true">event_busy</span>
+          No programme data for {dateLabel(programsStatus.date)}. Dispatcharr has no guide data for this {windowSupported ? 'day' : 'window'}.
+        </p>
+      )}
 
       {/* Guide Grid */}
       <div className="guide-container">
