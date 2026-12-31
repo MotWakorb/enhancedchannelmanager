@@ -1,0 +1,3449 @@
+{
+ "capture": {
+  "source": "Live reads and writes against a disposable Dispatcharr 0.35.1 stack (compose project zz-throwaway-dbas-testenv from tests/dbas-test-env/docker-compose.dbas-test.yml at its pinned default) seeded with synthetic data only: a 4-stream M3U and a matching XMLTV served by a sibling container on the throwaway network, plus a static synthetic Xtream Codes player_api.php. Bead enhancedchannelmanager-h7xxj.3.",
+  "fixture_kind": "literal slices of real responses, grouped per v0.19.0 feature; one source-derived section, marked provenance=source-derived",
+  "literal_raw_capture": true,
+  "captured_at": "2026-12-31",
+  "dispatcharr_version": "0.35.1",
+  "image": "ghcr.io/dispatcharr/dispatcharr@sha256:0885574e929b77e7b7d2f5ab9715b0b731dc84757411a9543aeb6acef35673f5",
+  "running_image_repo_digests": [
+   "ghcr.io/dispatcharr/dispatcharr@sha256:0885574e929b77e7b7d2f5ab9715b0b731dc84757411a9543aeb6acef35673f5"
+  ],
+  "version_response": {
+   "timestamp": null,
+   "version": "0.35.1"
+  },
+  "redaction": "Two replacements, nothing else edited: backup task_token values became <redacted:task_token>, and the synthetic XC origin's made-up password became <synthetic-xc-password> everywhere it appeared (request body, account read, profile user_info, and inside last_message) so the repository secret scan needs no baseline entry. Every other value is synthetic, recorded as served: the XC username is the made-up example-user; hosts are origin, origin.invalid and provider.example. The admin login and its JWTs are not in this file.",
+  "how_to_read": "shapes.<name>.provenance is live or source-derived. Live sections hold exchanges keyed by label, each {method, path, query?, request_body?, status_code, body}; ids are this run's ids. Long lists are cut to 3 rows and say so in truncated."
+ },
+ "shapes": {
+  "stream_is_radio": {
+   "provenance": "live",
+   "feature_beads": [
+    "svpj0"
+   ],
+   "note": "Streams carry is_radio (no effective_ field and no override). An M3U line with radio=\"true\" sets it. GET /api/channels/streams/?is_radio=true filters streams; only_radio is NOT a stream filter (ignored, all 4 rows returned). A custom stream accepts is_radio on create. PATCH is_radio on a provider stream returned 200 and stuck until the next refresh; svpj0's source reading says an M3U refresh resets it (apps/m3u/tasks.py:1298-1316).",
+   "exchanges": {
+    "streams_list": {
+     "method": "GET",
+     "path": "/api/channels/streams/",
+     "query": {
+      "m3u_account": 2,
+      "page_size": 50
+     },
+     "status_code": 200,
+     "body": {
+      "count": 4,
+      "next": null,
+      "previous": null,
+      "results": [
+       {
+        "id": 3,
+        "name": "Synth Sports One",
+        "url": "http://origin.invalid/live/3.ts",
+        "m3u_account": 2,
+        "logo_url": "",
+        "tvg_id": "synth.sports.1",
+        "local_file": null,
+        "current_viewers": 0,
+        "updated_at": "2026-12-31T01:37:36.367545Z",
+        "last_seen": "2026-12-31T01:37:36.367189Z",
+        "is_stale": false,
+        "is_adult": false,
+        "stream_profile_id": null,
+        "is_custom": false,
+        "channel_group": 3,
+        "stream_hash": "ce511835e5ea998b7f1bea0e44cc2d8e0e7693d7c28b5253d59431dcc8715363",
+        "stream_stats": null,
+        "stream_stats_updated_at": null,
+        "stream_id": null,
+        "stream_chno": null,
+        "is_catchup": false,
+        "catchup_days": 0,
+        "is_radio": false
+       },
+       {
+        "id": 4,
+        "name": "Synth Radio One",
+        "url": "http://origin.invalid/live/4.ts",
+        "m3u_account": 2,
+        "logo_url": "",
+        "tvg_id": "synth.radio.1",
+        "local_file": null,
+        "current_viewers": 0,
+        "updated_at": "2026-12-31T01:37:36.367547Z",
+        "last_seen": "2026-12-31T01:37:36.367202Z",
+        "is_stale": false,
+        "is_adult": false,
+        "stream_profile_id": null,
+        "is_custom": false,
+        "channel_group": 4,
+        "stream_hash": "e40b59b1286629bcb2e2f233644bea379cce5ec0069281a65099bb37e099b864",
+        "stream_stats": null,
+        "stream_stats_updated_at": null,
+        "stream_id": null,
+        "stream_chno": null,
+        "is_catchup": false,
+        "catchup_days": 0,
+        "is_radio": true
+       },
+       {
+        "id": 2,
+        "name": "Synth News Two",
+        "url": "http://origin.invalid/live/2.ts",
+        "m3u_account": 2,
+        "logo_url": "",
+        "tvg_id": "synth.news.2",
+        "local_file": null,
+        "current_viewers": 0,
+        "updated_at": "2026-12-31T01:37:36.367542Z",
+        "last_seen": "2026-12-31T01:37:36.367169Z",
+        "is_stale": false,
+        "is_adult": false,
+        "stream_profile_id": null,
+        "is_custom": false,
+        "channel_group": 2,
+        "stream_hash": "43f6960634820c3b10a7a2bf705bab214ac64c46319798f0033c977e8b33852c",
+        "stream_stats": null,
+        "stream_stats_updated_at": null,
+        "stream_id": null,
+        "stream_chno": null,
+        "is_catchup": false,
+        "catchup_days": 0,
+        "is_radio": false
+       },
+       {
+        "id": 1,
+        "name": "Synth News One",
+        "url": "http://origin.invalid/live/1.ts",
+        "m3u_account": 2,
+        "logo_url": "",
+        "tvg_id": "synth.news.1",
+        "local_file": null,
+        "current_viewers": 0,
+        "updated_at": "2026-12-31T01:37:36.367525Z",
+        "last_seen": "2026-12-31T01:37:36.367065Z",
+        "is_stale": false,
+        "is_adult": false,
+        "stream_profile_id": null,
+        "is_custom": false,
+        "channel_group": 2,
+        "stream_hash": "581bab70deb4dafc682f5b79a1e38bf49a58698ebc604ea11e9e45e1488e0fad",
+        "stream_stats": null,
+        "stream_stats_updated_at": null,
+        "stream_id": null,
+        "stream_chno": null,
+        "is_catchup": false,
+        "catchup_days": 0,
+        "is_radio": false
+       }
+      ]
+     }
+    },
+    "streams_list_is_radio_true": {
+     "method": "GET",
+     "path": "/api/channels/streams/",
+     "query": {
+      "is_radio": "true"
+     },
+     "status_code": 200,
+     "body": {
+      "count": 1,
+      "next": null,
+      "previous": null,
+      "results": [
+       {
+        "id": 4,
+        "name": "Synth Radio One",
+        "url": "http://origin.invalid/live/4.ts",
+        "m3u_account": 2,
+        "logo_url": "",
+        "tvg_id": "synth.radio.1",
+        "local_file": null,
+        "current_viewers": 0,
+        "updated_at": "2026-12-31T01:37:36.367547Z",
+        "last_seen": "2026-12-31T01:37:36.367202Z",
+        "is_stale": false,
+        "is_adult": false,
+        "stream_profile_id": null,
+        "is_custom": false,
+        "channel_group": 4,
+        "stream_hash": "e40b59b1286629bcb2e2f233644bea379cce5ec0069281a65099bb37e099b864",
+        "stream_stats": null,
+        "stream_stats_updated_at": null,
+        "stream_id": null,
+        "stream_chno": null,
+        "is_catchup": false,
+        "catchup_days": 0,
+        "is_radio": true
+       }
+      ]
+     }
+    },
+    "streams_list_only_radio_true": {
+     "method": "GET",
+     "path": "/api/channels/streams/",
+     "query": {
+      "only_radio": "true"
+     },
+     "status_code": 200,
+     "body": {
+      "count": 4,
+      "next": null,
+      "previous": null,
+      "results": [
+       {
+        "id": 3,
+        "name": "Synth Sports One",
+        "url": "http://origin.invalid/live/3.ts",
+        "m3u_account": 2,
+        "logo_url": "",
+        "tvg_id": "synth.sports.1",
+        "local_file": null,
+        "current_viewers": 0,
+        "updated_at": "2026-12-31T01:37:36.367545Z",
+        "last_seen": "2026-12-31T01:37:36.367189Z",
+        "is_stale": false,
+        "is_adult": false,
+        "stream_profile_id": null,
+        "is_custom": false,
+        "channel_group": 3,
+        "stream_hash": "ce511835e5ea998b7f1bea0e44cc2d8e0e7693d7c28b5253d59431dcc8715363",
+        "stream_stats": null,
+        "stream_stats_updated_at": null,
+        "stream_id": null,
+        "stream_chno": null,
+        "is_catchup": false,
+        "catchup_days": 0,
+        "is_radio": false
+       },
+       {
+        "id": 4,
+        "name": "Synth Radio One",
+        "url": "http://origin.invalid/live/4.ts",
+        "m3u_account": 2,
+        "logo_url": "",
+        "tvg_id": "synth.radio.1",
+        "local_file": null,
+        "current_viewers": 0,
+        "updated_at": "2026-12-31T01:37:36.367547Z",
+        "last_seen": "2026-12-31T01:37:36.367202Z",
+        "is_stale": false,
+        "is_adult": false,
+        "stream_profile_id": null,
+        "is_custom": false,
+        "channel_group": 4,
+        "stream_hash": "e40b59b1286629bcb2e2f233644bea379cce5ec0069281a65099bb37e099b864",
+        "stream_stats": null,
+        "stream_stats_updated_at": null,
+        "stream_id": null,
+        "stream_chno": null,
+        "is_catchup": false,
+        "catchup_days": 0,
+        "is_radio": true
+       },
+       {
+        "id": 2,
+        "name": "Synth News Two",
+        "url": "http://origin.invalid/live/2.ts",
+        "m3u_account": 2,
+        "logo_url": "",
+        "tvg_id": "synth.news.2",
+        "local_file": null,
+        "current_viewers": 0,
+        "updated_at": "2026-12-31T01:37:36.367542Z",
+        "last_seen": "2026-12-31T01:37:36.367169Z",
+        "is_stale": false,
+        "is_adult": false,
+        "stream_profile_id": null,
+        "is_custom": false,
+        "channel_group": 2,
+        "stream_hash": "43f6960634820c3b10a7a2bf705bab214ac64c46319798f0033c977e8b33852c",
+        "stream_stats": null,
+        "stream_stats_updated_at": null,
+        "stream_id": null,
+        "stream_chno": null,
+        "is_catchup": false,
+        "catchup_days": 0,
+        "is_radio": false
+       },
+       {
+        "id": 1,
+        "name": "Synth News One",
+        "url": "http://origin.invalid/live/1.ts",
+        "m3u_account": 2,
+        "logo_url": "",
+        "tvg_id": "synth.news.1",
+        "local_file": null,
+        "current_viewers": 0,
+        "updated_at": "2026-12-31T01:37:36.367525Z",
+        "last_seen": "2026-12-31T01:37:36.367065Z",
+        "is_stale": false,
+        "is_adult": false,
+        "stream_profile_id": null,
+        "is_custom": false,
+        "channel_group": 2,
+        "stream_hash": "581bab70deb4dafc682f5b79a1e38bf49a58698ebc604ea11e9e45e1488e0fad",
+        "stream_stats": null,
+        "stream_stats_updated_at": null,
+        "stream_id": null,
+        "stream_chno": null,
+        "is_catchup": false,
+        "catchup_days": 0,
+        "is_radio": false
+       }
+      ]
+     }
+    },
+    "custom_stream_create_is_radio": {
+     "method": "POST",
+     "path": "/api/channels/streams/",
+     "request_body": {
+      "name": "Synth Custom Radio",
+      "url": "http://origin.invalid/custom/radio.ts",
+      "is_radio": true
+     },
+     "status_code": 201,
+     "body": {
+      "id": 5,
+      "name": "Synth Custom Radio",
+      "url": "http://origin.invalid/custom/radio.ts",
+      "m3u_account": 1,
+      "logo_url": null,
+      "tvg_id": null,
+      "local_file": null,
+      "current_viewers": 0,
+      "updated_at": "2026-12-31T01:37:38.484526Z",
+      "last_seen": "2026-12-31T01:37:38.483267Z",
+      "is_stale": false,
+      "is_adult": false,
+      "stream_profile_id": null,
+      "is_custom": true,
+      "channel_group": null,
+      "stream_hash": "3d29a48a9d0d1dafbeb8c30dd3b00f37e9a84d50f2b5ad4f4036c32a9410525a",
+      "stream_stats": null,
+      "stream_stats_updated_at": null,
+      "stream_id": null,
+      "stream_chno": null,
+      "is_catchup": false,
+      "catchup_days": 0,
+      "is_radio": true
+     }
+    },
+    "provider_stream_patch_is_radio": {
+     "method": "PATCH",
+     "path": "/api/channels/streams/4/",
+     "request_body": {
+      "is_radio": false
+     },
+     "status_code": 200,
+     "body": {
+      "id": 4,
+      "name": "Synth Radio One",
+      "url": "http://origin.invalid/live/4.ts",
+      "m3u_account": 2,
+      "logo_url": "",
+      "tvg_id": "synth.radio.1",
+      "local_file": null,
+      "current_viewers": 0,
+      "updated_at": "2026-12-31T01:37:38.494406Z",
+      "last_seen": "2026-12-31T01:37:36.367202Z",
+      "is_stale": false,
+      "is_adult": false,
+      "stream_profile_id": null,
+      "is_custom": false,
+      "channel_group": 4,
+      "stream_hash": "e40b59b1286629bcb2e2f233644bea379cce5ec0069281a65099bb37e099b864",
+      "stream_stats": null,
+      "stream_stats_updated_at": null,
+      "stream_id": null,
+      "stream_chno": null,
+      "is_catchup": false,
+      "catchup_days": 0,
+      "is_radio": false
+     }
+    },
+    "provider_stream_get_after_patch": {
+     "method": "GET",
+     "path": "/api/channels/streams/4/",
+     "status_code": 200,
+     "body": {
+      "id": 4,
+      "name": "Synth Radio One",
+      "url": "http://origin.invalid/live/4.ts",
+      "m3u_account": 2,
+      "logo_url": "",
+      "tvg_id": "synth.radio.1",
+      "local_file": null,
+      "current_viewers": 0,
+      "updated_at": "2026-12-31T01:37:38.494406Z",
+      "last_seen": "2026-12-31T01:37:36.367202Z",
+      "is_stale": false,
+      "is_adult": false,
+      "stream_profile_id": null,
+      "is_custom": false,
+      "channel_group": 4,
+      "stream_hash": "e40b59b1286629bcb2e2f233644bea379cce5ec0069281a65099bb37e099b864",
+      "stream_stats": null,
+      "stream_stats_updated_at": null,
+      "stream_id": null,
+      "stream_chno": null,
+      "is_catchup": false,
+      "catchup_days": 0,
+      "is_radio": false
+     }
+    },
+    "streams_list_is_radio_true_account_b": {
+     "method": "GET",
+     "path": "/api/channels/streams/",
+     "query": {
+      "is_radio": "true",
+      "m3u_account": 4
+     },
+     "status_code": 200,
+     "body": {
+      "count": 1,
+      "next": null,
+      "previous": null,
+      "results": [
+       {
+        "id": 9,
+        "name": "Synth Radio One",
+        "url": "http://origin.invalid/live/4.ts",
+        "m3u_account": 4,
+        "logo_url": "",
+        "tvg_id": "synth.radio.1",
+        "local_file": null,
+        "current_viewers": 0,
+        "updated_at": "2026-12-31T01:38:35.407664Z",
+        "last_seen": "2026-12-31T01:38:37.450826Z",
+        "is_stale": false,
+        "is_adult": false,
+        "stream_profile_id": null,
+        "is_custom": false,
+        "channel_group": 4,
+        "stream_hash": "dba7bb5f3d9c3a3fc00cbf66d85f84354f048f5a05fb84b7a21b66183cc69df5",
+        "stream_stats": null,
+        "stream_stats_updated_at": null,
+        "stream_id": null,
+        "stream_chno": null,
+        "is_catchup": false,
+        "catchup_days": 0,
+        "is_radio": true
+       }
+      ]
+     }
+    }
+   }
+  },
+  "channel_is_radio": {
+   "provenance": "live",
+   "feature_beads": [
+    "svpj0"
+   ],
+   "note": "Channels carry is_radio, override.is_radio (null when unset) and read-only effective_is_radio (override wins when non-null). GET /api/channels/channels/?only_radio=true filters on the EFFECTIVE value (an override-true channel whose base is false is included); is_radio is NOT a channel filter (ignored, unfiltered plain list returned without page_size). On an auto-created channel an M3U refresh reset the base is_radio from true back to the stream's false, while override.is_radio survived the refresh.",
+   "exchanges": {
+    "channel_create_is_radio": {
+     "method": "POST",
+     "path": "/api/channels/channels/",
+     "request_body": {
+      "name": "Synth Radio Manual",
+      "channel_number": 100,
+      "channel_group_id": 5,
+      "streams": [
+       5
+      ],
+      "is_radio": true
+     },
+     "status_code": 201,
+     "body": {
+      "id": 1,
+      "channel_number": 100.0,
+      "name": "Synth Radio Manual",
+      "channel_group_id": 5,
+      "tvg_id": null,
+      "tvc_guide_stationid": null,
+      "epg_data_id": null,
+      "streams": [
+       5
+      ],
+      "stream_profile_id": null,
+      "uuid": "5395eae6-9ecc-41f5-a6dd-3b2cac137175",
+      "logo_id": null,
+      "user_level": 0,
+      "is_adult": false,
+      "is_catchup": false,
+      "catchup_days": 0,
+      "is_radio": true,
+      "hidden_from_output": false,
+      "auto_created": false,
+      "auto_created_by": null,
+      "auto_created_by_name": null,
+      "override": null,
+      "source_stream": null,
+      "effective_name": "Synth Radio Manual",
+      "effective_channel_number": 100.0,
+      "effective_channel_group_id": 5,
+      "effective_logo_id": null,
+      "effective_tvg_id": null,
+      "effective_tvc_guide_stationid": null,
+      "effective_epg_data_id": null,
+      "effective_stream_profile_id": null,
+      "effective_is_radio": true
+     }
+    },
+    "channel_create_default": {
+     "method": "POST",
+     "path": "/api/channels/channels/",
+     "request_body": {
+      "name": "Synth News Manual",
+      "channel_number": 101,
+      "channel_group_id": 5,
+      "streams": [
+       1
+      ]
+     },
+     "status_code": 201,
+     "body": {
+      "id": 2,
+      "channel_number": 101.0,
+      "name": "Synth News Manual",
+      "channel_group_id": 5,
+      "tvg_id": null,
+      "tvc_guide_stationid": null,
+      "epg_data_id": null,
+      "streams": [
+       1
+      ],
+      "stream_profile_id": null,
+      "uuid": "3914cbdc-d1e2-41a2-9357-7c9004a64c70",
+      "logo_id": null,
+      "user_level": 0,
+      "is_adult": false,
+      "is_catchup": false,
+      "catchup_days": 0,
+      "is_radio": false,
+      "hidden_from_output": false,
+      "auto_created": false,
+      "auto_created_by": null,
+      "auto_created_by_name": null,
+      "override": null,
+      "source_stream": null,
+      "effective_name": "Synth News Manual",
+      "effective_channel_number": 101.0,
+      "effective_channel_group_id": 5,
+      "effective_logo_id": null,
+      "effective_tvg_id": null,
+      "effective_tvc_guide_stationid": null,
+      "effective_epg_data_id": null,
+      "effective_stream_profile_id": null,
+      "effective_is_radio": false
+     }
+    },
+    "channel_patch_is_radio": {
+     "method": "PATCH",
+     "path": "/api/channels/channels/2/",
+     "request_body": {
+      "is_radio": true
+     },
+     "status_code": 200,
+     "body": {
+      "id": 2,
+      "channel_number": 101.0,
+      "name": "Synth News Manual",
+      "channel_group_id": 5,
+      "tvg_id": null,
+      "tvc_guide_stationid": null,
+      "epg_data_id": null,
+      "streams": [
+       1
+      ],
+      "stream_profile_id": null,
+      "uuid": "3914cbdc-d1e2-41a2-9357-7c9004a64c70",
+      "logo_id": null,
+      "user_level": 0,
+      "is_adult": false,
+      "is_catchup": false,
+      "catchup_days": 0,
+      "is_radio": true,
+      "hidden_from_output": false,
+      "auto_created": false,
+      "auto_created_by": null,
+      "auto_created_by_name": null,
+      "override": null,
+      "source_stream": null,
+      "effective_name": "Synth News Manual",
+      "effective_channel_number": 101.0,
+      "effective_channel_group_id": 5,
+      "effective_logo_id": null,
+      "effective_tvg_id": null,
+      "effective_tvc_guide_stationid": null,
+      "effective_epg_data_id": null,
+      "effective_stream_profile_id": null,
+      "effective_is_radio": true
+     }
+    },
+    "auto_created_radio_channel_get": {
+     "method": "GET",
+     "path": "/api/channels/channels/5/",
+     "status_code": 200,
+     "body": {
+      "id": 5,
+      "channel_number": 500.0,
+      "name": "Synth Radio One",
+      "channel_group_id": 4,
+      "tvg_id": "synth.radio.1",
+      "tvc_guide_stationid": null,
+      "epg_data_id": null,
+      "streams": [
+       4
+      ],
+      "stream_profile_id": null,
+      "uuid": "c0420ddd-84ff-4523-b687-24a427189f73",
+      "logo_id": null,
+      "user_level": 0,
+      "is_adult": false,
+      "is_catchup": false,
+      "catchup_days": 0,
+      "is_radio": true,
+      "hidden_from_output": false,
+      "auto_created": true,
+      "auto_created_by": 2,
+      "auto_created_by_name": "Synth Provider",
+      "override": null,
+      "source_stream": {
+       "id": 4,
+       "name": "Synth Radio One",
+       "account_id": 2,
+       "account_name": "Synth Provider"
+      },
+      "effective_name": "Synth Radio One",
+      "effective_channel_number": 500.0,
+      "effective_channel_group_id": 4,
+      "effective_logo_id": null,
+      "effective_tvg_id": "synth.radio.1",
+      "effective_tvc_guide_stationid": null,
+      "effective_epg_data_id": null,
+      "effective_stream_profile_id": null,
+      "effective_is_radio": true
+     }
+    },
+    "auto_created_channel_patch_override_is_radio": {
+     "method": "PATCH",
+     "path": "/api/channels/channels/5/",
+     "request_body": {
+      "override": {
+       "is_radio": false
+      }
+     },
+     "status_code": 200,
+     "body": {
+      "id": 5,
+      "channel_number": 500.0,
+      "name": "Synth Radio One",
+      "channel_group_id": 4,
+      "tvg_id": "synth.radio.1",
+      "tvc_guide_stationid": null,
+      "epg_data_id": null,
+      "streams": [
+       4
+      ],
+      "stream_profile_id": null,
+      "uuid": "c0420ddd-84ff-4523-b687-24a427189f73",
+      "logo_id": null,
+      "user_level": 0,
+      "is_adult": false,
+      "is_catchup": false,
+      "catchup_days": 0,
+      "is_radio": true,
+      "hidden_from_output": false,
+      "auto_created": true,
+      "auto_created_by": 2,
+      "auto_created_by_name": "Synth Provider",
+      "override": {
+       "name": null,
+       "channel_number": null,
+       "channel_group_id": null,
+       "logo_id": null,
+       "tvg_id": null,
+       "tvc_guide_stationid": null,
+       "epg_data_id": null,
+       "stream_profile_id": null,
+       "is_radio": false
+      },
+      "source_stream": {
+       "id": 4,
+       "name": "Synth Radio One",
+       "account_id": 2,
+       "account_name": "Synth Provider"
+      },
+      "effective_name": "Synth Radio One",
+      "effective_channel_number": 500.0,
+      "effective_channel_group_id": 4,
+      "effective_logo_id": null,
+      "effective_tvg_id": "synth.radio.1",
+      "effective_tvc_guide_stationid": null,
+      "effective_epg_data_id": null,
+      "effective_stream_profile_id": null,
+      "effective_is_radio": false
+     }
+    },
+    "auto_created_channel_get_after_override": {
+     "method": "GET",
+     "path": "/api/channels/channels/5/",
+     "status_code": 200,
+     "body": {
+      "id": 5,
+      "channel_number": 500.0,
+      "name": "Synth Radio One",
+      "channel_group_id": 4,
+      "tvg_id": "synth.radio.1",
+      "tvc_guide_stationid": null,
+      "epg_data_id": null,
+      "streams": [
+       4
+      ],
+      "stream_profile_id": null,
+      "uuid": "c0420ddd-84ff-4523-b687-24a427189f73",
+      "logo_id": null,
+      "user_level": 0,
+      "is_adult": false,
+      "is_catchup": false,
+      "catchup_days": 0,
+      "is_radio": true,
+      "hidden_from_output": false,
+      "auto_created": true,
+      "auto_created_by": 2,
+      "auto_created_by_name": "Synth Provider",
+      "override": {
+       "name": null,
+       "channel_number": null,
+       "channel_group_id": null,
+       "logo_id": null,
+       "tvg_id": null,
+       "tvc_guide_stationid": null,
+       "epg_data_id": null,
+       "stream_profile_id": null,
+       "is_radio": false
+      },
+      "source_stream": {
+       "id": 4,
+       "name": "Synth Radio One",
+       "account_id": 2,
+       "account_name": "Synth Provider"
+      },
+      "effective_name": "Synth Radio One",
+      "effective_channel_number": 500.0,
+      "effective_channel_group_id": 4,
+      "effective_logo_id": null,
+      "effective_tvg_id": "synth.radio.1",
+      "effective_tvc_guide_stationid": null,
+      "effective_epg_data_id": null,
+      "effective_stream_profile_id": null,
+      "effective_is_radio": false
+     }
+    },
+    "channels_list_is_radio_true": {
+     "method": "GET",
+     "path": "/api/channels/channels/",
+     "query": {
+      "is_radio": "true"
+     },
+     "status_code": 200,
+     "body": [
+      {
+       "id": 4,
+       "channel_number": 601.0,
+       "name": "Synth News Two",
+       "channel_group_id": 2,
+       "tvg_id": "synth.news.2",
+       "tvc_guide_stationid": null,
+       "epg_data_id": null,
+       "streams": [
+        2
+       ],
+       "stream_profile_id": null,
+       "uuid": "0eb4a53d-e765-48b7-a0e3-046b145dcd74",
+       "logo_id": null,
+       "user_level": 0,
+       "is_adult": false,
+       "is_catchup": false,
+       "catchup_days": 0,
+       "is_radio": false,
+       "hidden_from_output": false,
+       "auto_created": true,
+       "auto_created_by": 2,
+       "auto_created_by_name": "Synth Provider",
+       "override": null,
+       "source_stream": {
+        "id": 2,
+        "name": "Synth News Two",
+        "account_id": 2,
+        "account_name": "Synth Provider"
+       },
+       "effective_name": "Synth News Two",
+       "effective_channel_number": 601.0,
+       "effective_channel_group_id": 2,
+       "effective_logo_id": null,
+       "effective_tvg_id": "synth.news.2",
+       "effective_tvc_guide_stationid": null,
+       "effective_epg_data_id": null,
+       "effective_stream_profile_id": null,
+       "effective_is_radio": false
+      },
+      {
+       "id": 3,
+       "channel_number": 600.0,
+       "name": "Synth News One",
+       "channel_group_id": 2,
+       "tvg_id": "synth.news.1",
+       "tvc_guide_stationid": null,
+       "epg_data_id": null,
+       "streams": [
+        1
+       ],
+       "stream_profile_id": null,
+       "uuid": "b0ee3e70-0a61-4a08-a047-202490225f7b",
+       "logo_id": null,
+       "user_level": 0,
+       "is_adult": false,
+       "is_catchup": false,
+       "catchup_days": 0,
+       "is_radio": false,
+       "hidden_from_output": false,
+       "auto_created": true,
+       "auto_created_by": 2,
+       "auto_created_by_name": "Synth Provider",
+       "override": null,
+       "source_stream": {
+        "id": 1,
+        "name": "Synth News One",
+        "account_id": 2,
+        "account_name": "Synth Provider"
+       },
+       "effective_name": "Synth News One",
+       "effective_channel_number": 600.0,
+       "effective_channel_group_id": 2,
+       "effective_logo_id": null,
+       "effective_tvg_id": "synth.news.1",
+       "effective_tvc_guide_stationid": null,
+       "effective_epg_data_id": null,
+       "effective_stream_profile_id": null,
+       "effective_is_radio": false
+      },
+      {
+       "id": 5,
+       "channel_number": 500.0,
+       "name": "Synth Radio One",
+       "channel_group_id": 4,
+       "tvg_id": "synth.radio.1",
+       "tvc_guide_stationid": null,
+       "epg_data_id": null,
+       "streams": [
+        4
+       ],
+       "stream_profile_id": null,
+       "uuid": "c0420ddd-84ff-4523-b687-24a427189f73",
+       "logo_id": null,
+       "user_level": 0,
+       "is_adult": false,
+       "is_catchup": false,
+       "catchup_days": 0,
+       "is_radio": true,
+       "hidden_from_output": false,
+       "auto_created": true,
+       "auto_created_by": 2,
+       "auto_created_by_name": "Synth Provider",
+       "override": {
+        "name": null,
+        "channel_number": null,
+        "channel_group_id": null,
+        "logo_id": null,
+        "tvg_id": null,
+        "tvc_guide_stationid": null,
+        "epg_data_id": null,
+        "stream_profile_id": null,
+        "is_radio": false
+       },
+       "source_stream": {
+        "id": 4,
+        "name": "Synth Radio One",
+        "account_id": 2,
+        "account_name": "Synth Provider"
+       },
+       "effective_name": "Synth Radio One",
+       "effective_channel_number": 500.0,
+       "effective_channel_group_id": 4,
+       "effective_logo_id": null,
+       "effective_tvg_id": "synth.radio.1",
+       "effective_tvc_guide_stationid": null,
+       "effective_epg_data_id": null,
+       "effective_stream_profile_id": null,
+       "effective_is_radio": false
+      },
+      {
+       "id": 2,
+       "channel_number": 101.0,
+       "name": "Synth News Manual",
+       "channel_group_id": 5,
+       "tvg_id": null,
+       "tvc_guide_stationid": null,
+       "epg_data_id": null,
+       "streams": [
+        1
+       ],
+       "stream_profile_id": null,
+       "uuid": "3914cbdc-d1e2-41a2-9357-7c9004a64c70",
+       "logo_id": null,
+       "user_level": 0,
+       "is_adult": false,
+       "is_catchup": false,
+       "catchup_days": 0,
+       "is_radio": true,
+       "hidden_from_output": false,
+       "auto_created": false,
+       "auto_created_by": null,
+       "auto_created_by_name": null,
+       "override": null,
+       "source_stream": null,
+       "effective_name": "Synth News Manual",
+       "effective_channel_number": 101.0,
+       "effective_channel_group_id": 5,
+       "effective_logo_id": null,
+       "effective_tvg_id": null,
+       "effective_tvc_guide_stationid": null,
+       "effective_epg_data_id": null,
+       "effective_stream_profile_id": null,
+       "effective_is_radio": true
+      },
+      {
+       "id": 1,
+       "channel_number": 100.0,
+       "name": "Synth Radio Manual",
+       "channel_group_id": 5,
+       "tvg_id": null,
+       "tvc_guide_stationid": null,
+       "epg_data_id": null,
+       "streams": [
+        5
+       ],
+       "stream_profile_id": null,
+       "uuid": "5395eae6-9ecc-41f5-a6dd-3b2cac137175",
+       "logo_id": null,
+       "user_level": 0,
+       "is_adult": false,
+       "is_catchup": false,
+       "catchup_days": 0,
+       "is_radio": true,
+       "hidden_from_output": false,
+       "auto_created": false,
+       "auto_created_by": null,
+       "auto_created_by_name": null,
+       "override": null,
+       "source_stream": null,
+       "effective_name": "Synth Radio Manual",
+       "effective_channel_number": 100.0,
+       "effective_channel_group_id": 5,
+       "effective_logo_id": null,
+       "effective_tvg_id": null,
+       "effective_tvc_guide_stationid": null,
+       "effective_epg_data_id": null,
+       "effective_stream_profile_id": null,
+       "effective_is_radio": true
+      }
+     ]
+    },
+    "auto_created_channel_patch_override_is_radio_true": {
+     "method": "PATCH",
+     "path": "/api/channels/channels/6/",
+     "request_body": {
+      "override": {
+       "is_radio": true
+      }
+     },
+     "status_code": 200,
+     "body": {
+      "id": 6,
+      "channel_number": 800.0,
+      "name": "Synth Sports One",
+      "channel_group_id": 3,
+      "tvg_id": "synth.sports.1",
+      "tvc_guide_stationid": null,
+      "epg_data_id": 3,
+      "streams": [
+       8
+      ],
+      "stream_profile_id": null,
+      "uuid": "a0690146-b941-421e-99a5-e8610f2a553c",
+      "logo_id": null,
+      "user_level": 0,
+      "is_adult": false,
+      "is_catchup": false,
+      "catchup_days": 0,
+      "is_radio": false,
+      "hidden_from_output": false,
+      "auto_created": true,
+      "auto_created_by": 4,
+      "auto_created_by_name": "Synth Provider B",
+      "override": {
+       "name": null,
+       "channel_number": null,
+       "channel_group_id": null,
+       "logo_id": null,
+       "tvg_id": null,
+       "tvc_guide_stationid": null,
+       "epg_data_id": null,
+       "stream_profile_id": null,
+       "is_radio": true
+      },
+      "source_stream": {
+       "id": 8,
+       "name": "Synth Sports One",
+       "account_id": 4,
+       "account_name": "Synth Provider B"
+      },
+      "effective_name": "Synth Sports One",
+      "effective_channel_number": 800.0,
+      "effective_channel_group_id": 3,
+      "effective_logo_id": null,
+      "effective_tvg_id": "synth.sports.1",
+      "effective_tvc_guide_stationid": null,
+      "effective_epg_data_id": 3,
+      "effective_stream_profile_id": null,
+      "effective_is_radio": true
+     }
+    },
+    "channels_list_only_radio_true": {
+     "method": "GET",
+     "path": "/api/channels/channels/",
+     "query": {
+      "only_radio": "true",
+      "page_size": 100
+     },
+     "status_code": 200,
+     "body": {
+      "count": 3,
+      "next": null,
+      "previous": null,
+      "results": [
+       {
+        "id": 6,
+        "channel_number": 800.0,
+        "name": "Synth Sports One",
+        "channel_group_id": 3,
+        "tvg_id": "synth.sports.1",
+        "tvc_guide_stationid": null,
+        "epg_data_id": 3,
+        "streams": [
+         8
+        ],
+        "stream_profile_id": null,
+        "uuid": "a0690146-b941-421e-99a5-e8610f2a553c",
+        "logo_id": null,
+        "user_level": 0,
+        "is_adult": false,
+        "is_catchup": false,
+        "catchup_days": 0,
+        "is_radio": false,
+        "hidden_from_output": false,
+        "auto_created": true,
+        "auto_created_by": 4,
+        "auto_created_by_name": "Synth Provider B",
+        "override": {
+         "name": null,
+         "channel_number": null,
+         "channel_group_id": null,
+         "logo_id": null,
+         "tvg_id": null,
+         "tvc_guide_stationid": null,
+         "epg_data_id": null,
+         "stream_profile_id": null,
+         "is_radio": true
+        },
+        "source_stream": {
+         "id": 8,
+         "name": "Synth Sports One",
+         "account_id": 4,
+         "account_name": "Synth Provider B"
+        },
+        "effective_name": "Synth Sports One",
+        "effective_channel_number": 800.0,
+        "effective_channel_group_id": 3,
+        "effective_logo_id": null,
+        "effective_tvg_id": "synth.sports.1",
+        "effective_tvc_guide_stationid": null,
+        "effective_epg_data_id": 3,
+        "effective_stream_profile_id": null,
+        "effective_is_radio": true
+       },
+       {
+        "id": 2,
+        "channel_number": 101.0,
+        "name": "Synth News Manual",
+        "channel_group_id": 5,
+        "tvg_id": null,
+        "tvc_guide_stationid": null,
+        "epg_data_id": 1,
+        "streams": [],
+        "stream_profile_id": null,
+        "uuid": "3914cbdc-d1e2-41a2-9357-7c9004a64c70",
+        "logo_id": null,
+        "user_level": 0,
+        "is_adult": false,
+        "is_catchup": false,
+        "catchup_days": 0,
+        "is_radio": true,
+        "hidden_from_output": false,
+        "auto_created": false,
+        "auto_created_by": null,
+        "auto_created_by_name": null,
+        "override": null,
+        "source_stream": null,
+        "effective_name": "Synth News Manual",
+        "effective_channel_number": 101.0,
+        "effective_channel_group_id": 5,
+        "effective_logo_id": null,
+        "effective_tvg_id": null,
+        "effective_tvc_guide_stationid": null,
+        "effective_epg_data_id": 1,
+        "effective_stream_profile_id": null,
+        "effective_is_radio": true
+       },
+       {
+        "id": 1,
+        "channel_number": 100.0,
+        "name": "Synth Radio Manual",
+        "channel_group_id": 5,
+        "tvg_id": null,
+        "tvc_guide_stationid": null,
+        "epg_data_id": null,
+        "streams": [
+         5
+        ],
+        "stream_profile_id": null,
+        "uuid": "5395eae6-9ecc-41f5-a6dd-3b2cac137175",
+        "logo_id": null,
+        "user_level": 0,
+        "is_adult": false,
+        "is_catchup": false,
+        "catchup_days": 0,
+        "is_radio": true,
+        "hidden_from_output": false,
+        "auto_created": false,
+        "auto_created_by": null,
+        "auto_created_by_name": null,
+        "override": null,
+        "source_stream": null,
+        "effective_name": "Synth Radio Manual",
+        "effective_channel_number": 100.0,
+        "effective_channel_group_id": 5,
+        "effective_logo_id": null,
+        "effective_tvg_id": null,
+        "effective_tvc_guide_stationid": null,
+        "effective_epg_data_id": null,
+        "effective_stream_profile_id": null,
+        "effective_is_radio": true
+       }
+      ],
+      "has_unassigned_epg_channels": true
+     }
+    },
+    "auto_created_channel_patch_base_is_radio": {
+     "method": "PATCH",
+     "path": "/api/channels/channels/6/",
+     "request_body": {
+      "is_radio": true
+     },
+     "status_code": 200,
+     "body": {
+      "id": 6,
+      "channel_number": 800.0,
+      "name": "Synth Sports One",
+      "channel_group_id": 3,
+      "tvg_id": "synth.sports.1",
+      "tvc_guide_stationid": null,
+      "epg_data_id": 3,
+      "streams": [
+       8
+      ],
+      "stream_profile_id": null,
+      "uuid": "a0690146-b941-421e-99a5-e8610f2a553c",
+      "logo_id": null,
+      "user_level": 0,
+      "is_adult": false,
+      "is_catchup": false,
+      "catchup_days": 0,
+      "is_radio": true,
+      "hidden_from_output": false,
+      "auto_created": true,
+      "auto_created_by": 4,
+      "auto_created_by_name": "Synth Provider B",
+      "override": {
+       "name": null,
+       "channel_number": null,
+       "channel_group_id": null,
+       "logo_id": null,
+       "tvg_id": null,
+       "tvc_guide_stationid": null,
+       "epg_data_id": null,
+       "stream_profile_id": null,
+       "is_radio": true
+      },
+      "source_stream": {
+       "id": 8,
+       "name": "Synth Sports One",
+       "account_id": 4,
+       "account_name": "Synth Provider B"
+      },
+      "effective_name": "Synth Sports One",
+      "effective_channel_number": 800.0,
+      "effective_channel_group_id": 3,
+      "effective_logo_id": null,
+      "effective_tvg_id": "synth.sports.1",
+      "effective_tvc_guide_stationid": null,
+      "effective_epg_data_id": 3,
+      "effective_stream_profile_id": null,
+      "effective_is_radio": true
+     }
+    },
+    "auto_created_channel_get_after_m3u_refresh": {
+     "method": "GET",
+     "path": "/api/channels/channels/6/",
+     "status_code": 200,
+     "body": {
+      "id": 6,
+      "channel_number": 800.0,
+      "name": "Synth Sports One",
+      "channel_group_id": 3,
+      "tvg_id": "synth.sports.1",
+      "tvc_guide_stationid": null,
+      "epg_data_id": 3,
+      "streams": [
+       8
+      ],
+      "stream_profile_id": null,
+      "uuid": "a0690146-b941-421e-99a5-e8610f2a553c",
+      "logo_id": null,
+      "user_level": 0,
+      "is_adult": false,
+      "is_catchup": false,
+      "catchup_days": 0,
+      "is_radio": false,
+      "hidden_from_output": false,
+      "auto_created": true,
+      "auto_created_by": 4,
+      "auto_created_by_name": "Synth Provider B",
+      "override": {
+       "name": null,
+       "channel_number": null,
+       "channel_group_id": null,
+       "logo_id": null,
+       "tvg_id": null,
+       "tvc_guide_stationid": null,
+       "epg_data_id": null,
+       "stream_profile_id": null,
+       "is_radio": true
+      },
+      "source_stream": {
+       "id": 8,
+       "name": "Synth Sports One",
+       "account_id": 4,
+       "account_name": "Synth Provider B"
+      },
+      "effective_name": "Synth Sports One",
+      "effective_channel_number": 800.0,
+      "effective_channel_group_id": 3,
+      "effective_logo_id": null,
+      "effective_tvg_id": "synth.sports.1",
+      "effective_tvc_guide_stationid": null,
+      "effective_epg_data_id": 3,
+      "effective_stream_profile_id": null,
+      "effective_is_radio": true
+     }
+    },
+    "auto_created_radio_channel_get_after_m3u_refresh": {
+     "method": "GET",
+     "path": "/api/channels/channels/7/",
+     "status_code": 200,
+     "body": {
+      "id": 7,
+      "channel_number": 700.0,
+      "name": "Synth Radio One",
+      "channel_group_id": 4,
+      "tvg_id": "synth.radio.1",
+      "tvc_guide_stationid": null,
+      "epg_data_id": 4,
+      "streams": [
+       9
+      ],
+      "stream_profile_id": null,
+      "uuid": "fba3e50d-4b3e-4bca-acc3-ef5cd2e95f14",
+      "logo_id": null,
+      "user_level": 0,
+      "is_adult": false,
+      "is_catchup": false,
+      "catchup_days": 0,
+      "is_radio": true,
+      "hidden_from_output": false,
+      "auto_created": true,
+      "auto_created_by": 4,
+      "auto_created_by_name": "Synth Provider B",
+      "override": {
+       "name": null,
+       "channel_number": null,
+       "channel_group_id": null,
+       "logo_id": null,
+       "tvg_id": null,
+       "tvc_guide_stationid": null,
+       "epg_data_id": null,
+       "stream_profile_id": null,
+       "is_radio": false
+      },
+      "source_stream": {
+       "id": 9,
+       "name": "Synth Radio One",
+       "account_id": 4,
+       "account_name": "Synth Provider B"
+      },
+      "effective_name": "Synth Radio One",
+      "effective_channel_number": 700.0,
+      "effective_channel_group_id": 4,
+      "effective_logo_id": null,
+      "effective_tvg_id": "synth.radio.1",
+      "effective_tvc_guide_stationid": null,
+      "effective_epg_data_id": 4,
+      "effective_stream_profile_id": null,
+      "effective_is_radio": false
+     }
+    }
+   }
+  },
+  "channel_group_custom_and_order": {
+   "provenance": "live",
+   "feature_beads": [
+    "7bn6e",
+    "cajrr"
+   ],
+   "note": "Groups carry sort_order (null = unranked), min_channel_number, channel_count, is_custom. An API-created group is is_custom=true. claim-custom/unclaim-custom return the full group object (200); unclaim on a group with channels returns 400 with a generic error that names no channel; an unknown id returns 404. reorder returns 204 with no body; it is a FULL replace (a partial list un-ranks every omitted group, as groups_list_after_partial_reorder shows); an empty list resets every sort_order to null; an unknown id returns 400 and changes nothing.",
+   "exchanges": {
+    "group_create": {
+     "method": "POST",
+     "path": "/api/channels/groups/",
+     "request_body": {
+      "name": "Synth Manual Group"
+     },
+     "status_code": 201,
+     "body": {
+      "id": 5,
+      "name": "Synth Manual Group",
+      "sort_order": null,
+      "min_channel_number": null,
+      "channel_count": 0,
+      "is_custom": true,
+      "m3u_account_count": 0,
+      "m3u_accounts": []
+     }
+    },
+    "groups_list_before_reorder": {
+     "method": "GET",
+     "path": "/api/channels/groups/",
+     "status_code": 200,
+     "body": [
+      {
+       "id": 1,
+       "name": "Default Group",
+       "sort_order": null,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": false,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 1,
+         "enabled": true,
+         "auto_channel_sync": false,
+         "auto_sync_channel_start": null,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": true,
+         "last_seen": "2026-12-31T01:37:36.296928Z",
+         "stream_count": 0
+        }
+       ]
+      },
+      {
+       "id": 2,
+       "name": "Synth News",
+       "sort_order": null,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": false,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 2,
+         "enabled": true,
+         "auto_channel_sync": false,
+         "auto_sync_channel_start": null,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": true,
+         "last_seen": "2026-12-31T01:37:36.296928Z",
+         "stream_count": 2
+        }
+       ]
+      },
+      {
+       "id": 3,
+       "name": "Synth Sports",
+       "sort_order": null,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": false,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 3,
+         "enabled": true,
+         "auto_channel_sync": false,
+         "auto_sync_channel_start": null,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": true,
+         "last_seen": "2026-12-31T01:37:36.296928Z",
+         "stream_count": 1
+        }
+       ]
+      },
+      {
+       "id": 4,
+       "name": "Synth Radio",
+       "sort_order": null,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": false,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 4,
+         "enabled": true,
+         "auto_channel_sync": false,
+         "auto_sync_channel_start": null,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": true,
+         "last_seen": "2026-12-31T01:37:36.296928Z",
+         "stream_count": 1
+        }
+       ]
+      },
+      {
+       "id": 5,
+       "name": "Synth Manual Group",
+       "sort_order": null,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": true,
+       "m3u_account_count": 0,
+       "m3u_accounts": []
+      },
+      {
+       "id": 6,
+       "name": "Synth Empty Group",
+       "sort_order": null,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": true,
+       "m3u_account_count": 0,
+       "m3u_accounts": []
+      }
+     ]
+    },
+    "group_claim_custom": {
+     "method": "POST",
+     "path": "/api/channels/groups/6/claim-custom/",
+     "status_code": 200,
+     "body": {
+      "id": 6,
+      "name": "Synth Empty Group",
+      "sort_order": null,
+      "min_channel_number": null,
+      "channel_count": 0,
+      "is_custom": true,
+      "m3u_account_count": 0,
+      "m3u_accounts": []
+     }
+    },
+    "group_unclaim_custom_empty": {
+     "method": "POST",
+     "path": "/api/channels/groups/6/unclaim-custom/",
+     "status_code": 200,
+     "body": {
+      "id": 6,
+      "name": "Synth Empty Group",
+      "sort_order": null,
+      "min_channel_number": null,
+      "channel_count": 0,
+      "is_custom": false,
+      "m3u_account_count": 0,
+      "m3u_accounts": []
+     }
+    },
+    "group_unclaim_custom_refused_has_channels": {
+     "method": "POST",
+     "path": "/api/channels/groups/5/unclaim-custom/",
+     "status_code": 400,
+     "body": {
+      "error": "Cannot unclaim group with associated channels"
+     }
+    },
+    "group_claim_custom_missing": {
+     "method": "POST",
+     "path": "/api/channels/groups/999999/claim-custom/",
+     "status_code": 404,
+     "body": {
+      "detail": "No ChannelGroup matches the given query."
+     }
+    },
+    "groups_reorder": {
+     "method": "POST",
+     "path": "/api/channels/groups/reorder/",
+     "request_body": {
+      "group_ids": [
+       3,
+       4,
+       2,
+       5,
+       6,
+       1
+      ]
+     },
+     "status_code": 204,
+     "body": null
+    },
+    "groups_list_after_reorder": {
+     "method": "GET",
+     "path": "/api/channels/groups/",
+     "status_code": 200,
+     "body": [
+      {
+       "id": 1,
+       "name": "Default Group",
+       "sort_order": 5,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": false,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 1,
+         "enabled": true,
+         "auto_channel_sync": false,
+         "auto_sync_channel_start": null,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": false,
+         "last_seen": "2026-12-31T01:37:38.595539Z",
+         "stream_count": 0
+        }
+       ]
+      },
+      {
+       "id": 2,
+       "name": "Synth News",
+       "sort_order": 2,
+       "min_channel_number": 600.0,
+       "channel_count": 2,
+       "is_custom": false,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 2,
+         "enabled": true,
+         "auto_channel_sync": true,
+         "auto_sync_channel_start": 600.0,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": false,
+         "last_seen": "2026-12-31T01:37:38.595539Z",
+         "stream_count": 2
+        }
+       ]
+      },
+      {
+       "id": 3,
+       "name": "Synth Sports",
+       "sort_order": 0,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": false,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 3,
+         "enabled": true,
+         "auto_channel_sync": false,
+         "auto_sync_channel_start": null,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": false,
+         "last_seen": "2026-12-31T01:37:38.595539Z",
+         "stream_count": 1
+        }
+       ]
+      },
+      {
+       "id": 4,
+       "name": "Synth Radio",
+       "sort_order": 1,
+       "min_channel_number": 500.0,
+       "channel_count": 1,
+       "is_custom": false,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 4,
+         "enabled": true,
+         "auto_channel_sync": true,
+         "auto_sync_channel_start": 500.0,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": false,
+         "last_seen": "2026-12-31T01:37:38.595539Z",
+         "stream_count": 1
+        }
+       ]
+      },
+      {
+       "id": 5,
+       "name": "Synth Manual Group",
+       "sort_order": 3,
+       "min_channel_number": 100.0,
+       "channel_count": 2,
+       "is_custom": true,
+       "m3u_account_count": 0,
+       "m3u_accounts": []
+      },
+      {
+       "id": 6,
+       "name": "Synth Empty Group",
+       "sort_order": 4,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": false,
+       "m3u_account_count": 0,
+       "m3u_accounts": []
+      }
+     ]
+    },
+    "groups_reorder_unknown_id": {
+     "method": "POST",
+     "path": "/api/channels/groups/reorder/",
+     "request_body": {
+      "group_ids": [
+       999999
+      ]
+     },
+     "status_code": 400,
+     "body": {
+      "detail": "One or more channel groups do not exist."
+     }
+    },
+    "groups_reorder_partial": {
+     "method": "POST",
+     "path": "/api/channels/groups/reorder/",
+     "request_body": {
+      "group_ids": [
+       3,
+       4
+      ]
+     },
+     "status_code": 204,
+     "body": null
+    },
+    "groups_list_after_partial_reorder": {
+     "method": "GET",
+     "path": "/api/channels/groups/",
+     "status_code": 200,
+     "body": [
+      {
+       "id": 1,
+       "name": "Default Group",
+       "sort_order": null,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": false,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 1,
+         "enabled": true,
+         "auto_channel_sync": false,
+         "auto_sync_channel_start": null,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": false,
+         "last_seen": "2026-12-31T01:37:38.595539Z",
+         "stream_count": 0
+        }
+       ]
+      },
+      {
+       "id": 2,
+       "name": "Synth News",
+       "sort_order": null,
+       "min_channel_number": 600.0,
+       "channel_count": 2,
+       "is_custom": false,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 2,
+         "enabled": true,
+         "auto_channel_sync": true,
+         "auto_sync_channel_start": 600.0,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": false,
+         "last_seen": "2026-12-31T01:37:38.595539Z",
+         "stream_count": 2
+        }
+       ]
+      },
+      {
+       "id": 3,
+       "name": "Synth Sports",
+       "sort_order": 0,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": false,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 3,
+         "enabled": true,
+         "auto_channel_sync": false,
+         "auto_sync_channel_start": null,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": false,
+         "last_seen": "2026-12-31T01:37:38.595539Z",
+         "stream_count": 1
+        }
+       ]
+      },
+      {
+       "id": 4,
+       "name": "Synth Radio",
+       "sort_order": 1,
+       "min_channel_number": 500.0,
+       "channel_count": 1,
+       "is_custom": false,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 4,
+         "enabled": true,
+         "auto_channel_sync": true,
+         "auto_sync_channel_start": 500.0,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": false,
+         "last_seen": "2026-12-31T01:37:38.595539Z",
+         "stream_count": 1
+        }
+       ]
+      },
+      {
+       "id": 5,
+       "name": "Synth Manual Group",
+       "sort_order": null,
+       "min_channel_number": 100.0,
+       "channel_count": 2,
+       "is_custom": true,
+       "m3u_account_count": 0,
+       "m3u_accounts": []
+      },
+      {
+       "id": 6,
+       "name": "Synth Empty Group",
+       "sort_order": null,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": false,
+       "m3u_account_count": 0,
+       "m3u_accounts": []
+      }
+     ]
+    },
+    "groups_reorder_empty_reset": {
+     "method": "POST",
+     "path": "/api/channels/groups/reorder/",
+     "request_body": {
+      "group_ids": []
+     },
+     "status_code": 204,
+     "body": null
+    },
+    "groups_list_after_reset": {
+     "method": "GET",
+     "path": "/api/channels/groups/",
+     "status_code": 200,
+     "body": [
+      {
+       "id": 1,
+       "name": "Default Group",
+       "sort_order": null,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": false,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 1,
+         "enabled": true,
+         "auto_channel_sync": false,
+         "auto_sync_channel_start": null,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": false,
+         "last_seen": "2026-12-31T01:37:38.595539Z",
+         "stream_count": 0
+        }
+       ]
+      },
+      {
+       "id": 2,
+       "name": "Synth News",
+       "sort_order": null,
+       "min_channel_number": 600.0,
+       "channel_count": 2,
+       "is_custom": false,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 2,
+         "enabled": true,
+         "auto_channel_sync": true,
+         "auto_sync_channel_start": 600.0,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": false,
+         "last_seen": "2026-12-31T01:37:38.595539Z",
+         "stream_count": 2
+        }
+       ]
+      },
+      {
+       "id": 3,
+       "name": "Synth Sports",
+       "sort_order": null,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": false,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 3,
+         "enabled": true,
+         "auto_channel_sync": false,
+         "auto_sync_channel_start": null,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": false,
+         "last_seen": "2026-12-31T01:37:38.595539Z",
+         "stream_count": 1
+        }
+       ]
+      },
+      {
+       "id": 4,
+       "name": "Synth Radio",
+       "sort_order": null,
+       "min_channel_number": 500.0,
+       "channel_count": 1,
+       "is_custom": false,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 4,
+         "enabled": true,
+         "auto_channel_sync": true,
+         "auto_sync_channel_start": 500.0,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": false,
+         "last_seen": "2026-12-31T01:37:38.595539Z",
+         "stream_count": 1
+        }
+       ]
+      },
+      {
+       "id": 5,
+       "name": "Synth Manual Group",
+       "sort_order": null,
+       "min_channel_number": 100.0,
+       "channel_count": 2,
+       "is_custom": true,
+       "m3u_account_count": 0,
+       "m3u_accounts": []
+      },
+      {
+       "id": 6,
+       "name": "Synth Empty Group",
+       "sort_order": null,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": false,
+       "m3u_account_count": 0,
+       "m3u_accounts": []
+      }
+     ]
+    }
+   }
+  },
+  "channel_profile_start_empty": {
+   "provenance": "live",
+   "feature_beads": [
+    "2qhk4"
+   ],
+   "note": "start_empty is write-only (never echoed). true creates the profile with no enabled channels (channels: []); false and omitted both enable every existing channel.",
+   "exchanges": {
+    "profile_create_start_empty_true": {
+     "method": "POST",
+     "path": "/api/channels/profiles/",
+     "request_body": {
+      "name": "Synth Empty Profile",
+      "start_empty": true
+     },
+     "status_code": 201,
+     "body": {
+      "id": 1,
+      "name": "Synth Empty Profile",
+      "channels": []
+     }
+    },
+    "profile_create_start_empty_false": {
+     "method": "POST",
+     "path": "/api/channels/profiles/",
+     "request_body": {
+      "name": "Synth Full Profile",
+      "start_empty": false
+     },
+     "status_code": 201,
+     "body": {
+      "id": 2,
+      "name": "Synth Full Profile",
+      "channels": [
+       1,
+       2,
+       3,
+       4,
+       5
+      ]
+     }
+    },
+    "profile_create_start_empty_omitted": {
+     "method": "POST",
+     "path": "/api/channels/profiles/",
+     "request_body": {
+      "name": "Synth Default Profile"
+     },
+     "status_code": 201,
+     "body": {
+      "id": 3,
+      "name": "Synth Default Profile",
+      "channels": [
+       1,
+       2,
+       3,
+       4,
+       5
+      ]
+     }
+    },
+    "profile_get_start_empty_true": {
+     "method": "GET",
+     "path": "/api/channels/profiles/1/",
+     "status_code": 200,
+     "body": {
+      "id": 1,
+      "name": "Synth Empty Profile",
+      "channels": []
+     }
+    },
+    "profile_get_start_empty_false": {
+     "method": "GET",
+     "path": "/api/channels/profiles/2/",
+     "status_code": 200,
+     "body": {
+      "id": 2,
+      "name": "Synth Full Profile",
+      "channels": [
+       1,
+       2,
+       3,
+       4,
+       5
+      ]
+     }
+    }
+   }
+  },
+  "m3u_account_hash_key": {
+   "provenance": "live",
+   "feature_beads": [
+    "p85z2"
+   ],
+   "note": "hash_key is a top-level field on create/update, normalized to CSV without spaces (\"tvg_id, name\" -> \"tvg_id,name\") and mirrored in custom_properties.hash_key; null when the account inherits the global default. An unknown field is refused 400 by name. Changing it starts a rehash refresh: a second hash_key PATCH while that refresh runs is refused 409, even though the account's status field already read \"success\" (m3u_account_patch_hash_key_clear). Once idle, an empty string clears the override (hash_key null, key removed from custom_properties).",
+   "exchanges": {
+    "m3u_account_create_with_hash_key": {
+     "method": "POST",
+     "path": "/api/m3u/accounts/",
+     "request_body": {
+      "name": "Synth Provider",
+      "server_url": "http://origin/playlist.m3u",
+      "account_type": "STD",
+      "max_streams": 0,
+      "hash_key": "tvg_id, name"
+     },
+     "status_code": 201,
+     "body": {
+      "id": 2,
+      "name": "Synth Provider",
+      "server_url": "http://origin/playlist.m3u",
+      "file_path": null,
+      "server_group": null,
+      "max_streams": 0,
+      "is_active": true,
+      "created_at": "2026-12-31T01:37:36.240179Z",
+      "updated_at": null,
+      "filters": [],
+      "user_agent": null,
+      "profiles": [
+       {
+        "id": 2,
+        "name": "Synth Provider Default",
+        "max_streams": 0,
+        "is_active": true,
+        "is_default": true,
+        "current_viewers": 0,
+        "search_pattern": "^(.*)$",
+        "replace_pattern": "$1",
+        "custom_properties": {},
+        "exp_date": null,
+        "account": {
+         "id": 2,
+         "name": "Synth Provider",
+         "account_type": "STD",
+         "is_xtream_codes": false
+        }
+       }
+      ],
+      "locked": false,
+      "channel_groups": [],
+      "refresh_interval": 0,
+      "cron_expression": "",
+      "custom_properties": {
+       "enable_vod": false,
+       "auto_enable_new_groups_live": true,
+       "auto_enable_new_groups_vod": true,
+       "auto_enable_new_groups_series": true,
+       "hash_key": "tvg_id,name"
+      },
+      "account_type": "STD",
+      "username": null,
+      "stale_stream_days": 7,
+      "priority": 0,
+      "status": "idle",
+      "last_message": null,
+      "earliest_expiration": null,
+      "all_expirations": [],
+      "password": "",
+      "enable_vod": false,
+      "auto_enable_new_groups_live": true,
+      "auto_enable_new_groups_vod": true,
+      "auto_enable_new_groups_series": true,
+      "hash_key": "tvg_id,name",
+      "exp_date": null
+     }
+    },
+    "m3u_refresh_single": {
+     "method": "POST",
+     "path": "/api/m3u/refresh/2/",
+     "status_code": 202,
+     "body": {
+      "success": true,
+      "message": "M3U account 2 refresh initiated."
+     }
+    },
+    "m3u_account_get_after_refresh": {
+     "method": "GET",
+     "path": "/api/m3u/accounts/2/",
+     "status_code": 200,
+     "body": {
+      "id": 2,
+      "name": "Synth Provider",
+      "server_url": "http://origin/playlist.m3u",
+      "file_path": null,
+      "server_group": null,
+      "max_streams": 0,
+      "is_active": true,
+      "created_at": "2026-12-31T01:37:36.240179Z",
+      "updated_at": "2026-12-31T01:37:36.619378Z",
+      "filters": [],
+      "user_agent": null,
+      "profiles": [
+       {
+        "id": 2,
+        "name": "Synth Provider Default",
+        "max_streams": 0,
+        "is_active": true,
+        "is_default": true,
+        "current_viewers": 0,
+        "search_pattern": "^(.*)$",
+        "replace_pattern": "$1",
+        "custom_properties": {},
+        "exp_date": null,
+        "account": {
+         "id": 2,
+         "name": "Synth Provider",
+         "account_type": "STD",
+         "is_xtream_codes": false
+        }
+       }
+      ],
+      "locked": false,
+      "channel_groups": [
+       {
+        "channel_group": 1,
+        "enabled": true,
+        "auto_channel_sync": false,
+        "auto_sync_channel_start": null,
+        "auto_sync_channel_end": null,
+        "custom_properties": {},
+        "is_stale": true,
+        "last_seen": "2026-12-31T01:37:36.296928Z",
+        "stream_count": 0
+       },
+       {
+        "channel_group": 2,
+        "enabled": true,
+        "auto_channel_sync": false,
+        "auto_sync_channel_start": null,
+        "auto_sync_channel_end": null,
+        "custom_properties": {},
+        "is_stale": true,
+        "last_seen": "2026-12-31T01:37:36.296928Z",
+        "stream_count": 2
+       },
+       {
+        "channel_group": 3,
+        "enabled": true,
+        "auto_channel_sync": false,
+        "auto_sync_channel_start": null,
+        "auto_sync_channel_end": null,
+        "custom_properties": {},
+        "is_stale": true,
+        "last_seen": "2026-12-31T01:37:36.296928Z",
+        "stream_count": 1
+       },
+       {
+        "channel_group": 4,
+        "enabled": true,
+        "auto_channel_sync": false,
+        "auto_sync_channel_start": null,
+        "auto_sync_channel_end": null,
+        "custom_properties": {},
+        "is_stale": true,
+        "last_seen": "2026-12-31T01:37:36.296928Z",
+        "stream_count": 1
+       }
+      ],
+      "refresh_interval": 0,
+      "cron_expression": "",
+      "custom_properties": {
+       "hash_key": "tvg_id,name",
+       "enable_vod": false,
+       "auto_enable_new_groups_vod": true,
+       "auto_enable_new_groups_live": true,
+       "auto_enable_new_groups_series": true
+      },
+      "account_type": "STD",
+      "username": null,
+      "stale_stream_days": 7,
+      "priority": 0,
+      "status": "success",
+      "last_message": "Processing completed in 0.3 seconds. Streams: 4 created, 0 updated, 0 marked stale, 0 removed. Total processed: 4.",
+      "earliest_expiration": null,
+      "all_expirations": [],
+      "password": "",
+      "enable_vod": false,
+      "auto_enable_new_groups_live": true,
+      "auto_enable_new_groups_vod": true,
+      "auto_enable_new_groups_series": true,
+      "hash_key": "tvg_id,name",
+      "exp_date": null
+     }
+    },
+    "m3u_account_patch_hash_key": {
+     "method": "PATCH",
+     "path": "/api/m3u/accounts/2/",
+     "request_body": {
+      "hash_key": "url"
+     },
+     "status_code": 200,
+     "body": {
+      "id": 2,
+      "name": "Synth Provider",
+      "server_url": "http://origin/playlist.m3u",
+      "file_path": null,
+      "server_group": null,
+      "max_streams": 0,
+      "is_active": true,
+      "created_at": "2026-12-31T01:37:36.240179Z",
+      "updated_at": "2026-12-31T01:37:36.619378Z",
+      "filters": [],
+      "user_agent": null,
+      "profiles": [
+       {
+        "id": 2,
+        "name": "Synth Provider Default",
+        "max_streams": 0,
+        "is_active": true,
+        "is_default": true,
+        "current_viewers": 0,
+        "search_pattern": "^(.*)$",
+        "replace_pattern": "$1",
+        "custom_properties": {},
+        "exp_date": null,
+        "account": {
+         "id": 2,
+         "name": "Synth Provider",
+         "account_type": "STD",
+         "is_xtream_codes": false
+        }
+       }
+      ],
+      "locked": false,
+      "channel_groups": [
+       {
+        "channel_group": 1,
+        "enabled": true,
+        "auto_channel_sync": false,
+        "auto_sync_channel_start": null,
+        "auto_sync_channel_end": null,
+        "custom_properties": {},
+        "is_stale": true,
+        "last_seen": "2026-12-31T01:37:36.296928Z",
+        "stream_count": 0
+       },
+       {
+        "channel_group": 2,
+        "enabled": true,
+        "auto_channel_sync": false,
+        "auto_sync_channel_start": null,
+        "auto_sync_channel_end": null,
+        "custom_properties": {},
+        "is_stale": true,
+        "last_seen": "2026-12-31T01:37:36.296928Z",
+        "stream_count": 2
+       },
+       {
+        "channel_group": 3,
+        "enabled": true,
+        "auto_channel_sync": false,
+        "auto_sync_channel_start": null,
+        "auto_sync_channel_end": null,
+        "custom_properties": {},
+        "is_stale": true,
+        "last_seen": "2026-12-31T01:37:36.296928Z",
+        "stream_count": 1
+       },
+       {
+        "channel_group": 4,
+        "enabled": true,
+        "auto_channel_sync": false,
+        "auto_sync_channel_start": null,
+        "auto_sync_channel_end": null,
+        "custom_properties": {},
+        "is_stale": true,
+        "last_seen": "2026-12-31T01:37:36.296928Z",
+        "stream_count": 1
+       }
+      ],
+      "refresh_interval": 0,
+      "custom_properties": {
+       "hash_key": "url",
+       "enable_vod": false,
+       "auto_enable_new_groups_vod": true,
+       "auto_enable_new_groups_live": true,
+       "auto_enable_new_groups_series": true
+      },
+      "account_type": "STD",
+      "username": null,
+      "stale_stream_days": 7,
+      "priority": 0,
+      "status": "success",
+      "last_message": "Processing completed in 0.3 seconds. Streams: 4 created, 0 updated, 0 marked stale, 0 removed. Total processed: 4.",
+      "earliest_expiration": null,
+      "all_expirations": [],
+      "password": "",
+      "enable_vod": false,
+      "auto_enable_new_groups_live": true,
+      "auto_enable_new_groups_vod": true,
+      "auto_enable_new_groups_series": true,
+      "hash_key": "url",
+      "cron_expression": "",
+      "exp_date": null
+     }
+    },
+    "m3u_account_patch_hash_key_invalid": {
+     "method": "PATCH",
+     "path": "/api/m3u/accounts/2/",
+     "request_body": {
+      "hash_key": "bogus_field"
+     },
+     "status_code": 400,
+     "body": {
+      "hash_key": [
+       "Invalid hash key field(s): bogus_field. Allowed fields: group, m3u_id, name, tvg_id, url."
+      ]
+     }
+    },
+    "m3u_account_patch_hash_key_clear": {
+     "method": "PATCH",
+     "path": "/api/m3u/accounts/2/",
+     "request_body": {
+      "hash_key": ""
+     },
+     "status_code": 409,
+     "body": {
+      "detail": "Cannot change the hash key override while this account is refreshing. Wait for the refresh to finish, then try again.",
+      "hash_key": [
+       "Account is currently refreshing. Try again later."
+      ]
+     }
+    },
+    "m3u_account_get_after_hash_key_clear": {
+     "method": "GET",
+     "path": "/api/m3u/accounts/2/",
+     "status_code": 200,
+     "body": {
+      "id": 2,
+      "name": "Synth Provider",
+      "server_url": "http://origin/playlist.m3u",
+      "file_path": null,
+      "server_group": null,
+      "max_streams": 0,
+      "is_active": true,
+      "created_at": "2026-12-31T01:37:36.240179Z",
+      "updated_at": "2026-12-31T01:37:36.619378Z",
+      "filters": [],
+      "user_agent": null,
+      "profiles": [
+       {
+        "id": 2,
+        "name": "Synth Provider Default",
+        "max_streams": 0,
+        "is_active": true,
+        "is_default": true,
+        "current_viewers": 0,
+        "search_pattern": "^(.*)$",
+        "replace_pattern": "$1",
+        "custom_properties": {},
+        "exp_date": null,
+        "account": {
+         "id": 2,
+         "name": "Synth Provider",
+         "account_type": "STD",
+         "is_xtream_codes": false
+        }
+       }
+      ],
+      "locked": false,
+      "channel_groups": [
+       {
+        "channel_group": 1,
+        "enabled": true,
+        "auto_channel_sync": false,
+        "auto_sync_channel_start": null,
+        "auto_sync_channel_end": null,
+        "custom_properties": {},
+        "is_stale": true,
+        "last_seen": "2026-12-31T01:37:36.296928Z",
+        "stream_count": 0
+       },
+       {
+        "channel_group": 2,
+        "enabled": true,
+        "auto_channel_sync": false,
+        "auto_sync_channel_start": null,
+        "auto_sync_channel_end": null,
+        "custom_properties": {},
+        "is_stale": true,
+        "last_seen": "2026-12-31T01:37:36.296928Z",
+        "stream_count": 2
+       },
+       {
+        "channel_group": 3,
+        "enabled": true,
+        "auto_channel_sync": false,
+        "auto_sync_channel_start": null,
+        "auto_sync_channel_end": null,
+        "custom_properties": {},
+        "is_stale": true,
+        "last_seen": "2026-12-31T01:37:36.296928Z",
+        "stream_count": 1
+       },
+       {
+        "channel_group": 4,
+        "enabled": true,
+        "auto_channel_sync": false,
+        "auto_sync_channel_start": null,
+        "auto_sync_channel_end": null,
+        "custom_properties": {},
+        "is_stale": true,
+        "last_seen": "2026-12-31T01:37:36.296928Z",
+        "stream_count": 1
+       }
+      ],
+      "refresh_interval": 0,
+      "cron_expression": "",
+      "custom_properties": {
+       "hash_key": "url",
+       "enable_vod": false,
+       "auto_enable_new_groups_vod": true,
+       "auto_enable_new_groups_live": true,
+       "auto_enable_new_groups_series": true
+      },
+      "account_type": "STD",
+      "username": null,
+      "stale_stream_days": 7,
+      "priority": 0,
+      "status": "success",
+      "last_message": "Processing completed in 0.3 seconds. Streams: 4 created, 0 updated, 0 marked stale, 0 removed. Total processed: 4.",
+      "earliest_expiration": null,
+      "all_expirations": [],
+      "password": "",
+      "enable_vod": false,
+      "auto_enable_new_groups_live": true,
+      "auto_enable_new_groups_vod": true,
+      "auto_enable_new_groups_series": true,
+      "hash_key": "url",
+      "exp_date": null
+     }
+    },
+    "m3u_account_patch_hash_key_clear_when_idle": {
+     "method": "PATCH",
+     "path": "/api/m3u/accounts/4/",
+     "request_body": {
+      "hash_key": ""
+     },
+     "status_code": 200,
+     "body": {
+      "id": 4,
+      "name": "Synth Provider B",
+      "server_url": "http://origin/playlist.m3u",
+      "file_path": null,
+      "server_group": null,
+      "max_streams": 0,
+      "is_active": true,
+      "created_at": "2026-12-31T01:38:35.344742Z",
+      "updated_at": "2026-12-31T01:38:42.774427Z",
+      "filters": [],
+      "user_agent": null,
+      "profiles": [
+       {
+        "id": 4,
+        "name": "Synth Provider B Default",
+        "max_streams": 0,
+        "is_active": true,
+        "is_default": true,
+        "current_viewers": 0,
+        "search_pattern": "^(.*)$",
+        "replace_pattern": "$1",
+        "custom_properties": {},
+        "exp_date": null,
+        "account": {
+         "id": 4,
+         "name": "Synth Provider B",
+         "account_type": "STD",
+         "is_xtream_codes": false
+        }
+       }
+      ],
+      "locked": false,
+      "channel_groups": [
+       {
+        "channel_group": 1,
+        "enabled": true,
+        "auto_channel_sync": false,
+        "auto_sync_channel_start": null,
+        "auto_sync_channel_end": null,
+        "custom_properties": {},
+        "is_stale": false,
+        "last_seen": "2026-12-31T01:38:42.499952Z",
+        "stream_count": 0
+       },
+       {
+        "channel_group": 2,
+        "enabled": true,
+        "auto_channel_sync": false,
+        "auto_sync_channel_start": null,
+        "auto_sync_channel_end": null,
+        "custom_properties": {},
+        "is_stale": false,
+        "last_seen": "2026-12-31T01:38:42.499952Z",
+        "stream_count": 2
+       },
+       {
+        "channel_group": 3,
+        "enabled": true,
+        "auto_channel_sync": true,
+        "auto_sync_channel_start": 800.0,
+        "auto_sync_channel_end": null,
+        "custom_properties": {},
+        "is_stale": false,
+        "last_seen": "2026-12-31T01:38:42.499952Z",
+        "stream_count": 1
+       },
+       {
+        "channel_group": 4,
+        "enabled": true,
+        "auto_channel_sync": true,
+        "auto_sync_channel_start": 700.0,
+        "auto_sync_channel_end": null,
+        "custom_properties": {},
+        "is_stale": false,
+        "last_seen": "2026-12-31T01:38:42.499952Z",
+        "stream_count": 1
+       }
+      ],
+      "refresh_interval": 0,
+      "custom_properties": {
+       "enable_vod": false,
+       "auto_enable_new_groups_vod": true,
+       "auto_enable_new_groups_live": true,
+       "auto_enable_new_groups_series": true
+      },
+      "account_type": "STD",
+      "username": null,
+      "stale_stream_days": 7,
+      "priority": 0,
+      "status": "success",
+      "last_message": "Processing completed in 0.3 seconds. Streams: 0 created, 0 updated, 0 marked stale, 0 removed. Total processed: 4. Auto-sync: 1 updated.",
+      "earliest_expiration": null,
+      "all_expirations": [],
+      "password": "",
+      "enable_vod": false,
+      "auto_enable_new_groups_live": true,
+      "auto_enable_new_groups_vod": true,
+      "auto_enable_new_groups_series": true,
+      "hash_key": null,
+      "cron_expression": "",
+      "exp_date": null
+     },
+     "attempts_before_success": 0
+    },
+    "m3u_account_get_after_hash_key_clear_when_idle": {
+     "method": "GET",
+     "path": "/api/m3u/accounts/4/",
+     "status_code": 200,
+     "body": {
+      "id": 4,
+      "name": "Synth Provider B",
+      "server_url": "http://origin/playlist.m3u",
+      "file_path": null,
+      "server_group": null,
+      "max_streams": 0,
+      "is_active": true,
+      "created_at": "2026-12-31T01:38:35.344742Z",
+      "updated_at": "2026-12-31T01:38:42.774427Z",
+      "filters": [],
+      "user_agent": null,
+      "profiles": [
+       {
+        "id": 4,
+        "name": "Synth Provider B Default",
+        "max_streams": 0,
+        "is_active": true,
+        "is_default": true,
+        "current_viewers": 0,
+        "search_pattern": "^(.*)$",
+        "replace_pattern": "$1",
+        "custom_properties": {},
+        "exp_date": null,
+        "account": {
+         "id": 4,
+         "name": "Synth Provider B",
+         "account_type": "STD",
+         "is_xtream_codes": false
+        }
+       }
+      ],
+      "locked": false,
+      "channel_groups": [
+       {
+        "channel_group": 1,
+        "enabled": true,
+        "auto_channel_sync": false,
+        "auto_sync_channel_start": null,
+        "auto_sync_channel_end": null,
+        "custom_properties": {},
+        "is_stale": false,
+        "last_seen": "2026-12-31T01:38:42.499952Z",
+        "stream_count": 0
+       },
+       {
+        "channel_group": 2,
+        "enabled": true,
+        "auto_channel_sync": false,
+        "auto_sync_channel_start": null,
+        "auto_sync_channel_end": null,
+        "custom_properties": {},
+        "is_stale": false,
+        "last_seen": "2026-12-31T01:38:42.499952Z",
+        "stream_count": 2
+       },
+       {
+        "channel_group": 3,
+        "enabled": true,
+        "auto_channel_sync": true,
+        "auto_sync_channel_start": 800.0,
+        "auto_sync_channel_end": null,
+        "custom_properties": {},
+        "is_stale": false,
+        "last_seen": "2026-12-31T01:38:42.499952Z",
+        "stream_count": 1
+       },
+       {
+        "channel_group": 4,
+        "enabled": true,
+        "auto_channel_sync": true,
+        "auto_sync_channel_start": 700.0,
+        "auto_sync_channel_end": null,
+        "custom_properties": {},
+        "is_stale": false,
+        "last_seen": "2026-12-31T01:38:42.499952Z",
+        "stream_count": 1
+       }
+      ],
+      "refresh_interval": 0,
+      "cron_expression": "",
+      "custom_properties": {
+       "enable_vod": false,
+       "auto_enable_new_groups_vod": true,
+       "auto_enable_new_groups_live": true,
+       "auto_enable_new_groups_series": true
+      },
+      "account_type": "STD",
+      "username": null,
+      "stale_stream_days": 7,
+      "priority": 0,
+      "status": "success",
+      "last_message": "Processing completed in 0.3 seconds. Streams: 0 created, 0 updated, 0 marked stale, 0 removed. Total processed: 4. Auto-sync: 1 updated.",
+      "earliest_expiration": null,
+      "all_expirations": [],
+      "password": "",
+      "enable_vod": false,
+      "auto_enable_new_groups_live": true,
+      "auto_enable_new_groups_vod": true,
+      "auto_enable_new_groups_series": true,
+      "hash_key": null,
+      "exp_date": null
+     }
+    }
+   }
+  },
+  "m3u_auto_created_channels_count": {
+   "provenance": "live",
+   "feature_beads": [
+    "h7xxj.1"
+   ],
+   "note": "GET auto-created-channels-count returns {count, sample_names (at most 5)}. Measured against a real delete on the same instance: count 3, and DELETE /api/m3u/accounts/{id}/ (no query parameter) returned {deleted_channels: 3}; the channel list went from 5 to 2 (the two manual channels survived).",
+   "exchanges": {
+    "m3u_group_settings_auto_sync": {
+     "method": "PATCH",
+     "path": "/api/m3u/accounts/2/group-settings/",
+     "request_body": {
+      "group_settings": [
+       {
+        "channel_group": 4,
+        "enabled": true,
+        "auto_channel_sync": true,
+        "auto_sync_channel_start": 500
+       },
+       {
+        "channel_group": 2,
+        "enabled": true,
+        "auto_channel_sync": true,
+        "auto_sync_channel_start": 600
+       }
+      ]
+     },
+     "status_code": 200,
+     "body": {
+      "message": "Group settings updated successfully"
+     }
+    },
+    "auto_created_channels_count": {
+     "method": "GET",
+     "path": "/api/m3u/accounts/2/auto-created-channels-count/",
+     "status_code": 200,
+     "body": {
+      "count": 3,
+      "sample_names": [
+       "Synth News One",
+       "Synth News Two",
+       "Synth Radio One"
+      ]
+     }
+    },
+    "m3u_account_delete": {
+     "method": "DELETE",
+     "path": "/api/m3u/accounts/2/",
+     "status_code": 200,
+     "body": {
+      "deleted_channels": 3
+     }
+    },
+    "delete_vs_count_measurement": {
+     "count_before_delete": {
+      "count": 3,
+      "sample_names": [
+       "Synth News One",
+       "Synth News Two",
+       "Synth Radio One"
+      ]
+     },
+     "channels_before": 5,
+     "channels_after": 2
+    }
+   }
+  },
+  "epg_grid_window": {
+   "provenance": "live",
+   "feature_beads": [
+    "g5leo"
+   ],
+   "note": "Envelope is {data: [...]}. days/prev_days and start/end move the window (start/end take precedence). An out-of-range days=9999 was NOT refused: 200 with the default window. An invalid start returns 400 {error}. channel_profile_id narrows to channels enabled in that profile (the start_empty profile gives data: []). Channels without EPG get dummy programmes whose id is a string (\"dummy-standard-<channel>-<time>\") and whose tvg_id is the channel uuid, while real ProgramData ids are integers (see dispatcharr_epg_grid_recorded.json).",
+   "exchanges": {
+    "epg_grid_default": {
+     "method": "GET",
+     "path": "/api/epg/grid/",
+     "status_code": 200,
+     "body": {
+      "data": [
+       {
+        "id": "dummy-standard-5-20261231T010000",
+        "start_time": "2026-12-31T01:00:00+00:00",
+        "end_time": "2026-12-31T05:00:00+00:00",
+        "title": "Synth Radio One",
+        "description": "The 'Why Am I Still Awake?' Show on Synth Radio One",
+        "tvg_id": "c0420ddd-84ff-4523-b687-24a427189f73",
+        "sub_title": null,
+        "custom_properties": null,
+        "season": null,
+        "episode": null,
+        "is_new": false,
+        "is_live": false,
+        "is_premiere": false,
+        "is_finale": false
+       },
+       {
+        "id": "dummy-standard-5-20261231T050000",
+        "start_time": "2026-12-31T05:00:00+00:00",
+        "end_time": "2026-12-31T09:00:00+00:00",
+        "title": "Synth Radio One",
+        "description": "Morning Zombies - Before coffee viewing on Synth Radio One",
+        "tvg_id": "c0420ddd-84ff-4523-b687-24a427189f73",
+        "sub_title": null,
+        "custom_properties": null,
+        "season": null,
+        "episode": null,
+        "is_new": false,
+        "is_live": false,
+        "is_premiere": false,
+        "is_finale": false
+       },
+       {
+        "id": "dummy-standard-5-20261231T090000",
+        "start_time": "2026-12-31T09:00:00+00:00",
+        "end_time": "2026-12-31T13:00:00+00:00",
+        "title": "Synth Radio One",
+        "description": "Mid-Morning Meetings - Pretend you're paying attention while watching Synth Radio One",
+        "tvg_id": "c0420ddd-84ff-4523-b687-24a427189f73",
+        "sub_title": null,
+        "custom_properties": null,
+        "season": null,
+        "episode": null,
+        "is_new": false,
+        "is_live": false,
+        "is_premiere": false,
+        "is_finale": false
+       }
+      ]
+     },
+     "truncated": {
+      "field": "data",
+      "kept": 3,
+      "total_in_live_response": 24
+     }
+    },
+    "epg_grid_days_prev_days": {
+     "method": "GET",
+     "path": "/api/epg/grid/",
+     "query": {
+      "days": 2,
+      "prev_days": 1
+     },
+     "status_code": 200,
+     "body": {
+      "data": [
+       {
+        "id": "dummy-standard-5-20261230T010000",
+        "start_time": "2026-12-30T01:00:00+00:00",
+        "end_time": "2026-12-30T05:00:00+00:00",
+        "title": "Synth Radio One",
+        "description": "The 'Why Am I Still Awake?' Show on Synth Radio One",
+        "tvg_id": "c0420ddd-84ff-4523-b687-24a427189f73",
+        "sub_title": null,
+        "custom_properties": null,
+        "season": null,
+        "episode": null,
+        "is_new": false,
+        "is_live": false,
+        "is_premiere": false,
+        "is_finale": false
+       },
+       {
+        "id": "dummy-standard-5-20261230T050000",
+        "start_time": "2026-12-30T05:00:00+00:00",
+        "end_time": "2026-12-30T09:00:00+00:00",
+        "title": "Synth Radio One",
+        "description": "Morning Zombies - Before coffee viewing on Synth Radio One",
+        "tvg_id": "c0420ddd-84ff-4523-b687-24a427189f73",
+        "sub_title": null,
+        "custom_properties": null,
+        "season": null,
+        "episode": null,
+        "is_new": false,
+        "is_live": false,
+        "is_premiere": false,
+        "is_finale": false
+       },
+       {
+        "id": "dummy-standard-5-20261230T090000",
+        "start_time": "2026-12-30T09:00:00+00:00",
+        "end_time": "2026-12-30T13:00:00+00:00",
+        "title": "Synth Radio One",
+        "description": "Mid-Morning Meetings - Pretend you're paying attention while watching Synth Radio One",
+        "tvg_id": "c0420ddd-84ff-4523-b687-24a427189f73",
+        "sub_title": null,
+        "custom_properties": null,
+        "season": null,
+        "episode": null,
+        "is_new": false,
+        "is_live": false,
+        "is_premiere": false,
+        "is_finale": false
+       }
+      ]
+     },
+     "truncated": {
+      "field": "data",
+      "kept": 3,
+      "total_in_live_response": 76
+     }
+    },
+    "epg_grid_start_end": {
+     "method": "GET",
+     "path": "/api/epg/grid/",
+     "query": {
+      "start": "2027-01-02T01:00:00Z",
+      "end": "2027-01-02T07:00:00Z"
+     },
+     "status_code": 200,
+     "body": {
+      "data": [
+       {
+        "id": "dummy-standard-5-20270102T010000",
+        "start_time": "2027-01-02T01:00:00+00:00",
+        "end_time": "2027-01-02T05:00:00+00:00",
+        "title": "Synth Radio One",
+        "description": "The 'Why Am I Still Awake?' Show on Synth Radio One",
+        "tvg_id": "c0420ddd-84ff-4523-b687-24a427189f73",
+        "sub_title": null,
+        "custom_properties": null,
+        "season": null,
+        "episode": null,
+        "is_new": false,
+        "is_live": false,
+        "is_premiere": false,
+        "is_finale": false
+       },
+       {
+        "id": "dummy-standard-5-20270102T050000",
+        "start_time": "2027-01-02T05:00:00+00:00",
+        "end_time": "2027-01-02T09:00:00+00:00",
+        "title": "Synth Radio One",
+        "description": "Morning Zombies - Before coffee viewing on Synth Radio One",
+        "tvg_id": "c0420ddd-84ff-4523-b687-24a427189f73",
+        "sub_title": null,
+        "custom_properties": null,
+        "season": null,
+        "episode": null,
+        "is_new": false,
+        "is_live": false,
+        "is_premiere": false,
+        "is_finale": false
+       },
+       {
+        "id": "dummy-standard-4-20270102T010000",
+        "start_time": "2027-01-02T01:00:00+00:00",
+        "end_time": "2027-01-02T05:00:00+00:00",
+        "title": "Synth News Two",
+        "description": "The 'Why Am I Still Awake?' Show on Synth News Two",
+        "tvg_id": "0eb4a53d-e765-48b7-a0e3-046b145dcd74",
+        "sub_title": null,
+        "custom_properties": null,
+        "season": null,
+        "episode": null,
+        "is_new": false,
+        "is_live": false,
+        "is_premiere": false,
+        "is_finale": false
+       }
+      ]
+     },
+     "truncated": {
+      "field": "data",
+      "kept": 3,
+      "total_in_live_response": 8
+     }
+    },
+    "epg_grid_channel_profile_empty": {
+     "method": "GET",
+     "path": "/api/epg/grid/",
+     "query": {
+      "channel_profile_id": 1
+     },
+     "status_code": 200,
+     "body": {
+      "data": []
+     },
+     "truncated": {
+      "field": "data",
+      "kept": 0,
+      "total_in_live_response": 0
+     }
+    },
+    "epg_grid_days_out_of_range": {
+     "method": "GET",
+     "path": "/api/epg/grid/",
+     "query": {
+      "days": 9999
+     },
+     "status_code": 200,
+     "body": {
+      "data": [
+       {
+        "id": "dummy-standard-5-20261231T010000",
+        "start_time": "2026-12-31T01:00:00+00:00",
+        "end_time": "2026-12-31T05:00:00+00:00",
+        "title": "Synth Radio One",
+        "description": "The 'Why Am I Still Awake?' Show on Synth Radio One",
+        "tvg_id": "c0420ddd-84ff-4523-b687-24a427189f73",
+        "sub_title": null,
+        "custom_properties": null,
+        "season": null,
+        "episode": null,
+        "is_new": false,
+        "is_live": false,
+        "is_premiere": false,
+        "is_finale": false
+       },
+       {
+        "id": "dummy-standard-5-20261231T050000",
+        "start_time": "2026-12-31T05:00:00+00:00",
+        "end_time": "2026-12-31T09:00:00+00:00",
+        "title": "Synth Radio One",
+        "description": "Morning Zombies - Before coffee viewing on Synth Radio One",
+        "tvg_id": "c0420ddd-84ff-4523-b687-24a427189f73",
+        "sub_title": null,
+        "custom_properties": null,
+        "season": null,
+        "episode": null,
+        "is_new": false,
+        "is_live": false,
+        "is_premiere": false,
+        "is_finale": false
+       },
+       {
+        "id": "dummy-standard-5-20261231T090000",
+        "start_time": "2026-12-31T09:00:00+00:00",
+        "end_time": "2026-12-31T13:00:00+00:00",
+        "title": "Synth Radio One",
+        "description": "Mid-Morning Meetings - Pretend you're paying attention while watching Synth Radio One",
+        "tvg_id": "c0420ddd-84ff-4523-b687-24a427189f73",
+        "sub_title": null,
+        "custom_properties": null,
+        "season": null,
+        "episode": null,
+        "is_new": false,
+        "is_live": false,
+        "is_premiere": false,
+        "is_finale": false
+       }
+      ]
+     },
+     "truncated": {
+      "field": "data",
+      "kept": 3,
+      "total_in_live_response": 8760
+     }
+    },
+    "epg_grid_start_invalid": {
+     "method": "GET",
+     "path": "/api/epg/grid/",
+     "query": {
+      "start": "not-a-date"
+     },
+     "status_code": 400,
+     "body": {
+      "error": "Invalid datetime for start: not-a-date. Use ISO 8601 (e.g. 2026-02-14T18:00:00Z)."
+     }
+    }
+   }
+  },
+  "m3u_refresh_account_info": {
+   "provenance": "live",
+   "feature_beads": [
+    "h7xxj.2"
+   ],
+   "note": "POST refresh-account-info/{profile_id}/ is keyed by M3U PROFILE id: 202 for an XC account, 400 for a non-XC account, 404 for an unknown profile. The result lands asynchronously in the profile's custom_properties (user_info, server_info, last_refresh, auth_timestamp) and in profile.exp_date. user_info carries the provider username AND password in clear: the values here are the made-up credentials of a synthetic XC origin (password replaced by a placeholder in this file) (a static player_api.php on the throwaway network), never a real provider's. Two more leak paths seen here: the admin account read echoes the password at top level, and when the XC M3U refresh failed (the static origin answers every action with the same body) last_message quoted the provider's whole player_api response, credentials included.",
+   "exchanges": {
+    "xc_account_create": {
+     "method": "POST",
+     "path": "/api/m3u/accounts/",
+     "request_body": {
+      "name": "Synth XC",
+      "server_url": "http://origin",
+      "account_type": "XC",
+      "username": "example-user",
+      "password": "<synthetic-xc-password>",
+      "max_streams": 2
+     },
+     "status_code": 201,
+     "body": {
+      "id": 3,
+      "name": "Synth XC",
+      "server_url": "http://origin",
+      "file_path": null,
+      "server_group": null,
+      "max_streams": 2,
+      "is_active": true,
+      "created_at": "2026-12-31T01:37:46.204516Z",
+      "updated_at": null,
+      "filters": [],
+      "user_agent": null,
+      "profiles": [
+       {
+        "id": 3,
+        "name": "Synth XC Default",
+        "max_streams": 2,
+        "is_active": true,
+        "is_default": true,
+        "current_viewers": 0,
+        "search_pattern": "^(.*)$",
+        "replace_pattern": "$1",
+        "custom_properties": {},
+        "exp_date": null,
+        "account": {
+         "id": 3,
+         "name": "Synth XC",
+         "account_type": "XC",
+         "is_xtream_codes": true
+        }
+       }
+      ],
+      "locked": false,
+      "channel_groups": [],
+      "refresh_interval": 0,
+      "cron_expression": "",
+      "custom_properties": {
+       "enable_vod": false,
+       "auto_enable_new_groups_live": true,
+       "auto_enable_new_groups_vod": true,
+       "auto_enable_new_groups_series": true
+      },
+      "account_type": "XC",
+      "username": "example-user",
+      "stale_stream_days": 7,
+      "priority": 0,
+      "status": "idle",
+      "last_message": null,
+      "earliest_expiration": null,
+      "all_expirations": [],
+      "password": "<synthetic-xc-password>",
+      "enable_vod": false,
+      "auto_enable_new_groups_live": true,
+      "auto_enable_new_groups_vod": true,
+      "auto_enable_new_groups_series": true,
+      "hash_key": null,
+      "exp_date": null
+     }
+    },
+    "refresh_account_info_xc": {
+     "method": "POST",
+     "path": "/api/m3u/refresh-account-info/3/",
+     "status_code": 202,
+     "body": {
+      "success": true,
+      "message": "Account info refresh initiated for profile Synth XC Default."
+     }
+    },
+    "refresh_account_info_non_xc": {
+     "method": "POST",
+     "path": "/api/m3u/refresh-account-info/2/",
+     "status_code": 400,
+     "body": {
+      "success": false,
+      "error": "Account info refresh is only available for XtreamCodes accounts"
+     }
+    },
+    "refresh_account_info_missing_profile": {
+     "method": "POST",
+     "path": "/api/m3u/refresh-account-info/999999/",
+     "status_code": 404,
+     "body": {
+      "success": false,
+      "error": "Profile not found"
+     }
+    },
+    "xc_account_get_after_refresh_account_info": {
+     "method": "GET",
+     "path": "/api/m3u/accounts/3/",
+     "status_code": 200,
+     "body": {
+      "id": 3,
+      "name": "Synth XC",
+      "server_url": "http://origin",
+      "file_path": null,
+      "server_group": null,
+      "max_streams": 2,
+      "is_active": true,
+      "created_at": "2026-12-31T01:37:46.204516Z",
+      "updated_at": null,
+      "filters": [],
+      "user_agent": null,
+      "profiles": [
+       {
+        "id": 3,
+        "name": "Synth XC Default",
+        "max_streams": 2,
+        "is_active": true,
+        "is_default": true,
+        "current_viewers": 0,
+        "search_pattern": "^(.*)$",
+        "replace_pattern": "$1",
+        "custom_properties": {
+         "user_info": {
+          "auth": 1,
+          "status": "Active",
+          "message": "synthetic provider",
+          "exp_date": "1801270800",
+          "is_trial": "0",
+          "password": "<synthetic-xc-password>",
+          "username": "example-user",
+          "created_at": "1767225600",
+          "active_cons": "0",
+          "max_connections": "2",
+          "allowed_output_formats": [
+           "ts"
+          ]
+         },
+         "server_info": {
+          "url": "provider.example",
+          "port": "80",
+          "time_now": "2026-12-31 01:00:00",
+          "timezone": "UTC",
+          "rtmp_port": "0",
+          "https_port": "443",
+          "timestamp_now": 1798678800,
+          "server_protocol": "http"
+         },
+         "last_refresh": "2026-12-31T01:37:46.275624Z",
+         "auth_timestamp": 1798681066.275628
+        },
+        "exp_date": "2027-01-30T01:00:00Z",
+        "account": {
+         "id": 3,
+         "name": "Synth XC",
+         "account_type": "XC",
+         "is_xtream_codes": true
+        }
+       }
+      ],
+      "locked": false,
+      "channel_groups": [],
+      "refresh_interval": 0,
+      "cron_expression": "",
+      "custom_properties": {
+       "enable_vod": false,
+       "auto_enable_new_groups_vod": true,
+       "auto_enable_new_groups_live": true,
+       "auto_enable_new_groups_series": true
+      },
+      "account_type": "XC",
+      "username": "example-user",
+      "stale_stream_days": 7,
+      "priority": 0,
+      "status": "error",
+      "last_message": "Failed to authenticate with XC server: Invalid categories response: {'user_info': {'username': 'example-user', 'password': '<synthetic-xc-password>', 'message': 'synthetic provider', 'auth': 1, 'status': 'Active', 'exp_date': '1801270800', 'is_trial': '0', 'active_cons': '0', 'created_at': '1767225600', 'max_connections': '2', 'allowed_output_formats': ['ts']}, 'server_info': {'url': 'provider.example', 'port': '80', 'https_port': '443', 'server_protocol': 'http', 'rtmp_port': '0', 'timezone': 'UTC', 'timestamp_now': 1798678800, 'time_now': '2026-12-31 01:00:00'}}",
+      "earliest_expiration": "2027-01-30T01:00:00Z",
+      "all_expirations": [
+       {
+        "profile_id": 3,
+        "profile_name": "Synth XC Default",
+        "exp_date": "2027-01-30T01:00:00Z",
+        "is_active": true
+       }
+      ],
+      "password": "<synthetic-xc-password>",
+      "enable_vod": false,
+      "auto_enable_new_groups_live": true,
+      "auto_enable_new_groups_vod": true,
+      "auto_enable_new_groups_series": true,
+      "hash_key": null,
+      "exp_date": "2027-01-30T01:00:00Z"
+     }
+    },
+    "m3u_profiles_list_after_refresh_account_info": {
+     "method": "GET",
+     "path": "/api/m3u/accounts/3/profiles/",
+     "status_code": 200,
+     "body": [
+      {
+       "id": 3,
+       "name": "Synth XC Default",
+       "max_streams": 2,
+       "is_active": true,
+       "is_default": true,
+       "current_viewers": 0,
+       "search_pattern": "^(.*)$",
+       "replace_pattern": "$1",
+       "custom_properties": {
+        "user_info": {
+         "auth": 1,
+         "status": "Active",
+         "message": "synthetic provider",
+         "exp_date": "1801270800",
+         "is_trial": "0",
+         "password": "<synthetic-xc-password>",
+         "username": "example-user",
+         "created_at": "1767225600",
+         "active_cons": "0",
+         "max_connections": "2",
+         "allowed_output_formats": [
+          "ts"
+         ]
+        },
+        "server_info": {
+         "url": "provider.example",
+         "port": "80",
+         "time_now": "2026-12-31 01:00:00",
+         "timezone": "UTC",
+         "rtmp_port": "0",
+         "https_port": "443",
+         "timestamp_now": 1798678800,
+         "server_protocol": "http"
+        },
+        "last_refresh": "2026-12-31T01:37:46.275624Z",
+        "auth_timestamp": 1798681066.275628
+       },
+       "exp_date": "2027-01-30T01:00:00Z",
+       "account": {
+        "id": 3,
+        "name": "Synth XC",
+        "account_type": "XC",
+        "is_xtream_codes": true
+       }
+      }
+     ]
+    }
+   }
+  },
+  "backups": {
+   "provenance": "live",
+   "feature_beads": [
+    "ppx8o"
+   ],
+   "note": "List is a bare array of {name, size, created}. create returns 202 {detail, task_id, task_token}; task_token is an HMAC that grants unauthenticated status reads and is redacted here. status returns {state: completed, result: {status, filename, size}} when done; an unknown task id returns 200 {state: pending}, never 404, so a bounded wait is required. No download token was requested or recorded.",
+   "exchanges": {
+    "backups_list_empty": {
+     "method": "GET",
+     "path": "/api/backups/",
+     "status_code": 200,
+     "body": []
+    },
+    "backup_create": {
+     "method": "POST",
+     "path": "/api/backups/create/",
+     "status_code": 202,
+     "body": {
+      "detail": "Backup started",
+      "task_id": "b68ecfad-604b-4925-8d61-24c5de393f3b",
+      "task_token": "<redacted:task_token>"
+     }
+    },
+    "backup_status_final": {
+     "method": "GET",
+     "path": "/api/backups/status/b68ecfad-604b-4925-8d61-24c5de393f3b/",
+     "status_code": 200,
+     "body": {
+      "state": "completed",
+      "result": {
+       "status": "completed",
+       "filename": "dispatcharr-backup-2026.12.31.01.37.48.zip",
+       "size": 53751
+      }
+     }
+    },
+    "backup_status_unknown_task": {
+     "method": "GET",
+     "path": "/api/backups/status/00000000-0000-0000-0000-000000000000/",
+     "status_code": 200,
+     "body": {
+      "state": "pending"
+     }
+    },
+    "backups_list_after_create": {
+     "method": "GET",
+     "path": "/api/backups/",
+     "status_code": 200,
+     "body": [
+      {
+       "name": "dispatcharr-backup-2026.12.31.01.37.48.zip",
+       "size": 53751,
+       "created": "2026-12-31T01:37:48.407893+00:00"
+      }
+     ]
+    },
+    "backup_schedule_get": {
+     "method": "GET",
+     "path": "/api/backups/schedule/",
+     "status_code": 200,
+     "body": {
+      "enabled": true,
+      "frequency": "daily",
+      "time": "03:00",
+      "day_of_week": 0,
+      "retention_count": 3,
+      "cron_expression": ""
+     }
+    }
+   }
+  },
+  "proxy_stream_switch_inactive_channel": {
+   "provenance": "live",
+   "feature_beads": [
+    "hg8sd"
+   ],
+   "note": "Recorded against a channel with no active stream (no real media on the throwaway). next_stream returns 404 {error}. change_stream with a stream_id returned 404 with an internal error string on this fresh instance; with neither url nor stream_id it returns 400.",
+   "exchanges": {
+    "proxy_next_stream_inactive": {
+     "method": "POST",
+     "path": "/proxy/ts/next_stream/3914cbdc-d1e2-41a2-9357-7c9004a64c70",
+     "status_code": 404,
+     "body": {
+      "error": "No current stream found for channel"
+     }
+    },
+    "proxy_change_stream_inactive": {
+     "method": "POST",
+     "path": "/proxy/ts/change_stream/3914cbdc-d1e2-41a2-9357-7c9004a64c70",
+     "request_body": {
+      "stream_id": 1
+     },
+     "status_code": 404,
+     "body": {
+      "error": "Error: StreamProfile matching query does not exist.",
+      "stream_id": 1
+     }
+    },
+    "proxy_change_stream_missing_args": {
+     "method": "POST",
+     "path": "/proxy/ts/change_stream/3914cbdc-d1e2-41a2-9357-7c9004a64c70",
+     "request_body": {},
+     "status_code": 400,
+     "body": {
+      "error": "Either url or stream_id must be provided"
+     }
+    }
+   }
+  },
+  "proxy_stream_switch_success": {
+   "provenance": "source-derived",
+   "feature_beads": [
+    "hg8sd"
+   ],
+   "note": "NOT recorded live: a success needs an active channel streaming real media, which this run did not set up. Shapes read from Dispatcharr 0.35.1 source, apps/proxy/live_proxy/views.py (change_stream 1185-1270, next_stream 1390-1535). Values are placeholders. Both success bodies include the new stream URL, which can embed provider credentials: ECM must reduce them to status plus stream id. A failure where the owning worker never answered is 504, an owner-reported failure 502.",
+   "source": "dispatcharr 0.35.1 apps/proxy/live_proxy/views.py",
+   "responses": {
+    "change_stream_success": {
+     "status_code": 200,
+     "body": {
+      "message": "Stream changed successfully",
+      "channel": "<channel uuid>",
+      "url": "<new stream url>",
+      "owner": false,
+      "worker_id": "<worker id>",
+      "stream_id": 0
+     }
+    },
+    "change_stream_switch_failed": {
+     "status_code": "502 (owner reported failure) or 504 (owner never confirmed)",
+     "body": {
+      "error": "<message>",
+      "channel": "<channel uuid>",
+      "url": "<new stream url>",
+      "owner": false,
+      "worker_id": "<worker id>",
+      "stream_id": 0
+     }
+    },
+    "next_stream_success": {
+     "status_code": 200,
+     "body": {
+      "message": "Stream switched to next available",
+      "channel": "<channel uuid>",
+      "previous_stream_id": 0,
+      "new_stream_id": 0,
+      "new_url": "<new stream url>",
+      "owner": false,
+      "worker_id": "<worker id>"
+     }
+    },
+    "next_stream_no_alternate": {
+     "status_code": 404,
+     "body": {
+      "error": "No alternate streams available for this channel",
+      "current_stream_id": 0
+     }
+    },
+    "next_stream_switch_failed": {
+     "status_code": "502 or 504 as above",
+     "body": {
+      "error": "<message>",
+      "current_stream_id": 0,
+      "next_stream_id": 0,
+      "owner": false,
+      "worker_id": "<worker id>"
+     }
+    }
+   }
+  }
+ }
+}

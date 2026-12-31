@@ -38,9 +38,10 @@ Usage:
   python3 validate-version-behaviors.py
 
 Optional, and OFF by default: set DBAS_EXPECT_VERSION to assert a specific
-version — only useful when you are deliberately reproducing an old finding with
-`DISPATCHARR_VERSION=<old>`. Leaving it unset is the normal case and is what
-keeps this script from carrying a pin.
+version — useful when you run a non-default build with
+`DISPATCHARR_IMAGE=<ref>`. Leaving it unset is the normal case; the compose
+default is already pinned by digest, and this script still reads and reports
+the version it actually ran against.
 
 Exit codes:
   0  all probes ran (PASS/INFO recorded)

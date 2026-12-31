@@ -21,32 +21,42 @@
 #
 # Isolation contract (NON-NEGOTIABLE)
 # -----------------------------------
-#   * Project name:  -p dbas-xc-provider
+#   * Project name:  -p zz-throwaway-dbas-xc-provider
 #   * Host ports: P web 9603, P pg 5448 — clear of ECM (6100/6143/6101/6300),
 #     the operator's live Dispatcharr (9191), the single-instance stack
 #     (9591/5436) and the A/B sync stack (9601/5446, 9602/5447).
-#   * Joins the EXISTING `dbas-sync-testenv_default` network as an external
+#   * Joins the EXISTING `zz-throwaway-dbas-sync-testenv_default` network as an external
 #     network so A can reach P at `http://dispatcharr-p-web:9191`. Bring the
 #     A/B stack up FIRST — this file does not create that network.
 #   * Everything is throwaway. Tear down with `-v`.
 #
-# Version — TRACKS `latest` LITERALLY (PO decision, bead
-# enhancedchannelmanager-xvuk1)
+# Version — PINNED to Dispatcharr 0.35.1 BY DIGEST (bead
+# enhancedchannelmanager-h7xxj.3, v0.19.0 grooming 2026-12-30; this reverses the
+# earlier track-`latest` decision of bead enhancedchannelmanager-xvuk1)
 # -----------------------------------------------------------------------------
-# P runs `ghcr.io/dispatcharr/dispatcharr:${DISPATCHARR_VERSION:-latest}`, the
-# same default as the A/B stack, so A, B and P are the same artifact unless you
-# deliberately override. ghcr.io is the registry production pulls from.
+# Default image: ghcr.io/dispatcharr/dispatcharr@sha256:0885574e929b77e7b7d2f5ab9715b0b731dc84757411a9543aeb6acef35673f5
+# (the 0.35.1 index digest recorded in docs/dispatcharr_api.md). A digest
+# cannot float, so a run is reproducible and the v0.19.0 recorded fixtures in
+# backend/tests/fixtures/ match what this stack serves. Every compose file in
+# tests/dbas-test-env/ carries the same default.
 #
-#   * Override only to reproduce an old finding:
-#       DISPATCHARR_VERSION=0.28.2 docker compose -p dbas-xc-provider ... up -d
-#   * `:latest` is only as fresh as your last pull — `docker compose ... pull`
-#     first when you mean to be current.
-#   * Every validation run MUST read and report the version it ran against:
+#   * Override with a FULL image reference, never by editing this file:
+#       DISPATCHARR_IMAGE=ghcr.io/dispatcharr/dispatcharr@sha256:<other> \
+#         docker compose -p zz-throwaway-dbas-xc-provider ... up -d
+#     Prefer a digest there too (resolve a tag with
+#     `docker buildx imagetools inspect`). DISPATCHARR_VERSION is retired and
+#     ignored.
+#   * Every run still READS and RECORDS the version it ran against, into the
+#     run's own output (not the repo):
 #       curl -s http://127.0.0.1:9603/api/core/version/
+#     A run that cannot name its Dispatcharr is not a result.
+#   * Live proofs run ONE AT A TIME: the host ports below are fixed, so two
+#     concurrent runs of this file collide (or worse, one proof reads the
+#     other's instance).
 #
 # P depends on Dispatcharr implementing the XC SERVER side. Re-confirm that on
 # any platform bump before assuming the provider design survives:
-#   docker run --rm --entrypoint sh ghcr.io/dispatcharr/dispatcharr:latest -c \
+#   docker run --rm --entrypoint sh "${DISPATCHARR_IMAGE:-ghcr.io/dispatcharr/dispatcharr@sha256:0885574e929b77e7b7d2f5ab9715b0b731dc84757411a9543aeb6acef35673f5}" -c \
 #     'grep -c xc_player_api /app/dispatcharr/urls.py /app/apps/output/views.py'
 # Confirmed present on 0.29.0 (bead enhancedchannelmanager-xvuk1).
 #
@@ -55,7 +65,7 @@
 # and point NORTHWIND_FIXTURE_DIR at it (see the README HANDOVER section).
 # =============================================================================
 
-name: dbas-xc-provider
+name: zz-throwaway-dbas-xc-provider
 
 services:
   # ---------------------------------------------------------------------------
@@ -76,7 +86,7 @@ services:
   # Dispatcharr P — the Xtream Codes provider.
   # ---------------------------------------------------------------------------
   dispatcharr-p-web:
-    image: ghcr.io/dispatcharr/dispatcharr:${DISPATCHARR_VERSION:-latest}
+    image: ${DISPATCHARR_IMAGE:-ghcr.io/dispatcharr/dispatcharr@sha256:0885574e929b77e7b7d2f5ab9715b0b731dc84757411a9543aeb6acef35673f5}
     restart: "no"
     ports:
       - "${DBAS_XC_P_HTTP_PORT:-9603}:9191"
@@ -111,7 +121,7 @@ services:
       start_period: 60s
 
   dispatcharr-p-celery:
-    image: ghcr.io/dispatcharr/dispatcharr:${DISPATCHARR_VERSION:-latest}
+    image: ${DISPATCHARR_IMAGE:-ghcr.io/dispatcharr/dispatcharr@sha256:0885574e929b77e7b7d2f5ab9715b0b731dc84757411a9543aeb6acef35673f5}
     restart: "no"
     entrypoint: ["/app/docker/entrypoint.celery.sh"]
     depends_on:
@@ -167,7 +177,7 @@ services:
 
 networks:
   default:
-    name: dbas-sync-testenv_default
+    name: zz-throwaway-dbas-sync-testenv_default
     external: true
 
 volumes:
