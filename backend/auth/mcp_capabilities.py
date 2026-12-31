@@ -43,6 +43,15 @@ MCP_ALLOWED_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("GET", "/api/channel-groups/with-streams"),
     ("DELETE", "/api/channel-groups/{group_id}"),
     ("PATCH", "/api/channel-groups/{group_id}"),
+    # bead 7bn6e: claim or release a group's custom mark (kept on M3U
+    # refresh). Neither route takes a body field; any is refused by name.
+    ("POST", "/api/channel-groups/{group_id}/claim-custom"),
+    ("POST", "/api/channel-groups/{group_id}/release-custom"),
+    # bead cajrr: save or reset the channel group order (the category order
+    # IPTV apps show). The order route accepts only ``group_ids`` and always
+    # sends Dispatcharr the complete list; reset accepts no field.
+    ("POST", "/api/channel-groups/order"),
+    ("POST", "/api/channel-groups/order/reset"),
     ("GET", "/api/channel-merges"),
     ("POST", "/api/channel-merges"),
     ("POST", "/api/channel-merges/{merge_id}/accept"),
@@ -120,14 +129,24 @@ MCP_ALLOWED_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("GET", "/api/event-sync/team-aliases"),
     ("PUT", "/api/event-sync/team-aliases"),
     ("GET", "/api/journal"),
+    ("GET", "/api/m3u/account-options"),
     ("GET", "/api/m3u/accounts/{account_id}"),
     ("GET", "/api/m3u/accounts/{account_id}/delete-preview"),
+    # bead p85z2. Policy: MCP has full access to an account's stream
+    # identity fields. The route takes hash_key only and refuses every other
+    # field by name (422), so it cannot reach the account's credentials the way
+    # the refused whole-account PATCH could.
+    ("PUT", "/api/m3u/accounts/{account_id}/hash-key"),
+    # bead h7xxj.2: provider account info (allow-listed fields only) and its
+    # operator-triggered refresh.
+    ("POST", "/api/m3u/accounts/{account_id}/profiles/{profile_id}/refresh-account-info"),
     ("PATCH", "/api/m3u/accounts/{account_id}/group-settings"),
     ("GET", "/api/m3u/changes/exclusions"),
     ("PATCH", "/api/m3u/changes/exclusions"),
     ("GET", "/api/m3u/changes/groups"),
     ("GET", "/api/m3u/digest/settings"),
     ("PUT", "/api/m3u/digest/settings"),
+    ("GET", "/api/m3u/provider-account-info"),
     ("POST", "/api/m3u/refresh"),
     ("POST", "/api/m3u/refresh/{account_id}"),
     ("POST", "/api/normalization/apply-to-channels"),
@@ -190,7 +209,11 @@ MCP_ALLOWED_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("GET", "/api/stream-stats/summary"),
     ("GET", "/api/streams"),
     ("POST", "/api/streams/by-ids"),
+    # bead svpj0: the set_stream_radio tool. The route changes only is_radio on
+    # a custom stream; any other field is refused by name for every caller,
+    # provider streams are refused with the reason.
     ("GET", "/api/streams/stale-ids"),
+    ("PATCH", "/api/streams/{stream_id}/radio"),
     ("GET", "/api/sync-targets"),
     ("GET", "/api/sync-targets/{target_id}"),
     ("GET", "/api/tags/groups"),

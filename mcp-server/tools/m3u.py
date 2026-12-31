@@ -104,6 +104,95 @@ def _auto_created_channels_sentence(preview: dict | None) -> str:
     )
 
 
+# Bead p85z2: the stream identity fields an account's hash key may name.
+_HASH_KEY_FIELDS = ("name", "url", "tvg_id", "m3u_id", "group")
+
+
+def _hash_key_request(fields, use_global_default) -> str | None:
+    """The ``hash_key`` to send: CSV of ``fields``, or None for the global default.
+
+    Exactly one of a non-empty ``fields`` list and ``use_global_default`` must
+    be given. Field names are checked by the backend, which refuses unknown
+    ones by name.
+    """
+    has_fields = bool(fields)
+    if has_fields == bool(use_global_default):
+        raise ValueError(
+            "Give either fields (one or more of name, url, tvg_id, m3u_id, group) "
+            "or use_global_default=true, not both and not neither."
+        )
+    if use_global_default:
+        return None
+    return ",".join(str(f).strip() for f in fields)
+
+
+async def resolve_hash_key_preview(arguments: dict) -> dict:
+    """What ``set_m3u_account_hash_key`` would change, read without writing.
+
+    Used by the destructive-tool guard as the preview and as the drift check:
+    if the account's current fields change between preview and confirmation,
+    the token no longer matches. Keys avoid the words the preview masks.
+    """
+    client = get_ecm_client()
+    account_id = arguments["account_id"]
+    try:
+        requested = _hash_key_request(arguments.get("fields"), arguments.get("use_global_default"))
+    except ValueError as e:
+        return {"account_id": account_id, "error": str(e)}
+    account = await client.call_endpoint(
+        ENDPOINTS["m3u_get_account"], path_args={"account_id": account_id}
+    )
+    options = await client.call_endpoint(ENDPOINTS["m3u_account_options"])
+    hash_options = options.get("hash_key", {}) if isinstance(options, dict) else {}
+    current = account.get("hash_key") if isinstance(account, dict) else None
+    return {
+        "account_id": account_id,
+        "account_name": account.get("name") if isinstance(account, dict) else None,
+        "current_fields": current or "global default",
+        "requested_fields": requested or "global default",
+        "global_default_fields": hash_options.get("global_default") or "unknown",
+        "supported": bool(hash_options.get("supported")),
+        "unsupported_reason": hash_options.get("reason"),
+        "effect": hash_options.get("effect"),
+    }
+
+
+def _profile_info_line(profile: dict, warning_days) -> str:
+    """One profile's account info as a line of text: allow-listed fields only."""
+    name = profile.get("profile_name") or f"profile {profile.get('profile_id')}"
+    expiry = profile.get("expiry")
+    days = profile.get("days_until_expiry")
+    expires_at = profile.get("expires_at")
+    if expiry == "unknown" or (expiry not in ("none",) and not expires_at):
+        expiry_text = "expiry unknown"
+    elif expiry == "none":
+        expiry_text = "provider reports no expiry date"
+    elif expiry == "expired":
+        expiry_text = f"EXPIRED {expires_at}"
+    else:
+        expiry_text = f"expires {expires_at} (in {days} days)"
+        if expiry == "soon":
+            expiry_text = f"WARNING: {expiry_text}, within {warning_days} days"
+    max_c, active_c = profile.get("max_connections"), profile.get("active_connections")
+    if max_c is None and active_c is None:
+        connections = "connections unknown"
+    else:
+        connections = (
+            f"{'unknown' if active_c is None else active_c} active / "
+            f"{'unknown' if max_c is None else max_c} max connections"
+        )
+        connections = connections.replace(" active / ", " active, ").replace(" max connections", " max")
+    status = profile.get("provider_status") or "status unknown"
+    trial = " (trial)" if profile.get("is_trial") else ""
+    refreshed = profile.get("refreshed_at") or "never refreshed"
+    if refreshed != "never refreshed":
+        refreshed = f"last refreshed {refreshed}"
+    return (
+        f"  - {name} [profile {profile.get('profile_id')}]: {status}{trial}; "
+        f"{expiry_text}; {connections}; {refreshed}"
+    )
+
+
 def register(mcp: FastMCP):
     @mcp.tool()
     async def get_m3u_change_exclusions() -> str:
@@ -727,6 +816,124 @@ def register(mcp: FastMCP):
         except Exception as e:
             logger.error("[MCP] update_m3u_group_settings failed: %s", e)
             return f"Error updating group settings: {e}"
+
+    @mcp.tool()
+    async def set_m3u_account_hash_key(
+        account_id: int,
+        fields: list[str] | None = None,
+        use_global_default: bool = False,
+    ) -> str:
+        """Change which fields identify an M3U account's streams (Dispatcharr 0.33+).
+
+        Give fields (one or more of name, url, tvg_id, m3u_id, group), or
+        use_global_default=true to return the account to Dispatcharr's global
+        default. Effect, measured on Dispatcharr 0.35.1: Dispatcharr rehashes
+        every stream of this account at once (this account only). Streams keep
+        their IDs and channels unless two become identical under the new fields;
+        Dispatcharr then merges them, deleting one and moving its channels to the
+        one it keeps. Changing back later does not undo a merge: the deleted stream
+        returns as a new stream, in no channel. It does not remove duplicates
+        between this account and other accounts. Refused while the account
+        refreshes. The first call is a preview; repeat it with the
+        confirmation_token to make the change. Journaled as an MCP change.
+
+        Args:
+            account_id: The M3U account ID.
+            fields: Stream identity fields to use for this account.
+            use_global_default: True to use Dispatcharr's global default instead.
+        """
+        try:
+            hash_key = _hash_key_request(fields, use_global_default)
+        except ValueError as e:
+            return str(e)
+        try:
+            client = get_ecm_client()
+            result = await client.call_endpoint(
+                ENDPOINTS["m3u_set_hash_key"],
+                path_args={"account_id": account_id},
+                body={"hash_key": hash_key},
+            )
+        except Exception as e:
+            logger.error("[MCP] set_m3u_account_hash_key failed: %s", e)
+            return f"Error changing the stream identity fields of M3U account {account_id}: {e}"
+        if not isinstance(result, dict):
+            return f"M3U account {account_id}: unexpected response."
+        name = result.get("account_name") or f"M3U account {account_id}"
+        now = result.get("hash_key") or "the global default"
+        if not result.get("changed"):
+            return f"'{name}' already uses {now} to identify its streams. Nothing was changed."
+        before = result.get("previous_hash_key") or "the global default"
+        return (
+            f"'{name}' now identifies its streams by {now} (was {before}). "
+            f"Dispatcharr started the rehash of this account's streams. {result.get('effect') or ''}"
+        ).strip()
+
+    @mcp.tool()
+    async def get_provider_account_info() -> str:
+        """Expiry and connection limits of every Xtream Codes M3U account's profiles.
+
+        Reads what Dispatcharr stored the last time the provider was asked; does
+        not contact the provider. Shows expiry (with a warning as it nears),
+        active and max connections, the provider's status and when it was last
+        refreshed. Unknown values are said as unknown, never 0.
+        """
+        try:
+            client = get_ecm_client()
+            data = await client.call_endpoint(ENDPOINTS["m3u_provider_account_info"])
+        except Exception as e:
+            logger.error("[MCP] get_provider_account_info failed: %s", e)
+            return f"Error reading provider account info: {e}"
+        if not isinstance(data, dict):
+            return "Unexpected response reading provider account info."
+        accounts = data.get("accounts") or []
+        if not accounts:
+            return "No Xtream Codes M3U accounts."
+        warning_days = data.get("expiry_warning_days", 7)
+        lines = []
+        refresh = data.get("refresh") or {}
+        if not refresh.get("supported"):
+            lines.append(f"Refreshing is not available: {refresh.get('reason') or 'unsupported'}")
+        for account in accounts:
+            if not isinstance(account, dict):
+                continue
+            state = "" if account.get("is_active", True) else " (inactive)"
+            lines.append(f"{account.get('account_name') or 'Unnamed'} [account {account.get('account_id')}]{state}")
+            for profile in account.get("profiles") or []:
+                if isinstance(profile, dict):
+                    lines.append(_profile_info_line(profile, warning_days))
+        return "\n".join(lines)
+
+    @mcp.tool()
+    async def refresh_provider_account_info(account_id: int, profile_id: int) -> str:
+        """Ask the provider for one M3U profile's account info now (Xtream Codes, Dispatcharr 0.35+).
+
+        This contacts the provider and spends one of its connections, so call it
+        only when the operator asks for fresh numbers. Answers with the updated
+        expiry and connections, or says the result was not reported yet.
+
+        Args:
+            account_id: The M3U account ID.
+            profile_id: The M3U profile ID within that account.
+        """
+        try:
+            client = get_ecm_client()
+            result = await client.call_endpoint(
+                ENDPOINTS["m3u_refresh_account_info"],
+                path_args={"account_id": account_id, "profile_id": profile_id},
+                timeout=60.0,
+            )
+        except Exception as e:
+            logger.error("[MCP] refresh_provider_account_info failed: %s", e)
+            return f"Error refreshing the account info of M3U profile {profile_id}: {e}"
+        if not isinstance(result, dict) or not isinstance(result.get("profile"), dict):
+            return f"Account info refresh of profile {profile_id} requested; unexpected response."
+        line = _profile_info_line(result["profile"], 7)
+        if result.get("status") == "updated":
+            return f"Account info updated for {result.get('account_name') or 'the account'}:\n{line}"
+        return (
+            "Account info refresh requested, but Dispatcharr has not reported the result "
+            f"yet. Last known:\n{line}"
+        )
 
     @mcp.tool()
     async def get_m3u_digest_settings() -> str:

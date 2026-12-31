@@ -243,6 +243,15 @@ def _build_create_payload(
         for k, v in archive_channel.items()
         if k not in _DROPPED_CREATE_KEYS and not k.startswith(_DERIVED_ECHO_PREFIX)
     }
+    # Bead svpj0: a restored channel is created manual (``auto_created`` is
+    # dropped above) and Dispatcharr refuses an override on a manual channel,
+    # so the override row cannot be restored as such. Its radio flag is
+    # folded into the channel's own ``is_radio`` instead, which is the value
+    # the source's effective flag resolved to. ``effective_is_radio`` itself
+    # is never sent.
+    override = archive_channel.get("override")
+    if isinstance(override, dict) and override.get("is_radio") is not None:
+        payload["is_radio"] = bool(override["is_radio"])
     for field, entity_type in _REMAPPABLE_FK_FIELDS.items():
         source_id = archive_channel.get(field)
         if source_id is None:

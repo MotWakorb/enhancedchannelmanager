@@ -75,6 +75,7 @@ remove_stream_from_channel reorder_streams reset_channel_pipeline_circuit_breake
 reset_probe_state restore_auto_creation_snapshot restore_backup restore_channel_pipeline_snapshot
 restore_dbas_backup_saved rollback_auto_creation rollback_channel_pipeline run_auto_creation
 run_channel_pipeline run_task search_sd_lineups search_streams set_logo_from_epg
+set_stream_radio
 set_m3u_account_priority set_normalization_group_enabled test_alert_method test_cloud_target
 test_normalization test_tag_group toggle_auto_creation_rule toggle_channel_pipeline_rule
 update_auto_creation_rule update_channel update_channel_pipeline_rule update_cloud_target
@@ -82,7 +83,10 @@ update_dummy_epg_profile update_epg_source update_event_sync_team_aliases update
 update_m3u_account update_m3u_digest_settings update_m3u_group_settings
 update_normalization_group update_normalization_rule update_sync_target update_tag update_tag_group
 switch_to_next_stream switch_to_stream
+set_m3u_account_hash_key get_provider_account_info refresh_provider_account_info
 get_stream_warning_exclusions update_stream_warning_exclusions
+claim_custom_channel_group release_custom_channel_group
+reorder_channel_groups reset_channel_group_order
 """.split())
 
 _READ_ONLY_TOOLS = frozenset(name for name in _ALL_TOOLS if name.startswith((
@@ -107,6 +111,9 @@ _DESTRUCTIVE_TOOLS = frozenset(name for name in _ALL_TOOLS if name.startswith((
     "probe_streams", "run_channel_pipeline", "run_auto_creation",
     "mark_notifications_read", "generate_dummy_epg", "add_tags_to_group",
     "reorder_streams", "set_logo_from_epg", "update_channel",
+    "reorder_channel_groups",
+    # bead p85z2: a rehash can merge streams, deleting one of each pair.
+    "set_m3u_account_hash_key",
 })
 
 SAFETY_INVENTORY: dict[str, ToolSafety] = {
@@ -122,6 +129,14 @@ CONFIRMATION_TTL_SECONDS = 300
 DESTRUCTIVE_BATCH_HARD_CAP = 500
 NONCE_LEDGER_MAX_ENTRIES = 256
 _SIGNING_KEY = secrets.token_bytes(32)
+# Tools whose write always covers the whole set, however many ids the call
+# lists, so the destructive-batch cap bounds nothing for them and would only
+# stop a large install from using them. reorder_channel_groups (bead cajrr):
+# ECM sends Dispatcharr the complete group order on every save, and the backend
+# refuses any id that is not a current group and any repeat, so a list can never
+# be longer than the install's group count. The preview and confirmation token
+# still apply.
+_BATCH_CAP_EXEMPT_TOOLS = frozenset({"reorder_channel_groups"})
 _LEGACY_CONTENT_GUARDED_TOOLS = frozenset({
     "bulk_delete_channels", "clear_auto_created", "bulk_merge_duplicate_channels",
 })
@@ -398,6 +413,10 @@ async def _resolve_targets(name: str, arguments: dict[str, Any], original_run) -
         from tools import streams
 
         return {"stream_ids": await _paged_ids(streams.get_ecm_client(), ENDPOINTS["streams_list"])}
+    if name == "set_m3u_account_hash_key":
+        from tools import m3u
+
+        return await m3u.resolve_hash_key_preview(clean)
     if name in _CONDITIONAL_MUTATION:
         preview_args = dict(clean)
         field, _ = _CONDITIONAL_MUTATION[name]
@@ -510,7 +529,7 @@ def install_safety_policy(mcp) -> None:
                 refusal = missing_number_baseline(arguments)
                 if refusal:
                     return present(refusal)
-            oversized = _oversized_batch(arguments)
+            oversized = None if _name in _BATCH_CAP_EXEMPT_TOOLS else _oversized_batch(arguments)
             if oversized:
                 field, count = oversized
                 return present(
@@ -541,7 +560,7 @@ def install_safety_policy(mcp) -> None:
             if resolved is None:
                 return present("Confirmation token was already used or is unknown; request a new preview.")
             resolved_count = _resolved_count(resolved, server_planned=server_planned)
-            if resolved_count >= DESTRUCTIVE_BATCH_HARD_CAP:
+            if resolved_count >= DESTRUCTIVE_BATCH_HARD_CAP and _name not in _BATCH_CAP_EXEMPT_TOOLS:
                 return present(
                     f"Refusing destructive batch: resolved target set contains {resolved_count} items; "
                     f"the hard cap is {DESTRUCTIVE_BATCH_HARD_CAP}. Narrow the operation."

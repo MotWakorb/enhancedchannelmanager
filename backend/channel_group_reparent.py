@@ -172,6 +172,11 @@ async def _scan_group_members(client, group_id: int) -> list[dict]:
     return members
 
 
+# Public name for the same scan: a custom-group release refusal names these
+# channels (bead 7bn6e, ``channel_group_custom``).
+scan_group_members = _scan_group_members
+
+
 async def reparent_group_channels(
     client,
     group_id: int,

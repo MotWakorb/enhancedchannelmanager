@@ -5,6 +5,8 @@ import { CSS } from '@dnd-kit/utilities';
 import type { Channel } from '../types';
 import { openInVLC } from '../utils/vlc';
 import { CatchupBadge } from './CatchupBadge';
+import { RadioBadge } from './RadioBadge';
+import { channelIsRadio } from '../utils/radioFlag';
 import { ImmediateActionNote } from './ImmediateActionNote';
 
 export interface ChannelListItemProps {
@@ -568,6 +570,9 @@ export const ChannelListItem = memo(function ChannelListItem({
           {/* Catch-up (timeshift) support — bead enhancedchannelmanager-sy1sz.
               Renders only when Dispatcharr flags the channel is_catchup. */}
           <CatchupBadge isCatchup={channel.is_catchup} catchupDays={channel.catchup_days} />
+          {/* Radio channel — bead enhancedchannelmanager-svpj0. Dispatcharr's
+              resolved flag (the override wins on an auto-created channel). */}
+          <RadioBadge isRadio={channelIsRadio(channel)} />
           {proposedNormalizedName && !isEditingName && (
             <button
               type="button"

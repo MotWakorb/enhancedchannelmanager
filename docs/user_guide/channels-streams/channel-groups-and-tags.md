@@ -11,9 +11,9 @@ Most of this article is about channel groups. The last section says what tags ar
 
 ### Read the group structure in the Channels panel
 
-Each group header carries, left to right: the group name, an **Auto-Sync** badge if it applies, the channel count, a green count of channels with working streams, a red count of channels with failed streams, and the group's channel number range (for example `#9900–9901`).
+Each group header carries, left to right: the group name, an **Auto-Sync** badge if it applies, a **Kept on M3U refresh** badge if it applies (see below), the channel count, a green count of channels with working streams, a red count of channels with failed streams, and the group's channel number range (for example `#9900–9901`).
 
-**Result:** The Channels panel orders groups by the *lowest channel number* in each group, not alphabetically. A group whose channels start at 1 sits above one whose channels start at 9900, regardless of names. The group filter dropdown at the top of the panel is the exception: it lists every group in alphabetical order, including empty ones.
+**Result:** The Channels panel lists groups in the order saved in Dispatcharr (see **Reorder groups** below), which is also the order IPTV apps list their categories in. Groups with no saved position follow, ordered by the *lowest channel number* in each group, not alphabetically: a group whose channels start at 1 sits above one whose channels start at 9900, regardless of names. Until you move a group, no group has a saved position, so the panel orders them all by lowest channel number. The group filter dropdown at the top of the panel is the exception: it lists every group in alphabetical order, including empty ones.
 
 ### Choose which groups you see
 
@@ -49,6 +49,17 @@ The classifications are exclusive, so a group counted as Auto Channel is not als
 
 The **Group actions** menu also holds **Probe Group**, **Sort Streams** and **Sort & Renumber** for the group's channels.
 
+### Keep a group on M3U refresh
+
+Dispatcharr 0.33 and later can keep a group on every M3U refresh, even when the group is empty or your provider stops sending it. ECM shows that with a **Kept on M3U refresh** badge on the group header. Dispatcharr calls such a group *custom*, and marks one for you whenever a channel is saved into it, so most of your groups carry the badge. It is not the same thing as the **Show Manual Groups** filter above, which is about whether an M3U provider supplies the group.
+
+1. With Edit Mode on, open the group's **Group actions** menu (the ⋮).
+2. Choose **Keep on M3U refresh** to add the mark, or **Release (stop keeping on M3U refresh)** to remove it.
+
+**Result:** The change is written to Dispatcharr when you choose it; it is not staged, and **Discard** does not undo it. Both are recorded in the Journal. Only an **empty** group can be released. On a group that still has channels, **Release** is disabled and the menu says why, naming its channels (the first ten, then how many more). If Dispatcharr refuses a release anyway, for example because of channels ECM cannot see, the error names the channels ECM found. On a Dispatcharr older than 0.33 both items are disabled and say which version is needed.
+
+A released group that no provider sends any more can be removed by the next M3U refresh.
+
 ### Move channels into a different group
 
 1. With Edit Mode on, tick the channels you want, then open **More → Move to group** in the selection toolbar at the bottom of the panel.
@@ -66,11 +77,18 @@ The **Group actions** menu also holds **Probe Group**, **Sort Streams** and **So
 
 ### Reorder groups
 
-With Edit Mode on, each group header grows a drag handle. Dragging a group to a new position opens a **Reorder Group** dialog offering **Keep current numbers**, **Renumber sequentially** or **Custom starting number** for that group's channels.
+Dispatcharr 0.35 and later saves an order for channel groups. It is the order IPTV apps (anything using the Xtream Codes API) list their live categories in, and the order the Channels panel lists groups in.
 
-When **Auto-rename channel when number changes** is on (**Settings → Channel Defaults**), renumbering here also rewrites a number carried in a channel's name, exactly as every other renumber does, and the Apply dialog lists those renames.
+1. With Edit Mode on, drag a group by its header's drag handle to a new position. Without a mouse, open the group's **Group actions** menu (the ⋮) and choose **Move Group Up** or **Move Group Down**.
+2. A drag then opens a **Reorder Group** dialog for that group's channel numbers: **Keep current numbers**, **Renumber sequentially** or **Custom starting number**. It is optional; **Skip Renumbering** closes it.
 
-**Result:** The renumbering is a staged change like any other. The new *position* is not: group order is held in the page's own state and is not saved anywhere, so a page reload puts the panel back to ordering groups by lowest channel number. If you want an ordering that lasts, the renumber is what makes it stick, not the drag.
+**Result:** The new position is saved to Dispatcharr when you drop the group or choose the menu item. It is not staged: **Discard**, **Cancel** and **Skip Renumbering** do not move it back, and a reload keeps it. Every other group, including hidden and empty ones, keeps its place. If the save fails, the panel puts the previous order back and says why. A renumber chosen in the dialog is a staged change like any other. When **Auto-rename channel when number changes** is on (**Settings → Channel Defaults**), renumbering here also rewrites a number carried in a channel's name, exactly as every other renumber does, and the Apply dialog lists those renames. Each save is recorded in the Journal.
+
+To clear the saved order, choose **Reset Group Order…** in any group's menu, then **Reset Order of All Groups**. Every group loses its saved position and they follow their lowest channel number again, in ECM and in IPTV apps.
+
+A backup carries the group order, and restoring it puts that order back, after any groups the destination has that the backup does not. A backup with no saved order leaves the destination's order as it is.
+
+On a Dispatcharr older than 0.35 the order cannot be saved: the menu items are disabled and say why, and a drag moves the group on screen only, for this page; the **Reorder Group** dialog says so, and a reload puts the order back. There, renumbering is what makes an ordering last.
 
 ## Tags
 

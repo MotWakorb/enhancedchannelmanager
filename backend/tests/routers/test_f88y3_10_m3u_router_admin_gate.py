@@ -148,6 +148,18 @@ ALREADY_GATED = {
     ("POST", "/api/m3u/accounts/{account_id}/group-auto-sync-toggle"),
     ("PATCH", "/api/m3u/changes/exclusions"),
     ("POST", "/api/m3u/digest/test"),
+    # bead p85z2: an account's stream identity fields, behind its own named
+    # admin gate (tests/routers/test_p85z2_m3u_hash_key.py).
+    ("PUT", "/api/m3u/accounts/{account_id}/hash-key"),
+    # bead h7xxj.2: the provider account info refresh, behind its own named
+    # admin gate (tests/routers/test_h7xxj2_provider_account_info.py).
+    ("POST", "/api/m3u/accounts/{account_id}/profiles/{profile_id}/refresh-account-info"),
+}
+
+# Reads that are admin-only by their own bead's terms. Bead h7xxj.2: the
+# provider account info (expiry and connection limits) is admin-only.
+ADMIN_ONLY_READS = {
+    ("GET", "/api/m3u/provider-account-info"),
 }
 
 # The routes the shipped MCP tools drive on this router. Pinned so the sidecar
@@ -363,11 +375,12 @@ def test_every_m3u_write_carries_an_admin_gate():
 
 
 def test_the_reads_stay_open():
-    """Reads are open by the bead's terms: no admin dependency on any GET."""
+    """Reads are open by the bead's terms: no admin dependency on any GET but
+    the reviewed ``ADMIN_ONLY_READS``."""
     from tests.test_admin_gate_inventory import _walk
 
     gated_reads = sorted(
         key for key, route in _m3u_router_routes().items()
         if key[0] == "GET" and _walk(route.dependant)
     )
-    assert not gated_reads
+    assert gated_reads == sorted(ADMIN_ONLY_READS)

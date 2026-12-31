@@ -2399,6 +2399,11 @@ def _planned_run_warnings(result: dict) -> list:
                 "Undo will NOT restore it."
             ),
         })
+    from channel_pipeline_engine import non_reversible_radio_warnings
+
+    warnings.extend(non_reversible_radio_warnings(
+        result.get("non_reversible_radio_channel_ids", [])
+    ))
     ownership_ids = sorted(
         result.get("profile_ownership_unestablished_channel_ids", [])
     )
@@ -3158,6 +3163,7 @@ def _execution_log_action_category(action: dict) -> Optional[str]:
         "assign_epg",
         "assign_profile",
         "set_channel_number",
+        "set_radio",
     }:
         return "assigned"
     return None
@@ -5664,6 +5670,13 @@ async def get_auto_creation_action_schema():
             "description": "Set the channel number",
             "params": {
                 "value": {"type": "string|integer", "description": "'auto', '{provider_channel_number}', specific number, or 'min-max' range"}
+            }
+        },
+        {
+            "type": ActionType.SET_RADIO.value,
+            "description": "Mark the channel as radio, or as not radio (Dispatcharr 0.32+). A channel Dispatcharr auto-created gets the flag on its override; that change is not undone by rollback.",
+            "params": {
+                "is_radio": {"type": "boolean", "default": True, "description": "true marks the channel as radio, false as not radio"}
             }
         },
         {

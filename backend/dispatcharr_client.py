@@ -1963,6 +1963,38 @@ class DispatcharrClient:
         response = await self._request("DELETE", f"/api/channels/groups/{group_id}/")
         response.raise_for_status()
 
+    async def claim_custom_channel_group(self, group_id: int) -> dict:
+        """Mark a group custom, so provider cleanup never removes it (0.33+).
+
+        Returns the group. Bead 7bn6e; recorded in
+        ``dispatcharr_v019_shapes_recorded.json``.
+        """
+        response = await self._request("POST", f"/api/channels/groups/{group_id}/claim-custom/")
+        response.raise_for_status()
+        return response.json()
+
+    async def unclaim_custom_channel_group(self, group_id: int) -> dict:
+        """Remove a group's custom mark (0.33+). Returns the group.
+
+        Dispatcharr refuses with a generic 400 while the group still has
+        channels; that raises ``httpx.HTTPStatusError``.
+        """
+        response = await self._request("POST", f"/api/channels/groups/{group_id}/unclaim-custom/")
+        response.raise_for_status()
+        return response.json()
+
+    async def reorder_channel_groups(self, group_ids: list[int]) -> None:
+        """Replace the channel group order (Dispatcharr 0.35+; 204, no body).
+
+        A FULL replace: every group not listed loses its rank, and an empty
+        list un-ranks every group. Callers send the complete list
+        (``channel_group_order``, bead cajrr).
+        """
+        response = await self._request(
+            "POST", "/api/channels/groups/reorder/", json={"group_ids": list(group_ids)}
+        )
+        response.raise_for_status()
+
     # -------------------------------------------------------------------------
     # Streams
     # -------------------------------------------------------------------------
@@ -2165,8 +2197,9 @@ class DispatcharrClient:
 
         register_sensitive_values_from_object(accounts)
         logger.debug("[DISPATCHARR] Dispatcharr returned %s M3U accounts", len(accounts))
+        # Id and name only: the server URL names the provider (bead h7xxj.2).
         for account in accounts:
-            logger.debug("[DISPATCHARR]   M3U Account: id=%s, name=%s, server_url=%s", account.get('id'), account.get('name'), account.get('server_url'))
+            logger.debug("[DISPATCHARR]   M3U Account: id=%s, name=%s", account.get('id'), account.get('name'))
         return accounts
 
     async def get_all_m3u_group_settings(self, accounts: Optional[list] = None) -> dict:
@@ -2429,6 +2462,20 @@ class DispatcharrClient:
         response = await self._request(
             "GET", f"/api/m3u/accounts/{account_id}/auto-created-channels-count/"
         )
+        response.raise_for_status()
+        return response.json()
+
+    async def refresh_m3u_account_info(self, profile_id: int) -> dict:
+        """Ask Dispatcharr to refresh a provider's account info (bead h7xxj.2).
+
+        ``POST /api/m3u/refresh-account-info/{profile_id}/`` (Dispatcharr 0.35+,
+        Xtream Codes accounts only), keyed by M3U PROFILE id. Answers 202 and
+        refreshes asynchronously: the result lands on the profile
+        (``custom_properties.user_info``, ``last_refresh``, ``exp_date``), with
+        the provider username and password in clear. 400 for a non-XC account,
+        404 for an unknown profile. Raises on a non-2xx.
+        """
+        response = await self._request("POST", f"/api/m3u/refresh-account-info/{profile_id}/")
         response.raise_for_status()
         return response.json()
 

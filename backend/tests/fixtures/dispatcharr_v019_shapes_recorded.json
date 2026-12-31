@@ -3022,7 +3022,7 @@
    "feature_beads": [
     "h7xxj.2"
    ],
-   "note": "POST refresh-account-info/{profile_id}/ is keyed by M3U PROFILE id: 202 for an XC account, 400 for a non-XC account, 404 for an unknown profile. The result lands asynchronously in the profile's custom_properties (user_info, server_info, last_refresh, auth_timestamp) and in profile.exp_date. user_info carries the provider username AND password in clear: the values here are the made-up credentials of a synthetic XC origin (password replaced by a placeholder in this file) (a static player_api.php on the throwaway network), never a real provider's. Two more leak paths seen here: the admin account read echoes the password at top level, and when the XC M3U refresh failed (the static origin answers every action with the same body) last_message quoted the provider's whole player_api response, credentials included.",
+   "note": "POST refresh-account-info/{profile_id}/ is keyed by M3U PROFILE id: 202 for an XC account, 400 for a non-XC account, 404 for an unknown profile. The result lands asynchronously in the profile's custom_properties (user_info, server_info, last_refresh, auth_timestamp) and in profile.exp_date. user_info carries the provider username AND password in clear: the values here are the made-up credentials of a synthetic XC origin (password replaced by a placeholder in this file) (a static player_api.php on the throwaway network), never a real provider's. Two more leak paths seen here: the admin account read echoes the password at top level, and when the XC M3U refresh failed (the static origin answers every action with the same body) last_message quoted the provider's whole player_api response, credentials included. Second recording (bead h7xxj.2, compose project zz-throwaway-m3uacct): the XC origin is a second Dispatcharr 0.35.1 serving its own Xtream Codes API (apps/output/views.py xc_get_info) to a synthetic user example-user with stream_limit 2, so user_info is a real XC implementation's reply: exp_date is a unix string 90 days ahead, max_connections the user's stream_limit, is_trial and created_at null, server_info.url the provider host (p-web). Creating the XC account already filled user_info and last_refresh; the refresh landed in about 0.5 s; two refreshes in quick succession both answered 202.",
    "exchanges": {
     "xc_account_create": {
      "method": "POST",
@@ -3270,6 +3270,138 @@
         "account_type": "XC",
         "is_xtream_codes": true
        }
+      }
+     ]
+    },
+    "xc_server_profiles_before_refresh": {
+     "method": "GET",
+     "path": "/api/m3u/accounts/5/profiles/",
+     "status_code": 200,
+     "body": [
+      {
+       "id": 5,
+       "name": "Synth XC Default",
+       "max_streams": 2,
+       "is_active": true,
+       "is_default": true,
+       "current_viewers": 0,
+       "search_pattern": "^(.*)$",
+       "replace_pattern": "$1",
+       "custom_properties": {
+        "user_info": {
+         "auth": 1,
+         "status": "Active",
+         "message": "Dispatcharr XC API",
+         "exp_date": "1806482012",
+         "is_trial": null,
+         "password": "<synthetic-xc-password>",
+         "username": "example-user",
+         "created_at": null,
+         "active_cons": "0",
+         "max_connections": "2",
+         "allowed_output_formats": [
+          "ts",
+          "mp4",
+          "m3u8"
+         ]
+        },
+        "server_info": {
+         "url": "p-web",
+         "port": "9191",
+         "time_now": "2026-12-31 08:33:32",
+         "timezone": "UTC",
+         "rtmp_port": null,
+         "https_port": null,
+         "timestamp_now": 1798706012,
+         "server_protocol": "http"
+        },
+        "last_refresh": "2026-12-31T08:33:32.150947Z",
+        "auth_timestamp": 1798706012.150959
+       },
+       "exp_date": "2027-03-31T08:33:32Z",
+       "account": {
+        "id": 5,
+        "name": "Synth XC",
+        "account_type": "XC",
+        "is_xtream_codes": true
+       }
+      }
+     ]
+    },
+    "xc_server_refresh_account_info": {
+     "method": "POST",
+     "path": "/api/m3u/refresh-account-info/5/",
+     "status_code": 202,
+     "body": {
+      "success": true,
+      "message": "Account info refresh initiated for profile Synth XC Default."
+     }
+    },
+    "xc_server_profile_after_refresh": {
+     "method": "GET",
+     "path": "/api/m3u/accounts/5/profiles/5/",
+     "status_code": 200,
+     "body": {
+      "id": 5,
+      "name": "Synth XC Default",
+      "max_streams": 2,
+      "is_active": true,
+      "is_default": true,
+      "current_viewers": 0,
+      "search_pattern": "^(.*)$",
+      "replace_pattern": "$1",
+      "custom_properties": {
+       "user_info": {
+        "auth": 1,
+        "status": "Active",
+        "message": "Dispatcharr XC API",
+        "exp_date": "1806482019",
+        "is_trial": null,
+        "password": "<synthetic-xc-password>",
+        "username": "example-user",
+        "created_at": null,
+        "active_cons": "0",
+        "max_connections": "2",
+        "allowed_output_formats": [
+         "ts",
+         "mp4",
+         "m3u8"
+        ]
+       },
+       "server_info": {
+        "url": "p-web",
+        "port": "9191",
+        "time_now": "2026-12-31 08:33:39",
+        "timezone": "UTC",
+        "rtmp_port": null,
+        "https_port": null,
+        "timestamp_now": 1798706019,
+        "server_protocol": "http"
+       },
+       "last_refresh": "2026-12-31T08:33:39.569693Z",
+       "auth_timestamp": 1798706019.5697
+      },
+      "exp_date": "2027-03-31T08:33:39Z",
+      "account": {
+       "id": 5,
+       "name": "Synth XC",
+       "account_type": "XC",
+       "is_xtream_codes": true
+      }
+     }
+    },
+    "xc_server_refresh_account_info_twice": {
+     "method": "POST",
+     "path": "/api/m3u/refresh-account-info/5/ (x2)",
+     "status_code": 202,
+     "body": [
+      {
+       "success": true,
+       "message": "Account info refresh initiated for profile Synth XC Default."
+      },
+      {
+       "success": true,
+       "message": "Account info refresh initiated for profile Synth XC Default."
       }
      ]
     }
@@ -3523,6 +3655,624 @@
       "owner": false,
       "worker_id": "<worker id>"
      }
+    }
+   }
+  },
+  "m3u_account_hash_key_rehash_effect": {
+   "provenance": "live",
+   "feature_beads": [
+    "p85z2"
+   ],
+   "note": "Measured on the throwaway 0.35.1 (compose project zz-throwaway-m3uacct, bead p85z2 step 1) with a synthetic 5-entry STD playlist in which two entries share name 'Gamma' and tvg_id 'gamma.example' but differ in URL. Stream rows are trimmed to id, name, URL basename and stream_hash replaced by a label (the same hash gets the same label, so a changed label means a rehash); channel values are each channel's stream id list. Findings: (1) a hash_key change rehashes only this account's streams and keeps every stream id that stays distinct; (2) two streams that become identical under the new fields are MERGED: one is deleted and its channel links move to the survivor (Synth Two went from [3] to [4]); a channel that held both ends with one (both_colliding_streams_in_one_channel); (3) changing back does not split them: the next refresh re-creates the other provider entry as a NEW stream id (6) in no channel; (4) a same-set PATCH, null and empty string are all accepted (null and '' clear the override; '   ' clears too; ' , ' is refused 400); create with hash_key null stores no override. Separately observed: right after first boot this install's global stream_settings.m3u_hash_key read empty at refresh time and an account with no override failed to refresh ('M3U Hash Key must include at least one field'); it read 'url' moments later. Stream identity is global across accounts unless m3u_id is a field. Through ECM's PUT /api/m3u/accounts/{id}/hash-key on the same stack: a second change sent within about a second of the first was answered 409 by Dispatcharr while the rehash held the account, and ECM returned its own 'Nothing was changed' 409; retried a second later it succeeded.",
+   "exchanges": {
+    "streams_with_hash_key_url": {
+     "method": "GET",
+     "path": "/api/channels/streams/?m3u_account=2",
+     "status_code": 200,
+     "body": [
+      {
+       "id": 1,
+       "name": "Alpha",
+       "url": "alpha.ts",
+       "hash": "<stream-hash-1>"
+      },
+      {
+       "id": 2,
+       "name": "Beta",
+       "url": "beta.ts",
+       "hash": "<stream-hash-2>"
+      },
+      {
+       "id": 3,
+       "name": "Gamma",
+       "url": "gamma.ts",
+       "hash": "<stream-hash-3>"
+      },
+      {
+       "id": 4,
+       "name": "Gamma",
+       "url": "gamma-backup.ts",
+       "hash": "<stream-hash-4>"
+      },
+      {
+       "id": 5,
+       "name": "Delta",
+       "url": "delta.ts",
+       "hash": "<stream-hash-5>"
+      }
+     ]
+    },
+    "channels_before": {
+     "method": "GET",
+     "path": "/api/channels/channels/{id}/ (streams)",
+     "status_code": 200,
+     "body": {
+      "one": [
+       4,
+       1
+      ],
+      "two": [
+       3
+      ]
+     }
+    },
+    "patch_hash_key_name_tvg_id": {
+     "method": "PATCH",
+     "path": "/api/m3u/accounts/2/",
+     "request_body": {
+      "hash_key": "name,tvg_id"
+     },
+     "status_code": 200,
+     "body": {
+      "hash_key": "name,tvg_id"
+     }
+    },
+    "streams_after_rehash_name_tvg_id": {
+     "method": "GET",
+     "path": "/api/channels/streams/?m3u_account=2",
+     "status_code": 200,
+     "body": [
+      {
+       "id": 1,
+       "name": "Alpha",
+       "url": "alpha.ts",
+       "hash": "<stream-hash-6>"
+      },
+      {
+       "id": 2,
+       "name": "Beta",
+       "url": "beta.ts",
+       "hash": "<stream-hash-7>"
+      },
+      {
+       "id": 4,
+       "name": "Gamma",
+       "url": "gamma-backup.ts",
+       "hash": "<stream-hash-8>"
+      },
+      {
+       "id": 5,
+       "name": "Delta",
+       "url": "delta.ts",
+       "hash": "<stream-hash-9>"
+      }
+     ]
+    },
+    "channels_after_rehash_name_tvg_id": {
+     "method": "GET",
+     "path": "/api/channels/channels/{id}/ (streams)",
+     "status_code": 200,
+     "body": {
+      "one": [
+       4,
+       1
+      ],
+      "two": [
+       4
+      ]
+     }
+    },
+    "refresh_message_after_name_tvg_id": {
+     "method": "GET",
+     "path": "/api/m3u/accounts/2/ (last_message)",
+     "status_code": 200,
+     "body": "Processing completed in 0.3 seconds. Streams: 0 created, 1 updated, 0 marked stale, 0 removed. Total processed: 4."
+    },
+    "patch_hash_key_back_to_url": {
+     "method": "PATCH",
+     "path": "/api/m3u/accounts/2/",
+     "request_body": {
+      "hash_key": "url"
+     },
+     "status_code": 200,
+     "body": {
+      "hash_key": "url"
+     }
+    },
+    "streams_after_url_and_refresh": {
+     "method": "GET",
+     "path": "/api/channels/streams/?m3u_account=2",
+     "status_code": 200,
+     "body": [
+      {
+       "id": 1,
+       "name": "Alpha",
+       "url": "alpha.ts",
+       "hash": "<stream-hash-1>"
+      },
+      {
+       "id": 2,
+       "name": "Beta",
+       "url": "beta.ts",
+       "hash": "<stream-hash-2>"
+      },
+      {
+       "id": 4,
+       "name": "Gamma",
+       "url": "gamma.ts",
+       "hash": "<stream-hash-3>"
+      },
+      {
+       "id": 5,
+       "name": "Delta",
+       "url": "delta.ts",
+       "hash": "<stream-hash-5>"
+      },
+      {
+       "id": 6,
+       "name": "Gamma",
+       "url": "gamma-backup.ts",
+       "hash": "<stream-hash-4>"
+      }
+     ]
+    },
+    "channels_after_url_and_refresh": {
+     "method": "GET",
+     "path": "/api/channels/channels/{id}/ (streams)",
+     "status_code": 200,
+     "body": {
+      "one": [
+       4,
+       1
+      ],
+      "two": [
+       4
+      ]
+     }
+    },
+    "both_colliding_streams_in_one_channel": {
+     "method": "PATCH",
+     "path": "/api/m3u/accounts/4/",
+     "request_body": {
+      "hash_key": "tvg_id,m3u_id"
+     },
+     "status_code": 200,
+     "body": {
+      "account_hash_key_before": "url,m3u_id",
+      "channel_streams_before": [
+       9,
+       10
+      ],
+      "channel_streams_after": [
+       9
+      ],
+      "account_streams_after": [
+       [
+        7,
+        "Alpha"
+       ],
+       [
+        8,
+        "Beta"
+       ],
+       [
+        9,
+        "Gamma"
+       ],
+       [
+        11,
+        "Delta"
+       ]
+      ]
+     }
+    },
+    "patch_hash_key_null": {
+     "method": "PATCH",
+     "path": "/api/m3u/accounts/2/",
+     "request_body": {
+      "hash_key": null
+     },
+     "status_code": 200,
+     "body": {
+      "hash_key": null
+     }
+    },
+    "patch_hash_key_spaces": {
+     "method": "PATCH",
+     "path": "/api/m3u/accounts/2/",
+     "request_body": {
+      "hash_key": "   "
+     },
+     "status_code": 200,
+     "body": {
+      "hash_key": null
+     }
+    },
+    "patch_hash_key_commas_only": {
+     "method": "PATCH",
+     "path": "/api/m3u/accounts/2/",
+     "request_body": {
+      "hash_key": " , "
+     },
+     "status_code": 400,
+     "body": {
+      "hash_key": [
+       "hash_key must include at least one valid field (name, url, tvg_id, m3u_id, group), or be empty to inherit the global default."
+      ]
+     }
+    },
+    "create_with_hash_key_null": {
+     "method": "POST",
+     "path": "/api/m3u/accounts/",
+     "request_body": {
+      "hash_key": null
+     },
+     "status_code": 201,
+     "body": {
+      "hash_key": null,
+      "custom_properties": {
+       "enable_vod": false,
+       "auto_enable_new_groups_live": true,
+       "auto_enable_new_groups_vod": true,
+       "auto_enable_new_groups_series": true
+      }
+     }
+    }
+   }
+  },
+  "channel_group_custom_refresh_survival": {
+   "provenance": "live",
+   "feature_beads": [
+    "7bn6e"
+   ],
+   "note": "Recorded 2026-12-31 on a throwaway Dispatcharr 0.35.1 (compose project zz-throwaway-groups, image by the pinned digest) with a synthetic M3U served by a sibling nginx. The M3U account's stale_stream_days was set to 0 so provider cleanup ran on the next refresh. Synthetic Movies (id 4) had been claimed custom and was empty; Synthetic Weather (id 6) was an empty provider group that was not custom. Both were then dropped from the playlist and the account refreshed. Dispatcharr's celery log: \"Found 2 stale group relationships for account 2: ['Synthetic Weather', 'Synthetic Movies']\" then \"Deleted 1 orphaned groups that had no remaining associations: ['Synthetic Weather']\". The claimed empty group survived the refresh with no provider row; the unclaimed one was deleted.",
+   "exchanges": {
+    "groups_list_before_refresh": {
+     "method": "GET",
+     "path": "/api/channels/groups/",
+     "status_code": 200,
+     "body": [
+      {
+       "id": 1,
+       "name": "Default Group",
+       "sort_order": 4,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": false,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 1,
+         "enabled": true,
+         "auto_channel_sync": false,
+         "auto_sync_channel_start": null,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": false,
+         "last_seen": "2026-12-31T08:40:28.933821Z",
+         "stream_count": 0
+        }
+       ]
+      },
+      {
+       "id": 2,
+       "name": "Synthetic Sports",
+       "sort_order": 2,
+       "min_channel_number": 101.0,
+       "channel_count": 1,
+       "is_custom": true,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 2,
+         "enabled": true,
+         "auto_channel_sync": false,
+         "auto_sync_channel_start": null,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": false,
+         "last_seen": "2026-12-31T08:40:28.933821Z",
+         "stream_count": 2
+        }
+       ]
+      },
+      {
+       "id": 3,
+       "name": "Synthetic News",
+       "sort_order": 1,
+       "min_channel_number": 201.0,
+       "channel_count": 1,
+       "is_custom": true,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 3,
+         "enabled": true,
+         "auto_channel_sync": false,
+         "auto_sync_channel_start": null,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": false,
+         "last_seen": "2026-12-31T08:40:28.933821Z",
+         "stream_count": 1
+        }
+       ]
+      },
+      {
+       "id": 4,
+       "name": "Synthetic Movies",
+       "sort_order": 0,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": true,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 4,
+         "enabled": true,
+         "auto_channel_sync": false,
+         "auto_sync_channel_start": null,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": false,
+         "last_seen": "2026-12-31T08:40:28.933821Z",
+         "stream_count": 1
+        }
+       ]
+      },
+      {
+       "id": 5,
+       "name": "Zeta Custom",
+       "sort_order": 3,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": true,
+       "m3u_account_count": 0,
+       "m3u_accounts": []
+      },
+      {
+       "id": 6,
+       "name": "Synthetic Weather",
+       "sort_order": null,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": false,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 6,
+         "enabled": true,
+         "auto_channel_sync": false,
+         "auto_sync_channel_start": null,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": false,
+         "last_seen": "2026-12-31T08:40:28.933821Z",
+         "stream_count": 1
+        }
+       ]
+      }
+     ]
+    },
+    "m3u_refresh": {
+     "method": "POST",
+     "path": "/api/m3u/refresh/2/",
+     "status_code": 202,
+     "body": {
+      "success": true,
+      "message": "M3U account 2 refresh initiated."
+     }
+    },
+    "groups_list_after_refresh": {
+     "method": "GET",
+     "path": "/api/channels/groups/",
+     "status_code": 200,
+     "body": [
+      {
+       "id": 1,
+       "name": "Default Group",
+       "sort_order": 4,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": false,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 1,
+         "enabled": true,
+         "auto_channel_sync": false,
+         "auto_sync_channel_start": null,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": false,
+         "last_seen": "2026-12-31T08:41:02.892981Z",
+         "stream_count": 0
+        }
+       ]
+      },
+      {
+       "id": 2,
+       "name": "Synthetic Sports",
+       "sort_order": 2,
+       "min_channel_number": 101.0,
+       "channel_count": 1,
+       "is_custom": true,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 2,
+         "enabled": true,
+         "auto_channel_sync": false,
+         "auto_sync_channel_start": null,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": false,
+         "last_seen": "2026-12-31T08:41:02.892981Z",
+         "stream_count": 2
+        }
+       ]
+      },
+      {
+       "id": 3,
+       "name": "Synthetic News",
+       "sort_order": 1,
+       "min_channel_number": 201.0,
+       "channel_count": 1,
+       "is_custom": true,
+       "m3u_account_count": 1,
+       "m3u_accounts": [
+        {
+         "channel_group": 3,
+         "enabled": true,
+         "auto_channel_sync": false,
+         "auto_sync_channel_start": null,
+         "auto_sync_channel_end": null,
+         "custom_properties": {},
+         "is_stale": false,
+         "last_seen": "2026-12-31T08:41:02.892981Z",
+         "stream_count": 1
+        }
+       ]
+      },
+      {
+       "id": 4,
+       "name": "Synthetic Movies",
+       "sort_order": 0,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": true,
+       "m3u_account_count": 0,
+       "m3u_accounts": []
+      },
+      {
+       "id": 5,
+       "name": "Zeta Custom",
+       "sort_order": 3,
+       "min_channel_number": null,
+       "channel_count": 0,
+       "is_custom": true,
+       "m3u_account_count": 0,
+       "m3u_accounts": []
+      }
+     ]
+    }
+   }
+  },
+  "channel_group_order_xc_categories": {
+   "provenance": "live",
+   "feature_beads": [
+    "cajrr"
+   ],
+   "note": "Recorded 2026-12-31 on a throwaway Dispatcharr 0.35.1 (compose project zz-throwaway-groups, image by the pinned digest), driven through ECM's own POST /api/channel-groups/order and /order/reset routes with the real DispatcharrClient. A synthetic Xtream Codes user (made-up credentials, not recorded) read get_live_categories after each step; the query's credentials are left out of 'path'. Only groups with visible channels are categories: Synthetic Sports (id 2, lowest channel 101) and Synthetic News (id 3, lowest channel 201). ECM's request bodies were [2, 3] then [3, 2]; ecm_order is the complete list ECM sent. The reload read came from a fresh request after the second save. After the reset no group had a rank and the categories followed the lowest channel number.",
+   "exchanges": {
+    "xc_categories_before": {
+     "method": "GET",
+     "path": "/player_api.php?action=get_live_categories",
+     "status_code": 200,
+     "body": [
+      {
+       "category_id": "3",
+       "category_name": "Synthetic News",
+       "parent_id": 0
+      },
+      {
+       "category_id": "2",
+       "category_name": "Synthetic Sports",
+       "parent_id": 0
+      }
+     ]
+    },
+    "xc_categories_after_sports_first": {
+     "method": "GET",
+     "path": "/player_api.php?action=get_live_categories",
+     "status_code": 200,
+     "body": [
+      {
+       "category_id": "2",
+       "category_name": "Synthetic Sports",
+       "parent_id": 0
+      },
+      {
+       "category_id": "3",
+       "category_name": "Synthetic News",
+       "parent_id": 0
+      }
+     ],
+     "ecm_order": [
+      4,
+      2,
+      3,
+      5,
+      1
+     ]
+    },
+    "xc_categories_after_news_first": {
+     "method": "GET",
+     "path": "/player_api.php?action=get_live_categories",
+     "status_code": 200,
+     "body": [
+      {
+       "category_id": "3",
+       "category_name": "Synthetic News",
+       "parent_id": 0
+      },
+      {
+       "category_id": "2",
+       "category_name": "Synthetic Sports",
+       "parent_id": 0
+      }
+     ],
+     "ecm_order": [
+      4,
+      3,
+      2,
+      5,
+      1
+     ]
+    },
+    "xc_categories_reload_after_news_first": {
+     "method": "GET",
+     "path": "/player_api.php?action=get_live_categories",
+     "status_code": 200,
+     "body": [
+      {
+       "category_id": "3",
+       "category_name": "Synthetic News",
+       "parent_id": 0
+      },
+      {
+       "category_id": "2",
+       "category_name": "Synthetic Sports",
+       "parent_id": 0
+      }
+     ]
+    },
+    "xc_categories_after_reset": {
+     "method": "GET",
+     "path": "/player_api.php?action=get_live_categories",
+     "status_code": 200,
+     "body": [
+      {
+       "category_id": "2",
+       "category_name": "Synthetic Sports",
+       "parent_id": 0
+      },
+      {
+       "category_id": "3",
+       "category_name": "Synthetic News",
+       "parent_id": 0
+      }
+     ]
     }
    }
   }

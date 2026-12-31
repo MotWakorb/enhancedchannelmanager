@@ -111,6 +111,22 @@ def parse_m3u_hash_key(raw: Any) -> tuple[list[str], int]:
     return fields, unknown
 
 
+def m3u_hash_key_unknown_fields(raw: Any) -> list[str]:
+    """The tokens of ``raw`` that are not hash key fields, in order, once each.
+
+    Bead p85z2: :func:`parse_m3u_hash_key` counts them; a refusal names them.
+    A non-string has none.
+    """
+    if not isinstance(raw, str):
+        return []
+    unknown: list[str] = []
+    for token in raw.split(","):
+        field = token.strip()
+        if field and field not in M3U_HASH_KEY_FIELDS and field not in unknown:
+            unknown.append(field)
+    return unknown
+
+
 def m3u_hash_key_is_valid(raw: Any) -> bool:
     """True when Dispatcharr 0.35 accepts ``raw`` as is (after normalising)."""
     fields, unknown = parse_m3u_hash_key(raw)

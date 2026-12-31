@@ -332,6 +332,8 @@ class ActionType(str, Enum):
     UNASSIGN_PROFILE = "unassign_profile"
     UNASSIGN_CHANNEL_PROFILE = "unassign_channel_profile"
     SET_CHANNEL_NUMBER = "set_channel_number"
+    # Bead svpj0: mark the channel as radio (or not). Dispatcharr 0.32+.
+    SET_RADIO = "set_radio"
 
     # Variables
     SET_VARIABLE = "set_variable"
@@ -685,6 +687,12 @@ class Action:
             value = self.params.get("value")
             if value is None:
                 errors.append("assign_tvg_id requires a 'value' (string or 'from_stream')")
+
+        # Validate set_radio (bead svpj0): is_radio is a JSON boolean, default true.
+        elif action_type == ActionType.SET_RADIO:
+            value = self.params.get("is_radio", True)
+            if not isinstance(value, bool):
+                errors.append("set_radio.is_radio must be true or false")
 
         # Validate assign_epg
         elif action_type == ActionType.ASSIGN_EPG:

@@ -228,3 +228,25 @@
     width: 100%;
   }
 }
+
+/* Provider account info (bead h7xxj.2) ------------------------------------ */
+
+.providers-panel .provider-account-expiry-warning {
+  color: var(--warning-text);
+  font-weight: 600;
+}
+
+.providers-panel .provider-account-warning-icon {
+  font-size: var(--icon-status);
+  vertical-align: middle;
+  margin-right: 4px;
+}
+
+.providers-panel .provider-account-refresh-status {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-secondary);
+  font-size: var(--type-meta-size);
+  font-weight: var(--type-meta-weight);
+  line-height: var(--type-meta-line-height);
+}

@@ -187,7 +187,7 @@ LEGACY_RESTORE_DIRS = ["uploads/logos", "tls", "m3u_uploads"]
 # scripts/check_version_consistency.py that used to fail the PR on divergence
 # were removed. Do NOT rename it, change its shape, or repurpose it. It is an INFORMATIONAL human-readable string ("which
 # ECM build produced this artifact") — it is NOT a compatibility gate.
-APP_VERSION = "0.19.0-0005"
+APP_VERSION = "0.19.0-0006"
 
 # DBAS backup-artifact schema version (ADR-008 D1 / ADR-012 D1). This is a
 # DEDICATED, MONOTONIC INTEGER that is DISTINCT from the human-readable
@@ -7814,6 +7814,12 @@ def _safe_embedded_stream(stream: dict) -> dict:
     # the matcher's "same provider" signal (Tier 2). Carried for match fidelity.
     if "m3u_account" in stream:
         out["m3u_account"] = stream.get("m3u_account")
+    # Bead svpj0: the radio flag is not a credential. A stream the restore
+    # cannot match is recreated as a custom stream from these fields, and a
+    # custom stream keeps its flag only if the archive carries it. Carried
+    # only when Dispatcharr reported it (0.32+).
+    if "is_radio" in stream:
+        out["is_radio"] = bool(stream.get("is_radio"))
     return out
 
 
@@ -9791,6 +9797,11 @@ async def _restore_channel_groups(items: list) -> dict:
             reason = upstream_error_detail(e) or "check server logs for details"
             warnings.append("Failed to create channel group %s: %s" % (name, reason))
     logger.info("[BACKUP] Channel groups restore: created %d new groups, kept %d existing", created, len(existing))
+    # bead cajrr: re-apply the backup's group order (Dispatcharr 0.35+), matched by name.
+    from channel_group_order_restore import apply_archived_group_order, destination_id_by_name
+    order_warning = await apply_archived_group_order(client, items, destination_id_by_name)
+    if order_warning:
+        warnings.append(order_warning)
     return {"warnings": warnings}
 
 

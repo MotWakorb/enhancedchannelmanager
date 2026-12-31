@@ -20,6 +20,14 @@ export interface Channel {
   // the flag wins (a channel can have days:0 but is_catchup:true).
   is_catchup?: boolean;
   catchup_days?: number;
+  // Dispatcharr 0.32+ radio flag (bead enhancedchannelmanager-svpj0). `is_radio`
+  // is the channel's own value (an M3U refresh resets it on a channel
+  // Dispatcharr auto-created); `override.is_radio` is the user override that
+  // wins over it; `effective_is_radio` is Dispatcharr's resolved value, read
+  // only. Absent on an older Dispatcharr. Use `channelIsRadio()` to read it.
+  is_radio?: boolean;
+  effective_is_radio?: boolean;
+  override?: { is_radio?: boolean | null; [field: string]: unknown } | null;
   // Client-side only: temporary logo URL for staged channels before commit
   _stagedLogoUrl?: string;
 }
@@ -166,6 +174,33 @@ export interface ChannelGroup {
   name: string;
   channel_count: number;
   is_auto_sync?: boolean;
+  /**
+   * Dispatcharr 0.33+: the group is custom, so an M3U refresh never removes it
+   * (bead 7bn6e). ECM labels it by that effect, "Kept on M3U refresh". Absent
+   * on older Dispatcharr.
+   */
+  is_custom?: boolean;
+  /**
+   * Dispatcharr 0.35+: the group's rank in the category order IPTV apps show
+   * (bead cajrr); null when unranked. Read-only upstream.
+   */
+  sort_order?: number | null;
+  /** Dispatcharr 0.35+: the lowest visible channel number in the group. */
+  min_channel_number?: number | null;
+}
+
+/** Whether the connected Dispatcharr has a feature, and why not (bead 2qhk4 shape). */
+export interface DispatcharrFeatureSupport {
+  supported: boolean;
+  reason: string | null;
+  dispatcharr_version: string | null;
+  min_dispatcharr_version: string;
+}
+
+/** GET /api/channel-groups/capabilities (beads 7bn6e, cajrr). */
+export interface ChannelGroupCapabilities {
+  custom_groups: DispatcharrFeatureSupport;
+  group_order?: DispatcharrFeatureSupport;
 }
 
 export interface Stream {
@@ -192,6 +227,10 @@ export interface Stream {
   // flag wins (a stream can have days:0 but is_catchup:true).
   is_catchup?: boolean;
   catchup_days?: number;
+  // Dispatcharr 0.32+ radio flag (bead enhancedchannelmanager-svpj0). Absent on
+  // an older Dispatcharr. Only a custom stream's flag can be changed: a
+  // provider stream's is reset from the provider on every M3U refresh.
+  is_radio?: boolean;
 }
 
 // Response shape for GET /api/streams/stale-ids — the cached, paged-scan
@@ -338,6 +377,10 @@ export interface M3UAccount {
   auto_enable_new_groups_live: boolean;
   auto_enable_new_groups_vod: boolean;
   auto_enable_new_groups_series: boolean;
+  // Which fields identify this account's streams, comma-separated (bead
+  // p85z2, Dispatcharr 0.33+); null when it uses Dispatcharr's global default.
+  // Absent on older Dispatcharr.
+  hash_key?: string | null;
 }
 
 export interface M3UAccountCreateRequest {

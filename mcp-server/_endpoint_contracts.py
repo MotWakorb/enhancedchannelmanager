@@ -101,6 +101,9 @@ class Endpoint:
 _CHANNEL_PATCH_FIELDS = frozenset(
     {
         "name", "channel_number", "channel_group_id", "tvg_id", "logo_id", "streams",
+        # Bead svpj0: the channel's radio flag. ECM writes it to the override
+        # of a channel Dispatcharr auto-created.
+        "is_radio",
         # ECM bookkeeping the backend strips before forwarding: the baseline a
         # channel_number write must carry.
         "expectedNumber",
@@ -534,6 +537,31 @@ ENDPOINTS: dict[str, Endpoint] = {
         # bead hjtln.11: the route deletes the channels behind its own guard.
         query_params=frozenset({"delete_channels"}),
     ),
+    # bead 7bn6e: claim or release a group's custom mark (kept on M3U
+    # refresh). Neither route takes a body field.
+    "groups_claim_custom": Endpoint(
+        name="groups_claim_custom",
+        method="POST",
+        path="/api/channel-groups/{group_id}/claim-custom",
+    ),
+    "groups_release_custom": Endpoint(
+        name="groups_release_custom",
+        method="POST",
+        path="/api/channel-groups/{group_id}/release-custom",
+    ),
+    # bead cajrr: save or reset the channel group order. The order route
+    # accepts only group_ids; reset accepts no field.
+    "groups_order": Endpoint(
+        name="groups_order",
+        method="POST",
+        path="/api/channel-groups/order",
+        request_fields=frozenset({"group_ids"}),
+    ),
+    "groups_order_reset": Endpoint(
+        name="groups_order_reset",
+        method="POST",
+        path="/api/channel-groups/order/reset",
+    ),
     "groups_orphaned": Endpoint(
         name="groups_orphaned",
         method="GET",
@@ -832,6 +860,30 @@ ENDPOINTS: dict[str, Endpoint] = {
         name="m3u_delete_preview",
         method="GET",
         path="/api/m3u/accounts/{account_id}/delete-preview",
+    ),
+    # bead p85z2: stream identity fields. The route refuses every field but
+    # hash_key by name (backend routers/m3u.py set_m3u_account_hash_key).
+    "m3u_account_options": Endpoint(
+        name="m3u_account_options",
+        method="GET",
+        path="/api/m3u/account-options",
+    ),
+    "m3u_set_hash_key": Endpoint(
+        name="m3u_set_hash_key",
+        method="PUT",
+        path="/api/m3u/accounts/{account_id}/hash-key",
+        request_fields=frozenset({"hash_key"}),
+    ),
+    # bead h7xxj.2: provider account info, allow-listed fields only.
+    "m3u_provider_account_info": Endpoint(
+        name="m3u_provider_account_info",
+        method="GET",
+        path="/api/m3u/provider-account-info",
+    ),
+    "m3u_refresh_account_info": Endpoint(
+        name="m3u_refresh_account_info",
+        method="POST",
+        path="/api/m3u/accounts/{account_id}/profiles/{profile_id}/refresh-account-info",
     ),
     "m3u_delete_account": Endpoint(
         name="m3u_delete_account",
@@ -1279,6 +1331,15 @@ ENDPOINTS: dict[str, Endpoint] = {
     # is_stale flag only) — distinct from stream_stats_stale above, which is the
     # heavier ffprobe-age + provider-stale report. See backend/routers/streams.py
     # get_stale_stream_ids.
+    # -- bead svpj0: radio flag on custom streams -----------------------------
+    "streams_set_radio": Endpoint(
+        name="streams_set_radio",
+        method="PATCH",
+        path="/api/streams/{stream_id}/radio",
+        # Backend body is ``StreamRadioRequest``; any other field is refused
+        # by name for every caller.
+        request_fields=frozenset({"is_radio"}),
+    ),
     "streams_stale_ids": Endpoint(
         name="streams_stale_ids",
         method="GET",

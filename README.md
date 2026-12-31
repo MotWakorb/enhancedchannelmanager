@@ -285,7 +285,7 @@ In-app notification bell with history, active task pinning, and external alert m
 
 The MCP sidecar bounds stateful HTTP sessions: idle sessions expire after 30 minutes, and at most 10,000 sessions are retained. An expired session returns 404 and the client must initialize again; open GET streams and in-progress requests keep a session active.
 
-ECM includes an MCP (Model Context Protocol) server: an optional sidecar container that exposes ECM's functionality to Claude — **Claude Desktop**, **Claude Code**, or any MCP-capable client — so you can manage your install in plain language instead of clicking through the UI. **207 tools across 14 domains** (channels, channel groups, streams, M3U accounts, EPG sources, channel pipeline, scheduled tasks, stats, system/backup, notifications, profiles, normalization, deduplication, Emby integration), plus an `overview` resource that gives Claude a one-shot snapshot of your install.
+ECM includes an MCP (Model Context Protocol) server: an optional sidecar container that exposes ECM's functionality to Claude — **Claude Desktop**, **Claude Code**, or any MCP-capable client — so you can manage your install in plain language instead of clicking through the UI. **215 tools across 14 domains** (channels, channel groups, streams, M3U accounts, EPG sources, channel pipeline, scheduled tasks, stats, system/backup, notifications, profiles, normalization, deduplication, Emby integration), plus an `overview` resource that gives Claude a one-shot snapshot of your install.
 
 Everything Claude does runs against your live ECM through the API — it's the same operations the UI performs, just driven by conversation. Mutating actions report the resulting state back (e.g. the new channel's group and number) so you can confirm the change took effect.
 
@@ -455,9 +455,9 @@ If running ECM locally, use `localhost` as your host. If the MCP container is on
 
 **For the full reference** — step-by-step connection setup, key rotation details, and troubleshooting — see **[docs/user_guide/integrations/mcp.md](docs/user_guide/integrations/mcp.md)**.
 
-### Available Tools (207)
+### Available Tools (215)
 
-The table below covers the most-used tools. **Settings > MCP Integration > Available Tools** in ECM lists all 207.
+The table below covers the most-used tools. **Settings > MCP Integration > Available Tools** in ECM lists all 215.
 
 | Tool | Description |
 |-|-|
@@ -465,7 +465,7 @@ The table below covers the most-used tools. **Settings > MCP Integration > Avail
 | `list_channels` | List channels with optional group/search/stream count filtering |
 | `get_channel` | Get detailed channel info (streams, EPG, logo) |
 | `create_channel` | Create a new channel |
-| `update_channel` | Update channel name, number, or group (a number change takes `expected_number`, the number you last read) |
+| `update_channel` | Update channel name, number, group or radio flag (`is_radio`, Dispatcharr 0.32+); a number change takes `expected_number`, the number you last read |
 | `delete_channel` | Delete a channel |
 | `bulk_delete_channels` | Delete multiple channels at once |
 | `add_stream_to_channel` | Add a stream to a channel |
@@ -482,10 +482,14 @@ The table below covers the most-used tools. **Settings > MCP Integration > Avail
 | `bulk_add_streams_to_channel` | Add multiple streams to a channel in one backend call (single Dispatcharr roundtrip) |
 | `bulk_assign_epg` | Assign EPG IDs (tvg_id) to multiple channels |
 | `set_logo_from_epg` | Set channel logos from their linked EPG entry's icon_url |
-| **Groups (11)** | |
+| **Groups (15)** | |
 | `list_channel_groups` | List all groups with channel counts |
 | `create_channel_group` | Create a new group |
 | `rename_channel_group` | Rename a group (only its name changes) |
+| `claim_custom_channel_group` | Keep a group on every M3U refresh, even when empty (Dispatcharr 0.33+) |
+| `release_custom_channel_group` | Stop keeping an empty group on M3U refresh; refused, naming them, while it has channels |
+| `reorder_channel_groups` | Save the group order (the category order IPTV apps show); unlisted groups keep their places |
+| `reset_channel_group_order` | Clear the saved group order; groups follow their lowest channel number |
 | `get_orphaned_groups` | Find groups with no channels |
 | `delete_channel_group` | Delete a group, optionally deleting its channels |
 | `delete_orphaned_groups` | Delete groups with no channels assigned |
@@ -494,7 +498,7 @@ The table below covers the most-used tools. **Settings > MCP Integration > Avail
 | `get_groups_with_streams` | List groups with stream count info |
 | `get_stream_warning_exclusions` | List groups the channels-without-streams warning skips |
 | `update_stream_warning_exclusions` | Add or remove groups the channels-without-streams warning skips |
-| **Streams (18)** | |
+| **Streams (19)** | |
 | `list_streams` | List streams with group/provider/search filtering |
 | `search_streams` | Search streams by name across all providers |
 | `get_streams_by_ids` | Fetch detailed info for specific stream IDs |
@@ -513,6 +517,7 @@ The table below covers the most-used tools. **Settings > MCP Integration > Avail
 | `fuzzy_match_stream` | Find best fuzzy match for a stream name |
 | `preview_fuzzy_matches` | Preview scored stream→channel fuzzy matches without writing anything |
 | `match_streams_to_channels` | Match streams to channels by name similarity |
+| `set_stream_radio` | Mark a custom stream as radio or not (Dispatcharr 0.32+); a provider stream is refused with the reason |
 | **M3U** | |
 | `list_m3u_accounts` | List all M3U provider accounts |
 | `get_m3u_account` | Get detailed account info |
@@ -520,6 +525,9 @@ The table below covers the most-used tools. **Settings > MCP Integration > Avail
 | `update_m3u_account` | Update account name, server URL, password or active flag. ECM refuses it to the MCP key; an admin makes the change in the M3U Manager tab |
 | `delete_m3u_account` | Delete an M3U account. **Not usable over MCP**: ECM refuses the MCP service key with `403`, by design; the preview names the account, states how many channels Dispatcharr auto-created from it (which the delete also removes; "unknown" when it cannot be counted) and that unshared channel groups go too, and the tool says nothing was changed. An admin deletes it in M3U Manager |
 | `refresh_m3u` | Refresh a specific M3U account |
+| `set_m3u_account_hash_key` | Choose which fields (name, url, tvg_id, m3u_id, group) identify an M3U account's streams, or its global default (Dispatcharr 0.33+). Dispatcharr rehashes that account's streams and merges any that become identical, deleting one of each pair; changing back does not undo a merge, and it does not remove duplicates between accounts. Two calls: a preview, then the change with its `confirmation_token`. Journaled as an MCP change |
+| `get_provider_account_info` | Expiry, active and max connections and status that Xtream Codes providers last reported per M3U profile. Never the provider login or URL |
+| `refresh_provider_account_info` | Ask the provider for one M3U profile's account info now (Dispatcharr 0.35+); uses one provider connection |
 | `refresh_all_m3u` | Refresh all M3U accounts |
 | `update_m3u_group_settings` | Enable/disable stream groups on an account |
 | `bulk_update_m3u_group_settings` | Enable/disable multiple stream groups at once |
@@ -645,7 +653,7 @@ docker exec enhancedchannelmanager python /app/reset_password.py -u admin -p 'si
 |-|-|
 | Frontend | React 18, TypeScript, Vite, @dnd-kit |
 | Backend | Python, FastAPI, 20+ modular API routers |
-| MCP Server | Python, FastMCP, Streamable HTTP transport, 207 tools |
+| MCP Server | Python, FastMCP, Streamable HTTP transport, 215 tools |
 | Deployment | Docker Compose, two containers (ECM + MCP) |
 
 ## API Reference

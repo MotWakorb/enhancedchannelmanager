@@ -4,6 +4,7 @@ auto-created detection, and with-streams endpoints.
 
 Extracted from main.py (Phase 2 of v0.13.0 backend refactor).
 """
+import json
 import logging
 import time
 import uuid
@@ -25,7 +26,19 @@ from channel_group_delete import (
     hide_associated_group,
     read_group_name,
 )
-from operator_names import UNREAD_GROUP, name_phrase
+from operator_names import UNREAD_GROUP, display_name, name_phrase
+from channel_group_custom import (
+    CUSTOM_EFFECT_LABEL,
+    blocking_channels,
+    is_upstream_release_refusal,
+    release_refusal_detail,
+)
+from dispatcharr_feature_gates import (
+    CHANNEL_GROUP_CUSTOM,
+    CHANNEL_GROUP_ORDER,
+    dispatcharr_feature_support,
+)
+from channel_group_order import GroupOrderError, effective_group_order, merge_group_order
 from channel_group_reparent import (
     UNGROUPED_TARGET_GROUP_NAME,
     UngroupedTargetUnavailable,
@@ -230,6 +243,226 @@ async def update_channel_group(
             "[GROUPS] Failed to update channel group id=%s: %s", group_id, redact_exception(e)
         )
         raise HTTPException(status_code=500, detail="Internal server error")
+
+
+# ---------------------------------------------------------------------------
+# Custom groups (bead 7bn6e)
+# ---------------------------------------------------------------------------
+
+async def _refuse_body_fields(http_request: Request, allowed: frozenset[str]) -> dict:
+    """Read a JSON object body and refuse, by name, every field not in ``allowed``.
+
+    For every caller, the MCP sidecar included, before Dispatcharr is called.
+    An absent or empty body is an empty object.
+    """
+    raw = await http_request.body()
+    if not raw.strip():
+        return {}
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="The request body must be a JSON object.")
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=422, detail="The request body must be a JSON object.")
+    refused = sorted(set(body) - allowed)
+    if refused:
+        accepted = ", ".join(sorted(allowed)) if allowed else "no fields"
+        raise HTTPException(
+            status_code=422,
+            detail=f"Refused field(s): {', '.join(refused)}. This route accepts {accepted}.",
+        )
+    return body
+
+
+async def _require_feature(client, feature: str) -> None:
+    """409 with the reason when this Dispatcharr cannot do ``feature``; nothing is sent."""
+    support = await dispatcharr_feature_support(client, feature)
+    if not support.supported:
+        logger.info("[GROUPS] Refused: %s", support.reason)
+        raise HTTPException(status_code=409, detail=support.reason)
+
+
+def _custom_journal_row(group_id: int, group: dict, *, claimed: bool) -> object:
+    name = display_name(group, "") or f"Group {group_id}"
+    if claimed:
+        action, text = "group_claim_custom", f"Claimed '{name}' as custom ({CUSTOM_EFFECT_LABEL})"
+    else:
+        action, text = "group_release_custom", f"Released '{name}' (no longer {CUSTOM_EFFECT_LABEL.lower()})"
+    return journal.log_entry(
+        category="channel",
+        action_type=action,
+        entity_id=group_id,
+        entity_name=name,
+        description=text,
+        before_value={"is_custom": not claimed},
+        after_value={"is_custom": claimed},
+        user_initiated=True,
+    )
+
+
+@router.get("/capabilities")
+async def get_channel_group_capabilities():
+    """Which group features this Dispatcharr has, each with the reason when not.
+
+    Read-only. ``custom_groups``: claim and release (0.33+). ``group_order``:
+    saving the group order (0.35+, bead cajrr).
+    """
+    client = get_client()
+    custom = await dispatcharr_feature_support(client, CHANNEL_GROUP_CUSTOM)
+    order = await dispatcharr_feature_support(client, CHANNEL_GROUP_ORDER)
+    return {"custom_groups": custom.as_dict(), "group_order": order.as_dict()}
+
+
+# ---------------------------------------------------------------------------
+# Group order (bead cajrr)
+# ---------------------------------------------------------------------------
+
+def _requested_group_ids(body: dict) -> list[int]:
+    ids = body.get("group_ids")
+    if not isinstance(ids, list) or not all(
+        isinstance(gid, int) and not isinstance(gid, bool) for gid in ids
+    ):
+        raise HTTPException(status_code=422, detail="group_ids must be a list of channel group ids.")
+    return ids
+
+
+async def _send_group_order(client, group_ids: list[int], what: str) -> None:
+    try:
+        await client.reorder_channel_groups(group_ids)
+    except Exception as e:
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[GROUPS] %s refused by Dispatcharr: %s", what, redact_exception_text(e))
+            raise mapped
+        logger.error("[GROUPS] %s failed: %s", what, redact_exception(e))
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
+async def _current_group_order(client) -> list[int]:
+    try:
+        return effective_group_order(await client.get_channel_groups())
+    except Exception as e:
+        logger.error("[GROUPS] Could not read the channel groups to order them: %s", redact_exception(e))
+        mapped = upstream_http_exception(e)
+        raise mapped if mapped is not None else HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.post("/order", dependencies=[_ADMIN_GROUP_WRITE])
+async def save_channel_group_order(http_request: Request):
+    """Save the channel group order to Dispatcharr (0.35+): the category order IPTV apps show.
+
+    Body ``{"group_ids": [...]}``: the groups to place, in order. They take the
+    slots they hold in the complete current order and every other group,
+    hidden and empty ones included, keeps its slot; the complete list is
+    always sent, never a partial or empty one. Reset is its own route.
+    """
+    body = await _refuse_body_fields(http_request, frozenset({"group_ids"}))
+    requested = _requested_group_ids(body)
+    client = get_client()
+    await _require_feature(client, CHANNEL_GROUP_ORDER)
+    current = await _current_group_order(client)
+    try:
+        new_order = merge_group_order(current, requested)
+    except GroupOrderError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    await _send_group_order(client, new_order, "Group order save")
+    logger.info("[GROUPS] Saved the order of %s channel group(s)", len(new_order))
+    row = journal.log_entry(
+        category="channel",
+        action_type="group_reorder",
+        entity_id=None,
+        entity_name="Channel group order",
+        description=f"Saved the order of {len(new_order)} channel groups",
+        before_value={"group_ids": current},
+        after_value={"group_ids": new_order},
+        user_initiated=True,
+    )
+    return journal_residue.respond(
+        {"status": "saved", "group_ids": new_order}, [row],
+        context="save channel group order", log_tag="GROUPS",
+    )
+
+
+@router.post("/order/reset", dependencies=[_ADMIN_GROUP_WRITE])
+async def reset_channel_group_order(http_request: Request):
+    """Reset the channel group order (0.35+): every group loses its rank.
+
+    Groups then follow their lowest channel number, as before any order was
+    saved. The only route that sends Dispatcharr an empty list.
+    """
+    await _refuse_body_fields(http_request, frozenset())
+    client = get_client()
+    await _require_feature(client, CHANNEL_GROUP_ORDER)
+    current = await _current_group_order(client)
+    await _send_group_order(client, [], "Group order reset")
+    logger.info("[GROUPS] Reset the channel group order")
+    row = journal.log_entry(
+        category="channel",
+        action_type="group_order_reset",
+        entity_id=None,
+        entity_name="Channel group order",
+        description="Reset the channel group order; groups follow their lowest channel number",
+        before_value={"group_ids": current},
+        after_value={"group_ids": []},
+        user_initiated=True,
+    )
+    return journal_residue.respond(
+        {"status": "reset"}, [row], context="reset channel group order", log_tag="GROUPS",
+    )
+
+
+@router.post("/{group_id}/claim-custom", dependencies=[_ADMIN_GROUP_WRITE])
+async def claim_custom_channel_group(group_id: int, http_request: Request):
+    """Mark a group custom, so an M3U refresh never removes it (Dispatcharr 0.33+)."""
+    await _refuse_body_fields(http_request, frozenset())
+    client = get_client()
+    await _require_feature(client, CHANNEL_GROUP_CUSTOM)
+    try:
+        group = await client.claim_custom_channel_group(group_id)
+    except Exception as e:
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[GROUPS] Claim of group %s refused by Dispatcharr: %s", group_id, redact_exception_text(e))
+            raise mapped
+        logger.error("[GROUPS] Claim of group %s failed: %s", group_id, redact_exception(e))
+        raise HTTPException(status_code=500, detail="Internal server error")
+    logger.info("[GROUPS] Claimed channel group %s as custom", group_id)
+    group = dict(group) if isinstance(group, dict) else {"id": group_id}
+    row = _custom_journal_row(group_id, group, claimed=True)
+    return journal_residue.respond(group, [row], context="claim custom channel group", log_tag="GROUPS")
+
+
+@router.post("/{group_id}/release-custom", dependencies=[_ADMIN_GROUP_WRITE])
+async def release_custom_channel_group(group_id: int, http_request: Request):
+    """Remove a group's custom mark (Dispatcharr 0.33+). Only an empty group can be released.
+
+    A refusal answers 409 naming the channels that block it, capped, with the
+    total; Dispatcharr's own refusal names none.
+    """
+    await _refuse_body_fields(http_request, frozenset())
+    client = get_client()
+    await _require_feature(client, CHANNEL_GROUP_CUSTOM)
+    try:
+        group = await client.unclaim_custom_channel_group(group_id)
+    except Exception as e:
+        if is_upstream_release_refusal(e):
+            name = await read_group_name(client, group_id) or f"Group {group_id}"
+            members = await blocking_channels(client, group_id)
+            logger.info(
+                "[GROUPS] Release of group %s refused: %s channel(s) remain",
+                group_id, len(members) if members is not None else "unknown",
+            )
+            raise HTTPException(status_code=409, detail=release_refusal_detail(name, members))
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[GROUPS] Release of group %s refused by Dispatcharr: %s", group_id, redact_exception_text(e))
+            raise mapped
+        logger.error("[GROUPS] Release of group %s failed: %s", group_id, redact_exception(e))
+        raise HTTPException(status_code=500, detail="Internal server error")
+    logger.info("[GROUPS] Released channel group %s from custom", group_id)
+    group = dict(group) if isinstance(group, dict) else {"id": group_id}
+    row = _custom_journal_row(group_id, group, claimed=False)
+    return journal_residue.respond(group, [row], context="release custom channel group", log_tag="GROUPS")
 
 
 # ---------------------------------------------------------------------------
