@@ -69,6 +69,7 @@ When authentication is on, a write that changes something every user shares is a
 | `POST /api/stream-stats/struck-out/remove` | remove struck-out streams from channels |
 | `POST /api/stream-stats/clear`, `POST /api/stream-stats/clear-all` | clear stream probe results |
 | `POST /api/stats/channels/{id}/stop` / `stop-client` | stop a playing channel / disconnect a viewer |
+| `POST /api/stats/channels/{id}/next-stream` / `switch-stream` | switch a playing channel's stream |
 | `PATCH /api/tasks/{id}`, `POST /api/tasks/{id}/schedules`, `PATCH` and `DELETE /api/tasks/{id}/schedules/{schedule_id}` | change scheduled tasks |
 | `POST /api/tasks/{id}/run`, `POST /api/tasks/{id}/cancel` | run or cancel scheduled tasks |
 | `POST /api/stream-stats/probe/all`, `/probe/bulk`, `/probe/{stream_id}` | probe streams |
@@ -1463,11 +1464,39 @@ write it.
 | `GET /api/stats/activity` | Get system activity events |
 | `POST /api/stats/channels/{id}/stop` | Stop a channel |
 | `POST /api/stats/channels/{id}/stop-client` | Stop a specific client connection |
+| `POST /api/stats/channels/{id}/next-stream` | Switch a playing channel to its next assigned stream (see below) |
+| `POST /api/stats/channels/{id}/switch-stream` | Switch a playing channel to one of its assigned streams (see below) |
 | `GET /api/stats/top-watched` | Get top watched channels |
 | `GET /api/stats/unique-viewers` | Get unique viewer summary for period |
 | `GET /api/stats/channel-bandwidth` | Get per-channel bandwidth stats |
 | `GET /api/stats/unique-viewers-by-channel` | Get unique viewers per channel |
 | `GET /api/stats/watch-history` | Get watch history log (paginated, filterable by channel/IP/days, includes user attribution) |
+
+**Live stream control** (bead `enhancedchannelmanager-hg8sd`): `next-stream` and
+`switch-stream` take the integer channel id (not the proxy UUID the stop routes
+take) and drive Dispatcharr's `POST /proxy/ts/next_stream/{uuid}` and
+`POST /proxy/ts/change_stream/{uuid}`. Both are admin-only and reachable by the
+MCP key. `next-stream` takes no body. `switch-stream` takes `{"stream_id": <int>}`
+and nothing else: `url` and every other field are refused with `422` naming them,
+because Dispatcharr's `change_stream` plays any URL it is given. A `stream_id` not
+assigned to the channel is refused with `422`; Dispatcharr itself would play it.
+Neither route ever returns a stream URL.
+
+ECM reads the channel's active stream back after the switch and answers:
+
+| Status | `status` | Meaning |
+|-|-|-|
+| `200` | `confirmed` | The channel reads back as playing the target stream |
+| `502` | `failed` | Dispatcharr's owning worker reported the switch failed, or Dispatcharr refused ECM's account (switching needs a Dispatcharr administrator) or rate-limited it |
+| `504` | `unconfirmed` | Dispatcharr's owner never answered, the request timed out, or the read-back did not show the target |
+| `409` | `failed` (body) or a string `detail` | The channel is not playing, has one stream (`next-stream`), is already on that stream, or Dispatcharr refused the switch (for example no M3U profile with a free connection) |
+
+A `200` body, and the `detail` object of a `502`/`504`/upstream-refused `409`, is
+`{"status", "channel_id", "stream_id", "previous_stream_id", "active_stream_id", "message"}`;
+the other refusals carry a string `detail`. The switch is sent once and never retried. Every attempt that reaches
+Dispatcharr is journaled under `channel` / `stream_switch`, with `mutation_source`
+`mcp_ai` when the MCP key made it. The routes exist on every Dispatcharr version ECM
+supports, so there is no version gate.
 
 **Per-channel attribution fields**:
 

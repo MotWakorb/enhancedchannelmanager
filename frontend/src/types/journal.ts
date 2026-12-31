@@ -13,6 +13,8 @@ export type JournalActionType =
   | 'stream_add'
   | 'stream_remove'
   | 'stream_reorder'
+  /** A playing channel switched to another of its streams (bead hg8sd). */
+  | 'stream_switch'
   | 'reorder'
   /**
    * A pending merge the operator accepted that ECM could NOT apply to

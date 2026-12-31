@@ -37,6 +37,32 @@ channel card. The card layout (logo, channel number, name, stream
 badge, state, Quick Stats row, expand-to-graphs) is accurate from the
 component source but was not itself rendered with live data.
 
+### Switch a playing channel to another of its streams
+
+Use this when a channel's current stream is bad (frozen, buffering, wrong
+feed) and you want viewers on a different stream without stopping the
+channel. Administrators only.
+
+1. On the Active Channels card, click **skip_next** (Switch to the next
+   stream) to move to the next stream in the channel's stream order, or
+   **swap_horiz** (Switch to a chosen stream) and pick one of the channel's
+   streams from the list. The stream playing now is marked "(playing)".
+2. There is no confirm: one click switches every viewer of that channel at
+   once. The picture may stall for a moment.
+
+**Result:** the card shows the outcome next to the buttons, read back from
+the live channel: "Switched to stream N." when it took, or a red message
+saying Dispatcharr could not switch it or did not confirm the switch, with
+the stream the channel is playing now. ECM never retries a switch; click
+again if you want to. The switch is not saved: the channel's stream list and
+order are unchanged, and the next time the channel starts it begins with its
+first stream again. Each switch appears in the Journal as **Stream Switch**.
+
+Both buttons are disabled, with the reason on hover, for a channel that has
+only one stream, for a signed-in user who is not an administrator, and for
+a playing channel ECM could not match to a channel. Only streams assigned to
+the channel are offered; ECM refuses any other stream.
+
 ### Drill into one live channel for detail
 
 1. On any Active Channels card, click the **query_stats** icon (View
@@ -93,4 +119,4 @@ top-watched channel to show, and this instance has none.
 - [Providers](providers.md): per-provider connection badges in the
   live-counts strip are the same attribution the Providers panel charts
   by provider.
-- [`docs/api.md`](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/docs/api.md#enhanced-stats): the API reference for this panel's data and the stop/stop-client actions behind the channel card buttons, useful if you want to query or trigger these programmatically instead of through the UI.
+- [`docs/api.md`](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/docs/api.md#enhanced-stats): the API reference for this panel's data and the stop, stop-client, next-stream and switch-stream actions behind the channel card buttons, useful if you want to query or trigger these programmatically instead of through the UI.

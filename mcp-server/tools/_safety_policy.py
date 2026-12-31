@@ -81,6 +81,7 @@ update_auto_creation_rule update_channel update_channel_pipeline_rule update_clo
 update_dummy_epg_profile update_epg_source update_event_sync_team_aliases update_logo
 update_m3u_account update_m3u_digest_settings update_m3u_group_settings
 update_normalization_group update_normalization_rule update_sync_target update_tag update_tag_group
+switch_to_next_stream switch_to_stream
 """.split())
 
 _READ_ONLY_TOOLS = frozenset(name for name in _ALL_TOOLS if name.startswith((

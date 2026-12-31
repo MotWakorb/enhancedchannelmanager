@@ -421,6 +421,7 @@ export function JournalTab() {
             { value: 'stream_add', label: 'Stream Add' },
             { value: 'stream_remove', label: 'Stream Remove' },
             { value: 'stream_reorder', label: 'Stream Reorder' },
+            { value: 'stream_switch', label: 'Stream Switch' },
             { value: 'reorder', label: 'Reorder' },
             {
               value: 'merge_unapplied',

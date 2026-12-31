@@ -4,6 +4,7 @@ Stats router — channel stats, enhanced stats, and popularity endpoints.
 Extracted from main.py (Phase 3 of v0.13.0 backend refactor).
 """
 import asyncio
+import json
 import logging
 import time
 from datetime import datetime, timedelta, timezone
@@ -28,6 +29,7 @@ from models import SessionTelemetry, UniqueClientConnection, User
 from observability import get_metric
 from provider_stream_scan import STREAM_SCAN_CONCURRENCY
 from routers.streams import _get_stream_channel_index
+import stream_control
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +39,11 @@ router = APIRouter(prefix="/api/stats", tags=["Stats"])
 # whoever is watching, so both are admin-only. No MCP tool calls them.
 _ADMIN_STOP_CHANNEL = require_admin_for("stop a playing channel")
 _ADMIN_STOP_CLIENT = require_admin_for("disconnect a viewer")
+
+# bead hg8sd: switching a playing channel's stream changes what every viewer
+# of it sees, so it is admin-only like stopping it. The MCP sidecar may call
+# both routes (Policy: full MCP access; see auth.mcp_capabilities).
+_ADMIN_SWITCH_STREAM = require_admin_for("switch a playing channel's stream")
 
 # bead 5k016: popularity scores are stored once and read by every user's
 # rankings, so recalculating them is admin-only. No MCP tool calls it.
@@ -1195,6 +1202,68 @@ async def stop_client(channel_id: str):
             "[STATS] Failed to stop client for channel %s: %s", channel_id, redact_exception(e)
         )
         raise HTTPException(status_code=500, detail="Internal server error")
+
+
+async def _stream_control_body(request: Request) -> dict:
+    """The request's JSON object; an empty body is an empty object."""
+    raw = await request.body()
+    if not raw.strip():
+        return {}
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="The request body must be a JSON object.") from None
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=422, detail="The request body must be a JSON object.")
+    return body
+
+
+async def _run_stream_switch(
+    channel_id: int, body: dict, mode: str, requested_stream_id: Optional[int] = None,
+):
+    refused = stream_control.refused_request_fields(body, mode)
+    if refused:
+        logger.warning("[STATS] stream %s refused request fields: %s", mode, ", ".join(refused))
+        raise HTTPException(
+            status_code=422,
+            detail=stream_control.request_fields_refusal_detail(refused, mode),
+        )
+    try:
+        if mode == stream_control.MODE_SWITCH:
+            requested_stream_id = stream_control.parse_requested_stream_id(body)
+        outcome = await stream_control.switch_stream(
+            get_client(), channel_id, mode=mode, requested_stream_id=requested_stream_id,
+        )
+    except stream_control.StreamControlRefusal as refusal:
+        raise HTTPException(status_code=refusal.status_code, detail=refusal.detail) from None
+    if outcome.http_status != 200:
+        raise HTTPException(status_code=outcome.http_status, detail=outcome.as_dict())
+    return outcome.as_dict()
+
+
+@router.post("/channels/{channel_id}/next-stream", dependencies=[_ADMIN_SWITCH_STREAM])
+async def next_stream(channel_id: int, request: Request):
+    """Switch a playing channel to the next stream assigned to it (bead hg8sd).
+
+    ``channel_id`` is the integer channel id. Takes no request fields. Answers
+    200 ``confirmed`` once the channel reads back as playing another assigned
+    stream, 502 ``failed`` and 504 ``unconfirmed`` otherwise; 409 when the
+    channel is not playing or has one stream. The switch is sent once.
+    """
+    body = await _stream_control_body(request)
+    return await _run_stream_switch(channel_id, body, stream_control.MODE_NEXT)
+
+
+@router.post("/channels/{channel_id}/switch-stream", dependencies=[_ADMIN_SWITCH_STREAM])
+async def switch_stream(channel_id: int, request: Request):
+    """Switch a playing channel to one of its assigned streams (bead hg8sd).
+
+    Body ``{"stream_id": <int>}`` and nothing else: ``url`` and every other
+    field are refused by name (422), and a stream not assigned to the channel
+    is refused (422). Outcomes as for ``next-stream``.
+    """
+    body = await _stream_control_body(request)
+    return await _run_stream_switch(channel_id, body, stream_control.MODE_SWITCH)
 
 
 @router.get("/bandwidth")
