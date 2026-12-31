@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1334
+    assert len(manifest["files"]) == 1356
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -628,12 +628,139 @@ NON_ADMIN_LOGIN_NOTICE_SYNC_EXCLUSION_ROLLBACK_REFUSAL_AND_LOCKED_STREAM_PROFILE
 )
 
 
+DISPATCHARR_V019_FEATURES_BATCH2_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/auth/mcp_capabilities.py",
+        "backend/channel_group_reparent.py",
+        "backend/channel_pipeline_engine.py",
+        "backend/channel_pipeline_executor.py",
+        "backend/channel_pipeline_schema.py",
+        "backend/dbas/dispatcharr_validation.py",
+        "backend/dbas/importers/channels.py",
+        "backend/dbas/importers/m3u_accounts.py",
+        "backend/dbas/restore_orchestrator.py",
+        "backend/dispatcharr_client.py",
+        "backend/dispatcharr_feature_gates.py",
+        "backend/routers/channel_groups.py",
+        "backend/routers/channel_pipeline.py",
+        "backend/routers/channels.py",
+        "backend/routers/m3u.py",
+        "backend/routers/streams.py",
+        "frontend/src/components/ChannelListItem.tsx",
+        "frontend/src/components/ChannelsPane.css",
+        "frontend/src/components/ChannelsPane.groupReorderCopy.test.tsx",
+        "frontend/src/components/ChannelsPane.tsx",
+        "frontend/src/components/EditChannelModal.tsx",
+        "frontend/src/components/M3UAccountModal.css",
+        "frontend/src/components/M3UAccountModal.tsx",
+        "frontend/src/components/StreamListItem.tsx",
+        "frontend/src/components/channelPipeline/ActionEditor.tsx",
+        "frontend/src/components/settings/mcpToolCategories.ts",
+        "frontend/src/components/tabs/JournalTab.tsx",
+        "frontend/src/components/tabs/ProvidersPanel.css",
+        "frontend/src/components/tabs/ProvidersPanel.tsx",
+        "frontend/src/devHarness/apiStub.ts",
+        "frontend/src/hooks/useEditMode.ts",
+        "frontend/src/services/api.ts",
+        "frontend/src/types/channelPipeline.ts",
+        "frontend/src/types/index.ts",
+        "frontend/src/types/journal.ts",
+        "mcp-server/_endpoint_contracts.py",
+        "mcp-server/tools/_safety_policy.py",
+        "mcp-server/tools/channel_groups.py",
+        "mcp-server/tools/channels.py",
+        "mcp-server/tools/m3u.py",
+        "mcp-server/tools/streams.py",
+    }
+)
+
+DISPATCHARR_V019_FEATURES_BATCH2_ADDED_FILES = frozenset(
+    {
+        "backend/channel_group_custom.py",
+        "backend/channel_group_order.py",
+        "backend/channel_group_order_restore.py",
+        "backend/channel_radio.py",
+        "backend/services/m3u_account_info.py",
+        "backend/services/m3u_hash_key.py",
+        "frontend/src/components/ChannelsPane.customGroups.test.tsx",
+        "frontend/src/components/ChannelsPane.groupOrder.test.tsx",
+        "frontend/src/components/M3UAccountModal.hashKey.test.tsx",
+        "frontend/src/components/RadioBadge.css",
+        "frontend/src/components/RadioBadge.tsx",
+        "frontend/src/components/RadioFlag.svpj0.test.tsx",
+        "frontend/src/components/channelGroupCustom.ts",
+        "frontend/src/components/channelGroupOrder.ts",
+        "frontend/src/components/tabs/ProviderAccountInfoSection.test.tsx",
+        "frontend/src/components/tabs/ProviderAccountInfoSection.tsx",
+        "frontend/src/utils/radioFlag.ts",
+        "mcp-server/tests/test_7bn6e_custom_channel_groups.py",
+        "mcp-server/tests/test_cajrr_channel_group_order.py",
+        "mcp-server/tests/test_h7xxj2_provider_account_info_tools.py",
+        "mcp-server/tests/test_p85z2_m3u_hash_key_tool.py",
+        "mcp-server/tests/test_svpj0_radio_flag.py",
+    }
+)
+
+
+def _before_dispatcharr_v019_features_batch2(manifest):
+    key = "dispatcharr_v019_features_batch2"
+    update = manifest[key]
+    assert update["base_commit"] == "73b3ca84932d9f750668d56b515507362247a588"
+    assert update["beads"] == [
+        "enhancedchannelmanager-7bn6e",
+        "enhancedchannelmanager-cajrr",
+        "enhancedchannelmanager-svpj0",
+        "enhancedchannelmanager-p85z2",
+        "enhancedchannelmanager-h7xxj.2",
+    ]
+    assert update["version"] == "0.19.0-0006"
+    assert update["previous_manifest_sha256"] == (
+        "ebc5faabc5be4f39753b2e99751e2a4f950bf93657b8bedd502337972b5d793d"
+    )
+    assert set(update["added_files"]) == DISPATCHARR_V019_FEATURES_BATCH2_ADDED_FILES
+    assert "changed_adaptation_reasons" not in update
+    assert (
+        set(update["changed_files"])
+        == DISPATCHARR_V019_FEATURES_BATCH2_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1334
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_dispatcharr_v019_features_batch2_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_dispatcharr_v019_features_batch2(manifest)
+    result = verifier.verify(ROOT, manifest)
+    key = "dispatcharr_v019_features_batch2"
+    assert result[key] == manifest[key]
+
+
 M3U_DELETE_DIALOG_TYPE_SCALE_OWNER_CHANGED_FILES = frozenset(
     {"frontend/src/components/M3UAccountDeleteDialog.tsx"}
 )
 
 
 def _before_m3u_delete_dialog_type_scale_owner(manifest):
+    manifest = _before_dispatcharr_v019_features_batch2(manifest)
     key = "m3u_delete_dialog_type_scale_owner"
     update = manifest[key]
     assert update["base_commit"] == "49ca06101dc062d87c1daa7513fe117e53d558b9"

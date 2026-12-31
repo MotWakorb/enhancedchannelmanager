@@ -12,7 +12,7 @@ import subprocess
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST_SHA256 = "ebc5faabc5be4f39753b2e99751e2a4f950bf93657b8bedd502337972b5d793d"
+MANIFEST_SHA256 = "12a3ebdd6eb60b51dea48283fcb280426bcec0310ee13576086390eb7d104c5f"
 IGNORED_DIRECTORIES = frozenset(
     {
         "node_modules",
@@ -583,6 +583,9 @@ def verify(root: Path, manifest: dict) -> dict:
         ),
         "m3u_delete_dialog_type_scale_owner": manifest.get(
             "m3u_delete_dialog_type_scale_owner"
+        ),
+        "dispatcharr_v019_features_batch2": manifest.get(
+            "dispatcharr_v019_features_batch2"
         ),
         "legacy_full_restore_round_trip": manifest.get(
             "legacy_full_restore_round_trip"
