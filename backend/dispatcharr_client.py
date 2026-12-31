@@ -3135,21 +3135,38 @@ class DispatcharrClient:
         response.raise_for_status()
         return response.json()
 
-    async def get_epg_grid(self, start: str = None, end: str = None) -> list:
+    async def get_epg_grid(
+        self,
+        start: Optional[str] = None,
+        end: Optional[str] = None,
+        channel_profile_id: Optional[int] = None,
+    ) -> list:
         """Get EPG programs for the guide grid.
 
-        Uses /api/epg/grid/ endpoint which automatically filters to:
-        - Programs ending after 1 hour ago
-        - Programs starting before 24 hours from now
-
-        This endpoint does NOT support custom time ranges via parameters.
-        The time range is hard-coded on the Dispatcharr side.
+        ``GET /api/epg/grid/`` returns the programmes overlapping a window, as
+        ``{"data": [...]}`` streamed in batches. With no parameters the window
+        is now-1h..now+24h. Dispatcharr 0.31.0 added ``start``/``end`` (ISO
+        8601, taking precedence over ``days``/``prev_days``) and
+        ``channel_profile_id``; an older Dispatcharr ignores them and serves the
+        default window, so callers check :mod:`epg_grid_window` first
+        (bead enhancedchannelmanager-g5leo).
 
         Args:
-            start: Ignored - kept for API compatibility
-            end: Ignored - kept for API compatibility
+            start: Window start, ISO 8601. Omitted: now-1h.
+            end: Window end, ISO 8601. Omitted: start+24h.
+            channel_profile_id: Only channels enabled in this profile.
         """
-        response = await self._request("GET", "/api/epg/grid/")
+        params: dict = {}
+        if start:
+            params["start"] = start
+        if end:
+            params["end"] = end
+        if channel_profile_id is not None:
+            params["channel_profile_id"] = channel_profile_id
+        if params:
+            response = await self._request("GET", "/api/epg/grid/", params=params)
+        else:
+            response = await self._request("GET", "/api/epg/grid/")
         response.raise_for_status()
         data = response.json()
 

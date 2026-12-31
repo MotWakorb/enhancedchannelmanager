@@ -138,7 +138,7 @@ export const MCP_TOOL_CATEGORIES: McpToolCategory[] = [
       { name: 'delete_epg_source', desc: 'Delete an EPG data source.' },
       { name: 'generate_dummy_epg', desc: 'Force regeneration of all dummy EPG XMLTV data from enabled profiles.' },
       { name: 'get_dummy_epg_profile', desc: 'Get the full configuration of one dummy EPG profile.' },
-      { name: 'get_epg_grid', desc: 'Get the EPG schedule grid; what is on TV now and upcoming.' },
+      { name: 'get_epg_grid', desc: 'Get the EPG schedule grid; now and upcoming, or a chosen window and channel profile.' },
       { name: 'link_channel_epg', desc: 'Link a channel to a chosen EPG candidate so its guide data attaches.' },
       { name: 'list_dummy_epg_profiles', desc: 'List all dummy EPG profiles used to generate placeholder guide data.' },
       { name: 'list_epg_sources', desc: 'List all configured EPG data sources.' },

@@ -652,7 +652,7 @@ ENDPOINTS: dict[str, Endpoint] = {
         name="epg_grid",
         method="GET",
         path="/api/epg/grid",
-        query_params=frozenset({"start", "end"}),
+        query_params=frozenset({"start", "end", "channel_profile_id"}),
     ),
     "dummy_epg_list_profiles": Endpoint(
         name="dummy_epg_list_profiles",

@@ -23,6 +23,12 @@ from auth import get_jwt_secret_key
 from cache import get_cache
 from config import validate_url_scheme
 from dispatcharr_client import get_client, upstream_error_detail, upstream_http_exception
+from epg_grid_window import (
+    GridWindowError,
+    format_grid_datetime,
+    grid_window_support,
+    resolve_grid_window,
+)
 from operator_names import name_phrase
 from log_utils import (
     redact_exception,
@@ -820,18 +826,55 @@ async def get_epg_data_by_id(data_id: int):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.get("/grid")
-async def get_epg_grid(start: Optional[str] = None, end: Optional[str] = None):
-    """Get EPG grid (programs from previous hour + next 24 hours).
+@router.get("/grid/window-support")
+async def get_epg_grid_window_support():
+    """Whether the connected Dispatcharr accepts a guide time window.
 
-    Optionally accepts start and end datetime parameters in ISO format.
-    Time filtering significantly reduces data size and prevents timeouts.
+    The Guide disables its date and profile choices with ``reason`` when not
+    (bead enhancedchannelmanager-g5leo). Also returns the window bounds.
     """
-    logger.debug("[EPG] GET /api/epg/grid - start=%s end=%s", start, end)
+    return (await grid_window_support(get_client())).as_dict()
+
+
+@router.get("/grid")
+async def get_epg_grid(
+    start: Optional[str] = Query(None, max_length=64),
+    end: Optional[str] = Query(None, max_length=64),
+    channel_profile_id: Optional[int] = Query(None, ge=1, le=2**31 - 1),
+):
+    """Get the EPG grid: programmes overlapping a time window.
+
+    With no parameters the window is Dispatcharr's default, the last hour and
+    the next 24 hours. ``start``/``end`` (ISO 8601; a naive value is UTC) ask
+    for another window, bounded to the Guide's range: it may start at most 3
+    days before now, end at most 7 days after now, and span at most 31 hours.
+    ``channel_profile_id`` limits it to channels enabled in that profile.
+    Either needs Dispatcharr 0.31.0 or later; an older one would ignore them
+    and serve the default window, so ECM answers 409 with the reason instead.
+    """
+    logger.debug(
+        "[EPG] GET /api/epg/grid - start=%s end=%s channel_profile_id=%s",
+        start, end, channel_profile_id,
+    )
+    try:
+        window = resolve_grid_window(start, end)
+    except GridWindowError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     client = get_client()
+    if window is not None or channel_profile_id is not None:
+        support = await grid_window_support(client)
+        if not support.supported:
+            raise HTTPException(status_code=409, detail=support.reason)
     start_time = time.time()
     try:
-        result = await client.get_epg_grid(start=start, end=end)
+        if window is None and channel_profile_id is None:
+            result = await client.get_epg_grid()
+        else:
+            result = await client.get_epg_grid(
+                start=format_grid_datetime(window[0]) if window else None,
+                end=format_grid_datetime(window[1]) if window else None,
+                channel_profile_id=channel_profile_id,
+            )
         elapsed_ms = (time.time() - start_time) * 1000
         logger.debug("[EPG] Fetched EPG grid in %.1fms", elapsed_ms)
         return result

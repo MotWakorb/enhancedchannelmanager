@@ -531,7 +531,7 @@ If running ECM locally, use `localhost` as your host. If the MCP container is on
 | `match_channels_epg` | Auto-match channels to EPG data |
 | `link_channel_epg` | Link a channel to a chosen EPG candidate so its guide data attaches |
 | `refresh_all_epg` | Refresh multiple or all EPG sources at once |
-| `get_epg_grid` | What's on TV now — EPG schedule grid |
+| `get_epg_grid` | What's on TV now, or in a chosen window (`start`/`end`, `channel_profile_id`; Dispatcharr 0.31.0+) — EPG schedule grid |
 | `list_sd_lineups` | List the active Schedules Direct lineups for an SD EPG source |
 | `search_sd_lineups` | Search Schedules Direct headends/lineups by country + postal code |
 | `add_sd_lineup` | Add a Schedules Direct lineup to the account (rate-limited) |
