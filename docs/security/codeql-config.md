@@ -36,7 +36,8 @@ Custom workflow is the source of truth for four reasons that the GitHub-managed
 Default Setup cannot satisfy:
 
 1. **Rule set control.** We extend beyond Default Setup by running the
-   `security-and-quality` query pack (line 89 of `build.yml`), which surfaces
+   `security-and-quality` query pack (the `queries:` input of the
+   `Initialize CodeQL` step in `build.yml`), which surfaces
    correctness queries Default Setup omits.
 2. **Query exclusions.** We exclude `py/log-injection` repository-wide (custom
    runtime sanitizer in `backend/log_utils.py` makes the static-analysis flow
@@ -54,12 +55,106 @@ Default Setup cannot satisfy:
    languages including `actions`, `javascript`, and `typescript` (see API
    output in the verification command below), most of which would either
    double-scan or scan irrelevant content.
-4. **Delta-zero enforcement at PR time.** The custom job runs an in-workflow
-   shell step (`Enforce CodeQL delta-zero`, lines 107-251 of `build.yml`)
-   that fails any PR introducing a new HIGH or CRITICAL alert. The
+4. **Delta-zero enforcement at PR time.** The custom job's
+   `Enforce CodeQL delta-zero` step runs
+   [`scripts/codeql_delta_zero.py`](../../scripts/codeql_delta_zero.py),
+   which fails any PR whose merge ref has an open HIGH or CRITICAL alert. The
    GitHub-UI "Code scanning merge protection rules" feature is documented to
    require Default Setup. We re-implemented equivalent enforcement in the
-   workflow so we can keep the custom config (PR #108).
+   workflow so we can keep the custom config (PR #108). See §Delta-zero gate
+   below for what it checks and how it fails.
+
+## Delta-zero gate
+
+### Why PRs #1227 and #1278 passed it (bead `enhancedchannelmanager-j14yr`)
+
+Both PRs passed the gate ("0 open HIGH/CRITICAL alerts") and their
+post-merge dev scans then raised new critical/high alerts (2583/2584 after
+#1227, 2689 after #1278). The cause was **diff-informed analysis**, which
+`github/codeql-action` turns on by default for pull requests. On a PR run
+its `init` step computes the PR's changed line ranges (log lines `Computing
+PR diff ranges...` and `Persisted N diff range(s) across M file(s).`), its
+`analyze` step runs the queries with a `pr-diff-range` extension pack that
+restricts them to those ranges, and its upload drops every result outside
+them. A sink the PR did not touch could never reach the gate: alert 2689 is
+in `backend/obfuscate.py`, which #1278 did not change. PR python analyses
+reported 0-3 results where the dev analysis of the same code reports about
+800.
+
+The gate had a second weakness: it pinned to "the newest analysis on the PR
+ref" without checking it was an analysis of the current commit, and when an
+analysis reported results that never matched any alert it fell through to
+"0 HIGH/CRITICAL" and passed.
+
+### What the gate does now
+
+- **Full analysis on every event.** The `codeql-analysis` job sets
+  `CODEQL_ACTION_DIFF_INFORMED_QUERIES: 'false'` for both languages. In the
+  pinned action (v4.37.7, `ff2f1c62`) `src/feature-flags.ts` maps
+  `Feature.DiffInformedQueries` to that variable, and `getOfflineValue`
+  returns false for the value `false` before any GitHub API lookup, so
+  `prepareDiffInformedAnalysis` never computes ranges. On every bump of the
+  action pin, re-read that file:
+  `backend/tests/unit/test_codeql_delta_zero_gate.py` fails until
+  `AUDITED_CODEQL_ACTION_SHA` is updated to the new commit.
+- **Runtime check that the switch held.** The step `Assert the analysis was
+  not diff-informed` fails the job if the action wrote
+  `$RUNNER_TEMP/pr-diff-range.json`, the file its `init` step writes only
+  when diff-informed analysis is on.
+- **Analysis of this commit only.** The gate accepts only an analysis whose
+  `commit_sha` is the run's `github.sha` (the PR merge commit) and whose
+  category is the job's language. An analysis of an earlier push to the same
+  PR is never accepted. No such analysis after about four minutes fails.
+- **Fail closed.** Each of these fails the check: any GitHub API error other
+  than the "no analysis yet" 404 while polling, a response that is not JSON
+  or not an array, an analysis that reports an `error`, and an analysis that
+  reports results none of which pin to an alert after every alert poll.
+  Alerts are read in every state, so results that are already dismissed
+  still count as pinned.
+- **Decision.** An open alert with `security_severity_level` `high` or
+  `critical`, pinned to this commit and language, fails the gate.
+
+Because the analysis is now complete, a PR's merge ref carries every open
+alert on its base branch as well as its own. dev has no open HIGH/CRITICAL
+alert, so this blocks nothing today; if dev ever has one, every PR fails the
+gate until it is resolved. That is deliberate: see the next section.
+
+### Post-merge check on dev
+
+The same step runs on every push to `dev` (`GATE_MODE=post-merge`) and fails
+that run's `CodeQL Analysis (<language>)` job on any open HIGH/CRITICAL alert
+on `dev`. It does not change other PRs' required checks, which come from
+their own `pull_request` runs. A red Build run on a dev commit does stop
+`publish-images.yml` from publishing that commit's dev image, because it
+publishes only a commit whose latest Build run succeeded.
+
+If `dev` moves on before this commit's alerts pin (a newer analysis of a
+different dev commit exists), the check passes with a `::notice::` and the
+newer run makes the decision; otherwise unpinned results fail it.
+
+### When the post-merge check fires
+
+1. Open the failing job's log. The gate lists each alert as
+   `alert #N [severity] rule-id at path:line (first seen ...)`.
+2. Treat it as a P1: every open PR's gate now fails on the same alert,
+   because each merge ref includes `dev`.
+3. Resolve it per ADR-005 Phase 1 dismissal policy: remediate with a fix PR,
+   or dismiss it as false-positive (with sanitizer evidence and a test
+   reference) or test-only. Do not loosen the gate to get PRs through.
+4. Find how it got past the PR gate. With diff-informed analysis off, the
+   usual causes are a PR whose gate never ran (a classifier verdict of no
+   code change), or two PRs that were each clean but are unsafe together.
+   File a bead with the finding.
+5. Rerun the dev Build run (or push the fix): the check goes green once the
+   alert is fixed or dismissed.
+
+### If the gate says results never pinned
+
+`The analysis of <sha> reports N results but none of them pinned to an alert
+after every poll` means the alerts view did not catch up with the upload.
+Rerun the job. If it repeats, check the Code scanning API status and that the
+alerts for `refs/pull/<PR>/merge` carry `most_recent_instance.commit_sha`
+equal to the run's merge commit; do not weaken the check.
 
 ## How to add or remove a query rule
 
@@ -100,7 +195,8 @@ removal is wrong.
 
 ### Changing the query suite
 
-`security-and-quality` is set at `build.yml:89`. Changing the suite
+`security-and-quality` is set by the `queries:` input of the `Initialize
+CodeQL` step in `build.yml`. Changing the suite
 (e.g. to `security-extended` or back to `default`) is an ADR-level
 decision per ADR-005 "Out of Scope" item: "CodeQL query-set tuning ... is
 a Security Engineer decision outside this ADR's scope." File a new ADR or
@@ -108,7 +204,7 @@ addendum.
 
 ### Changing the language matrix
 
-Edit `build.yml` line 80 (`matrix.language`). Note: the matrix expands to
+Edit `matrix.language` in the `codeql-analysis` job of `build.yml`. Note: the matrix expands to
 two check-runs (`CodeQL Analysis (python)` and `CodeQL Analysis
 (javascript-typescript)`), both of which are required status checks on
 `dev` and `main` branch protection (ADR-005 Implementation Sketch item 2).
@@ -290,6 +386,8 @@ A second entry in the array is drift.
 - [`.github/codeql/codeql-config.yml`](../../.github/codeql/codeql-config.yml): query exclusions
 - [`backend/log_utils.py`](../../backend/log_utils.py): runtime sanitizer justifying the `py/log-injection` exclusion
 - PR #108: workflow-level delta-zero enforcement (substitute for UI merge protection rules)
+- [`scripts/codeql_delta_zero.py`](../../scripts/codeql_delta_zero.py) and `backend/tests/unit/test_codeql_delta_zero_gate.py`: the gate and its policy test
+- Bead `enhancedchannelmanager-j14yr`: diff-informed PR analysis let PRs #1227 and #1278 pass the gate; full analysis, commit pinning, fail-closed gate and post-merge dev check
 - PR #110: Alembic `py/unused-global-variable` exclusion (bd-877dw)
 - Bead `enhancedchannelmanager-bsbr3`: investigation that produced this document
 - Bead `enhancedchannelmanager-jmi1c`: Dispatcharr `py/weak-sensitive-data-hashing` exclusion (P2-3 fix-forward)
