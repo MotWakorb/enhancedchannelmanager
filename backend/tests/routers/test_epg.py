@@ -1313,6 +1313,104 @@ class TestGetEPGSources:
 
         assert response.status_code == 500
 
+    # GH #1222 / bead enhancedchannelmanager-cbhb7: the Channel Pipeline action
+    # editor shows this route's failure to the operator in place of the source
+    # list. Every failure used to be a bare, unlogged 500 "Internal server
+    # error", so the editor could only say "something failed" and the log held
+    # nothing to say what. An unreachable or failing Dispatcharr now says so.
+
+    @pytest.mark.asyncio
+    async def test_lists_sources_in_every_download_state(self, async_client):
+        """A source not yet downloaded, or whose download failed, is still
+        listed: the editor needs it to say why it has no guide data instead of
+        claiming there are no sources. Body recorded from Dispatcharr 0.35.1."""
+        import json
+        from pathlib import Path
+
+        recorded = json.loads(
+            (Path(__file__).parent.parent / "fixtures" / "dispatcharr_v019_shapes_recorded.json").read_text()
+        )
+        body = recorded["shapes"]["epg_sources_before_first_download"]["exchanges"][
+            "list_right_after_create"
+        ]["body"]
+        assert {(s["status"], s["epg_data_count"] == 0) for s in body} == {
+            ("success", False), ("error", True), ("fetching", True),
+        }
+        mock_client = AsyncMock()
+        mock_client.get_epg_sources.return_value = body
+
+        with patch("routers.epg.get_client", return_value=mock_client):
+            response = await async_client.get("/api/epg/sources")
+
+        assert response.status_code == 200
+        assert [s["id"] for s in response.json()] == [s["id"] for s in body]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("exc", [
+        httpx.ConnectError("connection refused"),
+        httpx.ReadTimeout("timed out"),
+    ])
+    async def test_unreachable_dispatcharr_is_a_named_502(self, async_client, exc, caplog):
+        mock_client = AsyncMock()
+        mock_client.get_epg_sources.side_effect = exc
+
+        with patch("routers.epg.get_client", return_value=mock_client), caplog.at_level("WARNING"):
+            response = await async_client.get("/api/epg/sources")
+
+        assert response.status_code == 502
+        assert response.json()["detail"] == "Could not reach Dispatcharr to list EPG sources."
+        assert any("list EPG sources" in r.getMessage() for r in caplog.records)
+
+    @pytest.mark.asyncio
+    async def test_upstream_5xx_is_a_502_naming_dispatcharr(self, async_client):
+        from dispatcharr_client import DISPATCHARR_UPSTREAM_NAME, UPSTREAM_NAME_EXTENSION
+
+        # The real client tags its requests with the upstream's name.
+        request = httpx.Request(
+            "GET", "http://dispatcharr.invalid/api/epg/sources/",
+            extensions={UPSTREAM_NAME_EXTENSION: DISPATCHARR_UPSTREAM_NAME},
+        )
+        upstream = httpx.Response(503, request=request, text="busy")
+        mock_client = AsyncMock()
+        mock_client.get_epg_sources.side_effect = httpx.HTTPStatusError(
+            "503", request=request, response=upstream,
+        )
+
+        with patch("routers.epg.get_client", return_value=mock_client):
+            response = await async_client.get("/api/epg/sources")
+
+        assert response.status_code == 502
+        assert "Dispatcharr" in response.json()["detail"]
+        assert "503" in response.json()["detail"]
+
+    @pytest.mark.asyncio
+    async def test_upstream_auth_refusal_is_mapped(self, async_client):
+        request = httpx.Request("GET", "http://dispatcharr.invalid/api/epg/sources/")
+        upstream = httpx.Response(401, request=request, json={"detail": "bad token"})
+        mock_client = AsyncMock()
+        mock_client.get_epg_sources.side_effect = httpx.HTTPStatusError(
+            "401", request=request, response=upstream,
+        )
+
+        with patch("routers.epg.get_client", return_value=mock_client):
+            response = await async_client.get("/api/epg/sources")
+
+        assert response.status_code == 502
+        assert response.json()["detail"] != "Internal server error"
+
+    @pytest.mark.asyncio
+    async def test_unexpected_failure_is_logged(self, async_client, caplog):
+        mock_client = AsyncMock()
+        mock_client.get_epg_sources.side_effect = RuntimeError("synthetic fault")
+
+        with patch("routers.epg.get_client", return_value=mock_client), caplog.at_level("ERROR"):
+            response = await async_client.get("/api/epg/sources")
+
+        assert response.status_code == 500
+        assert any(
+            r.levelname == "ERROR" and "list EPG sources" in r.getMessage() for r in caplog.records
+        )
+
 
 class TestGetEPGSource:
     """Tests for GET /api/epg/sources/{source_id}."""

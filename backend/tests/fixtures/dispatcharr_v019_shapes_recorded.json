@@ -4518,6 +4518,104 @@
      }
     }
    }
+  },
+  "epg_sources_before_first_download": {
+   "provenance": "live",
+   "feature_beads": [
+    "cbhb7"
+   ],
+   "note": "Recorded 2027-01-01 on the same pinned 0.35.1 image (compose project zz-throwaway-epgsrc-0008), synthetic XMLTV served by a sibling container. Dispatcharr lists an XMLTV source from the moment it is created, before any download: status idle then fetching with epg_data_count 0, then parsing with a rising count, then success. A source whose URL answers 404 stays listed with status error and epg_data_count 0. A dummy source reports epg_data_count 1 on creation. The list route never omits a source for its status (GH #1222).",
+   "exchanges": {
+    "create_xmltv_source": {
+     "method": "POST",
+     "path": "/api/epg/sources/",
+     "status_code": 201,
+     "body": {
+      "id": 4,
+      "name": "Synthetic Fresh XMLTV",
+      "source_type": "xmltv",
+      "url": "http://provider:8000/big.xml",
+      "username": null,
+      "is_active": true,
+      "file_path": null,
+      "refresh_interval": 24,
+      "cron_expression": "",
+      "priority": 0,
+      "status": "idle",
+      "last_message": null,
+      "created_at": "2027-01-01T04:16:43.750899Z",
+      "updated_at": null,
+      "custom_properties": {},
+      "epg_data_count": 0,
+      "has_channels": false
+     }
+    },
+    "list_right_after_create": {
+     "method": "GET",
+     "path": "/api/epg/sources/",
+     "status_code": 200,
+     "body_slice": "entries for a downloaded source, a source whose download failed (404), and the source created a moment earlier",
+     "body": [
+      {
+       "id": 1,
+       "name": "Synthetic XMLTV",
+       "source_type": "xmltv",
+       "url": "http://provider:8000/guide.xml",
+       "username": null,
+       "is_active": true,
+       "file_path": "/app/media/cached_epg/1.xml",
+       "refresh_interval": 24,
+       "cron_expression": "",
+       "priority": 0,
+       "status": "success",
+       "last_message": "No channels mapped to this EPG source (2 entries available)",
+       "created_at": "2027-01-01T04:03:32.289006Z",
+       "updated_at": "2027-01-01T04:03:32.842058Z",
+       "custom_properties": {},
+       "epg_data_count": 2,
+       "has_channels": false
+      },
+      {
+       "id": 3,
+       "name": "Synthetic Missing XMLTV",
+       "source_type": "xmltv",
+       "url": "http://provider:8000/missing.xml",
+       "username": null,
+       "is_active": true,
+       "file_path": null,
+       "refresh_interval": 24,
+       "cron_expression": "",
+       "priority": 0,
+       "status": "error",
+       "last_message": "EPG source 'Synthetic Missing XMLTV' returned 404 error - will retry on next scheduled run",
+       "created_at": "2027-01-01T04:16:18.791120Z",
+       "updated_at": null,
+       "custom_properties": {},
+       "epg_data_count": 0,
+       "has_channels": false
+      },
+      {
+       "id": 4,
+       "name": "Synthetic Fresh XMLTV",
+       "source_type": "xmltv",
+       "url": "http://provider:8000/big.xml",
+       "username": null,
+       "is_active": true,
+       "file_path": null,
+       "refresh_interval": 24,
+       "cron_expression": "",
+       "priority": 0,
+       "status": "fetching",
+       "last_message": null,
+       "created_at": "2027-01-01T04:16:43.750899Z",
+       "updated_at": null,
+       "custom_properties": {},
+       "epg_data_count": 0,
+       "has_channels": false
+      }
+     ]
+    }
+   }
   }
  }
 }
