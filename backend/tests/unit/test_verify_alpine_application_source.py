@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1356
+    assert len(manifest["files"]) == 1371
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -628,6 +628,116 @@ NON_ADMIN_LOGIN_NOTICE_SYNC_EXCLUSION_ROLLBACK_REFUSAL_AND_LOCKED_STREAM_PROFILE
 )
 
 
+DISPATCHARR_V019_FEATURES_BATCH3_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/auth/mcp_capabilities.py",
+        "backend/dbas/importers/channels.py",
+        "backend/dbas/placeholder_rebind.py",
+        "backend/dbas/restore_contracts.py",
+        "backend/dbas/restore_orchestrator.py",
+        "backend/dbas/stream_matcher.py",
+        "backend/dispatcharr_client.py",
+        "backend/dispatcharr_feature_gates.py",
+        "backend/m3u_locked_account.py",
+        "backend/models.py",
+        "backend/pytest.ini",
+        "backend/routers/__init__.py",
+        "backend/routers/channels.py",
+        "backend/tasks/dbas_restore.py",
+        "frontend/src/App.tsx",
+        "frontend/src/components/DbasRestoreModal.tsx",
+        "frontend/src/components/DbasRestoreSavedModal.tsx",
+        "frontend/src/components/EditModeExitDialog.tsx",
+        "frontend/src/components/settings/BackupRestoreSection.css",
+        "frontend/src/components/settings/BackupRestoreSection.tsx",
+        "frontend/src/components/settings/mcpToolCategories.ts",
+        "frontend/src/components/tabs/JournalTab.tsx",
+        "frontend/src/devHarness/apiStub.ts",
+        "frontend/src/hooks/useEditMode.ts",
+        "frontend/src/services/api.ts",
+        "frontend/src/types/editMode.ts",
+        "frontend/src/types/journal.ts",
+        "mcp-server/_endpoint_contracts.py",
+        "mcp-server/tools/__init__.py",
+        "mcp-server/tools/_safety_policy.py",
+        "mcp-server/tools/channels.py",
+        "mcp-server/tools/epg.py",
+    }
+)
+
+DISPATCHARR_V019_FEATURES_BATCH3_ADDED_FILES = frozenset(
+    {
+        "backend/alembic/versions/20261231_1200_0071_dispatcharr_backup_records.py",
+        "backend/channel_profile_restore.py",
+        "backend/dispatcharr_backups.py",
+        "backend/routers/dispatcharr_backups.py",
+        "frontend/src/components/DbasRestoreSavedModal.dispatcharrBackup.test.tsx",
+        "frontend/src/components/DispatcharrBackupFailureNotice.tsx",
+        "frontend/src/components/EditModeExitDialog.dispatcharrBackup.test.tsx",
+        "frontend/src/components/settings/DispatcharrBackupsCard.test.tsx",
+        "frontend/src/components/settings/DispatcharrBackupsCard.tsx",
+        "frontend/src/hooks/useEditMode.dispatcharrBackup.test.ts",
+        "frontend/src/utils/dispatcharrBackupFailure.test.ts",
+        "frontend/src/utils/dispatcharrBackupFailure.ts",
+        "mcp-server/tests/test_13dj6_epg_grid_channel_names.py",
+        "mcp-server/tests/test_ppx8o_dispatcharr_backup_tools.py",
+        "mcp-server/tools/dispatcharr_backups.py",
+    }
+)
+
+
+def _before_dispatcharr_v019_features_batch3(manifest):
+    key = "dispatcharr_v019_features_batch3"
+    update = manifest[key]
+    assert update["base_commit"] == "134d3687901cbef30d1df6b97e394a08785eaaef"
+    assert update["beads"] == [
+        "enhancedchannelmanager-ppx8o",
+        "enhancedchannelmanager-najjh",
+        "enhancedchannelmanager-13dj6",
+        "enhancedchannelmanager-mkhk1",
+        "enhancedchannelmanager-gdjeu",
+    ]
+    assert update["version"] == "0.19.0-0007"
+    assert update["previous_manifest_sha256"] == (
+        "12a3ebdd6eb60b51dea48283fcb280426bcec0310ee13576086390eb7d104c5f"
+    )
+    assert set(update["added_files"]) == DISPATCHARR_V019_FEATURES_BATCH3_ADDED_FILES
+    assert "changed_adaptation_reasons" not in update
+    assert (
+        set(update["changed_files"])
+        == DISPATCHARR_V019_FEATURES_BATCH3_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1356
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_dispatcharr_v019_features_batch3_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_dispatcharr_v019_features_batch3(manifest)
+    result = verifier.verify(ROOT, manifest)
+    key = "dispatcharr_v019_features_batch3"
+    assert result[key] == manifest[key]
+
+
 DISPATCHARR_V019_FEATURES_BATCH2_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -704,6 +814,7 @@ DISPATCHARR_V019_FEATURES_BATCH2_ADDED_FILES = frozenset(
 
 
 def _before_dispatcharr_v019_features_batch2(manifest):
+    manifest = _before_dispatcharr_v019_features_batch3(manifest)
     key = "dispatcharr_v019_features_batch2"
     update = manifest[key]
     assert update["base_commit"] == "73b3ca84932d9f750668d56b515507362247a588"

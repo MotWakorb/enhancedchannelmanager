@@ -439,7 +439,7 @@ from dbas.restore_contracts import (
     RestoreReport,
     RollbackLedger,
 )
-from dbas.stream_matcher import MatchTier, match_stream
+from dbas.stream_matcher import MatchTier, archived_stream_is_custom, match_stream
 from dispatcharr_client import DispatcharrClient
 from log_utils import redact_exception_text
 
@@ -639,6 +639,7 @@ async def _rebind_one_channel(
     archived_for: Callable[[int], Mapping | None],
     candidates: list[dict],
     allow_fuzzy: bool,
+    custom_stream_account_ids: frozenset[int] = frozenset(),
 ) -> _ChannelRebind:
     """Re-match ONE channel's placeholder slots and PATCH it if anything changed.
 
@@ -676,6 +677,11 @@ async def _rebind_one_channel(
         candidates: The REAL destination streams — address usable — to match
             against.
         allow_fuzzy: Whether the matcher may use its Tier-4 fuzzy rung.
+        custom_stream_account_ids: The archive's locked-account SOURCE ids, so
+            an archived custom stream is recognised even without ``is_custom``
+            and is never rebound onto a provider stream by name (bead
+            ``…-mkhk1``). Empty on the refresh-driven pass, whose records are
+            the placeholders themselves.
 
     Returns:
         A :class:`_ChannelRebind` describing what the channel is left holding.
@@ -696,7 +702,12 @@ async def _rebind_one_channel(
             continue
         archived_stream = archived_for(bound_id)
         tier, match_id = (
-            match_stream(archived_stream, candidates, allow_fuzzy=allow_fuzzy)
+            match_stream(
+                archived_stream, candidates, allow_fuzzy=allow_fuzzy,
+                stream_is_custom=archived_stream_is_custom(
+                    archived_stream, custom_stream_account_ids
+                ),
+            )
             if archived_stream is not None
             else (MatchTier.MISS, None)
         )
@@ -760,6 +771,7 @@ async def rebind_placeholder_streams(
     remap: IdRemapTable,
     archive_channels: list[dict],
     allow_fuzzy: bool,
+    custom_stream_account_ids: frozenset[int] = frozenset(),
 ) -> RebindResult:
     """Re-run the stream matcher against the now-materialized provider streams.
 
@@ -799,6 +811,10 @@ async def rebind_placeholder_streams(
             (mutation-tested — putting the ``= True`` default back kills nothing,
             because every caller now passes the argument), so do not restore a
             default on the assumption the suite would catch it.
+        custom_stream_account_ids: The SOURCE ids of the archive's locked
+            ``custom`` M3U accounts, as the channels importer received them, so
+            the rebind classifies archived custom streams exactly as the attach
+            did (bead ``…-mkhk1``).
 
     Returns:
         A :class:`RebindResult` describing what changed.
@@ -815,6 +831,7 @@ async def rebind_placeholder_streams(
             remap=remap,
             archive_channels=archive_channels,
             allow_fuzzy=allow_fuzzy,
+            custom_stream_account_ids=custom_stream_account_ids,
         )
 
 
@@ -826,6 +843,7 @@ async def _rebind_from_archive(
     remap: IdRemapTable,
     archive_channels: list[dict],
     allow_fuzzy: bool,
+    custom_stream_account_ids: frozenset[int] = frozenset(),
 ) -> RebindResult:
     """The archive-driven rebind body — see :func:`rebind_placeholder_streams`.
 
@@ -985,6 +1003,7 @@ async def _rebind_from_archive(
             ),
             candidates=candidates,
             allow_fuzzy=allow_fuzzy,
+            custom_stream_account_ids=custom_stream_account_ids,
         )
         still_referenced.update(outcome.retained_placeholders)
         # What the channel is ACTUALLY left holding — the list the playability

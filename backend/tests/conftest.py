@@ -956,3 +956,33 @@ def _backup_temp_locks_released():
             "_unlink_sqlite_files or _release_temp_lock" % leaked,
             pytrace=False,
         )
+
+
+@pytest.fixture(autouse=True)
+def _dispatcharr_backup_stub(request):
+    """Stand in for the Dispatcharr backup risky operations now take first (bead ppx8o).
+
+    A DBAS restore apply and a bulk commit touching 50 or more channels call
+    ``dispatcharr_backups.ensure_backup_before``, which asks the connected
+    Dispatcharr for a backup and waits for it. Tests of those operations are
+    not about the backup, and no test talks to a real Dispatcharr, so every
+    test sees an instantly completed backup here (nothing journaled, no
+    retention). Tests OF the backup opt out with
+    ``@pytest.mark.real_dispatcharr_backup`` and drive the real code against
+    a fake client (tests/routers/test_ppx8o_dispatcharr_native_backup.py).
+    """
+    if request.node.get_closest_marker("real_dispatcharr_backup"):
+        yield
+        return
+    import dispatcharr_backups
+
+    async def _taken(client, *, kind, trigger):
+        return {
+            "state": "completed", "filename": "dispatcharr-backup-test-stub.zip",
+            "size_bytes": 0, "reason": None, "task_id": "00000000-0000-0000-0000-000000000000",
+        }
+
+    dispatcharr_backups._coverage.clear()
+    with patch.object(dispatcharr_backups, "take_backup_and_wait", side_effect=_taken):
+        yield
+    dispatcharr_backups._coverage.clear()

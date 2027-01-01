@@ -167,6 +167,7 @@ tags_metadata = [
     {"name": "Emby", "description": "Emby actions — clear cached channel logos so Emby re-fetches them (GH #475)"},
     {"name": "Sync Targets", "description": "Cross-instance live-sync destinations (remote Dispatcharr-B) — CRUD for sync targets (epic i39wu)"},
     {"name": "Event Sync", "description": "Event Sync operator settings — team-alias dictionary consulted by the matcher's team-token layer (bead ti939.4.2)"},
+    {"name": "Dispatcharr Backups", "description": "Dispatcharr's own database backups: list, take, follow and download through ECM (bead ppx8o)"},
 ]
 
 app = FastAPI(
@@ -193,7 +194,7 @@ handle authentication automatically when accessed through the web UI.
 Login endpoints are rate-limited to 5 requests per minute per IP address.
     """,
 
-    version="0.19.0-0006",
+    version="0.19.0-0007",
     openapi_tags=tags_metadata,
     docs_url="/api/docs",
     redoc_url="/api/redoc",
@@ -553,6 +554,13 @@ _TIMEOUT_EXEMPT_ROUTES = (
     # stack a client disconnect does not cancel a handler; event-loop teardown
     # at shutdown does, and before this exemption the budget did.
     ("POST", re.compile(r"^/api/(?:channel-pipeline|auto-creation)/run/commit$")),
+    # Bead ppx8o. A bulk commit touching 50 or more channels first waits for
+    # a Dispatcharr backup, bounded by dispatcharr_backups.BACKUP_WAIT_SECONDS
+    # (240 s); cut off by this budget, the request would 504 while the backup
+    # and then the commit went ahead. Without a backup it only enqueues.
+    ("POST", re.compile(r"^/api/channels/bulk-commit$")),
+    # A Dispatcharr backup download streams the archive for as long as it takes.
+    ("GET", re.compile(r"^/api/dispatcharr-backups/[^/]+/download$")),
 )
 # The normalization apply execute (bead sn3la): POST
 # /api/normalization/apply-to-channels with dry_run false renames and merges

@@ -5,6 +5,8 @@ import { RestoreCompleteSummary } from './RestoreCompleteSummary';
 import { LogoMissBanner } from './LogoMissBanner';
 import { TypeToConfirmDialog } from './TypeToConfirmDialog';
 import { ChannelReattachModeField } from './ChannelReattachModeField';
+import { DispatcharrBackupFailureNotice } from './DispatcharrBackupFailureNotice';
+import { dispatcharrBackupFailure } from '../utils/dispatcharrBackupFailure';
 import { useRestoreProgress } from '../hooks/useRestoreProgress';
 import { useNavigateAwayGuard } from '../hooks/useNavigateAwayGuard';
 import { useOwnedDialog } from '../hooks/useOwnedDialog';
@@ -12,7 +14,7 @@ import * as api from '../services/api';
 import { isTerminalExecutionStatus } from '../utils/taskExecutionStatus';
 import { canApplyRestorePreview } from '../utils/restorePreview';
 import { invalidateServerData } from '../hooks/useServerDataInvalidation';
-import type { ChannelReattachMode, RestoreReport } from '../services/api';
+import type { ChannelReattachMode, DispatcharrBackupFailure, RestoreReport } from '../services/api';
 import './ModalBase.css';
 import './BackupRestoreModal.css';
 import './DbasRestoreModal.css';
@@ -54,6 +56,7 @@ export function DbasRestoreSavedModal({
   const [restoreRunId, setRestoreRunId] = useState<string | null>(null);
   const [restoreReport, setRestoreReport] = useState<RestoreReport | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [backupFailure, setBackupFailure] = useState<DispatcharrBackupFailure | null>(null);
   const [busy, setBusy] = useState(false);
   const [showApplyConfirm, setShowApplyConfirm] = useState(false);
   // One token per started run. Every DBAS restore run shares the constant task
@@ -79,23 +82,24 @@ export function DbasRestoreSavedModal({
   const isRestoring = step === 'restoring';
   useNavigateAwayGuard(isRestoring && runningApply);
 
-  const start = useCallback(async (apply: boolean) => {
+  const start = useCallback(async (apply: boolean, proceedWithoutBackup = false) => {
     if (isEncrypted && !passphrase) {
       setError('This backup is encrypted — enter the passphrase to continue.');
       return;
     }
     setBusy(true);
     setError(null);
+    setBackupFailure(null);
     finalizedRef.current = false;
     setRestoreReport(null);
     setRunningApply(apply);
     try {
-      const res = await api.restoreDbasBackupSaved(
-        filename,
-        apply,
-        isEncrypted ? passphrase : undefined,
-        reattachMode,
-      );
+      const args = [filename, apply, isEncrypted ? passphrase : undefined, reattachMode] as const;
+      // The override argument is sent only when the operator chose it, after
+      // the Dispatcharr backup failed (bead ppx8o).
+      const res = proceedWithoutBackup
+        ? await api.restoreDbasBackupSaved(...args, true)
+        : await api.restoreDbasBackupSaved(...args);
       // Advance the run token HERE, in the same batch as the step flip, not in
       // the handler's synchronous prologue. Bumping it before the await
       // restarted the progress poll while the trigger request was still in
@@ -113,7 +117,11 @@ export function DbasRestoreSavedModal({
       setRestoreRunId(res.run_id || null);
       setStep('restoring');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Restore failed');
+      // Bead ppx8o: the apply was not started because its Dispatcharr backup
+      // failed; offer the explicit way on instead of a bare error.
+      const failure = dispatcharrBackupFailure(err);
+      if (failure) setBackupFailure(failure);
+      else setError(err instanceof Error ? err.message : 'Restore failed');
     } finally {
       setBusy(false);
     }
@@ -219,6 +227,14 @@ export function DbasRestoreSavedModal({
               <span className="material-icons" aria-hidden="true">error</span>
               {error}
             </div>
+          )}
+          {backupFailure && (
+            <DispatcharrBackupFailureNotice
+              failure={backupFailure}
+              proceedLabel="Restore without a Dispatcharr backup"
+              busy={busy}
+              onProceed={() => start(true, true)}
+            />
           )}
 
           {step === 'configure' && (

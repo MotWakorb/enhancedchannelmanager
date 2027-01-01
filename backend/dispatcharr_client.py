@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import hashlib
 import hmac
 import json
@@ -1298,6 +1299,11 @@ class _TimeoutDefault:
 
 
 _CLIENT_TIMEOUT_DEFAULT = _TimeoutDefault()
+
+
+# A backup download streams for as long as the archive takes; only the gaps
+# between chunks are bounded (bead ppx8o).
+_BACKUP_DOWNLOAD_TIMEOUT = httpx.Timeout(connect=10.0, read=120.0, write=30.0, pool=10.0)
 
 
 class DispatcharrClient:
@@ -3599,6 +3605,99 @@ class DispatcharrClient:
         )
         response.raise_for_status()
         return response.json()
+
+    # -------------------------------------------------------------------------
+    # Dispatcharr-native backups (bead ppx8o; Dispatcharr 0.15+)
+    # -------------------------------------------------------------------------
+    #
+    # Shapes recorded live on 0.35.1 (fixtures/dispatcharr_v019_shapes_recorded.json,
+    # section ``backups``). Every route is admin-only on Dispatcharr. ECM never
+    # asks for a download token: ``GET .../download-token/`` answers a fixed
+    # HMAC of the file name with no expiry, a permanent credential for that
+    # file, and the download route accepts ECM's own admin authentication
+    # instead. The ``task_token`` the create route returns (an HMAC granting
+    # unauthenticated status reads) is dropped here and never leaves this method.
+
+    async def list_backups(self) -> list:
+        """``GET /api/backups/``: a bare list of ``{name, size, created}``, newest first."""
+        response = await self._request("GET", "/api/backups/")
+        response.raise_for_status()
+        body = response.json()
+        return body if isinstance(body, list) else []
+
+    async def create_backup(self) -> dict:
+        """``POST /api/backups/create/``: start a backup (async, 202).
+
+        Returns ``{"task_id": <celery id>}`` only. Raises on a non-2xx.
+        """
+        response = await self._request("POST", "/api/backups/create/")
+        response.raise_for_status()
+        body = response.json()
+        task_id = body.get("task_id") if isinstance(body, dict) else None
+        return {"task_id": task_id if isinstance(task_id, str) else None}
+
+    async def get_backup_status(self, task_id: str) -> dict:
+        """``GET /api/backups/status/{task_id}/`` with ECM's own admin auth.
+
+        ``{"state": "completed", "result": {"status", "filename", "size"}}`` when
+        done, ``{"state": "failed", "error": ...}`` on failure, else
+        ``{"state": "pending"}`` (also for an UNKNOWN id: never 404, so callers
+        bound their wait). Raises on a non-2xx.
+        """
+        response = await self._request("GET", f"/api/backups/status/{task_id}/")
+        response.raise_for_status()
+        body = response.json()
+        return body if isinstance(body, dict) else {}
+
+    async def delete_backup(self, filename: str) -> None:
+        """``DELETE /api/backups/{filename}/delete/``. Raises on a non-2xx.
+
+        Internal: ECM's retention calls this for automatic backups ECM itself
+        recorded (``dispatcharr_backups.prune_automatic_backups``) and nothing
+        else. No ECM route or MCP tool deletes a Dispatcharr backup.
+        """
+        response = await self._request("DELETE", f"/api/backups/{filename}/delete/")
+        response.raise_for_status()
+
+    @contextlib.asynccontextmanager
+    async def stream_backup_download(self, filename: str):
+        """Open ``GET /api/backups/{filename}/download/`` as a stream.
+
+        Yields the open ``httpx.Response`` (status not checked: the caller
+        maps a refusal itself). Authenticates with ECM's own admin credential,
+        never a download token. A dedicated short-lived HTTP client carries the
+        download, so a long transfer never holds a slot of the shared pool;
+        it is built by :meth:`_build_http_client`, so the same outbound
+        (SSRF) policy applies. In JWT mode a 401 refreshes the token once
+        before any byte is read. The response and the client are closed when
+        the context exits.
+        """
+        await self._ensure_authenticated()
+        http = self._build_http_client()
+        response = None
+        try:
+            url = f"{self.base_url}/api/backups/{filename}/download/"
+            for attempt in range(2):
+                headers = {"Accept-Encoding": "identity"}
+                if self._uses_api_key:
+                    headers["X-API-Key"] = self.settings.dispatcharr_api_key or self.settings.api_key
+                else:
+                    headers["Authorization"] = f"Bearer {self.access_token}"
+                request = http.build_request(
+                    "GET", url, headers=headers, timeout=_BACKUP_DOWNLOAD_TIMEOUT,
+                )
+                response = await http.send(request, stream=True)
+                if response.status_code == 401 and not self._uses_api_key and attempt == 0:
+                    await response.aclose()
+                    response = None
+                    await self._refresh_access_token()
+                    continue
+                break
+            yield response
+        finally:
+            if response is not None:
+                await response.aclose()
+            await http.aclose()
 
     async def get_system_events(
         self,

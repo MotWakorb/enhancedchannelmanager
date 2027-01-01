@@ -38,6 +38,7 @@ import {
   type ReconcileResult,
 } from '../utils/channelNumberConcurrency';
 import * as api from '../services/api';
+import { dispatcharrBackupFailure } from '../utils/dispatcharrBackupFailure';
 import { createSnapshot } from '../utils/channelSnapshot';
 import { generateId } from '../utils/idGenerator';
 import { logger } from '../utils/logger';
@@ -2528,6 +2529,22 @@ export function useEditMode({
         op.type !== 'createChannel'
         && !isTempChannelStreamOp(op)
       );
+      // Bead ppx8o: the backend takes a Dispatcharr backup before a commit
+      // touching 50 or more channels. Apply All splits into several requests,
+      // so each carries the whole session's channel count (the backend takes
+      // one backup per X-ECM-Batch-Id), and the explicit override when the
+      // operator chose to go ahead without a backup.
+      const sessionChannels = new Set<number>();
+      for (const op of bulkOperations) {
+        if (typeof op.channelId === 'number' && op.channelId >= 0) sessionChannels.add(op.channelId);
+        if (Array.isArray(op.channelIds)) {
+          for (const id of op.channelIds) if (typeof id === 'number' && id >= 0) sessionChannels.add(id);
+        }
+      }
+      const backupScope = {
+        sessionChannelCount: sessionChannels.size + channelCreateOps.length,
+        ...(options?.proceedWithoutDispatcharrBackup && { proceedWithoutDispatcharrBackup: true }),
+      };
       const trackSettled = channelCreateOps.length > 0 || continued !== undefined;
       const retired = new Set<string>();
       const submittedIds = new Set(consolidatedOps.map(op => op.id));
@@ -2739,6 +2756,7 @@ export function useEditMode({
           continueOnError: options?.continueOnError,
           consolidate: true,
           ...recoveryScope,
+          ...backupScope,
           ...(trackSettled && { returnSettledOperationIndexes: true }),
         }, commitBatchId);
 
@@ -2936,6 +2954,7 @@ export function useEditMode({
           continueOnError: options?.continueOnError,
           consolidate: true,
           ...recoveryScope,
+          ...backupScope,
           ...((trackSettled || multiBatch) && { returnSettledOperationIndexes: true }),
         }, commitBatchId);
         for (const [channel, number] of Object.entries(batchResponse.settledChannelNumbers ?? {})) {
@@ -3120,6 +3139,16 @@ export function useEditMode({
       logger.error('Commit failed:', err);
       result.success = false;
       const error = err instanceof Error ? err.message : 'Unknown error';
+      // Bead ppx8o: the backend refused before changing anything because the
+      // Dispatcharr backup it takes first failed. Everything stays staged.
+      const backupFailure = dispatcharrBackupFailure(err);
+      if (backupFailure && tempIdMap.size === 0 && !continued && result.operationsApplied === 0) {
+        result.keepEditing = true;
+        result.dispatcharrBackupFailure = { message: backupFailure.message, reason: backupFailure.reason };
+        result.errors.push({ operationId: 'dispatcharr-backup-failed', error: backupFailure.message });
+        onError?.(backupFailure.message);
+        return result;
+      }
       if (tempIdMap.size > 0 || continued) {
         result.keepEditing = true;
         result.outcomeUnknown = true;

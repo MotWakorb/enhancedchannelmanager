@@ -903,6 +903,20 @@ class DbasRestoreTask(TaskScheduler):
              "%d streams would be restored without a playable URL "
              "(they carried the provider's credentials)"),
         ),
+        # Bead …-mkhk1. A custom stream the restore left off its channel rather
+        # than swap it for a provider stream that merely shares part of its
+        # name. The report notes name each channel and stream.
+        (
+            "custom_streams_unrestored",
+            ("%d custom stream not restored (no custom stream here matched it; "
+             "add it to its channel again)",
+             "%d custom streams not restored (no custom stream here matched "
+             "them; add them to their channels again)"),
+            ("%d custom stream would not be restored (no custom stream here "
+             "matches it)",
+             "%d custom streams would not be restored (no custom stream here "
+             "matches them)"),
+        ),
         (
             "profile_membership_drift",
             "%d profile membership(s) corrected",

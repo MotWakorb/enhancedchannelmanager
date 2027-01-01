@@ -107,6 +107,11 @@ from database import (
     UnsupportedUpgradePath,
     volume_free_bytes,
 )
+from dispatcharr_backups import (
+    TRIGGER_DBAS_RESTORE,
+    describe_outcome as describe_backup_outcome,
+    ensure_backup_before,
+)
 from dispatcharr_client import get_client, reset_client, upstream_error_detail
 from log_utils import (
     redact_exception,
@@ -187,7 +192,7 @@ LEGACY_RESTORE_DIRS = ["uploads/logos", "tls", "m3u_uploads"]
 # scripts/check_version_consistency.py that used to fail the PR on divergence
 # were removed. Do NOT rename it, change its shape, or repurpose it. It is an INFORMATIONAL human-readable string ("which
 # ECM build produced this artifact") — it is NOT a compatibility gate.
-APP_VERSION = "0.19.0-0006"
+APP_VERSION = "0.19.0-0007"
 
 # DBAS backup-artifact schema version (ADR-008 D1 / ADR-012 D1). This is a
 # DEDICATED, MONOTONIC INTEGER that is DISTINCT from the human-readable
@@ -597,6 +602,13 @@ _STANDARD_ARTIFACT_EXCLUDED: dict[str, str] = {
         "evidence column is an unbounded blob and the rows are keyed by "
         "actor_token_id; losing them re-surfaces a suppressed stream in the "
         "review queue, which is recoverable rather than destructive."
+    ),
+    # bead ppx8o.
+    "dispatcharr_backup_records": (
+        "Install-local record of the Dispatcharr-native backups this ECM took "
+        "(task ids, file names on one Dispatcharr's disk). Restored onto another "
+        "install it would let that install's retention prune files it never "
+        "made, so it never travels."
     ),
 }
 
@@ -7459,6 +7471,13 @@ async def restore_dbas_artifact(
             "an absent value from an older client, resolves to 'preserve'."
         ),
     ),
+    proceed_without_dispatcharr_backup: bool = Query(
+        default=False,
+        description=(
+            "Bead ppx8o: an apply first takes a Dispatcharr backup and refuses "
+            "(409) when it cannot. True starts the apply without one (journaled)."
+        ),
+    ),
     _admin=RequireHumanAdminIfEnabled,
 ):
     """Trigger an async DBAS artifact restore. Human-admin only.
@@ -7532,6 +7551,39 @@ async def restore_dbas_artifact(
     passphrase = upload.fields.get("passphrase")
     logger.info("[BACKUP] DBAS restore upload received, filename=%s", upload.filename)
 
+    # Bead ppx8o: an apply rewrites Dispatcharr, so it starts only after a
+    # Dispatcharr backup completes (or the caller chose to proceed without).
+    # A restore already running would make the engine refuse this one only
+    # after the backup, leaving an extra backup behind (Dispatcharr keeps 3),
+    # so that refusal comes first. Same text as the engine's ALREADY_RUNNING.
+    dispatcharr_backup = None
+    if confirm_apply:
+        try:
+            from task_engine import get_engine
+
+            active_tasks = get_engine().get_status().get("active_tasks", ())
+        except Exception as exc:
+            lease.cleanup()
+            logger.error(
+                "[BACKUP] Failed to query task engine for DBAS restore: %s",
+                redact_exception(exc),
+            )
+            raise HTTPException(status_code=500, detail="Failed to start restore")
+        if DBAS_RESTORE_TASK_ID in active_tasks:
+            lease.cleanup()
+            logger.warning("[BACKUP] Refusing DBAS restore: a DBAS restore is already running")
+            raise HTTPException(status_code=409, detail="Task is already running")
+        try:
+            dispatcharr_backup = await ensure_backup_before(
+                "The DBAS restore",
+                trigger=TRIGGER_DBAS_RESTORE,
+                proceed_without_backup=proceed_without_dispatcharr_backup,
+                override="proceed_without_dispatcharr_backup",
+            )
+        except BaseException:
+            lease.cleanup()
+            raise
+
     # Configure + kick the restore task. The task owns temp-artifact teardown
     # (cleanup_artifact=True) so the file never outlives the run.
     parameters = {
@@ -7575,6 +7627,7 @@ async def restore_dbas_artifact(
         "run_id": run_id,
         "is_dry_run": not confirm_apply,
         "channel_reattach_mode": reattach_mode.value,
+        "dispatcharr_backup": describe_backup_outcome(dispatcharr_backup),
     }
 
 
@@ -7820,6 +7873,11 @@ def _safe_embedded_stream(stream: dict) -> dict:
     # only when Dispatcharr reported it (0.32+).
     if "is_radio" in stream:
         out["is_radio"] = bool(stream.get("is_radio"))
+    # Bead mkhk1: whether the stream was a custom stream. Not a credential. A
+    # restore pairs a custom stream only with a custom stream, because a name
+    # match onto a provider stream would play a different feed.
+    if "is_custom" in stream:
+        out["is_custom"] = bool(stream.get("is_custom"))
     return out
 
 
@@ -9098,6 +9156,13 @@ async def _restore_section(data: dict, section_key: str) -> dict:
     if section_key in _DISPATCHARR_RESTORERS:
         dispatcharr_data = data.get("dispatcharr", {})
         items = dispatcharr_data.get(section_key, [])
+        if section_key == "channel_profiles":
+            # Bead gdjeu: a profile's saved channel ids are mapped onto this
+            # install's channels through the export's own channels section.
+            channels = dispatcharr_data.get("channels")
+            return await _restore_channel_profiles(
+                items, archived_channels=channels if isinstance(channels, list) else None,
+            )
         return await _DISPATCHARR_RESTORERS[section_key](items)
 
     raise ValueError("No restore handler for section: %s" % section_key)
@@ -9805,26 +9870,21 @@ async def _restore_channel_groups(items: list) -> dict:
     return {"warnings": warnings}
 
 
-async def _restore_channel_profiles(items: list) -> dict:
-    """Delete all channel profiles and recreate from YAML via Dispatcharr API."""
+async def _restore_channel_profiles(items: list, archived_channels: Optional[list] = None) -> dict:
+    """Delete all channel profiles and recreate them, with their saved channels.
+
+    Bead gdjeu: Dispatcharr's profile create ignores the saved ``channels`` list
+    and enables every channel, so the selection is applied after the create;
+    ``archived_channels`` (the YAML's channels section) maps the saved ids onto
+    this install's channels. See :mod:`channel_profile_restore`.
+    """
     client = get_client()
     if not client:
         return {"warnings": ["Dispatcharr not connected — skipped channel profiles restore"]}
-    warnings = []
-    existing = await client.get_channel_profiles() or []
-    for prof in existing:
-        try:
-            await client.delete_channel_profile(prof["id"])
-        except Exception as e:
-            warnings.append("Failed to delete channel profile %s: %s" % (
-                prof.get("name"), _restore_warning_reason("delete channel profile", e)))
-    for item in items:
-        create_data = {k: v for k, v in item.items() if k not in ("id",)}
-        try:
-            await client.create_channel_profile(create_data)
-        except Exception as e:
-            warnings.append("Failed to create channel profile %s: %s" % (
-                item.get("name"), _restore_warning_reason("create channel profile", e)))
+    from channel_profile_restore import recreate_channel_profiles
+    warnings = await recreate_channel_profiles(
+        client, items, archived_channels, _restore_warning_reason,
+    )
     return {"warnings": warnings}
 
 
@@ -10113,6 +10173,9 @@ class RestoreDbasSavedRequest(BaseModel):
     # to the restore task (which excludes it from get_config) and is NEVER logged
     # or echoed back in the response by this endpoint.
     passphrase: Optional[str] = None
+    # Bead ppx8o: an apply takes a Dispatcharr backup first. True starts the
+    # apply without one after a failed backup (journaled).
+    proceed_without_dispatcharr_backup: bool = False
 
 
 # Serializes saved-restore snapshot copies (each up to the size cap) within one
@@ -10309,6 +10372,20 @@ async def restore_dbas_saved(
             )
         await _SAVED_RESTORE_SNAPSHOT_LOCK.acquire()
         try:
+            # Bead ppx8o: an apply rewrites Dispatcharr, so it starts only after
+            # a Dispatcharr backup completes (or the caller chose to proceed
+            # without). Taken only here, after every refusal above, so a
+            # refused restore leaves no extra backup behind: Dispatcharr keeps
+            # 3 and an extra one would push an older one out. Holding the lock
+            # meanwhile keeps a second saved restore refused, not backed up.
+            dispatcharr_backup = None
+            if req.confirm_apply:
+                dispatcharr_backup = await ensure_backup_before(
+                    "The DBAS restore",
+                    trigger=TRIGGER_DBAS_RESTORE,
+                    proceed_without_backup=req.proceed_without_dispatcharr_backup,
+                    override="proceed_without_dispatcharr_backup",
+                )
             try:
                 snapshot = PrivateRestoreSnapshot(_DBAS_RESTORE_TMP_DIR)
             except OSError as exc:
@@ -10378,6 +10455,7 @@ async def restore_dbas_saved(
         "run_id": run_id,
         "is_dry_run": not req.confirm_apply,
         "channel_reattach_mode": reattach_mode.value,
+        "dispatcharr_backup": describe_backup_outcome(dispatcharr_backup),
     }
 
 

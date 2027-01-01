@@ -786,6 +786,15 @@ _M3U_STREAM_IDENTITY_AND_ACCOUNT_INFO = {
     ("POST", "/api/m3u/accounts/{account_id}/profiles/{profile_id}/refresh-account-info"),
 }
 
+# bead ppx8o: Dispatcharr's own backups. Admin-only; MCP may list them, ask
+# Dispatcharr to take one and follow its status (list_dispatcharr_backups,
+# create_dispatcharr_backup). Downloading is refused below.
+_DISPATCHARR_NATIVE_BACKUP = {
+    ("GET", "/api/dispatcharr-backups"),
+    ("POST", "/api/dispatcharr-backups"),
+    ("GET", "/api/dispatcharr-backups/status/{task_id}"),
+}
+
 MCP_ADMITTED: frozenset = frozenset(
     _CHANNEL_AUTOMATION
     | _LIVE_STREAM_CONTROL
@@ -793,6 +802,7 @@ MCP_ADMITTED: frozenset = frozenset(
     | _CHANNEL_GROUP_ORDER
     | _STREAM_RADIO_FLAG
     | _M3U_STREAM_IDENTITY_AND_ACCOUNT_INFO
+    | _DISPATCHARR_NATIVE_BACKUP
     | _EVENT_SYNC_CONFIGURATION
     | _INSTALL_WIDE_WRITES
     | _INSTALL_WIDE_WRITES_5K016
@@ -992,6 +1002,14 @@ _TLS_MATERIAL_LIFECYCLE = {
     ("DELETE", "/api/tls/certificate"),
 }
 
+# bead ppx8o: downloading a Dispatcharr backup. The archive is a full
+# Dispatcharr database dump, provider credentials included, so it is a human
+# administrator's action only. Its own dependency,
+# RequireHumanAdminForDispatcharrBackupDownload, names the download.
+_DISPATCHARR_BACKUP_ARCHIVE = {
+    ("GET", "/api/dispatcharr-backups/{filename}/download"),
+}
+
 MCP_DENIED: frozenset = frozenset(
     _WHOLESALE_CONFIG_WRITE
     | _OUTBOUND_CREDENTIAL_TEST
@@ -1001,6 +1019,7 @@ MCP_DENIED: frozenset = frozenset(
     | _NOTIFICATION_CREDENTIAL
     | _DESTRUCTIVE_DATA_RESET
     | _OPERATOR_DECISIONS
+    | _DISPATCHARR_BACKUP_ARCHIVE
 )
 
 

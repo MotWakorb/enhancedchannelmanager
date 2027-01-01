@@ -719,6 +719,9 @@ def test_only_the_decided_gates_enforce_when_auth_is_disabled():
 # wired to eleven of its twelve routes, which is the partial-coverage shape
 # bead 2u4e0 was filed to remove.
 ENFORCED_WHEN_AUTH_DISABLED_ROUTES = {
+    # ppx8o: downloading a Dispatcharr backup hands over every credential
+    # Dispatcharr stores, in clear.
+    ("GET", "/api/dispatcharr-backups/{filename}/download"),
     # jy006 — the service-credential primitive.
     ("POST", "/api/settings/mcp-api-key"),
     ("DELETE", "/api/settings/mcp-api-key"),

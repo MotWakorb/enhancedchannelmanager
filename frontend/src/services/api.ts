@@ -493,6 +493,17 @@ export interface BulkCommitRequest {
   profileRecoveryOperator?: string;
   profileRecoveryDestination?: string;
   returnSettledOperationIndexes?: boolean;
+  /**
+   * Bead ppx8o. A commit touching 50 or more channels first takes a
+   * Dispatcharr backup; after it failed, true goes ahead without one.
+   */
+  proceedWithoutDispatcharrBackup?: boolean;
+  /**
+   * Channels the whole Apply All touches. Sent on every request of one Apply
+   * All, so the first request takes the backup for the session. Can only raise
+   * the server's own count for a request.
+   */
+  sessionChannelCount?: number;
 }
 
 export interface ValidationIssue {
@@ -5232,6 +5243,16 @@ export interface RestoreReport {
    * drill-down is each category's `skip_details`.
    */
   entities_blocked_by_dependency?: number;
+  /**
+   * Archived custom streams left off their channel (bead mkhk1): no custom
+   * stream on the destination matched them, and a backup holds no stream
+   * addresses to recreate them from. Counted even when the channel keeps other
+   * streams and plays. An apply with any is `completed_with_failures`; read
+   * `outcome`, not this.
+   */
+  custom_streams_unrestored?: number;
+  /** Which channel lost which custom stream (names only, never an address). */
+  custom_stream_unrestored_details?: CustomStreamUnrestoredDetail[];
   /** Which channels restored with no EPG link, and the tvg_id that missed. */
   epg_link_miss_details?: EpgLinkMissDetail[];
   /** Channels moved from a guide entry in the wrong EPG source to their own. */
@@ -5431,6 +5452,12 @@ export interface StreamUrlRedactionDetail {
  * The link is re-derived from the archived `tvg_id` — an EPG row's numeric id is
  * instance-local and cannot round-trip.
  */
+/** One custom stream a restore left off its channel (bead mkhk1). */
+export interface CustomStreamUnrestoredDetail {
+  channel: string;
+  stream: string;
+}
+
 export interface EpgLinkMissDetail {
   channel_id?: number | null;
   name: string;
@@ -5638,6 +5665,8 @@ export interface DbasRestoreStartResult {
   task_id: string;
   /** True when the run is a counts-only dry-run (default; apply requires confirm). */
   is_dry_run: boolean;
+  /** Bead ppx8o: the Dispatcharr backup an apply took first (null for a dry run). */
+  dispatcharr_backup?: DispatcharrBackupOutcome | null;
 }
 
 /**
@@ -5658,7 +5687,8 @@ export async function startDbasRestore(
   file: File,
   confirmApply = false,
   passphrase?: string,
-  channelReattachMode: ChannelReattachMode = 'preserve'
+  channelReattachMode: ChannelReattachMode = 'preserve',
+  proceedWithoutDispatcharrBackup = false,
 ): Promise<DbasRestoreStartResult> {
   const formData = new FormData();
   formData.append('file', file);
@@ -5667,6 +5697,7 @@ export async function startDbasRestore(
   const query = buildQuery({
     confirm_apply: confirmApply,
     channel_reattach_mode: channelReattachMode,
+    ...(proceedWithoutDispatcharrBackup ? { proceed_without_dispatcharr_backup: true } : {}),
   });
   const response = await fetch(`${API_BASE}/backup/restore-dbas${query}`, {
     method: 'POST',
@@ -5676,6 +5707,11 @@ export async function startDbasRestore(
 
   if (!response.ok) {
     const error = await response.json().catch(() => ({ detail: 'Restore failed' }));
+    // Bead ppx8o: a failed Dispatcharr backup answers an object detail the
+    // caller offers "restore without a backup" for.
+    if (error?.detail && typeof error.detail === 'object' && typeof error.detail.message === 'string') {
+      throw new HttpError(error.detail.message, response.status, error.detail);
+    }
     throw new Error(error.detail || 'Restore failed');
   }
 
@@ -5713,6 +5749,7 @@ export async function restoreDbasBackupSaved(
   confirmApply = false,
   passphrase?: string,
   channelReattachMode: ChannelReattachMode = 'preserve',
+  proceedWithoutDispatcharrBackup = false,
 ): Promise<DbasRestoreStartResult> {
   return fetchJson(`${API_BASE}/backup/restore-dbas-saved`, {
     method: 'POST',
@@ -5721,9 +5758,78 @@ export async function restoreDbasBackupSaved(
       confirm_apply: confirmApply,
       channel_reattach_mode: channelReattachMode,
       ...(passphrase ? { passphrase } : {}),
+      ...(proceedWithoutDispatcharrBackup ? { proceed_without_dispatcharr_backup: true } : {}),
     }),
   });
 }
+
+// ── Dispatcharr-native backups (bead ppx8o) ─────────────────────────
+
+export {
+  DISPATCHARR_BACKUP_FAILED_CODE,
+  dispatcharrBackupFailure,
+  type DispatcharrBackupFailure,
+} from '../utils/dispatcharrBackupFailure';
+
+/** What a guarded operation reports about the backup it took first. */
+export interface DispatcharrBackupOutcome {
+  status: 'taken' | 'skipped' | 'covered';
+  filename?: string | null;
+  size_bytes?: number | null;
+  covered_by?: string | null;
+}
+
+export interface FeatureSupport {
+  supported: boolean;
+  reason: string | null;
+  dispatcharr_version: string | null;
+  min_dispatcharr_version: string;
+}
+
+export interface DispatcharrBackup {
+  name: string;
+  size: number | null;
+  created: string | null;
+  /** Set when ECM took this backup; only `automatic` ones are ever pruned by ECM. */
+  taken_by_ecm: { kind: 'automatic' | 'manual'; trigger: 'dbas_restore' | 'bulk_channel_edit' | 'manual' } | null;
+}
+
+export interface DispatcharrBackupList {
+  support: FeatureSupport;
+  settings?: { automatic_retention: number; bulk_channel_threshold: number; wait_seconds: number };
+  backups: DispatcharrBackup[];
+}
+
+export interface DispatcharrBackupStatus {
+  task_id: string;
+  state: 'pending' | 'completed' | 'failed';
+  filename: string | null;
+  size_bytes: number | null;
+  reason: string | null;
+}
+
+export async function listDispatcharrBackups(): Promise<DispatcharrBackupList> {
+  return fetchJson(`${API_BASE}/dispatcharr-backups`);
+}
+
+/** Ask Dispatcharr to take a backup now; follow it with getDispatcharrBackupStatus. */
+export async function createDispatcharrBackup(): Promise<{ task_id: string; status: 'pending' }> {
+  return fetchJson(`${API_BASE}/dispatcharr-backups`, { method: 'POST' });
+}
+
+export async function getDispatcharrBackupStatus(taskId: string): Promise<DispatcharrBackupStatus> {
+  return fetchJson(`${API_BASE}/dispatcharr-backups/status/${encodeURIComponent(taskId)}`);
+}
+
+/**
+ * ECM's download proxy for one archive. No Dispatcharr token is ever
+ * involved. The browser navigates to it directly: a pre-flight check would
+ * start a second full-archive stream from Dispatcharr just to read headers.
+ */
+export function getDispatcharrBackupDownloadUrl(filename: string): string {
+  return `${API_BASE}/dispatcharr-backups/${encodeURIComponent(filename)}/download`;
+}
+
 
 // ── Alert Methods API ───────────────────────────────────────────────
 

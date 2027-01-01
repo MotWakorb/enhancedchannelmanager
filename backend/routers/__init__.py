@@ -41,6 +41,8 @@ from routers.event_sync_aliases import router as event_sync_aliases_router
 from routers import event_sync_aliases as _event_sync_aliases
 # bead r8wd3 — appended at the END to keep the integration merge mechanical.
 from routers.stream_warning_exclusions import router as stream_warning_exclusions_router
+# bead ppx8o — appended at the END to keep the integration merge mechanical.
+from routers.dispatcharr_backups import router as dispatcharr_backups_router
 
 all_routers = [
     tasks_router,
@@ -74,6 +76,7 @@ all_routers = [
     emby_router,
     event_sync_aliases_router,
     stream_warning_exclusions_router,
+    dispatcharr_backups_router,
 ]
 
 # Routers whose every route is admin-only (bead suwcv). ``main`` mounts each

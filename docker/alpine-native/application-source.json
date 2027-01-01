@@ -554,6 +554,12 @@
     },
     {
       "executable": false,
+      "path": "backend/alembic/versions/20261231_1200_0071_dispatcharr_backup_records.py",
+      "sha256": "582c2c5d17cc235988d49835fb412cb5ff15e79ed22b369937a1b3bd67e5e25f",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "backend/alert_methods.py",
       "sha256": "e274db679e2eb1a64a8a5ddaa84231bfb35cd53813a667d8aec67f774a2c7f6b",
       "type": "file"
@@ -621,7 +627,7 @@
     {
       "executable": false,
       "path": "backend/auth/mcp_capabilities.py",
-      "sha256": "4016dfc894dd24f46723c25a6237c02111f8ccd714d37bf496e02c93b5de8ba2",
+      "sha256": "5486d2b22945bbf9a43614bfa33b51729f82ea2d869f1e77f16fc25f9aec52cd",
       "type": "file"
     },
     {
@@ -772,6 +778,12 @@
       "executable": false,
       "path": "backend/channel_pipeline_sort.py",
       "sha256": "d0237d5310d5fd9078bf3a8333cb2cf172dadf52233c2eaf1ad3912ff5c00509",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "backend/channel_profile_restore.py",
+      "sha256": "4362fbb5db4c2decc5ab3dd653d2f80ce9850405363b7548c4b8d7c28fc0aead",
       "type": "file"
     },
     {
@@ -990,7 +1002,7 @@
     {
       "executable": false,
       "path": "backend/dbas/importers/channels.py",
-      "sha256": "b9ef98dba90d19a6efa8e016fee25fa210088a57e061103407487a155d9ddd58",
+      "sha256": "996ca6156eeea69b58a84be8dcce7255c13027cc0c7263725507d848dcf0084c",
       "type": "file"
     },
     {
@@ -1044,7 +1056,7 @@
     {
       "executable": false,
       "path": "backend/dbas/placeholder_rebind.py",
-      "sha256": "c18f5679867deb8bac89a47601590119bdb4fbf622e502e9e1d15692d9439344",
+      "sha256": "138206a3b0de7d81dd62fc26a65e4bc1abfeb7109ef1d4c9012586bbc288b533",
       "type": "file"
     },
     {
@@ -1062,13 +1074,13 @@
     {
       "executable": false,
       "path": "backend/dbas/restore_contracts.py",
-      "sha256": "6da1fbbc31b770b488114b2ca64779833a2a4e88e72bdd5ebc2bddeed2659621",
+      "sha256": "ef561d040a7c7e1cd9b83e3b969388e4b1bbf1c3b5cb320a6d75068dde8bc68b",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/dbas/restore_orchestrator.py",
-      "sha256": "aff514b9ad8bc86b94fc409a8db4a325540180ddd71bed3f36679342e8180e7d",
+      "sha256": "ea74fc8e9f94e5b1ffcea79da55517ca21b2ab19077f3049ac7a4db78d71a140",
       "type": "file"
     },
     {
@@ -1080,7 +1092,7 @@
     {
       "executable": false,
       "path": "backend/dbas/stream_matcher.py",
-      "sha256": "cf1f79fd23f07891ec2c3aa9c41f2fc6a2e1844646e41f6968ae207d82bb8b15",
+      "sha256": "6cdcdaf64cfefe80d8c5b8c8963dfb7dbd711f070d08a5c449576ab4cd8b64fd",
       "type": "file"
     },
     {
@@ -1091,14 +1103,20 @@
     },
     {
       "executable": false,
+      "path": "backend/dispatcharr_backups.py",
+      "sha256": "da28d08ac437973ed5f8f0cc37296efeaf4c717918765314db67df39a568d6f4",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "backend/dispatcharr_client.py",
-      "sha256": "fa51e20575237b4d3db97ab6bad56adbfcd838c9749a0798e4822e21c6f3b2f5",
+      "sha256": "25a9b93dd39552babdd2f32e26f90b505c3be44104e38c90050968e0ab095a4e",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/dispatcharr_feature_gates.py",
-      "sha256": "9f9e5d65cddf635a2fdc1fcec0780c8a7187f2b1079ab3103e1022ad08671484",
+      "sha256": "252e48a8a1bbdd00e1d51fbd419d37bc2fe39ac823cd5ea25379a2dbf167a05a",
       "type": "file"
     },
     {
@@ -1224,7 +1242,7 @@
     {
       "executable": false,
       "path": "backend/m3u_locked_account.py",
-      "sha256": "ed83430565268860f199ebc60c9da2bcc0423f7bda1d02cc8388e485a8d7c44b",
+      "sha256": "dba5e668b690236eb857b7f0e8d15ae48ea726bb94cb11df475c90f778410eab",
       "type": "file"
     },
     {
@@ -1236,7 +1254,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "ce7833bb0ab4575f12bb5dd3aa437f34a8d5418132c6ea5f54127a7569538e27",
+      "sha256": "bb9a07a0a33b34053e43cb82e6ba3aec2d126e8ea9b9b1f247e112beb830e486",
       "type": "file"
     },
     {
@@ -1260,7 +1278,7 @@
     {
       "executable": false,
       "path": "backend/models.py",
-      "sha256": "c579702ac2c19117bad7294db10bbf16820d1d0be779880486a9a19cad60ec48",
+      "sha256": "3f1feb082cd472e716f8a558de8921cf5760ee5ade1c9cd4031fbe046b93b283",
       "type": "file"
     },
     {
@@ -1344,7 +1362,7 @@
     {
       "executable": false,
       "path": "backend/pytest.ini",
-      "sha256": "c82dfdf4cc8b31e766615ac10f53fe4b59d11bad27aaaf44905b0333990ec484",
+      "sha256": "c7f642948c7cd914801e9bb85d183abadf5f159160b1e904bffca4810c2fb95d",
       "type": "file"
     },
     {
@@ -1398,7 +1416,7 @@
     {
       "executable": false,
       "path": "backend/routers/__init__.py",
-      "sha256": "55fe31056c75a6e943a3e0bd86e4f8378fbfe8031a68b2c1970d578e4f87f567",
+      "sha256": "07664b84dd2be7771d92d05da06f0174b1c135de7a5abda119347b08778d8763",
       "type": "file"
     },
     {
@@ -1410,7 +1428,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "793ad01e025880a91e66cd61e888409d8d6c5f07b37897e52566b87168e6a83f",
+      "sha256": "072ae41b3588e105097413479b96ef0ec58b99158aa4dbab34454bedf72ffc7d",
       "type": "file"
     },
     {
@@ -1434,7 +1452,7 @@
     {
       "executable": false,
       "path": "backend/routers/channels.py",
-      "sha256": "a8230ee238bd8aedaae6613d678f02b7d1e01e3883981f4d1ebab03f01f7b86e",
+      "sha256": "9f092dfda2183268bd839de3ecececd96596bd8618f2b05eab2bc2ed92fa4c4a",
       "type": "file"
     },
     {
@@ -1447,6 +1465,12 @@
       "executable": false,
       "path": "backend/routers/cloud_targets.py",
       "sha256": "5bb6c37aba1d4e024f18bf001a705b7dcf11995ebd320abf81301cbcdee4c7de",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "backend/routers/dispatcharr_backups.py",
+      "sha256": "7c1cda58516a063ec75b539e59a0ade9d82834875f5e5d92aae38d1b0e51c4cd",
       "type": "file"
     },
     {
@@ -1944,7 +1968,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_restore.py",
-      "sha256": "ac922a619e55a6a191a8766c7a4982ffd97a5703a5f1cf1f4e6acf0e1735c0c2",
+      "sha256": "ece30f37692ba4cd3313440c2da9df6fde5ae2771c4340e85a7aa60b03c56112",
       "type": "file"
     },
     {
@@ -2196,7 +2220,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "11909b04c22f1f0a3a1be9cfe086b8b813f58d4d4304eb12d5dec9969696abaa",
+      "sha256": "747ee8c29c09402945cd9b410ccb8b60ffa08359045b6495e79b67ab79d27799",
       "type": "file"
     },
     {
@@ -2304,7 +2328,7 @@
     {
       "executable": false,
       "path": "frontend/src/App.tsx",
-      "sha256": "9484af34676552abb332dcc765ad3bcdd81e0a60722a27f3230a1722c6cd8292",
+      "sha256": "e3665810f75d9f8659eb1b321fb87afb3d66059bf8dc4396428dfe67b5383f20",
       "type": "file"
     },
     {
@@ -2772,13 +2796,19 @@
     {
       "executable": false,
       "path": "frontend/src/components/DbasRestoreModal.tsx",
-      "sha256": "72a930a36db01f5b421b550437ccd571927c86921149dd16f882eb1552ff5662",
+      "sha256": "bf89333652685173502e70c18298100903e67b8eafed3b81a18aa2b8da4f7fc5",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/DbasRestoreRerun.test.tsx",
       "sha256": "688a052e857b6d939c8ab8a1a32d2e36786e7736e56c718630b6d0fc4fe1c389",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/components/DbasRestoreSavedModal.dispatcharrBackup.test.tsx",
+      "sha256": "84079f53826d68561dafe9aec348f395b70323bac4ae2e6a8f36be70f4fb705e",
       "type": "file"
     },
     {
@@ -2790,7 +2820,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/DbasRestoreSavedModal.tsx",
-      "sha256": "1714ad3d954c05ec8ffe1cc18ffd35ab87631998277b3dda060be50edae85768",
+      "sha256": "469b2984b9d6d2b6af6496c9a620398aa9b4b8189d4251093808e2205585ec4e",
       "type": "file"
     },
     {
@@ -2827,6 +2857,12 @@
       "executable": false,
       "path": "frontend/src/components/DenseToolbar.tsx",
       "sha256": "3a67b7b97f76d7f17d3126b6e349b1e34666d38cc5e831441f192f5a2085f0cc",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/components/DispatcharrBackupFailureNotice.tsx",
+      "sha256": "3a7c540a8e80eb2a9373cff052ec1828fdce941d5781b84d9b71786cf56f079d",
       "type": "file"
     },
     {
@@ -2969,6 +3005,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/EditModeExitDialog.dispatcharrBackup.test.tsx",
+      "sha256": "d47841bf5d96470f1b43f083dda4c902f01f8d0c18071dc9d62dd52c8ebf7225",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/EditModeExitDialog.test.tsx",
       "sha256": "3595caaf09de68f5f34ab20afa5e1f2e4999ecb7ac3ddc899bd69fc71d6a2189",
       "type": "file"
@@ -2976,7 +3018,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/EditModeExitDialog.tsx",
-      "sha256": "730ac5d00118de2bb814005ebb67a71cd9378941ebf144021b9b1a74bb4aed17",
+      "sha256": "ae6e12b95cc42fe0b079b2dd30d43a668b3d4e672373f69b59eb0784cd9ba3e1",
       "type": "file"
     },
     {
@@ -4896,7 +4938,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/BackupRestoreSection.css",
-      "sha256": "f06894b56ccaee75c92e104678dd4692aaca3330bea80066a1d4259985ada178",
+      "sha256": "c915c63fb08ac593ae997f3f2d67513d28866d10720ead74ecd50630e384f2c7",
       "type": "file"
     },
     {
@@ -4914,7 +4956,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/BackupRestoreSection.tsx",
-      "sha256": "9c28e2115d86e857bdc385c3e6ceaa3cdf7c2e0c046910470a7c6d834b599590",
+      "sha256": "27e2596e8af0c74b15c79530fa13e151ca67e8c0c6ae700539572e24b78072d1",
       "type": "file"
     },
     {
@@ -5029,6 +5071,18 @@
       "executable": false,
       "path": "frontend/src/components/settings/DigestPatternList.tsx",
       "sha256": "129bbc5a0dd1774a39f422237042db9e307ad9ea16445e6013ff711fbe4d564d",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/components/settings/DispatcharrBackupsCard.test.tsx",
+      "sha256": "92bce99385b9aa71583425240cd77577e088b4304798b9495ef9862e7c000b65",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/components/settings/DispatcharrBackupsCard.tsx",
+      "sha256": "41230b20c2d937f0de4844f8b5e10862f4bf1a71d8a8b662c87e305ab64c0640",
       "type": "file"
     },
     {
@@ -5322,7 +5376,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/mcpToolCategories.ts",
-      "sha256": "bacea02b1f6e9721e250e9649bd3ca24d1a4e6000512aef27d5f3d02cf34a802",
+      "sha256": "9197719b4e109ff368e7dbaa40542ccdebe4d495e419a198a2514c5341cb8998",
       "type": "file"
     },
     {
@@ -5472,7 +5526,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/JournalTab.tsx",
-      "sha256": "4732847e09995923fea5f9cdb2844324f54b18c87131a135e449aa72589fd8a7",
+      "sha256": "bb05dbcd5722253a8b928b0586a58902ab09a476d4724f1012ecd848bed7a8a1",
       "type": "file"
     },
     {
@@ -6006,7 +6060,7 @@
     {
       "executable": false,
       "path": "frontend/src/devHarness/apiStub.ts",
-      "sha256": "e8e97da3245531c2aae396530cc6a49a9010ab8193ddda3e2313397b887e1afe",
+      "sha256": "c620e320589b5b01103fbf6ef162814a91e1dce90af33f5d04be1328c53f20bd",
       "type": "file"
     },
     {
@@ -6203,6 +6257,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/hooks/useEditMode.dispatcharrBackup.test.ts",
+      "sha256": "e76edc9d2f9ccb0ff542c79493d7e7541665f936065af63bbc7ba1a8b23a863e",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/hooks/useEditMode.groupDeletePreflight.test.ts",
       "sha256": "921d35d782d65affe2088b4a5e486bfe2c09ae5a1d4167bcfee6c9f33ec339c3",
       "type": "file"
@@ -6252,7 +6312,7 @@
     {
       "executable": false,
       "path": "frontend/src/hooks/useEditMode.ts",
-      "sha256": "755ae6acce169c6ee3ddafe8ccd70d0b732e27541562eb052c042419b731c6d1",
+      "sha256": "03fd3e25b9fb57ee9d9413eab3267cd0283098731cbe56819315a4baaf6ea59c",
       "type": "file"
     },
     {
@@ -6456,7 +6516,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/api.ts",
-      "sha256": "d1d2bcedec43f158bf0c2af469da72dfbca56164e88a8b97080161be682cf491",
+      "sha256": "1ed3a6bdebe3fdff173fd1048cfad15a43b836c0579ce5a32c08c01a01b998d4",
       "type": "file"
     },
     {
@@ -6690,7 +6750,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/editMode.ts",
-      "sha256": "19ee2a0554b928eb03eaa544cdc54a7de814fea299a63f948303d278c53e7c3a",
+      "sha256": "75d190880d8b1b0f33fd2088011fe7a7e39a949b2e97d7aeca5886aadaeb46af",
       "type": "file"
     },
     {
@@ -6714,7 +6774,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/journal.ts",
-      "sha256": "bec24b811517eefc666d8ba783c12a0676bc50edae5225681460e82f5be47369",
+      "sha256": "78d11507f86dfc1970ab2ffdcb88b913ac64f87049b0540ccb800170519c283f",
       "type": "file"
     },
     {
@@ -6889,6 +6949,18 @@
       "executable": false,
       "path": "frontend/src/utils/configDirty.ts",
       "sha256": "50c18262eb9dc8349957ee0142a3478d9cb6314cd4cf922572ec0a386b546714",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/utils/dispatcharrBackupFailure.test.ts",
+      "sha256": "4c40fecd4c3538516c7d3a0d5ee4d111bb666f4f7aa10ea487a0cdc8ef5bec42",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/utils/dispatcharrBackupFailure.ts",
+      "sha256": "e1917e3628b2a047e8f031ccdf19963be2606a69a5dc53c0a6d6d057d9e15315",
       "type": "file"
     },
     {
@@ -7310,7 +7382,7 @@
     {
       "executable": false,
       "path": "mcp-server/_endpoint_contracts.py",
-      "sha256": "2e5d062970b6d59868e20f28015b3ebc11804e3a09236138d714d9b132830740",
+      "sha256": "c81874014b823ef938694dd495fdc907532a0e96766d6fd363cb5114f6164a74",
       "type": "file"
     },
     {
@@ -7485,6 +7557,12 @@
       "executable": false,
       "path": "mcp-server/tests/test_0wmeg_dbas_backup.py",
       "sha256": "bc5039418d7f142b002ca83e2372cd6b658cd9bace0a4d6449e10756afd5d5fd",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "mcp-server/tests/test_13dj6_epg_grid_channel_names.py",
+      "sha256": "94d650bb418df89358459600b9e5afab839ca08a15d976e7c07000029a94b223",
       "type": "file"
     },
     {
@@ -7933,6 +8011,12 @@
     },
     {
       "executable": false,
+      "path": "mcp-server/tests/test_ppx8o_dispatcharr_backup_tools.py",
+      "sha256": "b424cd9fe25c7370729f2ca5f1ae025d98e0009c90cc801e52697f933f632663",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "mcp-server/tests/test_r8wd3_stream_warning_exclusions.py",
       "sha256": "5e5e77361940abaf5b747e37119357c476385a395940a4690ad890d1ed0bcbbd",
       "type": "file"
@@ -8078,7 +8162,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/__init__.py",
-      "sha256": "f8fe9f9cd44a25af28a2cf98f1c5c3b22eb92e5f2f090e8b23d80761219d253d",
+      "sha256": "ef6d8a46946bf61deeb64d08176dd0418cc839138240af4053301efdf5101fa5",
       "type": "file"
     },
     {
@@ -8102,7 +8186,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/_safety_policy.py",
-      "sha256": "bb73df4601a522e9132fb4befef55806869ea25c934e12a59a23a42492660650",
+      "sha256": "00326e8013ca6736a576f04694cb49ba18b64a1cc048abcacd11c53d2de42fe0",
       "type": "file"
     },
     {
@@ -8120,7 +8204,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/channels.py",
-      "sha256": "eefd149df9704eef77c4af7f359e35eceff12eb0833d13193cf0430e508b53f6",
+      "sha256": "30a907e258056f4dff38a7cdd1763a648a2b248edb53c92a1f8f7a8e576f11a9",
       "type": "file"
     },
     {
@@ -8143,6 +8227,12 @@
     },
     {
       "executable": false,
+      "path": "mcp-server/tools/dispatcharr_backups.py",
+      "sha256": "f9f5f0acf337eb1bbcc85b914a76343fbb1fbdb784996bdbec43d61ea9f10ba3",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "mcp-server/tools/emby.py",
       "sha256": "c33889040c5ed02848ba6239afd7c2b1892ae18b8353d1fc34913ee149f955ac",
       "type": "file"
@@ -8150,7 +8240,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/epg.py",
-      "sha256": "6ee9f307df0ec7aa859e7e29c51d85cf7cbec201a14337b2828856ac64cf5707",
+      "sha256": "f99ed90c53743dbd7f002cb3a868ab8ede994584a1db0ba92b41fdb7b43a0b9b",
       "type": "file"
     },
     {
@@ -14411,5 +14501,72 @@
     "previous_manifest_sha256": "ebc5faabc5be4f39753b2e99751e2a4f950bf93657b8bedd502337972b5d793d",
     "scope": "Second batch of Dispatcharr 0.19.0 features: channel groups kept on M3U refresh, the saved channel group order, the radio flag, per-account stream identity fields and provider account expiry (beads 7bn6e, cajrr, svpj0, p85z2, h7xxj.2; base 73b3ca849, the 0.19.0-0005 merge). 7bn6e adds backend/channel_group_custom.py and the claim-custom, release-custom and capabilities routes in backend/routers/channel_groups.py with the Dispatcharr calls in backend/dispatcharr_client.py, frontend/src/components/channelGroupCustom.ts with the Kept on M3U refresh badge and group menu items in frontend/src/components/ChannelsPane.tsx, and the MCP claim_custom_channel_group and release_custom_channel_group tools in mcp-server/tools/channel_groups.py. cajrr adds backend/channel_group_order.py and backend/channel_group_order_restore.py, the order and order/reset routes in backend/routers/channel_groups.py, the order re-applied on restore in backend/routers/backup.py and backend/dbas/restore_orchestrator.py, frontend/src/components/channelGroupOrder.ts with the saved order in the Channels pane, and the MCP reorder_channel_groups and reset_channel_group_order tools; reorder_channel_groups is exempt from the MCP destructive-batch count cap in mcp-server/tools/_safety_policy.py because every save sends the complete group order. svpj0 adds backend/channel_radio.py, is_radio on channel writes in backend/routers/channels.py, the stream radio routes in backend/routers/streams.py, the set_radio pipeline action in backend/channel_pipeline_engine.py, backend/channel_pipeline_executor.py and backend/channel_pipeline_schema.py, the restored channel flag in backend/dbas/importers/channels.py and the embedded stream flag in backend/routers/backup.py, frontend/src/components/RadioBadge.tsx, frontend/src/utils/radioFlag.ts and the radio controls in the channel, stream and Edit Channel components, and the MCP set_stream_radio tool and update_channel is_radio. p85z2 adds backend/services/m3u_hash_key.py, hash_key on account writes and the hash-key and account-options routes in backend/routers/m3u.py, the restored hash_key in backend/dbas/importers/m3u_accounts.py and backend/dbas/dispatcharr_validation.py, the Advanced section of frontend/src/components/M3UAccountModal.tsx, and the MCP set_m3u_account_hash_key tool in mcp-server/tools/m3u.py. h7xxj.2 adds backend/services/m3u_account_info.py, the provider-account-info and refresh-account-info routes in backend/routers/m3u.py, frontend/src/components/tabs/ProviderAccountInfoSection.tsx in the Stats Providers panel, the MCP get_provider_account_info and refresh_provider_account_info tools, and drops the server URL from the M3U account list DEBUG log line in backend/dispatcharr_client.py. The Dispatcharr version gates for all five are in backend/dispatcharr_feature_gates.py. The MCP allow-list and refused fields are in backend/auth/mcp_capabilities.py, the tool endpoints in mcp-server/_endpoint_contracts.py, their classification in mcp-server/tools/_safety_policy.py and the Settings tool grid in frontend/src/components/settings/mcpToolCategories.ts. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json, which move to 0.19.0-0006). Twenty-two inventoried files are added, listed in added_files; none is removed, and no adaptation note changes. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
     "version": "0.19.0-0006"
+  },
+  "dispatcharr_v019_features_batch3": {
+    "added_files": [
+      "backend/alembic/versions/20261231_1200_0071_dispatcharr_backup_records.py",
+      "backend/channel_profile_restore.py",
+      "backend/dispatcharr_backups.py",
+      "backend/routers/dispatcharr_backups.py",
+      "frontend/src/components/DbasRestoreSavedModal.dispatcharrBackup.test.tsx",
+      "frontend/src/components/DispatcharrBackupFailureNotice.tsx",
+      "frontend/src/components/EditModeExitDialog.dispatcharrBackup.test.tsx",
+      "frontend/src/components/settings/DispatcharrBackupsCard.test.tsx",
+      "frontend/src/components/settings/DispatcharrBackupsCard.tsx",
+      "frontend/src/hooks/useEditMode.dispatcharrBackup.test.ts",
+      "frontend/src/utils/dispatcharrBackupFailure.test.ts",
+      "frontend/src/utils/dispatcharrBackupFailure.ts",
+      "mcp-server/tests/test_13dj6_epg_grid_channel_names.py",
+      "mcp-server/tests/test_ppx8o_dispatcharr_backup_tools.py",
+      "mcp-server/tools/dispatcharr_backups.py"
+    ],
+    "base_commit": "134d3687901cbef30d1df6b97e394a08785eaaef",
+    "beads": [
+      "enhancedchannelmanager-ppx8o",
+      "enhancedchannelmanager-najjh",
+      "enhancedchannelmanager-13dj6",
+      "enhancedchannelmanager-mkhk1",
+      "enhancedchannelmanager-gdjeu"
+    ],
+    "changed_files": {
+      "backend/auth/mcp_capabilities.py": "4016dfc894dd24f46723c25a6237c02111f8ccd714d37bf496e02c93b5de8ba2",
+      "backend/dbas/importers/channels.py": "b9ef98dba90d19a6efa8e016fee25fa210088a57e061103407487a155d9ddd58",
+      "backend/dbas/placeholder_rebind.py": "c18f5679867deb8bac89a47601590119bdb4fbf622e502e9e1d15692d9439344",
+      "backend/dbas/restore_contracts.py": "6da1fbbc31b770b488114b2ca64779833a2a4e88e72bdd5ebc2bddeed2659621",
+      "backend/dbas/restore_orchestrator.py": "aff514b9ad8bc86b94fc409a8db4a325540180ddd71bed3f36679342e8180e7d",
+      "backend/dbas/stream_matcher.py": "cf1f79fd23f07891ec2c3aa9c41f2fc6a2e1844646e41f6968ae207d82bb8b15",
+      "backend/dispatcharr_client.py": "fa51e20575237b4d3db97ab6bad56adbfcd838c9749a0798e4822e21c6f3b2f5",
+      "backend/dispatcharr_feature_gates.py": "9f9e5d65cddf635a2fdc1fcec0780c8a7187f2b1079ab3103e1022ad08671484",
+      "backend/m3u_locked_account.py": "ed83430565268860f199ebc60c9da2bcc0423f7bda1d02cc8388e485a8d7c44b",
+      "backend/main.py": "ce7833bb0ab4575f12bb5dd3aa437f34a8d5418132c6ea5f54127a7569538e27",
+      "backend/models.py": "c579702ac2c19117bad7294db10bbf16820d1d0be779880486a9a19cad60ec48",
+      "backend/pytest.ini": "c82dfdf4cc8b31e766615ac10f53fe4b59d11bad27aaaf44905b0333990ec484",
+      "backend/routers/__init__.py": "55fe31056c75a6e943a3e0bd86e4f8378fbfe8031a68b2c1970d578e4f87f567",
+      "backend/routers/backup.py": "793ad01e025880a91e66cd61e888409d8d6c5f07b37897e52566b87168e6a83f",
+      "backend/routers/channels.py": "a8230ee238bd8aedaae6613d678f02b7d1e01e3883981f4d1ebab03f01f7b86e",
+      "backend/tasks/dbas_restore.py": "ac922a619e55a6a191a8766c7a4982ffd97a5703a5f1cf1f4e6acf0e1735c0c2",
+      "frontend/package.json": "11909b04c22f1f0a3a1be9cfe086b8b813f58d4d4304eb12d5dec9969696abaa",
+      "frontend/src/App.tsx": "9484af34676552abb332dcc765ad3bcdd81e0a60722a27f3230a1722c6cd8292",
+      "frontend/src/components/DbasRestoreModal.tsx": "72a930a36db01f5b421b550437ccd571927c86921149dd16f882eb1552ff5662",
+      "frontend/src/components/DbasRestoreSavedModal.tsx": "1714ad3d954c05ec8ffe1cc18ffd35ab87631998277b3dda060be50edae85768",
+      "frontend/src/components/EditModeExitDialog.tsx": "730ac5d00118de2bb814005ebb67a71cd9378941ebf144021b9b1a74bb4aed17",
+      "frontend/src/components/settings/BackupRestoreSection.css": "f06894b56ccaee75c92e104678dd4692aaca3330bea80066a1d4259985ada178",
+      "frontend/src/components/settings/BackupRestoreSection.tsx": "9c28e2115d86e857bdc385c3e6ceaa3cdf7c2e0c046910470a7c6d834b599590",
+      "frontend/src/components/settings/mcpToolCategories.ts": "bacea02b1f6e9721e250e9649bd3ca24d1a4e6000512aef27d5f3d02cf34a802",
+      "frontend/src/components/tabs/JournalTab.tsx": "4732847e09995923fea5f9cdb2844324f54b18c87131a135e449aa72589fd8a7",
+      "frontend/src/devHarness/apiStub.ts": "e8e97da3245531c2aae396530cc6a49a9010ab8193ddda3e2313397b887e1afe",
+      "frontend/src/hooks/useEditMode.ts": "755ae6acce169c6ee3ddafe8ccd70d0b732e27541562eb052c042419b731c6d1",
+      "frontend/src/services/api.ts": "d1d2bcedec43f158bf0c2af469da72dfbca56164e88a8b97080161be682cf491",
+      "frontend/src/types/editMode.ts": "19ee2a0554b928eb03eaa544cdc54a7de814fea299a63f948303d278c53e7c3a",
+      "frontend/src/types/journal.ts": "bec24b811517eefc666d8ba783c12a0676bc50edae5225681460e82f5be47369",
+      "mcp-server/_endpoint_contracts.py": "2e5d062970b6d59868e20f28015b3ebc11804e3a09236138d714d9b132830740",
+      "mcp-server/tools/__init__.py": "f8fe9f9cd44a25af28a2cf98f1c5c3b22eb92e5f2f090e8b23d80761219d253d",
+      "mcp-server/tools/_safety_policy.py": "bb73df4601a522e9132fb4befef55806869ea25c934e12a59a23a42492660650",
+      "mcp-server/tools/channels.py": "eefd149df9704eef77c4af7f359e35eceff12eb0833d13193cf0430e508b53f6",
+      "mcp-server/tools/epg.py": "6ee9f307df0ec7aa859e7e29c51d85cf7cbec201a14337b2828856ac64cf5707"
+    },
+    "previous_manifest_sha256": "12a3ebdd6eb60b51dea48283fcb280426bcec0310ee13576086390eb7d104c5f",
+    "scope": "Third batch of Dispatcharr 0.19.0 features and fixes: Dispatcharr's own backup before a DBAS restore or a bulk commit of 50 or more channels with a list and download view, the Channel Pipeline merge-if-exists ledger fix, MCP get_epg_grid channel names, custom streams kept off provider streams on restore, and YAML-restored channel profile membership (beads ppx8o, najjh, 13dj6, mkhk1, gdjeu; base 134d36879, the 0.19.0-0006 merge). ppx8o adds backend/dispatcharr_backups.py (the guard, retention and outcome text), backend/routers/dispatcharr_backups.py (list, create, status and download routes), the backup-record model in backend/models.py with migration backend/alembic/versions/20261231_1200_0071_dispatcharr_backup_records.py, the Dispatcharr backup calls in backend/dispatcharr_client.py and their version gate in backend/dispatcharr_feature_gates.py, the router registration in backend/routers/__init__.py, the OpenAPI tag and the request-timeout exemptions for the bulk commit and the download in backend/main.py, the backup before a DBAS restore apply in backend/routers/backup.py (taken only after the restore's own refusals) and before a 50-channel bulk commit in backend/routers/channels.py, the MCP allow-list and refused download in backend/auth/mcp_capabilities.py, frontend/src/components/settings/DispatcharrBackupsCard.tsx in the Backup & Restore settings, frontend/src/components/DispatcharrBackupFailureNotice.tsx and frontend/src/utils/dispatcharrBackupFailure.ts with the failure and proceed-without choice in the DBAS restore modals and the Edit Mode exit dialog, and the MCP list_dispatcharr_backups and create_dispatcharr_backup tools in mcp-server/tools/dispatcharr_backups.py. najjh limits the ChannelPipelineExecution.rule relationship cascade in backend/models.py to save-update. 13dj6 names guide rows by tvg_id in mcp-server/tools/epg.py with the EPG entry endpoint in mcp-server/_endpoint_contracts.py. mkhk1 pairs custom streams only with custom streams in backend/dbas/stream_matcher.py, backend/dbas/importers/channels.py and backend/dbas/placeholder_rebind.py, reads the archive's locked custom account in backend/m3u_locked_account.py and backend/dbas/restore_orchestrator.py, records is_custom on embedded streams in backend/routers/backup.py, and counts dropped custom streams as a delivery shortfall in backend/dbas/restore_contracts.py and backend/tasks/dbas_restore.py. gdjeu adds backend/channel_profile_restore.py, called from backend/routers/backup.py. backend/pytest.ini gains the test marker ppx8o uses. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json, which move to 0.19.0-0007). Fifteen inventoried files are added, listed in added_files; none is removed, and no adaptation note changes. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
+    "version": "0.19.0-0007"
   }
 }

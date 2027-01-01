@@ -625,7 +625,7 @@ function App() {
   }, [resumeRejectedNavigation, setHash]);
 
   // Handle dialog actions
-  const handleApplyChanges = useCallback(async () => {
+  const runApplyChanges = useCallback(async (proceedWithoutDispatcharrBackup: boolean) => {
     // Capture the recovery queue's scope before waiting for the create job. A
     // late result must not start recovery using another session's generation.
     const enqueue = createdChannelProfiles.enqueue;
@@ -636,6 +636,7 @@ function App() {
     }, {
       continueOnError: true,
       currentProfileDestination: profileDestination,
+      proceedWithoutDispatcharrBackup,
       onCreatesCommitted: (_tempIds, binding, profileAssignments) => {
         startRecovery = enqueue(profileAssignments, binding, true);
       },
@@ -688,6 +689,7 @@ function App() {
         applied: result.operationsApplied,
         failed: result.operationsFailed,
         messages,
+        dispatcharrBackupFailure: result.dispatcharrBackupFailure,
       });
       return;
     }
@@ -698,6 +700,15 @@ function App() {
     // Carry the operator wherever they were trying to go — or sign them out
     completeDeferredExit();
   }, [commit, completeDeferredExit, createdChannelProfiles.enqueue, profileDestination]);
+
+  const handleApplyChanges = useCallback(() => runApplyChanges(false), [runApplyChanges]);
+
+  // Bead ppx8o: the operator read why the Dispatcharr backup failed and chose
+  // to Apply anyway. Explicit, never the default; journaled server-side.
+  const handleApplyWithoutDispatcharrBackup = useCallback(() => {
+    setCommitFailure(null);
+    void runApplyChanges(true);
+  }, [runApplyChanges]);
 
   /**
    * Fold the operator's per-channel answers into the staged plan, then Apply
@@ -3020,6 +3031,7 @@ function App() {
         commitProgress={commitProgress}
         commitFailure={commitFailure}
         onAcknowledgeFailure={handleAcknowledgeCommitFailure}
+        onApplyWithoutDispatcharrBackup={handleApplyWithoutDispatcharrBackup}
       />
 
       {/* AFTER the exit dialog, deliberately: both render an

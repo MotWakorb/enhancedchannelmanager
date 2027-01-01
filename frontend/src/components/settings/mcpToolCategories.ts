@@ -276,10 +276,12 @@ export const MCP_TOOL_CATEGORIES: McpToolCategory[] = [
     tools: [
       { name: 'create_backup', desc: 'Create and persist a full ECM configuration backup on the server.' },
       { name: 'create_dbas_backup', desc: 'Create a DBAS backup artifact on the server, optionally passphrase-encrypted.' },
+      { name: 'create_dispatcharr_backup', desc: 'Ask Dispatcharr to take a backup of its whole database now and wait for it to finish. Claude cannot download it.' },
       { name: 'delete_saved_backup', desc: 'Delete a saved backup file (.zip or .yaml) from the server.' },
       { name: 'get_export_sections', desc: 'List available YAML export sections (for selective backup).' },
       { name: 'get_journal', desc: 'Get entries from the ECM activity journal/audit log.' },
       { name: 'get_settings', desc: 'Get current ECM settings (connection status, preferences, probe configuration).' },
+      { name: 'list_dispatcharr_backups', desc: 'List Dispatcharr\'s own backups and which ones ECM took.' },
       { name: 'list_saved_backups', desc: 'List saved backup files on the server, newest first.' },
       { name: 'restore_backup', desc: 'Restore ECM configuration from a saved backup ZIP on the server.' },
       { name: 'restore_dbas_backup_saved', desc: 'Restore from a saved DBAS backup artifact on the server.' },

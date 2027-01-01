@@ -107,6 +107,13 @@ MCP_ALLOWED_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("GET", "/api/cloud-targets"),
     ("POST", "/api/dummy-epg/generate"),
     ("POST", "/api/dummy-epg/preview"),
+    # bead ppx8o. Policy: MCP may list Dispatcharr's own
+    # backups and take one (following it with the status route). It may NOT
+    # download one: GET /api/dispatcharr-backups/{filename}/download is off
+    # this list and its gate refuses the MCP principal by name.
+    ("GET", "/api/dispatcharr-backups"),
+    ("POST", "/api/dispatcharr-backups"),
+    ("GET", "/api/dispatcharr-backups/status/{task_id}"),
     ("GET", "/api/dummy-epg/profiles"),
     ("POST", "/api/dummy-epg/profiles"),
     ("DELETE", "/api/dummy-epg/profiles/{profile_id}"),

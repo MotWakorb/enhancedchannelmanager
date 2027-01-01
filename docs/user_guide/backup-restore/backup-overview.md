@@ -55,7 +55,7 @@ A DVR recording is a scheduled slot on a channel. ECM backs up the ones a restor
 
 - **Live stream content**: a backup captures *definitions* (which streams are assigned to which channels), not the streams themselves.
 - **The SQLite WAL file**: ECM checkpoints the write-ahead log before building the artifact, so `journal.db` in the archive is self-contained, but the WAL itself is not included.
-- **Dispatcharr's own database**: ECM backs up the configuration it manages. Dispatcharr's internal database (viewer history, its own task state, etc.) is outside ECM's scope.
+- **Dispatcharr's own database**: ECM backs up the configuration it manages. Dispatcharr's internal database (viewer history, its own task state, etc.) is outside an ECM backup. Dispatcharr makes its own full-database backups; ECM can list, take and download those, and takes one before a DBAS restore or a large bulk edit. See [Dispatcharr Backups](dispatcharr-backups.md).
 - **Recognized provider credential fields and credential-bearing URL values, in a standard backup**: ECM replaces structured password and username fields and URLs whose userinfo or query parameters carry credentials. It cannot recognize an arbitrary secret typed into a free-text name or note. See [What a standard backup does not carry](#what-a-standard-backup-does-not-carry) for the complete rules, and [Credentials and passphrase encryption](#credentials-and-passphrase-encryption) for the migration path that preserves the structured credentials.
 
 ---

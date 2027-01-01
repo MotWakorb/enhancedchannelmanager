@@ -169,6 +169,7 @@ nav:
       - Cross-Instance Sync: user_guide/backup-restore/cross-instance-sync.md
       - Migrate to a New Install: user_guide/backup-restore/migrate-to-a-new-install.md
       - Troubleshoot a Restore: user_guide/backup-restore/troubleshoot-restore.md
+      - Dispatcharr Backups: user_guide/backup-restore/dispatcharr-backups.md
   - Settings:
       - user_guide/settings/index.md
       - General Settings: user_guide/settings/general-settings.md

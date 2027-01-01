@@ -4275,6 +4275,249 @@
      ]
     }
    }
+  },
+  "epg_grid_channel_identity": {
+   "provenance": "live",
+   "feature_beads": [
+    "13dj6"
+   ],
+   "note": "Captured on a separate throwaway stack (compose project zz-throwaway-pipefix, same pinned 0.35.1 digest, synthetic M3U and XMLTV) to show how a grid row names its channel. Rows carry tvg_id and no channel id or channel_uuid. A stored programme (integer id) carries the tvg_id of the EPG entry the channel is linked to, which need not equal the channel's own tvg_id: here channel 2 has tvg_id synth.unrelated and epg_data_id 2, and entry 2 has tvg_id synth.news.two, the value its programmes carry. A generated programme (string id) carries the uuid of a channel without EPG. The channel slice keeps only the identity fields; other fields were dropped, not edited.",
+   "exchanges": {
+    "epg_grid_rows_by_kind": {
+     "method": "GET",
+     "path": "/api/epg/grid/",
+     "status_code": 200,
+     "body": {
+      "data": [
+       {
+        "id": 8,
+        "start_time": "2026-12-31T11:00:00Z",
+        "end_time": "2026-12-31T12:00:00Z",
+        "title": "Synth Bulletin synth.news.two -1",
+        "sub_title": null,
+        "description": null,
+        "tvg_id": "synth.news.two",
+        "season": null,
+        "episode": null,
+        "is_new": false,
+        "is_live": false,
+        "is_premiere": false,
+        "is_finale": false
+       },
+       {
+        "id": "dummy-standard-11-20261231T120000",
+        "start_time": "2026-12-31T12:00:00+00:00",
+        "end_time": "2026-12-31T16:00:00+00:00",
+        "title": "Pipe Synth Sports",
+        "description": "Lunchtime Laziness with Pipe Synth Sports",
+        "tvg_id": "06c7a2b9-f229-42b4-aa7e-618e49ddf121",
+        "sub_title": null,
+        "custom_properties": null,
+        "season": null,
+        "episode": null,
+        "is_new": false,
+        "is_live": false,
+        "is_premiere": false,
+        "is_finale": false
+       }
+      ]
+     },
+     "truncated": {
+      "field": "data",
+      "kept": 2,
+      "total_in_live_response": 80
+     }
+    },
+    "channel_linked_to_epg_entry": {
+     "method": "GET",
+     "path": "/api/channels/channels/2/",
+     "status_code": 200,
+     "body": {
+      "id": 2,
+      "name": "Synth News Two",
+      "uuid": "58884c4b-7fe8-40c2-a85f-38b32a8afbef",
+      "tvg_id": "synth.unrelated",
+      "epg_data_id": 2,
+      "effective_tvg_id": "synth.unrelated",
+      "effective_epg_data_id": 2
+     },
+     "truncated": {
+      "field": "body",
+      "kept_fields": [
+       "effective_epg_data_id",
+       "effective_tvg_id",
+       "epg_data_id",
+       "id",
+       "name",
+       "tvg_id",
+       "uuid"
+      ]
+     }
+    },
+    "epg_entry": {
+     "method": "GET",
+     "path": "/api/epg/epgdata/2/",
+     "status_code": 200,
+     "body": {
+      "id": 2,
+      "tvg_id": "synth.news.two",
+      "name": "Synth News Two",
+      "icon_url": null,
+      "epg_source": 1
+     }
+    }
+   }
+  },
+  "restore_stream_kind_and_profile_selection": {
+   "provenance": "live",
+   "feature_beads": [
+    "mkhk1",
+    "gdjeu"
+   ],
+   "note": "Recorded 2027-01-01 on the same pinned 0.35.1 image (compose project zz-throwaway-restorefix). A stream created with no m3u_account lands on the locked 'custom' account (id 1) with is_custom true; one created with an m3u_account (ECM's restore placeholders) is is_custom false. A profile create ignores a 'channels' list and enables every channel; start_empty creates it empty and bulk-update then enables exactly the given channels.",
+   "exchanges": {
+    "custom_stream_in_stream_list": {
+     "method": "GET",
+     "path": "/api/channels/streams/",
+     "query": {
+      "page_size": 50
+     },
+     "status_code": 200,
+     "body_slice": "results[] entry for the one custom stream",
+     "body": {
+      "id": 5,
+      "name": "Synthetic Local Weather",
+      "url": "http://custom.invalid/weather.ts",
+      "m3u_account": 1,
+      "logo_url": null,
+      "tvg_id": null,
+      "local_file": null,
+      "current_viewers": 0,
+      "updated_at": "2027-01-01T01:04:43.542138Z",
+      "last_seen": "2027-01-01T01:04:43.540412Z",
+      "is_stale": false,
+      "is_adult": false,
+      "stream_profile_id": null,
+      "is_custom": true,
+      "channel_group": null,
+      "stream_hash": "3d29a48a9d0d1dafbeb8c30dd3b00f37e9a84d50f2b5ad4f4036c32a9410525a",
+      "stream_stats": null,
+      "stream_stats_updated_at": null,
+      "stream_id": null,
+      "stream_chno": null,
+      "is_catchup": false,
+      "catchup_days": 0,
+      "is_radio": false
+     }
+    },
+    "stream_create_with_account": {
+     "method": "POST",
+     "path": "/api/channels/streams/",
+     "request_body": {
+      "name": "Synth Placeholder Shape",
+      "m3u_account": 2
+     },
+     "status_code": 201,
+     "body": {
+      "id": 6,
+      "name": "Synth Placeholder Shape",
+      "url": null,
+      "m3u_account": 2,
+      "logo_url": null,
+      "tvg_id": null,
+      "local_file": null,
+      "current_viewers": 0,
+      "updated_at": "2027-01-01T01:08:05.378622Z",
+      "last_seen": "2027-01-01T01:08:05.378482Z",
+      "is_stale": false,
+      "is_adult": false,
+      "stream_profile_id": null,
+      "is_custom": false,
+      "channel_group": null,
+      "stream_hash": null,
+      "stream_stats": null,
+      "stream_stats_updated_at": null,
+      "stream_id": null,
+      "stream_chno": null,
+      "is_catchup": false,
+      "catchup_days": 0,
+      "is_radio": false
+     }
+    },
+    "profile_create_channels_ignored": {
+     "method": "POST",
+     "path": "/api/channels/profiles/",
+     "request_body": {
+      "name": "Synth Saved Selection",
+      "channels": [
+       2,
+       4
+      ]
+     },
+     "status_code": 201,
+     "body": {
+      "id": 7,
+      "name": "Synth Saved Selection",
+      "channels": [
+       1,
+       2,
+       3,
+       4,
+       5
+      ]
+     }
+    },
+    "profile_create_start_empty": {
+     "method": "POST",
+     "path": "/api/channels/profiles/",
+     "request_body": {
+      "name": "Synth Restored Empty",
+      "start_empty": true
+     },
+     "status_code": 201,
+     "body": {
+      "id": 8,
+      "name": "Synth Restored Empty",
+      "channels": []
+     }
+    },
+    "profile_bulk_enable": {
+     "method": "PATCH",
+     "path": "/api/channels/profiles/8/channels/bulk-update/",
+     "request_body": {
+      "channels": [
+       {
+        "channel_id": 2,
+        "enabled": true
+       },
+       {
+        "channel_id": 4,
+        "enabled": true
+       }
+      ]
+     },
+     "status_code": 200,
+     "body": {
+      "status": "success",
+      "updated": 0,
+      "created": 2,
+      "invalid_channels": []
+     }
+    },
+    "profile_get_after_bulk_enable": {
+     "method": "GET",
+     "path": "/api/channels/profiles/8/",
+     "status_code": 200,
+     "body": {
+      "id": 8,
+      "name": "Synth Restored Empty",
+      "channels": [
+       2,
+       4
+      ]
+     }
+    }
+   }
   }
  }
 }

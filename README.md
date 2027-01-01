@@ -285,7 +285,7 @@ In-app notification bell with history, active task pinning, and external alert m
 
 The MCP sidecar bounds stateful HTTP sessions: idle sessions expire after 30 minutes, and at most 10,000 sessions are retained. An expired session returns 404 and the client must initialize again; open GET streams and in-progress requests keep a session active.
 
-ECM includes an MCP (Model Context Protocol) server: an optional sidecar container that exposes ECM's functionality to Claude — **Claude Desktop**, **Claude Code**, or any MCP-capable client — so you can manage your install in plain language instead of clicking through the UI. **215 tools across 14 domains** (channels, channel groups, streams, M3U accounts, EPG sources, channel pipeline, scheduled tasks, stats, system/backup, notifications, profiles, normalization, deduplication, Emby integration), plus an `overview` resource that gives Claude a one-shot snapshot of your install.
+ECM includes an MCP (Model Context Protocol) server: an optional sidecar container that exposes ECM's functionality to Claude — **Claude Desktop**, **Claude Code**, or any MCP-capable client — so you can manage your install in plain language instead of clicking through the UI. **217 tools across 14 domains** (channels, channel groups, streams, M3U accounts, EPG sources, channel pipeline, scheduled tasks, stats, system/backup, notifications, profiles, normalization, deduplication, Emby integration), plus an `overview` resource that gives Claude a one-shot snapshot of your install.
 
 Everything Claude does runs against your live ECM through the API — it's the same operations the UI performs, just driven by conversation. Mutating actions report the resulting state back (e.g. the new channel's group and number) so you can confirm the change took effect.
 
@@ -455,9 +455,9 @@ If running ECM locally, use `localhost` as your host. If the MCP container is on
 
 **For the full reference** — step-by-step connection setup, key rotation details, and troubleshooting — see **[docs/user_guide/integrations/mcp.md](docs/user_guide/integrations/mcp.md)**.
 
-### Available Tools (215)
+### Available Tools (217)
 
-The table below covers the most-used tools. **Settings > MCP Integration > Available Tools** in ECM lists all 215.
+The table below covers the most-used tools. **Settings > MCP Integration > Available Tools** in ECM lists all 217.
 
 | Tool | Description |
 |-|-|
@@ -591,7 +591,7 @@ The table below covers the most-used tools. **Settings > MCP Integration > Avail
 | `switch_to_next_stream` | Switch a playing channel to its next stream; every viewer switches at once (journaled) |
 | `switch_to_stream` | Switch a playing channel to one of its own streams; every viewer switches at once (journaled) |
 | `compute_stream_sort` | Compute optimal stream sort order (resolution, bitrate, video codec, etc.) |
-| **System (10)** | |
+| **System (12)** | |
 | `get_settings` | ECM settings overview |
 | `create_backup` | Create config backup |
 | `restore_backup` | Restore ECM configuration from a saved backup ZIP on the server |
@@ -602,6 +602,8 @@ The table below covers the most-used tools. **Settings > MCP Integration > Avail
 | `delete_saved_backup` | Delete a saved backup file |
 | `get_journal` | Activity audit log (with limit/category filters) |
 | `list_cloud_targets` | List configured cloud storage targets (DBAS backup upload destinations) |
+| `list_dispatcharr_backups` | List Dispatcharr's own database backups and which ones ECM took |
+| `create_dispatcharr_backup` | Ask Dispatcharr to back up its whole database now (no download over MCP) |
 | **Notifications (5)** | |
 | `list_notifications` | List notifications with unread count |
 | `mark_notifications_read` | Mark all as read |
@@ -653,7 +655,7 @@ docker exec enhancedchannelmanager python /app/reset_password.py -u admin -p 'si
 |-|-|
 | Frontend | React 18, TypeScript, Vite, @dnd-kit |
 | Backend | Python, FastAPI, 20+ modular API routers |
-| MCP Server | Python, FastMCP, Streamable HTTP transport, 215 tools |
+| MCP Server | Python, FastMCP, Streamable HTTP transport, 217 tools |
 | Deployment | Docker Compose, two containers (ECM + MCP) |
 
 ## API Reference

@@ -3115,8 +3115,15 @@ class ChannelPipelineExecution(Base):
     # Timestamps
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
-    # Relationship to rule
-    rule = relationship("ChannelPipelineRule", lazy="joined")
+    # Relationship to rule. No "merge" cascade (bead
+    # enhancedchannelmanager-najjh): the engine reloads a run's execution row
+    # with this rule joined in, then saves the row with session.merge() once
+    # the run ends. With the default cascade that merge also wrote the rule as
+    # it was BEFORE the run over the rule as it is now, which erased the
+    # managed_channel_ids ledger the run had just written. The rule's next run
+    # then took its own channels for hand-built ones and created duplicates.
+    # rule_id is a plain column and is still saved by the merge.
+    rule = relationship("ChannelPipelineRule", lazy="joined", cascade="save-update")
 
     __table_args__ = (
         Index("idx_auto_exec_rule", rule_id),
@@ -4402,4 +4409,51 @@ class EventSyncExclusion(Base):
         return (
             f"<EventSyncExclusion(id={self.id}, rule_id={self.rule_id}, "
             f"provider_id={self.provider_id})>"
+        )
+
+
+class DispatcharrBackupRecord(Base):
+    """One Dispatcharr-native backup that ECM asked Dispatcharr to take.
+
+    Bead enhancedchannelmanager-ppx8o. Dispatcharr keeps its backups on its
+    own disk (``/data/backups``) and lists every one of them the same way,
+    whoever made it. This row is how ECM knows which ones it made: retention
+    prunes ONLY files named here with ``kind == "automatic"``, never one picked
+    out by a name pattern, so a backup the operator or Dispatcharr's own
+    schedule took is never touched by ECM.
+
+    ``task_id`` is Dispatcharr's Celery task id, the only handle the status
+    route accepts; ECM's status route answers only for ids recorded here.
+    Dispatcharr's ``task_token`` (an HMAC granting unauthenticated status
+    reads) is never stored. ``filename`` is set once Dispatcharr reports the
+    backup complete. ``destination`` is a fingerprint of the Dispatcharr URL
+    the backup was taken on, so a URL change never makes ECM prune a file on
+    another server. No archive content is ever stored here or anywhere in ECM.
+    """
+    __tablename__ = "dispatcharr_backup_records"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    task_id = Column(String(64), nullable=False, unique=True)
+    # "automatic" (taken before a risky operation) or "manual" (Take backup now).
+    kind = Column(String(16), nullable=False)
+    # What asked for it: "dbas_restore", "bulk_channel_edit" or "manual".
+    trigger = Column(String(32), nullable=False)
+    # "pending", "completed", "failed" or "pruned".
+    status = Column(String(16), nullable=False, default="pending")
+    filename = Column(String(255), nullable=True)
+    size_bytes = Column(BigInteger, nullable=True)
+    destination = Column(String(32), nullable=False)
+    requested_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    completed_at = Column(DateTime, nullable=True)
+    pruned_at = Column(DateTime, nullable=True)
+
+    __table_args__ = (
+        Index("idx_dispatcharr_backup_records_filename", "filename"),
+        Index("idx_dispatcharr_backup_records_kind_status", "kind", "status"),
+    )
+
+    def __repr__(self):
+        return (
+            f"<DispatcharrBackupRecord(id={self.id}, kind={self.kind}, "
+            f"status={self.status})>"
         )

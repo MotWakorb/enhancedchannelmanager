@@ -66,6 +66,7 @@ _MIRRORS: dict[str, str] = {
     "FailureDetail": "RestoreFailureDetail",
     "LogoMissChannel": "LogoMissChannel",
     "LogoMissDetail": "LogoMissDetail",
+    "CustomStreamUnrestoredDetail": "CustomStreamUnrestoredDetail",
     "CredentialReentryDetail": "CredentialReentryDetail",
     "ReattachPopulation": "ReattachPopulation",
     "StreamReattachDetail": "StreamReattachDetail",
