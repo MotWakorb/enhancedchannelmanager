@@ -804,6 +804,9 @@ def _plan_streams(
             # rebound by NAME on the next refresh, which is the defect itself.
             plan.unrestorable += 1
             report.notes.append(_unrestorable_custom_stream_note(label, archived_stream))
+            report.record_custom_stream_unrestored(
+                channel=label, stream=archived_stream.get("name") or "<unknown>",
+            )
             logger.warning(
                 "[DBAS-CHANNELS] Channel '%s': custom stream '%s' matched no custom "
                 "stream here and the backup holds no address for it; restored "

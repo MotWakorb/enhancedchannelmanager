@@ -363,3 +363,80 @@ def test_recorded_placeholder_shape_stays_on_the_provider_side():
     assert placeholder["url"] is None
     provider = dict(_PROVIDER_NEWS, name=placeholder["name"])
     assert match_stream(placeholder, [provider])[1] == provider["id"]
+
+
+# ---------------------------------------------------------------------------
+# 4. A dropped custom stream is counted, not only noted (settled 2026-12-31)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_channel_that_keeps_other_streams_still_counts_the_dropped_custom_one():
+    """The channel plays on its provider stream, but the custom one is lost: counted."""
+    client = _client([_PROVIDER_NEWS])
+    channel = {
+        "id": 1, "name": "News Plus", "channel_number": 102,
+        "streams": [dict(_ARCHIVED_CUSTOM),
+                    {"id": 1, "name": "Synthetic News", "m3u_account": 2}],
+    }
+
+    report, _remap, _synth = await _import([channel], client)
+
+    assert report.custom_streams_unrestored == 1
+    assert [d.model_dump() for d in report.custom_stream_unrestored_details] == [
+        {"channel": "News Plus", "stream": "Synthetic Local Weather"}
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_channel_left_with_no_stream_counts_the_custom_one_too():
+    client = _client([_PROVIDER_NEWS, _PROVIDER_SPORTS])
+    channel = {"id": 1, "name": "Local Weather", "channel_number": 101,
+               "streams": [dict(_ARCHIVED_CUSTOM)]}
+
+    report, _remap, _synth = await _import([channel], client)
+
+    assert report.custom_streams_unrestored == 1
+    assert report.custom_stream_unrestored_details[0].channel == "Local Weather"
+
+
+@pytest.mark.asyncio
+async def test_a_custom_stream_that_matches_a_custom_stream_is_not_counted():
+    custom_here = {"id": 7, "name": "Synthetic Local Weather", "m3u_account": 1,
+                   "is_custom": True, "url": "http://custom.example.invalid/weather"}
+    client = _client([custom_here])
+    channel = {"id": 1, "name": "Local Weather", "channel_number": 101,
+               "streams": [dict(_ARCHIVED_CUSTOM)]}
+
+    report, _remap, _synth = await _import([channel], client)
+
+    assert report.custom_streams_unrestored == 0
+    assert report.custom_stream_unrestored_details == []
+
+
+def test_the_detail_names_the_channel_and_stream_and_nothing_else():
+    """No address field: a custom stream URL can carry a login."""
+    from dbas.restore_contracts import CustomStreamUnrestoredDetail
+
+    assert set(CustomStreamUnrestoredDetail.model_fields) == {"channel", "stream"}
+
+
+def test_a_dropped_custom_stream_is_a_delivery_shortfall():
+    from dbas.restore_contracts import RestoreOutcome
+    from dbas.restore_orchestrator import compute_outcome
+
+    assert "custom_streams_unrestored" in RestoreReport.DELIVERY_SHORTFALL_FIELDS
+    report = RestoreReport(is_dry_run=False, custom_streams_unrestored=1)
+    outcome = compute_outcome(report=report, failure_occurred=False, rollback=None)
+    assert outcome == RestoreOutcome.COMPLETED_WITH_FAILURES
+
+
+def test_the_one_line_summary_names_the_dropped_custom_streams():
+    from tasks.dbas_restore import DbasRestoreTask
+
+    report = RestoreReport(is_dry_run=False, custom_streams_unrestored=2)
+    assert "2 custom streams not restored" in DbasRestoreTask._credential_reentry_suffix(report)
+    one = RestoreReport(is_dry_run=True, custom_streams_unrestored=1)
+    assert "1 custom stream would not be restored" in DbasRestoreTask._credential_reentry_suffix(
+        one, is_preview=True
+    )

@@ -547,6 +547,20 @@ class LogoMissChannel(BaseModel):
 SkipDetail.model_rebuild()
 
 
+class CustomStreamUnrestoredDetail(BaseModel):
+    """One archived custom stream a restore left off its channel (bead ``…-mkhk1``).
+
+    The drill-down behind :attr:`RestoreReport.custom_streams_unrestored`. A
+    backup holds no stream addresses, so a custom stream that matches no custom
+    stream on the destination cannot be recreated, and it is never swapped for
+    a provider stream that merely shares part of its name. Names only, never an
+    address: a custom stream URL can carry a login.
+    """
+
+    channel: str = Field(description="Operator-facing name of the channel the stream was on.")
+    stream: str = Field(description="Operator-facing name of the custom stream left off.")
+
+
 class LogoMissDetail(BaseModel):
     """One logo that could not be matched/applied on restore (bead ``…-qhui4``).
 
@@ -1189,6 +1203,14 @@ class RestoreReport(BaseModel):
         "epg_links_unrestored",
         "logo_misses",
         "entities_blocked_by_dependency",
+        # …-mkhk1 (settled 2026-12-31). An archived custom stream the restore
+        # left off its channel: nothing here matched it as a custom stream and
+        # the backup holds no address to recreate it from. LOSS: counted only
+        # for a stream the source channel had. CLEARABLE: once this install has
+        # a custom stream of that name, the next run matches it and counts
+        # zero. Counted even when the channel keeps other streams and plays,
+        # which is why it is not folded into channels_with_no_playable_stream.
+        "custom_streams_unrestored",
         # …-zszjd. Fields the SOURCE set that an APPLY tried and failed to write
         # onto the replica's existing M3U account. Both membership tests pass.
         # LOSS: it counts only fields the source actually has and the replica
@@ -1294,6 +1316,23 @@ class RestoreReport(BaseModel):
             "Archived entities not restored because a dependency they need is "
             "absent from the destination and the run was asked to deliver it."
         ),
+    )
+
+    # Archived custom streams left off their channel (bead …-mkhk1). A
+    # DELIVERY_SHORTFALL member; the reasoning is on the declaration above.
+    # Written ONLY through :meth:`record_custom_stream_unrestored`, so the count
+    # and its drill-down cannot disagree. Counted identically on a dry run and
+    # an apply. ADDITIVE optional — no CONTRACT_VERSION bump.
+    custom_streams_unrestored: int = Field(
+        default=0,
+        description=(
+            "Archived custom streams left off their channel: no custom stream "
+            "here matched them and a backup holds no stream addresses."
+        ),
+    )
+    custom_stream_unrestored_details: list[CustomStreamUnrestoredDetail] = Field(
+        default_factory=list,
+        description="Which channel lost which custom stream (names only, never an address).",
     )
 
     # Credential-re-entry aggregate (bead …-6pilh). Counts ENTITIES restored from
@@ -1799,6 +1838,17 @@ class RestoreReport(BaseModel):
         if not faithful:
             self.entities_blocked_by_dependency += 1
         return reason
+
+    def record_custom_stream_unrestored(self, *, channel: str, stream: str) -> None:
+        """Record one archived custom stream left off its channel (bead …-mkhk1).
+
+        Writes the count and its named drill-down together so
+        ``len(custom_stream_unrestored_details) == custom_streams_unrestored``.
+        """
+        self.custom_streams_unrestored += 1
+        self.custom_stream_unrestored_details.append(
+            CustomStreamUnrestoredDetail(channel=channel, stream=stream)
+        )
 
     def record_logo_source_unavailable(
         self,

@@ -5243,6 +5243,16 @@ export interface RestoreReport {
    * drill-down is each category's `skip_details`.
    */
   entities_blocked_by_dependency?: number;
+  /**
+   * Archived custom streams left off their channel (bead mkhk1): no custom
+   * stream on the destination matched them, and a backup holds no stream
+   * addresses to recreate them from. Counted even when the channel keeps other
+   * streams and plays. An apply with any is `completed_with_failures`; read
+   * `outcome`, not this.
+   */
+  custom_streams_unrestored?: number;
+  /** Which channel lost which custom stream (names only, never an address). */
+  custom_stream_unrestored_details?: CustomStreamUnrestoredDetail[];
   /** Which channels restored with no EPG link, and the tvg_id that missed. */
   epg_link_miss_details?: EpgLinkMissDetail[];
   /** Channels moved from a guide entry in the wrong EPG source to their own. */
@@ -5442,6 +5452,12 @@ export interface StreamUrlRedactionDetail {
  * The link is re-derived from the archived `tvg_id` — an EPG row's numeric id is
  * instance-local and cannot round-trip.
  */
+/** One custom stream a restore left off its channel (bead mkhk1). */
+export interface CustomStreamUnrestoredDetail {
+  channel: string;
+  stream: string;
+}
+
 export interface EpgLinkMissDetail {
   channel_id?: number | null;
   name: string;
