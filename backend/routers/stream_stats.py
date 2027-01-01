@@ -7,12 +7,13 @@ import logging
 import time
 from datetime import datetime, timedelta
 
+import httpx
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import or_
 
 from auth import require_admin_for
-from config import get_settings, stream_sort_point_rules_for_evaluator
+from config import get_request_timeout_seconds, get_settings, stream_sort_point_rules_for_evaluator
 from database import get_session
 from log_utils import redact_exception, redact_exception_text
 from dispatcharr_client import get_client
@@ -834,7 +835,14 @@ async def clear_all_stream_stats():
 
 @router.post("/probe/{stream_id}", dependencies=[_ADMIN_PROBE_START])
 async def probe_single_stream(stream_id: int):
-    """Trigger on-demand probe for a single stream."""
+    """Probe one stream now and return its result.
+
+    Answers inside ECM's request budget (``ECM_REQUEST_TIMEOUT_SECONDS``;
+    GH #1304, bead qllls): a probe that cannot finish in time is stopped
+    and returned with ``probe_status`` "timeout" and a named reason, never
+    a 504 from a probe left running. A probe slot that stays busy returns
+    the named capacity skip. See ``StreamProber.probe_single_stream``.
+    """
     logger.debug("[STREAM-STATS-PROBE] POST /api/stream-stats/probe/%s", stream_id)
 
     prober = ensure_prober()
@@ -845,21 +853,16 @@ async def probe_single_stream(stream_id: int):
         raise HTTPException(status_code=503, detail="Stream prober not available")
 
     try:
-        # Get all streams and find the one we want
-        logger.debug("[STREAM-STATS-PROBE] Fetching all streams to find stream %s", stream_id)
-        all_streams = await prober._fetch_all_streams()
-        stream = next((s for s in all_streams if s["id"] == stream_id), None)
-
-        if not stream:
-            logger.warning("[STREAM-STATS-PROBE] Stream %s not found", stream_id)
-            raise HTTPException(status_code=404, detail="Stream not found")
-
-        logger.debug("[STREAM-STATS-PROBE] Probing single stream %s", stream_id)
-        result = await prober.probe_stream(
-            stream_id, stream.get("url"), stream.get("name"), stream=stream
+        result = await prober.probe_single_stream(
+            stream_id, request_budget=get_request_timeout_seconds(),
         )
-    except HTTPException:
-        raise
+    except (httpx.HTTPError, TimeoutError) as e:
+        # The stream read itself failed (Dispatcharr down, slow or refusing).
+        logger.error(
+            "[STREAM-STATS-PROBE] Could not read stream %s from Dispatcharr: %s",
+            stream_id, redact_exception_text(e),
+        )
+        raise HTTPException(status_code=502, detail="Could not read the stream from Dispatcharr")
     except Exception as e:
         logger.error(
             "[STREAM-STATS-PROBE] Failed to probe stream %s: %s",
@@ -867,5 +870,8 @@ async def probe_single_stream(stream_id: int):
         )
         raise HTTPException(status_code=500, detail="Internal server error")
 
+    if result is None:
+        logger.warning("[STREAM-STATS-PROBE] Stream %s not found", stream_id)
+        raise HTTPException(status_code=404, detail="Stream not found")
     logger.info("[STREAM-STATS-PROBE] Single stream probe completed for %s", stream_id)
     return result

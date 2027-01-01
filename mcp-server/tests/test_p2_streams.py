@@ -215,6 +215,36 @@ class TestProbeSingleStreamTimeout:
         assert "healthy" in text
         assert "7" in text
 
+    @pytest.mark.asyncio
+    async def test_timeout_carries_the_named_reason(self):
+        """GH #1304, bead qllls: a timed-out single probe says why, not just "timeout"."""
+        mcp = _make_mcp_and_register()
+        reason = ("Probe timed out: not finished within the 27-second single-stream "
+                  "probe limit. The earlier result for this stream is kept; the bulk "
+                  "probe has no such limit.")
+
+        client = AsyncMock()
+        client.call_endpoint.return_value = {
+            "stream_id": 7, "probe_status": "timeout", "error_message": reason,
+            "timed_out": True, "timeout_seconds": 27.0,
+        }
+
+        with patch("tools.streams.get_ecm_client", return_value=client):
+            result = await mcp.call_tool("probe_single_stream", {"stream_id": 7})
+
+        text = result[0][0].text
+        assert "Status: timeout" in text
+        assert reason in text
+
+    @pytest.mark.asyncio
+    async def test_success_does_not_repeat_a_stale_message(self):
+        mcp = _make_mcp_and_register()
+        client = AsyncMock()
+        client.call_endpoint.return_value = {"probe_status": "success", "error_message": None}
+        with patch("tools.streams.get_ecm_client", return_value=client):
+            result = await mcp.call_tool("probe_single_stream", {"stream_id": 7})
+        assert result[0][0].text == "Stream 7 probe complete. Status: success"
+
 
 # ---------------------------------------------------------------------------
 # enhancedchannelmanager-znc76.5 — probe_bulk_streams async start+poll flow.

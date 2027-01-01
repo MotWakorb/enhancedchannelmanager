@@ -15,7 +15,10 @@ scans, and Playback Probe samples (enhancedchannelmanager-0m06f.6.5). Black
 Screen Scan and Playback Probe also take the prober's run ownership, like
 probe-all, so the probe Cancel action and stop/rebuild reach them; Playback
 Probe makes one admission attempt per stream (no capacity wait) and holds its
-reservation until its ffmpeg exits. Actual media is bounded across the singleton prober by **Max concurrent
+reservation until its ffmpeg exits. The manual single-stream probe waits at
+most 5 s for capacity and runs inside the HTTP request's budget; stopped at its
+limit, it keeps its reservation until its media cleanup ends (GH #1304,
+enhancedchannelmanager-qllls). Actual media is bounded across the singleton prober by **Max concurrent
 probes**; disabling parallel probing limits it to one media operation. Capacity
 waiters do not consume these media slots, so a full provider does not prevent
 another provider from making progress, even in sequential mode.

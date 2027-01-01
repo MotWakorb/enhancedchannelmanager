@@ -324,6 +324,11 @@ def register(mcp: FastMCP):
         get_stream_health and get_streams_by_ids reflect it.
         (See bd enhancedchannelmanager-znc76.5.)
 
+        It answers within ECM's request time limit. A probe that cannot
+        finish in time returns status "timeout" with the reason and is not
+        saved (the earlier result stands); a busy probe slot returns
+        "skipped". Use probe_bulk_streams for streams that need longer.
+
         Args:
             stream_id: The stream ID to probe
         """
@@ -334,6 +339,11 @@ def register(mcp: FastMCP):
                 timeout=300.0,
             )
             status = result.get("status", result.get("probe_status", "unknown")) if isinstance(result, dict) else "unknown"
+            # A timeout, capacity skip or failure carries ECM's fixed reason
+            # text (GH #1304, bead qllls); pass it on rather than a bare status.
+            reason = result.get("error_message") if isinstance(result, dict) else None
+            if reason and status != "success":
+                return f"Stream {stream_id} probe complete. Status: {status}. {reason}"
             return f"Stream {stream_id} probe complete. Status: {status}"
         except Exception as e:
             logger.error("[MCP] probe_single_stream failed: %s", e)
