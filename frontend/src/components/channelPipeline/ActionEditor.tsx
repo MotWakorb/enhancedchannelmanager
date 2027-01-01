@@ -287,6 +287,93 @@ export interface ActionEditorProps {
   onReorder?: (newPosition: number) => void;
 }
 
+// ============================================================================
+// EventDateWindowField (GH #1223): the create_channel event date window.
+// The look-ahead is stored in minutes and shown in days.
+// ============================================================================
+
+const MINUTES_PER_DAY = 1440;
+const DEFAULT_EVENT_LOOKAHEAD_DAYS = 90;
+const MAX_EVENT_LOOKAHEAD_DAYS = 3650;
+
+function EventDateWindowField({
+  id,
+  action,
+  onChange,
+  readonly,
+}: {
+  id: string;
+  action: Action;
+  onChange: (action: Action) => void;
+  readonly?: boolean;
+}) {
+  const enabled = action.event_date_window !== false;
+  const storedDays = typeof action.event_lookahead_minutes === 'number'
+    ? Math.round(action.event_lookahead_minutes / MINUTES_PER_DAY)
+    : DEFAULT_EVENT_LOOKAHEAD_DAYS;
+  const [daysText, setDaysText] = useState(String(storedDays));
+  useEffect(() => { setDaysText(String(storedDays)); }, [storedDays]);
+
+  const commitDays = (text: string) => {
+    const days = Number(text);
+    if (!Number.isInteger(days) || days < 0 || days > MAX_EVENT_LOOKAHEAD_DAYS) {
+      setDaysText(String(storedDays));
+      return;
+    }
+    if (days === storedDays) return;
+    if (days === DEFAULT_EVENT_LOOKAHEAD_DAYS) {
+      const { event_lookahead_minutes: _dropped, ...rest } = action;
+      onChange(rest);
+    } else {
+      onChange({ ...action, event_lookahead_minutes: days * MINUTES_PER_DAY });
+    }
+  };
+
+  return (
+    <div className="action-field">
+      <label className="transform-toggle">
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={e => {
+            if (e.target.checked) {
+              const { event_date_window: _dropped, ...rest } = action;
+              onChange(rest);
+            } else {
+              onChange({ ...action, event_date_window: false });
+            }
+          }}
+          disabled={readonly}
+        />
+        Skip events outside the date window
+      </label>
+      {enabled && (
+        <>
+          <label htmlFor={`${id}-event-lookahead`}>Event look-ahead (days)</label>
+          <input
+            id={`${id}-event-lookahead`}
+            type="number"
+            className="action-input"
+            min={0}
+            max={MAX_EVENT_LOOKAHEAD_DAYS}
+            step={1}
+            value={daysText}
+            onChange={e => setDaysText(e.target.value)}
+            onBlur={() => commitDays(daysText)}
+            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commitDays(daysText); } }}
+            disabled={readonly}
+          />
+        </>
+      )}
+      <span className="field-hint">
+        {enabled
+          ? 'When a stream name carries an event date, no channel is created if that date is more than one day before today, or further ahead than the look-ahead. Names without a date are unaffected. Dry runs list each skipped stream with its reason. A channel this rule made earlier for such an event is handled by the rule\'s orphan setting.'
+          : 'Channels are created whatever date a stream name carries.'}
+      </span>
+    </div>
+  );
+}
+
 export function ActionEditor({
   action,
   onChange,
@@ -790,6 +877,11 @@ export function ActionEditor({
                 : 'New channels copy the matched stream\'s TVG-ID.'}
             </span>
           </div>
+        )}
+
+        {/* Event date window for create_channel (GH #1223) */}
+        {action.type === 'create_channel' && (
+          <EventDateWindowField id={id} action={action} onChange={onChange} readonly={readonly} />
         )}
 
         {/* Channel Numbering for create_channel */}

@@ -119,6 +119,34 @@ name. Use **Stream Group Is** to match the provider's M3U group instead, or
      match the channel to a guide entry by name. Outside the web UI (the API and MCP
      tools), inheriting is what happens when the setting is left out or
      empty; only an explicit "none" suppresses it.
+   - **Skip events outside the date window**: on by default. Event
+     listings often carry the event's date in the stream name, for example
+     *"Cycling: Example Tour @ Aug 26 14:45 PM"* or *"... | Sun Jun 6 2027
+     12:56AM ET"*. When a name carries a date, no channel is created if that
+     date is more than one day before today (an event dated yesterday still
+     counts, because an overnight event may still be live), or further ahead
+     than **Event look-ahead (days)**, 90 by default. Names without a date
+     are unaffected. Details:
+     - "Today" is the calendar date in the timezone set under **Settings**,
+       the same clock the rule's active date window uses.
+     - A date without a year ("Aug 26") takes the year that puts it nearest
+       to today. A month with a year ("June 2027") covers the whole month. A
+       year on its own ("2027 Example Classic") is not treated as a date.
+     - A numeric date such as `12/08 14:00` can mean 12 August or
+       8 December. The stream is skipped only when both readings are outside
+       the window. A numeric date counts only when a year or a time follows
+       it, so "24/7" is never read as a date.
+     - The dry run lists each skipped stream, still under this rule, with
+       the reason, for example *"Skipped: event date 2026-08-26 (read from
+       "Aug 26") is in the past (today is 2026-12-14); no channel created"*.
+       A real run skips exactly the same streams.
+     - A channel this rule created earlier for an event that is now outside
+       the window is no longer matched by the rule, so the rule's orphan
+       setting applies to it (by default the channel is deleted).
+     - Untick the box to create channels whatever date a name carries. Over
+       the API and MCP tools the settings are `event_date_window` (true or
+       false) and `event_lookahead_minutes` (the look-ahead in minutes,
+       default 129600, which is 90 days).
    - **Channel Numbering**: **Auto (sequential from 1)** by default, or a
      fixed starting number. This is the setting behind the "Auto gotcha" in
      [Channel Sort vs. Channel Numbering](sort-vs-numbering.md#the-auto-gotcha).
