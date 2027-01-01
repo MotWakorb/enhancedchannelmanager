@@ -4275,6 +4275,157 @@
      ]
     }
    }
+  },
+  "restore_stream_kind_and_profile_selection": {
+   "provenance": "live",
+   "feature_beads": [
+    "mkhk1",
+    "gdjeu"
+   ],
+   "note": "Recorded 2027-01-01 on the same pinned 0.35.1 image (compose project zz-throwaway-restorefix). A stream created with no m3u_account lands on the locked 'custom' account (id 1) with is_custom true; one created with an m3u_account (ECM's restore placeholders) is is_custom false. A profile create ignores a 'channels' list and enables every channel; start_empty creates it empty and bulk-update then enables exactly the given channels.",
+   "exchanges": {
+    "custom_stream_in_stream_list": {
+     "method": "GET",
+     "path": "/api/channels/streams/",
+     "query": {
+      "page_size": 50
+     },
+     "status_code": 200,
+     "body_slice": "results[] entry for the one custom stream",
+     "body": {
+      "id": 5,
+      "name": "Synthetic Local Weather",
+      "url": "http://custom.invalid/weather.ts",
+      "m3u_account": 1,
+      "logo_url": null,
+      "tvg_id": null,
+      "local_file": null,
+      "current_viewers": 0,
+      "updated_at": "2027-01-01T01:04:43.542138Z",
+      "last_seen": "2027-01-01T01:04:43.540412Z",
+      "is_stale": false,
+      "is_adult": false,
+      "stream_profile_id": null,
+      "is_custom": true,
+      "channel_group": null,
+      "stream_hash": "3d29a48a9d0d1dafbeb8c30dd3b00f37e9a84d50f2b5ad4f4036c32a9410525a",
+      "stream_stats": null,
+      "stream_stats_updated_at": null,
+      "stream_id": null,
+      "stream_chno": null,
+      "is_catchup": false,
+      "catchup_days": 0,
+      "is_radio": false
+     }
+    },
+    "stream_create_with_account": {
+     "method": "POST",
+     "path": "/api/channels/streams/",
+     "request_body": {
+      "name": "Synth Placeholder Shape",
+      "m3u_account": 2
+     },
+     "status_code": 201,
+     "body": {
+      "id": 6,
+      "name": "Synth Placeholder Shape",
+      "url": null,
+      "m3u_account": 2,
+      "logo_url": null,
+      "tvg_id": null,
+      "local_file": null,
+      "current_viewers": 0,
+      "updated_at": "2027-01-01T01:08:05.378622Z",
+      "last_seen": "2027-01-01T01:08:05.378482Z",
+      "is_stale": false,
+      "is_adult": false,
+      "stream_profile_id": null,
+      "is_custom": false,
+      "channel_group": null,
+      "stream_hash": null,
+      "stream_stats": null,
+      "stream_stats_updated_at": null,
+      "stream_id": null,
+      "stream_chno": null,
+      "is_catchup": false,
+      "catchup_days": 0,
+      "is_radio": false
+     }
+    },
+    "profile_create_channels_ignored": {
+     "method": "POST",
+     "path": "/api/channels/profiles/",
+     "request_body": {
+      "name": "Synth Saved Selection",
+      "channels": [
+       2,
+       4
+      ]
+     },
+     "status_code": 201,
+     "body": {
+      "id": 7,
+      "name": "Synth Saved Selection",
+      "channels": [
+       1,
+       2,
+       3,
+       4,
+       5
+      ]
+     }
+    },
+    "profile_create_start_empty": {
+     "method": "POST",
+     "path": "/api/channels/profiles/",
+     "request_body": {
+      "name": "Synth Restored Empty",
+      "start_empty": true
+     },
+     "status_code": 201,
+     "body": {
+      "id": 8,
+      "name": "Synth Restored Empty",
+      "channels": []
+     }
+    },
+    "profile_bulk_enable": {
+     "method": "PATCH",
+     "path": "/api/channels/profiles/8/channels/bulk-update/",
+     "request_body": {
+      "channels": [
+       {
+        "channel_id": 2,
+        "enabled": true
+       },
+       {
+        "channel_id": 4,
+        "enabled": true
+       }
+      ]
+     },
+     "status_code": 200,
+     "body": {
+      "status": "success",
+      "updated": 0,
+      "created": 2,
+      "invalid_channels": []
+     }
+    },
+    "profile_get_after_bulk_enable": {
+     "method": "GET",
+     "path": "/api/channels/profiles/8/",
+     "status_code": 200,
+     "body": {
+      "id": 8,
+      "name": "Synth Restored Empty",
+      "channels": [
+       2,
+       4
+      ]
+     }
+    }
+   }
   }
  }
 }

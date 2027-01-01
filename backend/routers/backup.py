@@ -7820,6 +7820,11 @@ def _safe_embedded_stream(stream: dict) -> dict:
     # only when Dispatcharr reported it (0.32+).
     if "is_radio" in stream:
         out["is_radio"] = bool(stream.get("is_radio"))
+    # Bead mkhk1: whether the stream was a custom stream. Not a credential. A
+    # restore pairs a custom stream only with a custom stream, because a name
+    # match onto a provider stream would play a different feed.
+    if "is_custom" in stream:
+        out["is_custom"] = bool(stream.get("is_custom"))
     return out
 
 

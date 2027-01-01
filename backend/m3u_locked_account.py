@@ -28,6 +28,23 @@ def is_locked_m3u_account(account: Any) -> bool:
     return isinstance(account, dict) and account.get("locked") is True
 
 
+def locked_m3u_account_ids(accounts: Optional[Iterable[Any]]) -> frozenset[int]:
+    """The integer ids of the locked accounts in an M3U account list.
+
+    Used on an ARCHIVED list (bead mkhk1): a stream archived under the source's
+    locked account is a custom stream, which a restore must never pair with a
+    provider stream by name. A row without a plain integer id is left out.
+    """
+    ids: set[int] = set()
+    for account in accounts or []:
+        if not is_locked_m3u_account(account):
+            continue
+        account_id = account.get("id")
+        if isinstance(account_id, int) and not isinstance(account_id, bool):
+            ids.add(account_id)
+    return frozenset(ids)
+
+
 def provider_m3u_accounts(accounts: Optional[Iterable[Any]]) -> list:
     """The accounts from a ``GET /api/m3u/accounts/`` list that are real providers."""
     return [account for account in accounts or [] if not is_locked_m3u_account(account)]

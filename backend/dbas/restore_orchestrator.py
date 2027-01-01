@@ -200,6 +200,7 @@ from dbas.restore_contracts import (
     entity_type_name,
 )
 from dispatcharr_client import DispatcharrClient
+from m3u_locked_account import locked_m3u_account_ids
 from operator_names import name_phrase
 
 logger = logging.getLogger(__name__)
@@ -1186,6 +1187,17 @@ async def run_restore(
     return report
 
 
+def archived_custom_stream_account_ids(plan: ImportPlan) -> frozenset[int]:
+    """The SOURCE ids of the archive's locked ``custom`` M3U accounts (…-mkhk1).
+
+    A stream archived under one of them was a custom stream on the source. The
+    M3U category's rows are read whether or not the operator selected it: the
+    classification is about the archived streams, not about restoring accounts.
+    """
+    m3u_cat = plan.category(EntityType.M3U_ACCOUNT)
+    return locked_m3u_account_ids(m3u_cat.entities if m3u_cat else [])
+
+
 def _would_create_logo_ids(logo_result: object) -> set[int] | None:
     """The would-create SOURCE logo ids from a logos-importer result, or ``None``.
 
@@ -1237,6 +1249,7 @@ async def _rebind_placeholders(
             remap=remap,
             archive_channels=archive_channels,
             allow_fuzzy=allow_fuzzy,
+            custom_stream_account_ids=archived_custom_stream_account_ids(plan),
         )
     except Exception:  # noqa: BLE001 - best-effort post-create cleanup
         logger.warning(
@@ -1707,6 +1720,9 @@ def _importer_step_builders() -> dict[str, ImporterCallable]:
             # The matched pre-existing rows the channel-group reconcile pass
             # below reads the destination's current grouping from (…-r1ei7).
             matched_existing_channels=ctx.matched_existing_channels,
+            # …-mkhk1: which archived streams were custom on the source, for an
+            # archive written before the backup recorded ``is_custom``.
+            custom_stream_account_ids=archived_custom_stream_account_ids(ctx.plan),
         )
         # Post-create reattachment (bead …-dfkbn items 2-3). Both references are
         # DROPPED from the channel create payload because they carry SOURCE ids;
