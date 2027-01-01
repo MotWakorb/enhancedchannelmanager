@@ -108,6 +108,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
+from credential_sentinel import url_can_serve
 from dbas.archive_keys import (
     ARCHIVE_EPG_SOURCE_NAME_KEY,
     ARCHIVE_EPG_SOURCE_TYPE_KEY,
@@ -125,7 +126,7 @@ from dbas.restore_contracts import (
     SkipDetail,
     SkipReason,
 )
-from dbas.stream_matcher import MatchTier, match_stream
+from dbas.stream_matcher import MatchTier, archived_stream_is_custom, match_stream
 from dispatcharr_client import DispatcharrClient
 from log_utils import redact_exception_text, stored_exception_text
 
@@ -327,6 +328,7 @@ async def import_channels(
     allow_fuzzy_stream_match: bool = True,
     created_source_ids: set[int] | None = None,
     matched_existing_channels: dict[int, dict] | None = None,
+    custom_stream_account_ids: frozenset[int] = frozenset(),
 ) -> None:
     """Restore the CHANNEL category: create channel rows + attach streams.
 
@@ -377,6 +379,11 @@ async def import_channels(
             afterwards would both cost a second full channel list and race the
             creates this run just made. Populated on a dry run and an apply
             alike, so the preview predicts the drift the apply reports.
+        custom_stream_account_ids: The SOURCE ids of the archive's locked
+            ``custom`` M3U accounts (bead ``…-mkhk1``). A stream archived under
+            one of them is a custom stream even when the archive predates the
+            ``is_custom`` flag, so it is never paired with a provider stream by
+            name. Empty (default) leaves the classification to ``is_custom``.
     """
     cat = report.category(EntityType.CHANNEL)
 
@@ -522,6 +529,7 @@ async def import_channels(
                         allow_fuzzy_stream_match,
                         current_stream_ids=_current_stream_ids(existing),
                         channel_source_id=source_id,
+                        custom_stream_account_ids=custom_stream_account_ids,
                     )
             elif attachment_pending:
                 # No source id to remap, so no attachment plan: the channel was
@@ -601,6 +609,7 @@ async def import_channels(
                 candidate_streams,
                 report,
                 allow_fuzzy_stream_match,
+                custom_stream_account_ids=custom_stream_account_ids,
             )
         logger.info("[DBAS-CHANNELS] Restored channel '%s' (id=%s).", label, dest_id)
 
@@ -673,6 +682,9 @@ class _ChannelStreamPlan:
     # streams as an ordered list, so order is part of the comparison.
     current_stream_ids: list[int] | None = None
     channel_source_id: object = None
+    # Archived custom streams left off the channel because nothing matched and
+    # the archive holds no address to recreate them from (bead …-mkhk1).
+    unrestorable: int = 0
 
 
 async def _fetch_candidate_streams(client: DispatcharrClient) -> list[dict]:
@@ -735,6 +747,7 @@ def _plan_streams(
     *,
     current_stream_ids: list[int] | None = None,
     channel_source_id: object = None,
+    custom_stream_account_ids: frozenset[int] = frozenset(),
 ) -> None:
     """Build a channel's ordered stream-attach plan via the 4-tier matcher.
 
@@ -744,7 +757,8 @@ def _plan_streams(
       counted as reused (``skipped``) once the attachment holds it, never as
       updated, created or ledgered;
     * a MISS records the archived stream as an orphan slot for the batched
-      fallback to synthesize.
+      fallback to synthesize, EXCEPT a custom stream with no address that can
+      serve (bead ``…-mkhk1``): see :func:`_unrestorable_custom_stream_note`.
 
     ``allow_fuzzy`` floors the matcher at Tier-3 exact-normalized when ``False``
     (spike ``xp6mp`` ruling 1b — the sync path's collision-safe stream floor). A
@@ -766,8 +780,10 @@ def _plan_streams(
         channel_source_id=channel_source_id,
     )
     for archived_stream in archived:
+        is_custom = archived_stream_is_custom(archived_stream, custom_stream_account_ids)
         tier, match_id = match_stream(
-            archived_stream, candidates, allow_fuzzy=allow_fuzzy
+            archived_stream, candidates, allow_fuzzy=allow_fuzzy,
+            stream_is_custom=is_custom,
         )
         if tier != MatchTier.MISS and match_id is not None:
             # Matching reuses a stream row; only the CHANNEL attachment is
@@ -783,9 +799,39 @@ def _plan_streams(
                     "backup's '%s', not an exact match. Check that it is the right "
                     "stream." % (label, stream_label)
                 )
+        elif is_custom and not url_can_serve(archived_stream.get("url")):
+            # Nothing to recreate it from, and a URL-less placeholder would be
+            # rebound by NAME on the next refresh, which is the defect itself.
+            plan.unrestorable += 1
+            report.notes.append(_unrestorable_custom_stream_note(label, archived_stream))
+            logger.warning(
+                "[DBAS-CHANNELS] Channel '%s': custom stream '%s' matched no custom "
+                "stream here and the backup holds no address for it; restored "
+                "without it.",
+                label, archived_stream.get("name") or "<unknown>",
+            )
         else:
             plan.slots.append(_StreamSlot(orphan=archived_stream))
     plans.append(plan)
+
+
+def _unrestorable_custom_stream_note(channel_label: str, archived_stream: dict) -> str:
+    """The report note naming a custom stream the restore could not bring back.
+
+    Bead ``…-mkhk1``. A backup does not store stream addresses, so a custom
+    stream that matches no custom stream on the destination cannot be recreated,
+    and attaching a provider stream that merely shares part of its name would
+    play a different feed. The channel is restored without it and the operator
+    is told which stream to add back. Names only: a stream name is operator
+    text, never a credential.
+    """
+    stream_label = archived_stream.get("name") or "<unknown>"
+    return (
+        "Channel '%s' was restored without its custom stream '%s'. A backup does "
+        "not hold stream addresses, so a custom stream can only be reused when "
+        "this install already has a custom stream of that name. Add it to the "
+        "channel again." % (channel_label, stream_label)
+    )
 
 
 async def _attach_streams(
@@ -855,6 +901,7 @@ async def _attach_streams(
                 unresolved += 1
             else:
                 resolved.append(synthesized)
+        unresolved += plan.unrestorable
         # Dispatcharr holds each (channel, stream) pair once, so two archived
         # streams matching one destination row attach it once, at its first
         # position. Comparing the undeduplicated list would never match.

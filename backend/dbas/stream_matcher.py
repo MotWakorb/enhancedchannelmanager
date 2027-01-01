@@ -135,6 +135,26 @@ Neither changes which tier fires, so spike ``xp6mp`` ruling 1b and bead
 subsystem asks the question through; the sentinel string itself is ``…-msqf7``'s
 to define and is never spelled out here.
 
+----------------------------------------------------------------------------
+A NAME DOES NOT CROSS BETWEEN CUSTOM AND PROVIDER (bead ``…-mkhk1``)
+----------------------------------------------------------------------------
+
+A custom stream is an address the operator typed in, under Dispatcharr's locked
+``custom`` account (``is_custom: true``). Its name says nothing about which
+provider feed, if any, carries the same content. A DBAS restore onto an empty
+Dispatcharr 0.35.1 measured the consequence: the channel whose only stream was
+the custom ``Synthetic Local Weather`` came back holding the provider stream
+``Synthetic News``, because the two names share a word and ``token_set_ratio``
+put them above the floor. The run reported ``success`` and said nothing.
+
+So the NAME tiers (2, 3 and 4) only pair streams of the same kind: custom with
+custom, provider with provider. Tier 1 is exempt, because an equal address is
+the same feed. ECM's own restore placeholders are created under the synthetic
+restore account and Dispatcharr marks them ``is_custom: false``, so they stay
+on the provider side, where their archived streams came from. A custom stream
+the ladder cannot place is the caller's to handle; the channels importer leaves
+it off the channel and names it in the report rather than inventing one.
+
 SOURCING NOTE (read the report / bead comment for the full provenance trail):
 the repo has **no pre-written 4-tier *stream* ladder** to copy — ``0i2vt.14``
 refers to "sub-spike output" that was never committed as a doc or bead, and the
@@ -262,11 +282,42 @@ def _provider_id(record: Mapping) -> object:
     return record.get("m3u_account")
 
 
+def _is_custom(record: Mapping) -> bool:
+    """Whether a stream record says it is a custom stream (``is_custom: true``)."""
+    return record.get("is_custom") is True
+
+
+def archived_stream_is_custom(
+    stream: Mapping, custom_account_ids: frozenset[int] = frozenset()
+) -> bool:
+    """Whether an ARCHIVED stream was a custom stream on the source.
+
+    Bead ``…-mkhk1``. The backup records ``is_custom`` from this release on; an
+    archive written earlier does not, so a stream archived under one of the
+    source's locked ``custom`` accounts (``custom_account_ids``, read from the
+    archive's M3U accounts) counts as custom too. Either signal is enough.
+
+    Args:
+        stream: The archived stream record.
+        custom_account_ids: The SOURCE ids of the archive's locked M3U accounts.
+
+    Returns:
+        True when the archived stream was a custom stream.
+    """
+    if _is_custom(stream):
+        return True
+    account = stream.get("m3u_account")
+    if isinstance(account, bool) or not isinstance(account, int):
+        return False
+    return account in custom_account_ids
+
+
 def match_stream(
     stream: Mapping,
     candidates: Sequence[Mapping],
     *,
     allow_fuzzy: bool = True,
+    stream_is_custom: bool | None = None,
 ) -> tuple[int, int | None]:
     """Match one archived ``stream`` against destination ``candidates``.
 
@@ -292,6 +343,12 @@ def match_stream(
             from the per-``SyncTarget`` ``fuzzy_stream_matching`` flag (default
             off) so a continuous sync does not let a fuzzy name guess silently
             shadow a real stream on every cycle.
+        stream_is_custom: Whether the archived ``stream`` is a custom stream.
+            ``None`` (default) reads the record's own ``is_custom``. A caller
+            holding an archive passes :func:`archived_stream_is_custom`, which
+            also recognises an archive written before the flag was recorded.
+            The NAME tiers (2-4) only admit candidates of the same kind: see
+            "A NAME DOES NOT CROSS BETWEEN CUSTOM AND PROVIDER" below.
 
     Returns:
         ``(tier, match_id)`` where ``tier`` is the :class:`MatchTier` integer of
@@ -329,6 +386,15 @@ def match_stream(
         )
         if match_id is not None:
             return (MatchTier.EXACT_URL, match_id)
+
+    # From here on only candidates of the archived stream's own kind are
+    # considered (bead ``…-mkhk1``, module docstring). Tier 1 above is exempt:
+    # an equal address is the same feed whoever owns the row.
+    if stream_is_custom is None:
+        stream_is_custom = _is_custom(stream)
+    candidates = [c for c in candidates if _is_custom(c) == stream_is_custom]
+    if not candidates:
+        return (MatchTier.MISS, None)
 
     # Normalize the archived stream's name ONCE; reused by Tiers 2–4.
     norm_stream_name = _normalized_name(stream)
