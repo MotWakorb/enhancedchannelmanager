@@ -123,6 +123,14 @@ export interface Action {
   group_id?: number;
   if_exists?: IfExistsBehavior;
   tvg_id_mode?: TvgIdMode;
+  /**
+   * create_channel event date window (GH #1223). Absent or true: a stream whose
+   * name carries an event date that is past, or further ahead than
+   * event_lookahead_minutes, creates no channel. false turns the window off.
+   */
+  event_date_window?: boolean;
+  /** create_channel look-ahead in minutes (the editor shows days). Default 129600 (90 days). */
+  event_lookahead_minutes?: number;
   channel_number?: string | number;
   value?: string;
   /** set_radio (bead svpj0): true marks the channel as radio, false as not radio. Default true. */

@@ -642,6 +642,8 @@ _ACTION_BOOL_KEYS = frozenset({
     "remove_non_matching", "loose_name_match", "allow_no_callsign", "set_tvg_id",
     # sort_group (enhancedchannelmanager-vy4fl):
     "strip_numbers", "ignore_country",
+    # create_channel event date window (bead 2eqie / GH #1223):
+    "event_date_window",
 })
 _ACTION_NUMBER_KEYS = frozenset({"min_score"})
 _ACTION_INT_KEYS = frozenset({
@@ -649,6 +651,8 @@ _ACTION_INT_KEYS = frozenset({
     "max_streams", "max_streams_per_channel",
     # sort_group (enhancedchannelmanager-vy4fl):
     "starting_number", "group_id",
+    # create_channel event date window (bead 2eqie / GH #1223):
+    "event_lookahead_minutes",
 })
 _ACTION_INT_LIST_KEYS = frozenset({
     "target_channel_in_group", "target_channel_not_in_group", "channel_profile_ids",
@@ -1430,7 +1434,12 @@ def register(mcp: FastMCP):
                                    STRING 'none' to suppress inheritance. inherit copies the stream's
                                    tvg_id onto a NEW channel; none creates it without one and skips this
                                    action's tvg_id back-fill under if_exists=update. Existing tvg_ids and
-                                   EPG assignments are unchanged; other actions can still assign an ID)
+                                   EPG assignments are unchanged; other actions can still assign an ID),
+                                   event_date_window (bool, default true: a stream whose NAME carries an
+                                   event date that is past, i.e. more than one day before today, or more
+                                   than event_lookahead_minutes ahead is skipped with the reason in the
+                                   run log; false creates regardless of dates),
+                                   event_lookahead_minutes (int 0-5256000, default 129600 = 90 days)
                   merge_streams — params: target (auto/existing_channel/new_channel),
                                    find_channel_by (name_exact/name_regex/tvg_id) + find_channel_value,
                                    max_streams_per_channel, remove_non_matching (bool),

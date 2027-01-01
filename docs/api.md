@@ -1896,6 +1896,21 @@ flattened when ECM starts (top-level value kept on a conflict; one
 `auto_creation` journal entry per repaired rule), and are read flat even
 before that.
 
+**Create Channel event date window (GitHub #1223).** A `create_channel`
+action takes two optional keys. `event_date_window` (boolean, default `true`):
+a stream whose name carries an event date more than one day before today, or
+more than `event_lookahead_minutes` after the start of today, creates no
+channel. `event_lookahead_minutes` (integer 0 to 5256000, default 129600 = 90
+days; `null` means the default). Dates are read in the Settings timezone. The
+execution log (dry run and real run alike) records each skipped stream with an
+action of `type: "event_date_window"`, a `"Skipped: event date ..."`
+description and an `event_window` object (`status` is `after_window` for a past
+event or `before_window` for one beyond the look-ahead; `now`, `event_start`,
+`opens_at`, `closes_at` are timezone-aware ISO 8601 times; `date_text` is the
+text the date was read from). A dry run also lists it in `dry_run_results`
+with `would_create: false`. They count toward the run's
+`streams_skipped` total, not `streams_matched`. Invalid values are rejected at save time.
+
 **Previewing pending-merge deferrals (`preview_trigger`, GitHub #1018).** Only
 the unattended M3U-refresh run defers channel creation behind the Pending Merges
 queue, so a plain dry run (trigger `api`) predicts creation for those streams,

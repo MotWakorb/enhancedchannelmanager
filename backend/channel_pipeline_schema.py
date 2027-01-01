@@ -15,6 +15,7 @@ import safe_regex
 from channel_pipeline_action_shape import conflict_message, flatten_action
 from channel_number import CHANNEL_NUMBER_RULE_MESSAGE, is_valid_channel_number
 from regex_lint import lint_replacement_group_refs
+from channel_pipeline_event_window import validate_create_channel_window_params
 from date_placeholders import expand_date_placeholders
 
 logger = logging.getLogger(__name__)
@@ -536,6 +537,9 @@ class Action:
                         self.params["channel_number"], "create_channel.channel_number"
                     )
                 )
+            # Bead 2eqie (GH #1223): the event date window. Absent keys mean
+            # on, with the default look-ahead (channel_pipeline_event_window).
+            errors.extend(validate_create_channel_window_params(self.params))
             # Validate optional name transform
             errors.extend(self._validate_name_transform())
 
