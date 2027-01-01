@@ -33,7 +33,7 @@ Three of ECM's Dispatcharr integration bugs (`q6xjl`, `lsa0s`, and the settings-
    - `backend/tests/fixtures/dispatcharr_dvr_recurring_rules_recorded.json` — the shape of `GET /api/channels/recurring-rules/` and the dead-endpoint capture for the old `/api/dvr/rules/` guess.
    - `backend/tests/fixtures/dispatcharr_recordings_recorded.json` — `GET`/`POST`/`DELETE` on `/api/channels/recordings/`, captured on **0.29.0** (the others are 0.28.2). The only fixture here with populated rows *and* a refused request: it records the `400 "End time must be in the future."` a past-dated create earns, and the destination writing its own key into `custom_properties` between the 201 and the next GET.
    - `backend/tests/fixtures/dispatcharr_epg_grid_recorded.json` — the `{"data": [...]}` response shape from `GET /api/epg/grid/`, captured on **0.29.0** with one synthetic program and then value-redacted without changing fields or scalar types.
-   - `backend/tests/fixtures/dispatcharr_v019_shapes_recorded.json` — the request/response shapes the v0.19.0 Dispatcharr features build on, recorded live on **0.35.1** (by digest) from the throwaway harness with synthetic data (bead `h7xxj.3`): `is_radio` / `override.is_radio` / `effective_is_radio` on streams and channels and the `is_radio` (streams) versus `only_radio` (channels, effective value) filters; group `is_custom` / `sort_order` / `min_channel_number`, `claim-custom` / `unclaim-custom`, and `groups/reorder/` (204, full replace, empty list resets); channel profile `start_empty`; M3U account `hash_key` (normalized, 400 on an unknown field, 409 while the rehash refresh runs); `auto-created-channels-count` measured against a real account delete; EPG grid `days` / `prev_days` / `start` / `end` / `channel_profile_id`; `refresh-account-info` (202, then fields on the M3U profile, provider credentials included); backups list, create and status (`task_token` redacted, no download token requested). Each section says `provenance: live` or `source-derived`; only the proxy `next_stream` / `change_stream` **success** bodies are source-derived, because a success needs a channel streaming real media. Re-record from the harness in `tests/dbas-test-env/` (pinned to the same digest; see its README) and keep `backend/tests/unit/test_h7xxj3_harness_pin_and_v019_fixtures.py` green.
+   - `backend/tests/fixtures/dispatcharr_v019_shapes_recorded.json` — the request/response shapes the v0.19.0 Dispatcharr features build on, recorded live on **0.35.1** (by digest) from the throwaway harness with synthetic data (bead `h7xxj.3`): `is_radio` / `override.is_radio` / `effective_is_radio` on streams and channels and the `is_radio` (streams) versus `only_radio` (channels, effective value) filters; group `is_custom` / `sort_order` / `min_channel_number`, `claim-custom` / `unclaim-custom`, and `groups/reorder/` (204, full replace, empty list resets); channel profile `start_empty`; M3U account `hash_key` (normalized, 400 on an unknown field, 409 while the rehash refresh runs); `auto-created-channels-count` measured against a real account delete; EPG grid `days` / `prev_days` / `start` / `end` / `channel_profile_id`; `refresh-account-info` (202, then fields on the M3U profile, provider credentials included); backups list, create and status (`task_token` redacted, no download token requested). Channel `hidden_from_output` and the `visibility_filter` list parameter (bead `7kawe`). Each section says `provenance: live` or `source-derived`; only the proxy `next_stream` / `change_stream` **success** bodies are source-derived, because a success needs a channel streaming real media. Re-record from the harness in `tests/dbas-test-env/` (pinned to the same digest; see its README) and keep `backend/tests/unit/test_h7xxj3_harness_pin_and_v019_fixtures.py` green.
    - `backend/tests/fixtures/dispatcharr_openapi_paths_manifest.json` — **every** path and method the live **0.35.1** document exposes (all 253), with bodies stripped. It was first recorded from 0.28.2 (224 paths). Use it to answer "does this path exist, and does it allow this method?" without a live instance; use the fixtures above when you need the *shape* of a response.
 4. A path that "sounds right" by analogy to another resource is a guess, not a fact — Dispatcharr's namespacing is not fully consistent (see the DVR rules case below), and a wrong guess here has shipped a JSON-parse failure, a 404 on every apply, and a silently-empty backup category.
 
@@ -163,6 +163,38 @@ also orders by `order`. ECM already depends on this ordering:
 list position. The DBAS channel importer compares the ordered list before
 rewriting a channel's attachment. A live round-trip check is listed under
 pending acceptance in `docs/testing/p3_sync_reporting.md`.
+
+## Hidden channels (`hidden_from_output`, `visibility_filter`)
+
+Dispatcharr 0.25 added `Channel.hidden_from_output` (absent in 0.24). Read from
+the 0.35.1 source (`apps/channels/models.py`, `apps/channels/api_views.py:1522`)
+and recorded live on 0.35.1 in the `channel_hidden_from_output` shape of
+`backend/tests/fixtures/dispatcharr_v019_shapes_recorded.json` (bead `7kawe`):
+
+- A hidden channel is left out of Dispatcharr's HDHR, M3U, EPG and XC output
+  (`apps/output/`, `apps/hdhr/`) and of its EPG grid (`apps/epg/api_grid.py`).
+  M3U auto-sync still updates it. `PATCH /api/channels/channels/{id}/` with
+  `{"hidden_from_output": true}` hides it (200, the field echoed).
+- `GET /api/channels/channels/`, `.../ids/` and `.../summary/` read the query
+  parameter `visibility_filter`, default `active`. `all` returns hidden and
+  visible channels, `hidden` only hidden ones, and any other value (the default
+  included) only visible ones. It combines with `channel_group` and the other
+  filters, and `count` counts what was returned.
+- Retrieve, update and delete by id still reach a hidden channel.
+- `GET /api/channels/groups/` counts hidden channels in `channel_count`, but
+  `min_channel_number` ignores them.
+
+ECM manages channels, so `DispatcharrClient.get_channels` sends
+`visibility_filter=all` by default. Without it a hidden channel was invisible to
+ECM: the Channel Pipeline duplicated it under `if_exists=skip` and could give a
+new channel its number, the prober and struck-stream cleanup skipped its
+streams, and a group holding only hidden channels looked empty to the orphaned
+group cleanup. `get_channels(include_hidden=False)` sends
+`visibility_filter=active` for a reader that must show what downstream clients
+see; no backend caller uses it today. The frontend Guide tab, which mirrors
+Dispatcharr's TV Guide, filters hidden channels out itself. ECM does not call
+`ids/` or `summary/`. An older Dispatcharr without the field does not read the
+parameter; that was not checked live, because the harness is pinned to 0.35.1.
 
 ## Core Settings (`/api/core/settings/`)
 

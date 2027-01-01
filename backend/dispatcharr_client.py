@@ -1802,8 +1802,21 @@ class DispatcharrClient:
         page_size: int = 100,
         search: Optional[str] = None,
         channel_group: Optional[int] = None,
+        include_hidden: bool = True,
     ) -> dict:
         """Get paginated list of channels.
+
+        ``include_hidden`` (bead 7kawe): Dispatcharr 0.25+ leaves a channel
+        with ``hidden_from_output=True`` out of this list unless the request
+        sends ``visibility_filter=all``. Hiding is an output-layer choice (the
+        channel is left out of M3U, EPG, HDHR and XC output); the channel still
+        exists, keeps its number and can be read by id. ECM manages channels,
+        so every read asks for hidden ones too: otherwise the Channel Pipeline
+        duplicates a hidden channel and reuses its number, and the prober and
+        cleanup tasks skip it. Pass ``include_hidden=False`` only for a reader
+        that must show what downstream clients see; it sends
+        ``visibility_filter=active``. An older Dispatcharr without the field
+        does not read the parameter.
 
         ``channel_group`` is a channel-group **ID** (the value ECM callers —
         frontend, MCP — work with). Dispatcharr's ``channel_group`` query
@@ -1813,7 +1826,11 @@ class DispatcharrClient:
         forwarding. An unresolvable ID yields an empty page rather than falling
         through to an unfiltered query (which would silently return everything).
         """
-        params = {"page": page, "page_size": page_size}
+        params = {
+            "page": page,
+            "page_size": page_size,
+            "visibility_filter": "all" if include_hidden else "active",
+        }
         if search:
             params["search"] = search
         if channel_group is not None:
