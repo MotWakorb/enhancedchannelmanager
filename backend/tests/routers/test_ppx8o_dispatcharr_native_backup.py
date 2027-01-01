@@ -760,6 +760,65 @@ class TestDbasRestore:
         engine.run_task.assert_not_called()
         assert [p for p in pool.rglob("*") if p.is_file()] == []
 
+    # A refused restore takes no Dispatcharr backup. Dispatcharr keeps only 3,
+    # so an extra one would also push an older backup out.
+
+    async def test_a_saved_apply_refused_as_already_running_takes_no_backup(self, async_client, dispatcharr, saved):
+        from routers.backup import DBAS_RESTORE_TASK_ID
+
+        saved.engine.get_status.return_value = {"active_tasks": [DBAS_RESTORE_TASK_ID]}
+        response = await async_client.post(
+            "/api/backup/restore-dbas-saved", json={"filename": saved.name, "confirm_apply": True},
+        )
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "Task is already running"
+        dispatcharr.client.create_backup.assert_not_called()
+        saved.engine.run_task.assert_not_called()
+
+    async def test_a_saved_apply_refused_while_another_is_prepared_takes_no_backup(
+        self, async_client, dispatcharr, saved,
+    ):
+        from routers.backup import _SAVED_RESTORE_SNAPSHOT_LOCK
+
+        await _SAVED_RESTORE_SNAPSHOT_LOCK.acquire()
+        try:
+            response = await async_client.post(
+                "/api/backup/restore-dbas-saved", json={"filename": saved.name, "confirm_apply": True},
+            )
+        finally:
+            _SAVED_RESTORE_SNAPSHOT_LOCK.release()
+        assert response.status_code == 409, response.text
+        dispatcharr.client.create_backup.assert_not_called()
+
+    async def test_a_saved_apply_refused_as_too_large_takes_no_backup(self, async_client, dispatcharr, saved):
+        with patch("routers.backup._RESTORE_MAX_UPLOAD_BYTES", 1):
+            response = await async_client.post(
+                "/api/backup/restore-dbas-saved", json={"filename": saved.name, "confirm_apply": True},
+            )
+        assert response.status_code == 413, response.text
+        dispatcharr.client.create_backup.assert_not_called()
+
+    async def test_an_upload_apply_refused_as_already_running_takes_no_backup(
+        self, async_client, dispatcharr, tmp_path,
+    ):
+        from routers.backup import DBAS_RESTORE_TASK_ID
+
+        pool = tmp_path / "pool"
+        pool.mkdir()
+        engine = MagicMock()
+        engine.run_task = AsyncMock(return_value=None)
+        engine.get_status = MagicMock(return_value={"active_tasks": [DBAS_RESTORE_TASK_ID]})
+        with patch("routers.backup._DBAS_RESTORE_TMP_DIR", pool), patch("task_engine.get_engine", return_value=engine):
+            response = await async_client.post(
+                "/api/backup/restore-dbas?confirm_apply=true",
+                files={"file": ("artifact.zip", ARCHIVE, "application/zip")},
+            )
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "Task is already running"
+        dispatcharr.client.create_backup.assert_not_called()
+        engine.run_task.assert_not_called()
+        assert [p for p in pool.rglob("*") if p.is_file()] == []
+
 
 # ---------------------------------------------------------------------------
 # Who may: admin only; MCP may list, create and follow status, never download

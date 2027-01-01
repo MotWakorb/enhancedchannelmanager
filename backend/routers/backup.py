@@ -7553,8 +7553,26 @@ async def restore_dbas_artifact(
 
     # Bead ppx8o: an apply rewrites Dispatcharr, so it starts only after a
     # Dispatcharr backup completes (or the caller chose to proceed without).
+    # A restore already running would make the engine refuse this one only
+    # after the backup, leaving an extra backup behind (Dispatcharr keeps 3),
+    # so that refusal comes first. Same text as the engine's ALREADY_RUNNING.
     dispatcharr_backup = None
     if confirm_apply:
+        try:
+            from task_engine import get_engine
+
+            active_tasks = get_engine().get_status().get("active_tasks", ())
+        except Exception as exc:
+            lease.cleanup()
+            logger.error(
+                "[BACKUP] Failed to query task engine for DBAS restore: %s",
+                redact_exception(exc),
+            )
+            raise HTTPException(status_code=500, detail="Failed to start restore")
+        if DBAS_RESTORE_TASK_ID in active_tasks:
+            lease.cleanup()
+            logger.warning("[BACKUP] Refusing DBAS restore: a DBAS restore is already running")
+            raise HTTPException(status_code=409, detail="Task is already running")
         try:
             dispatcharr_backup = await ensure_backup_before(
                 "The DBAS restore",
@@ -10272,17 +10290,6 @@ async def restore_dbas_saved(
     if path is None:
         raise HTTPException(status_code=404, detail="Backup not found")
 
-    # Bead ppx8o: an apply rewrites Dispatcharr, so it starts only after a
-    # Dispatcharr backup completes (or the caller chose to proceed without).
-    dispatcharr_backup = None
-    if req.confirm_apply:
-        dispatcharr_backup = await ensure_backup_before(
-            "The DBAS restore",
-            trigger=TRIGGER_DBAS_RESTORE,
-            proceed_without_backup=req.proceed_without_dispatcharr_backup,
-            override="proceed_without_dispatcharr_backup",
-        )
-
     try:
         directory_fd = os.open(
             BACKUPS_DIR, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -10365,6 +10372,20 @@ async def restore_dbas_saved(
             )
         await _SAVED_RESTORE_SNAPSHOT_LOCK.acquire()
         try:
+            # Bead ppx8o: an apply rewrites Dispatcharr, so it starts only after
+            # a Dispatcharr backup completes (or the caller chose to proceed
+            # without). Taken only here, after every refusal above, so a
+            # refused restore leaves no extra backup behind: Dispatcharr keeps
+            # 3 and an extra one would push an older one out. Holding the lock
+            # meanwhile keeps a second saved restore refused, not backed up.
+            dispatcharr_backup = None
+            if req.confirm_apply:
+                dispatcharr_backup = await ensure_backup_before(
+                    "The DBAS restore",
+                    trigger=TRIGGER_DBAS_RESTORE,
+                    proceed_without_backup=req.proceed_without_dispatcharr_backup,
+                    override="proceed_without_dispatcharr_backup",
+                )
             try:
                 snapshot = PrivateRestoreSnapshot(_DBAS_RESTORE_TMP_DIR)
             except OSError as exc:
