@@ -93,6 +93,7 @@ nav:
       - Assign Streams to Channels: user_guide/channels-streams/assign-streams-to-channels.md
       - Preview Streams and Channels: user_guide/channels-streams/stream-preview.md
       - Radio Channels and Streams: user_guide/channels-streams/radio.md
+      - Channels Hidden in Dispatcharr: user_guide/channels-streams/hidden-channels.md
       - Channel Groups and Tags: user_guide/channels-streams/channel-groups-and-tags.md
       - Find Out What Changed on a Channel: user_guide/channels-streams/the-journal.md
       - Put Logos on Channels: user_guide/channels-streams/logos.md
