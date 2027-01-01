@@ -1210,7 +1210,7 @@ or digest notifications.
 
 | Endpoint | Description |
 |-|-|
-| `GET /api/epg/sources` | List EPG sources |
+| `GET /api/epg/sources` | List EPG sources, in every state: a source Dispatcharr has not downloaded yet (or whose download failed) is listed with `epg_data_count` 0 and its `status`. When Dispatcharr cannot be reached the answer is `502` `"Could not reach Dispatcharr to list EPG sources."`; a Dispatcharr error is `502` naming its status, and a Dispatcharr refusal is mapped as for the other EPG routes, never a bare `500` (bead `enhancedchannelmanager-cbhb7`) |
 | `GET /api/epg/sources/{id}` | Get EPG source details |
 | `POST /api/epg/sources` | Create EPG source (including dummy sources) |
 | `PATCH /api/epg/sources/{id}` | Update EPG source |

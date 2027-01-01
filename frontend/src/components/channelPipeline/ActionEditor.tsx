@@ -213,6 +213,87 @@ const FIND_BY_OPTIONS = [
 ] as const;
 
 // Reorder control with position number + up/down arrows
+// The EPG source list behind Assign EPG and Assign Logo "From EPG source"
+// (GH #1222, bead `enhancedchannelmanager-cbhb7`). "No EPG sources configured"
+// is a claim about Dispatcharr, so it is only made once the list has ARRIVED
+// empty: not while the request is in flight, and not after it failed. The
+// editor used to start from, and fall back to, an empty list, which sent an
+// operator who had sources off to the EPG Manager tab to add them.
+type EpgSourcesLoad =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'loaded'; sources: EPGSource[] }
+  | { status: 'error'; message: string };
+
+/**
+ * Why a listed source has no guide data yet, or null when it has some.
+ *
+ * Dispatcharr lists a source as soon as it is added, before it has downloaded
+ * anything, with ``epg_data_count`` 0. Such a source can still be chosen (the
+ * rule works once the guide arrives), but nothing matches it today, so the
+ * editor says so instead of leaving the operator to find out from a run. A
+ * dummy source has no downloaded guide by design and is never flagged.
+ */
+function epgSourcePendingReason(source: EPGSource): string | null {
+  if (source.source_type === 'dummy') return null;
+  if (Number(source.epg_data_count) > 0) return null;
+  if (source.is_active === false || source.status === 'disabled') return 'disabled';
+  if (source.status === 'fetching' || source.status === 'parsing') return 'downloading';
+  if (source.status === 'error') return 'last download failed';
+  return 'not downloaded yet';
+}
+
+function epgSourceOptions(load: EpgSourcesLoad) {
+  const sources = load.status === 'loaded' ? load.sources : [];
+  return [
+    { value: '', label: 'Select EPG source...' },
+    ...sources.map(src => {
+      const reason = epgSourcePendingReason(src);
+      return {
+        value: src.id.toString(),
+        label: reason ? `${src.name} (${reason})` : src.name,
+      };
+    }),
+  ];
+}
+
+/** The state line under an EPG source picker; see ``EpgSourcesLoad``. */
+function EpgSourcesHint({ load, onRetry }: { load: EpgSourcesLoad; onRetry: () => void }) {
+  if (load.status === 'idle' || load.status === 'loading') {
+    return <span className="field-hint" role="status">Loading EPG sources...</span>;
+  }
+  if (load.status === 'error') {
+    return (
+      <span className="field-error" role="alert">
+        Couldn&apos;t load EPG sources: {load.message}{' '}
+        <button
+          type="button"
+          className="btn-secondary btn-small"
+          onClick={onRetry}
+          aria-label="Retry loading EPG sources"
+        >
+          Retry
+        </button>
+      </span>
+    );
+  }
+  if (load.sources.length === 0) {
+    return <span className="field-hint">No EPG sources configured. Add sources in the EPG Manager tab.</span>;
+  }
+  const pending = load.sources
+    .map(src => ({ src, reason: epgSourcePendingReason(src) }))
+    .filter(entry => entry.reason !== null);
+  if (pending.length === 0) return null;
+  const names = pending.map(({ src, reason }) => `${src.name} (${reason})`).join(', ');
+  return (
+    <span className="field-hint">
+      {names} {pending.length === 1 ? 'has' : 'have'} no guide data yet, so nothing matches{' '}
+      {pending.length === 1 ? 'it' : 'them'} until Dispatcharr downloads the guide. The EPG
+      Manager tab shows each source&apos;s status.
+    </span>
+  );
+}
+
 function OrderNumberInput({ orderNumber, totalItems, onReorder }: {
   orderNumber: number;
   totalItems: number;
@@ -394,7 +475,8 @@ export function ActionEditor({
   const [showVariables, setShowVariables] = useState(false);
   const [showVarTemplateVariables, setShowVarTemplateVariables] = useState(false);
   const [channelGroups, setChannelGroups] = useState<ChannelGroup[]>([]);
-  const [epgSources, setEpgSources] = useState<EPGSource[]>([]);
+  const [epgSourcesLoad, setEpgSourcesLoad] = useState<EpgSourcesLoad>({ status: 'idle' });
+  const [epgSourcesAttempt, setEpgSourcesAttempt] = useState(0);
   const [streamProfiles, setStreamProfiles] = useState<StreamProfile[]>([]);
   const [channelProfiles, setChannelProfiles] = useState<ChannelProfile[]>([]);
   const [channelProfileDropdownOpen, setChannelProfileDropdownOpen] = useState(false);
@@ -436,12 +518,28 @@ export function ActionEditor({
     }
   }, [action.type]);
 
-  // Fetch EPG sources when assign_epg or assign_logo action is selected
+  // Fetch EPG sources whenever a source picker comes on screen (Assign EPG, or
+  // Assign Logo "From EPG source"), and again on Retry. Showing the picker
+  // again after a failure asks again too. A response for a picker that has
+  // since gone away is dropped.
+  const showsEpgSourcePicker = action.type === 'assign_epg'
+    || (action.type === 'assign_logo' && action.value === 'from_epg');
   useEffect(() => {
-    if (action.type === 'assign_epg' || action.type === 'assign_logo') {
-      getEPGSources().then(setEpgSources).catch(() => setEpgSources([]));
-    }
-  }, [action.type]);
+    if (!showsEpgSourcePicker) return;
+    let current = true;
+    setEpgSourcesLoad({ status: 'loading' });
+    getEPGSources()
+      .then(sources => {
+        if (current) setEpgSourcesLoad({ status: 'loaded', sources: Array.isArray(sources) ? sources : [] });
+      })
+      .catch((error: unknown) => {
+        if (!current) return;
+        const message = error instanceof Error && error.message ? error.message : 'the request failed';
+        setEpgSourcesLoad({ status: 'error', message });
+      });
+    return () => { current = false; };
+  }, [showsEpgSourcePicker, epgSourcesAttempt]);
+  const retryEpgSources = () => setEpgSourcesAttempt(n => n + 1);
 
   // Fetch stream profiles when assign_profile action is selected
   useEffect(() => {
@@ -1305,20 +1403,12 @@ export function ActionEditor({
                   onChange={val => {
                     onChange({ ...action, epg_id: val ? parseInt(val, 10) : undefined });
                   }}
-                  options={[
-                    { value: '', label: 'Select EPG source...' },
-                    ...epgSources.map(src => ({
-                      value: src.id.toString(),
-                      label: src.name,
-                    })),
-                  ]}
+                  options={epgSourceOptions(epgSourcesLoad)}
                   disabled={readonly}
                   searchable
                   searchPlaceholder="Search EPG sources..."
                 />
-                {epgSources.length === 0 && (
-                  <span className="field-hint">No EPG sources configured. Add sources in the EPG Manager tab.</span>
-                )}
+                <EpgSourcesHint load={epgSourcesLoad} onRetry={retryEpgSources} />
                 <span className="field-hint">Matches channel to EPG entry and uses its icon/logo</span>
               </div>
             )}
@@ -1451,20 +1541,12 @@ export function ActionEditor({
               onChange={val => {
                 onChange({ ...action, epg_id: val ? parseInt(val, 10) : undefined });
               }}
-              options={[
-                { value: '', label: 'Select EPG source...' },
-                ...epgSources.map(src => ({
-                  value: src.id.toString(),
-                  label: src.name,
-                })),
-              ]}
+              options={epgSourceOptions(epgSourcesLoad)}
               disabled={readonly}
               searchable
               searchPlaceholder="Search EPG sources..."
             />
-            {epgSources.length === 0 && (
-              <span className="field-hint">No EPG sources configured. Add sources in the EPG Manager tab.</span>
-            )}
+            <EpgSourcesHint load={epgSourcesLoad} onRetry={retryEpgSources} />
             <label className="transform-toggle">
               <input
                 type="checkbox"
