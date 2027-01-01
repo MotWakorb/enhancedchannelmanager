@@ -187,7 +187,18 @@ Bulk variant of `/add-stream`: fetches the channel once, appends every requested
 
 **Over MCP** (bead `enhancedchannelmanager-dfq2g`). The MCP service key may apply only the operation types whose direct route it may call. `setProfileMembership`, `restoreChannelGroup` and `clearStreamStats` mirror routes it may not call, so a request from the MCP key that contains any of them gets `403` naming the refused types, before validation or any write, with `validateOnly` true or false. Nothing in that request is applied. Human callers are unaffected. See `docs/auth_middleware.md`.
 
-Request-level fields: `operations` (required list), `groupsToCreate` (opt list of `{name, ...}` dicts to create before processing), `validateOnly` (bool, default `false`: return `validationIssues` without applying), `continueOnError` (bool, default `false`), `consolidate` (bool, default `false`: collapse redundant ops first).
+Request-level fields: `operations` (required list), `groupsToCreate` (opt list of `{name, ...}` dicts to create before processing), `validateOnly` (bool, default `false`: return `validationIssues` without applying), `continueOnError` (bool, default `false`), `consolidate` (bool, default `false`: collapse redundant ops first), `proceedWithoutDispatcharrBackup` (bool, default `false`), `sessionChannelCount` (int `>= 0`, opt).
+
+**Dispatcharr backup first** (bead `enhancedchannelmanager-ppx8o`). A request whose operations touch 50 or more distinct channels (existing `channelId`s and `channelIds`, plus each `createChannel`) first asks Dispatcharr for a backup and waits, up to 240 seconds, for Dispatcharr to report it complete, before the job is enqueued. `validateOnly` requests take no backup. `sessionChannelCount` lets a client that splits one change into several requests (Edit Mode's Apply All) give the whole change's count; it can only raise the request's own count. Requests sharing one `X-ECM-Batch-Id` take one backup between them. If the backup cannot be taken the request answers `409` and nothing is enqueued:
+
+```json
+{"detail": {"code": "dispatcharr_backup_failed",
+            "message": "The bulk channel edit (60 channels) was not started: ECM could not take a Dispatcharr backup first. ...",
+            "reason": "Dispatcharr reported that the backup failed. ...",
+            "override": "proceedWithoutDispatcharrBackup"}}
+```
+
+Sending `proceedWithoutDispatcharrBackup: true` goes ahead without a backup and journals `backup_skipped` (category `dispatcharr_backup`) with the caller's mutation source. When a backup was taken or already covered the batch, the `202` body carries `dispatcharrBackup: {status: "taken"|"covered", filename, ...}`. The POST is exempt from the 30-second request timeout because of the wait.
 
 Every negative channel reference is a request-local dependency, not an ordinary id. It must target exactly one `createChannel` that appears earlier in the raw operation list. This common rule covers every `channelId` field above and every entry in `bulkAssignChannelNumbers.channelIds`. Dangling and forward references, duplicate create temp ids, and nonnegative create temp ids return `422` before a background job or upstream mutation begins. The effective operation list is checked again after optional consolidation. `continueOnError` does not relax these dependency checks, stream-plan permutation checks, or `expectedStreamIds` intent checks.
 
@@ -2320,6 +2331,19 @@ The artifact's `journal.db` member additionally carries only an allowlist of con
 | `GET /api/backup/saved` | List saved DBAS backup artifacts under `/config/backups/`. Returns filename, size, and creation time. |
 | `GET /api/backup/saved/{filename}` | Download a saved backup artifact (streamed). |
 | `DELETE /api/backup/saved/{filename}` | Delete a saved backup artifact. |
+
+**Dispatcharr backup first** (bead `enhancedchannelmanager-ppx8o`). An apply (`confirm_apply=true`) on `/restore-dbas` or `/restore-dbas-saved` first takes a Dispatcharr backup and waits for it, exactly as `POST /api/channels/bulk-commit` does above; a dry run takes none. On failure the route answers `409` with `detail.code` `dispatcharr_backup_failed` and `detail.override` `proceed_without_dispatcharr_backup`, and the restore does not start. Pass `proceed_without_dispatcharr_backup=true` (query parameter on `/restore-dbas`, body field on `/restore-dbas-saved`) to go ahead without one; that is journaled `backup_skipped`. The response carries `dispatcharr_backup` (`null` for a dry run).
+
+### Dispatcharr backups (bead `enhancedchannelmanager-ppx8o`)
+
+Dispatcharr's OWN backups (`/api/backups/`, Dispatcharr 0.15+), not ECM artifacts. ECM lists, takes and downloads them; it never restores, uploads or schedules one, and it deletes only the automatic backups it recorded taking, beyond its newest 5 (an internal retention step, not a route). All routes require a human administrator when authentication is enabled.
+
+| Endpoint | Description |
+|-|-|
+| `GET /api/dispatcharr-backups` | `{support, settings, backups}`. `support` is `{supported, reason, dispatcharr_version, min_dispatcharr_version}`; when unsupported, `backups` is empty and Dispatcharr is not asked. Each backup is `{name, size, created, taken_by_ecm}`, where `taken_by_ecm` is `{kind: "automatic"\|"manual", trigger: "dbas_restore"\|"bulk_channel_edit"\|"manual"}` or `null`. `settings` is `{automatic_retention, bulk_channel_threshold, wait_seconds}`. MCP: allowed. |
+| `POST /api/dispatcharr-backups` | Ask Dispatcharr to take a backup now. `202 {task_id, status: "pending"}`. Dispatcharr's task token is dropped and never returned. `409` with the reason before Dispatcharr 0.15; `502` (ECM's own wording, Dispatcharr's body is not relayed) when Dispatcharr refuses or is unreachable. Journaled `start`. MCP: allowed. |
+| `GET /api/dispatcharr-backups/status/{task_id}` | `{task_id, state: "pending"\|"completed"\|"failed", filename, size_bytes, reason}`. Only for a task ECM started (`404` otherwise). A failure's `reason` is ECM's wording; Dispatcharr's error text is not relayed. MCP: allowed. |
+| `GET /api/dispatcharr-backups/{filename}/download` | Streams the archive from Dispatcharr through ECM (`Content-Disposition: attachment`, `Cache-Control: no-store`). ECM authenticates to Dispatcharr with its own credential and never requests a download token; nothing is written to `/config`. `400` for a name that is not a backup file name, `404` for one Dispatcharr does not list, `409` before 0.15, `502` for an upstream refusal. Requires a signed-in human administrator even with authentication off once an operator account exists. **MCP: refused by name** in every mode (the archive holds provider credentials). Journaled `download` with the file name only. Exempt from the 30-second request timeout. |
 
 #### Key restore parameters (`POST /api/backup/restore-dbas`)
 

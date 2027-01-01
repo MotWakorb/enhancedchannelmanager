@@ -12,6 +12,7 @@ export function EditModeExitDialog({
   commitProgress = null,
   commitFailure = null,
   onAcknowledgeFailure,
+  onApplyWithoutDispatcharrBackup,
 }: EditModeExitDialogProps) {
   const [showDetails, setShowDetails] = useState(false);
 
@@ -31,6 +32,50 @@ export function EditModeExitDialog({
   // A commit that did not fully apply takes over the dialog: the operator has
   // to read and acknowledge it before Edit Mode closes. Escape does not
   // dismiss it (bead enhancedchannelmanager-udq1j).
+  // Bead ppx8o: nothing was applied because the Dispatcharr backup taken
+  // before a bulk edit of 50 or more channels failed. Say why and offer the
+  // one explicit way on.
+  const backupFailure = commitFailure?.dispatcharrBackupFailure;
+  if (commitFailure && backupFailure) {
+    return (
+      <div className="edit-mode-dialog-overlay">
+        <div className="edit-mode-dialog" onClick={(e) => e.stopPropagation()}>
+          <div className="edit-mode-dialog-header">
+            <h2>Changes Were Not Applied</h2>
+          </div>
+          <div className="edit-mode-dialog-content">
+            <p className="edit-mode-dialog-commit-failure-intro" role="alert">
+              <span className="material-icons" aria-hidden="true">error_outline</span>
+              {backupFailure.message}
+            </p>
+            <p className="edit-mode-dialog-question">
+              Nothing was changed and your changes are still staged. You can fix the cause and
+              Apply again, or Apply now with no Dispatcharr backup to fall back on. Applying without
+              a backup is recorded in the journal.
+            </p>
+          </div>
+          <div className="edit-mode-dialog-actions">
+            {onApplyWithoutDispatcharrBackup && (
+              <button
+                className="edit-mode-dialog-btn secondary"
+                onClick={onApplyWithoutDispatcharrBackup}
+              >
+                Apply without a Dispatcharr backup
+              </button>
+            )}
+            <button
+              className="edit-mode-dialog-btn primary"
+              onClick={onAcknowledgeFailure}
+              autoFocus
+            >
+              Keep editing
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (commitFailure) {
     return (
       <div className="edit-mode-dialog-overlay">

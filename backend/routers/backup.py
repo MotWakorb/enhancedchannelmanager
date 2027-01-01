@@ -107,6 +107,11 @@ from database import (
     UnsupportedUpgradePath,
     volume_free_bytes,
 )
+from dispatcharr_backups import (
+    TRIGGER_DBAS_RESTORE,
+    describe_outcome as describe_backup_outcome,
+    ensure_backup_before,
+)
 from dispatcharr_client import get_client, reset_client, upstream_error_detail
 from log_utils import (
     redact_exception,
@@ -597,6 +602,13 @@ _STANDARD_ARTIFACT_EXCLUDED: dict[str, str] = {
         "evidence column is an unbounded blob and the rows are keyed by "
         "actor_token_id; losing them re-surfaces a suppressed stream in the "
         "review queue, which is recoverable rather than destructive."
+    ),
+    # bead ppx8o.
+    "dispatcharr_backup_records": (
+        "Install-local record of the Dispatcharr-native backups this ECM took "
+        "(task ids, file names on one Dispatcharr's disk). Restored onto another "
+        "install it would let that install's retention prune files it never "
+        "made, so it never travels."
     ),
 }
 
@@ -7459,6 +7471,13 @@ async def restore_dbas_artifact(
             "an absent value from an older client, resolves to 'preserve'."
         ),
     ),
+    proceed_without_dispatcharr_backup: bool = Query(
+        default=False,
+        description=(
+            "Bead ppx8o: an apply first takes a Dispatcharr backup and refuses "
+            "(409) when it cannot. True starts the apply without one (journaled)."
+        ),
+    ),
     _admin=RequireHumanAdminIfEnabled,
 ):
     """Trigger an async DBAS artifact restore. Human-admin only.
@@ -7532,6 +7551,21 @@ async def restore_dbas_artifact(
     passphrase = upload.fields.get("passphrase")
     logger.info("[BACKUP] DBAS restore upload received, filename=%s", upload.filename)
 
+    # Bead ppx8o: an apply rewrites Dispatcharr, so it starts only after a
+    # Dispatcharr backup completes (or the caller chose to proceed without).
+    dispatcharr_backup = None
+    if confirm_apply:
+        try:
+            dispatcharr_backup = await ensure_backup_before(
+                "The DBAS restore",
+                trigger=TRIGGER_DBAS_RESTORE,
+                proceed_without_backup=proceed_without_dispatcharr_backup,
+                override="proceed_without_dispatcharr_backup",
+            )
+        except BaseException:
+            lease.cleanup()
+            raise
+
     # Configure + kick the restore task. The task owns temp-artifact teardown
     # (cleanup_artifact=True) so the file never outlives the run.
     parameters = {
@@ -7575,6 +7609,7 @@ async def restore_dbas_artifact(
         "run_id": run_id,
         "is_dry_run": not confirm_apply,
         "channel_reattach_mode": reattach_mode.value,
+        "dispatcharr_backup": describe_backup_outcome(dispatcharr_backup),
     }
 
 
@@ -10113,6 +10148,9 @@ class RestoreDbasSavedRequest(BaseModel):
     # to the restore task (which excludes it from get_config) and is NEVER logged
     # or echoed back in the response by this endpoint.
     passphrase: Optional[str] = None
+    # Bead ppx8o: an apply takes a Dispatcharr backup first. True starts the
+    # apply without one after a failed backup (journaled).
+    proceed_without_dispatcharr_backup: bool = False
 
 
 # Serializes saved-restore snapshot copies (each up to the size cap) within one
@@ -10226,6 +10264,17 @@ async def restore_dbas_saved(
     path = saved_backups.get(filename)
     if path is None:
         raise HTTPException(status_code=404, detail="Backup not found")
+
+    # Bead ppx8o: an apply rewrites Dispatcharr, so it starts only after a
+    # Dispatcharr backup completes (or the caller chose to proceed without).
+    dispatcharr_backup = None
+    if req.confirm_apply:
+        dispatcharr_backup = await ensure_backup_before(
+            "The DBAS restore",
+            trigger=TRIGGER_DBAS_RESTORE,
+            proceed_without_backup=req.proceed_without_dispatcharr_backup,
+            override="proceed_without_dispatcharr_backup",
+        )
 
     try:
         directory_fd = os.open(
@@ -10378,6 +10427,7 @@ async def restore_dbas_saved(
         "run_id": run_id,
         "is_dry_run": not req.confirm_apply,
         "channel_reattach_mode": reattach_mode.value,
+        "dispatcharr_backup": describe_backup_outcome(dispatcharr_backup),
     }
 
 

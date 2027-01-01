@@ -500,6 +500,12 @@ export interface CommitOptions {
     profileAssignments: Array<{ channelId: number; channelName?: string; profileIds: number[] }>,
   ) => void;
   currentProfileDestination?: string;
+  /**
+   * Bead ppx8o. Apply All touching 50 or more channels first takes a
+   * Dispatcharr backup. After that backup failed, true goes ahead without
+   * one (journaled server-side). Never set by default.
+   */
+  proceedWithoutDispatcharrBackup?: boolean;
 }
 
 /**
@@ -531,6 +537,12 @@ export interface CommitResult {
    * before Apply will write anything.
    */
   numberingConflicts?: NumberingConflict[];
+  /**
+   * Bead ppx8o: nothing was applied because the Dispatcharr backup taken
+   * before a bulk edit of 50 or more channels failed. The operator may Apply
+   * again without a backup.
+   */
+  dispatcharrBackupFailure?: { message: string; reason: string };
   /**
    * The server lineup the conflicts above were read from. Carried so the
    * operator's decisions are applied against the very list they describe,
@@ -739,6 +751,11 @@ export interface EditModeExitDialogProps {
   commitFailure?: CommitFailure | null;
   /** Dismiss {@link EditModeExitDialogProps.commitFailure} and close. */
   onAcknowledgeFailure?: () => void;
+  /**
+   * Bead ppx8o: Apply again without a Dispatcharr backup, offered only when
+   * {@link CommitFailure.dispatcharrBackupFailure} is set.
+   */
+  onApplyWithoutDispatcharrBackup?: () => void;
 }
 
 /**
@@ -753,4 +770,6 @@ export interface CommitFailure {
   failed: number;
   /** Deduplicated error lines, most useful first. */
   messages: string[];
+  /** See {@link CommitResult.dispatcharrBackupFailure}. */
+  dispatcharrBackupFailure?: { message: string; reason: string };
 }

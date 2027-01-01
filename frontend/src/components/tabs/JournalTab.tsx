@@ -28,6 +28,8 @@ function getCategoryIcon(category: JournalCategory): string {
       return 'auto_fix_high';
     case 'event_sync':
       return 'sync_alt';
+    case 'dispatcharr_backup':
+      return 'dns';
     default:
       return 'article';
   }
@@ -113,6 +115,8 @@ function formatCategory(category: JournalCategory): string {
       return 'Channel Pipeline';
     case 'event_sync':
       return 'Event Sync';
+    case 'dispatcharr_backup':
+      return 'Dispatcharr Backup';
     default:
       return category;
   }
@@ -408,6 +412,7 @@ export function JournalTab() {
             { value: 'watch', label: 'Watch' },
             { value: 'auto_creation', label: 'Channel Pipeline' },
             { value: 'event_sync', label: 'Event Sync' },
+            { value: 'dispatcharr_backup', label: 'Dispatcharr Backup' },
           ]}
         />
         <CustomSelect

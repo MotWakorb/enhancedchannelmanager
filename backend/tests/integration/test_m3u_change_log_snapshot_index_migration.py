@@ -132,6 +132,9 @@ def test_smart_bootstrap_replays_0067_instead_of_stamping_past_it(tmp_path):
         # live schema covers every model table and column.
         from models import M3UAccountBaseline
         M3UAccountBaseline.__table__.create(engine)
+        # 0071 (ppx8o): the Dispatcharr backup records table.
+        from models import DispatcharrBackupRecord
+        DispatcharrBackupRecord.__table__.create(engine)
         # 0069 (lpx5d): the moved-destination flag on sync targets.
         with engine.begin() as conn:
             conn.execute(text(

@@ -87,6 +87,7 @@ set_m3u_account_hash_key get_provider_account_info refresh_provider_account_info
 get_stream_warning_exclusions update_stream_warning_exclusions
 claim_custom_channel_group release_custom_channel_group
 reorder_channel_groups reset_channel_group_order
+list_dispatcharr_backups create_dispatcharr_backup
 """.split())
 
 _READ_ONLY_TOOLS = frozenset(name for name in _ALL_TOOLS if name.startswith((

@@ -112,7 +112,7 @@ def test_the_fence_scanner_reads_an_indented_block() -> None:
 # method — the channel that would have told them about the compromise), and
 # every route an MCP tool calls but the backend refuses is explained here.
 _DOCUMENTED_HUMAN_ONLY: dict[str, tuple[tuple[str, str], ...]] = {
-    "taking, listing, downloading, deleting or restoring backups": (
+    "taking, listing, downloading, deleting or restoring ECM's own backups (DBAS and Full backups)": (
         ("GET", "/api/backup/create"),
         ("POST", "/api/backup/save"),
         ("GET", "/api/backup/saved"),

@@ -32,7 +32,14 @@ it outright.
     reserved to a signed-in human administrator, including some that an MCP
     tool calls so it can explain the refusal:
 
-    - taking, listing, downloading, deleting or restoring backups;
+    - taking, listing, downloading, deleting or restoring ECM's own backups
+      (DBAS and Full backups);
+    - downloading a Dispatcharr backup. MCP may list Dispatcharr's own
+      backups (`list_dispatcharr_backups`) and ask Dispatcharr to take one
+      (`create_dispatcharr_backup`), but it is refused the download by name,
+      because the archive is a full Dispatcharr database dump that holds your
+      provider logins. No MCP tool restores, uploads, deletes or schedules a
+      Dispatcharr backup;
     - TLS certificate and private-key lifecycle, and the security settings blob;
     - user, identity and authorization administration, including reading or
       editing your own profile (`/api/auth/me`) and password change;
@@ -96,7 +103,8 @@ it outright.
     A stolen MCP key is serious in every mode: it can read and modify your
     channel, stream, EPG and pipeline configuration, and it can read your
     household's viewing history (below). In every mode it cannot exfiltrate a
-    backup, and it cannot create or change an outbound destination, because the
+    backup (an ECM backup or a Dispatcharr backup), and it cannot create or
+    change an outbound destination, because the
     sidecar is refused there. With authentication disabled, though, anyone on
     your network can do both directly, key or not. The credential-oracle limit
     does not follow them: running a connection test against a stored credential
@@ -716,6 +724,28 @@ key. The `/sse` endpoint was removed.
 - **Retired OAuth offering**: [`docs/security/threat_model_mcp_oauth.md`](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/docs/security/threat_model_mcp_oauth.md)
   (Superseded): history of the OAuth 2.1 "Custom Connector" offering that was
   retired, and whose code was removed from the tree in v0.17.3.
+## Dispatcharr backups and bulk edits over MCP
+
+ECM takes a Dispatcharr backup before a bulk channel edit touching 50 or more
+channels, and waits for Dispatcharr to finish it before changing anything. That
+applies to `bulk_commit_channels` and `build_channel_lineup` exactly as it does
+to Apply All in the UI. If the backup cannot be taken, **nothing is applied**
+and the tool says why.
+
+`bulk_commit_channels` has one way past that block: the argument
+`proceed_without_dispatcharr_backup`. It is `false` by default and is never
+set for you. Claude is told to set it only after the operator has read the
+reason and agreed to go ahead without a backup. `build_channel_lineup` has no
+such argument: when its backup fails it reports the reason and stops. The choice is written to the
+[Journal](../journal/index.md) (category Dispatcharr Backup, action
+`backup_skipped`) with the MCP source, so you can see that it was made and by
+whom.
+
+MCP cannot run a DBAS restore at all, so the backup ECM takes before a restore
+is a UI-only path. See
+[Dispatcharr backups](../backup-restore/dispatcharr-backups.md) for the full
+behaviour.
+
 ## Destructive-operation confirmation
 
 MCP destructive and bulk operations use two calls. The first call is a

@@ -114,6 +114,9 @@ def test_migration_0052_adds_and_round_trips_retention_index(tmp_path):
         M3UChangeExclusion.__table__.create(engine)
         # 0068 (eq3sx): the M3U account baseline markers.
         M3UAccountBaseline.__table__.create(engine)
+        # 0071 (ppx8o): the Dispatcharr backup records table.
+        from models import DispatcharrBackupRecord
+        DispatcharrBackupRecord.__table__.create(engine)
         # 0069 (lpx5d): the moved-destination flag on sync targets.
         with engine.begin() as conn:
             conn.execute(text(
