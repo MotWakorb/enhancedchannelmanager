@@ -747,13 +747,19 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_engine.py",
-      "sha256": "d6432ce4fb0f3673f91652b59d906b612e4424d7ab66693c8b7d43901b1ceea8",
+      "sha256": "8b4a73c6333adad013cc1f3aac9930f84e459d7f1560941a3d84a1034102b42e",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/channel_pipeline_evaluator.py",
       "sha256": "0310d0a19ab3b578e6887aec259b28f662157c7ee5cb61eaf1abd4895ad27ba7",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "backend/channel_pipeline_event_window.py",
+      "sha256": "977e4c0b8b89bef471647e430fe1cff1ffc122484e821fbb475a5eff245fa96c",
       "type": "file"
     },
     {
@@ -771,7 +777,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_schema.py",
-      "sha256": "474daaac7fcc6d25c9f6d662f2881b86cfa39a30b3e176cea502955ec333f11f",
+      "sha256": "e1983472222f1c4931e92388d3430172f27d0a3471a1eecc8949fa45c5a2a809",
       "type": "file"
     },
     {
@@ -891,7 +897,7 @@
     {
       "executable": false,
       "path": "backend/config.py",
-      "sha256": "4bbfa1b9bf4a3f6cf9bae51ae6dad17c738036bb124d4b87aa773efb07e13360",
+      "sha256": "49c23fe3928351c5fd6ae7354c46a5034dbd377711f1f9d8ae2bbf95c4f6c5be",
       "type": "file"
     },
     {
@@ -1110,7 +1116,7 @@
     {
       "executable": false,
       "path": "backend/dispatcharr_client.py",
-      "sha256": "25a9b93dd39552babdd2f32e26f90b505c3be44104e38c90050968e0ab095a4e",
+      "sha256": "a48ee032726f48368a554d41fe0d7ea1c1bc16e9752a44d05e1f85433dc0e9ed",
       "type": "file"
     },
     {
@@ -1254,7 +1260,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "bb9a07a0a33b34053e43cb82e6ba3aec2d126e8ea9b9b1f247e112beb830e486",
+      "sha256": "c511738a6446cfb80a78cf87a9a2f05015b55b466e65b88d988059ef24ba9920",
       "type": "file"
     },
     {
@@ -1326,7 +1332,7 @@
     {
       "executable": false,
       "path": "backend/operator_time.py",
-      "sha256": "572f01961df635a57cdf4e2c8519068f0e8e442a9996fb22bb0945dad813a6aa",
+      "sha256": "ddd68c4c805b881106ef0d6ec707fe5511b0f877f8ddfc587207cbe03eb058da",
       "type": "file"
     },
     {
@@ -1428,7 +1434,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "072ae41b3588e105097413479b96ef0ec58b99158aa4dbab34454bedf72ffc7d",
+      "sha256": "9da1e1643829e301a09c1bb9cc46648354185d1bf0d85fbc9c3e850e5c037862",
       "type": "file"
     },
     {
@@ -1446,7 +1452,7 @@
     {
       "executable": false,
       "path": "backend/routers/channel_pipeline.py",
-      "sha256": "9ec366beae635753c87cd2ca551fb1d4c5c3f5c1a0d4cd89093e465c80b94595",
+      "sha256": "868e0cfb3e18dd5f0934f40c4a01ac3118a7708d4c5c5e4ac4d9f655d836b33b",
       "type": "file"
     },
     {
@@ -1488,7 +1494,7 @@
     {
       "executable": false,
       "path": "backend/routers/epg.py",
-      "sha256": "51c4e334798df89cdff9d373de6a08d80da8a59de2cdf057adc776d7a30473a6",
+      "sha256": "9fa0fed23021bf371d30b79ab44f353f9de00dab9d4842b16f81655bce8443a0",
       "type": "file"
     },
     {
@@ -1584,7 +1590,7 @@
     {
       "executable": false,
       "path": "backend/routers/stream_stats.py",
-      "sha256": "9adc6a1fb3a2e8795e693c47f4aecf7df56d7d16f936b5366f0f1484c7d8879e",
+      "sha256": "3460380c204a883e32be4a8fd5812dac48fbf2ea34cb62bbd3b8acffc0a1d49f",
       "type": "file"
     },
     {
@@ -1902,7 +1908,7 @@
     {
       "executable": false,
       "path": "backend/stream_prober.py",
-      "sha256": "40ba9c4043dfafee3e4aea75580841403b7382049e3e2e9f63f79ad99114e16e",
+      "sha256": "d1875562fa4c04b039fcf73dc8d5e5fa43fbe18483b122cbdf4bec2d0463b36d",
       "type": "file"
     },
     {
@@ -2220,7 +2226,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "747ee8c29c09402945cd9b410ccb8b60ffa08359045b6495e79b67ab79d27799",
+      "sha256": "d4e61ceda733c1e4d0abeec1b80c15df748dbeed34a3f68e4f1dae857a903860",
       "type": "file"
     },
     {
@@ -2532,7 +2538,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/ChannelListItem.tsx",
-      "sha256": "b32417471191fb1b09d318fcf68da27bed778bdd18566b24503b5832a7b7fba7",
+      "sha256": "4cc48c20f67c166d7e520442b4b3973715f5c578f85a42a99cdb2657cc483f54",
       "type": "file"
     },
     {
@@ -3157,6 +3163,24 @@
       "executable": false,
       "path": "frontend/src/components/GuideMigrationModal.tsx",
       "sha256": "df768548c24b6143227e36067bfe6840eac8b7803e09b4cf2f2e37424477616a",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/components/HiddenChannel.7kawe.test.tsx",
+      "sha256": "97c2de62579182003d1ca4144631dc8fe327e3d066bdc178874ecb41072c916e",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/components/HiddenChannelBadge.css",
+      "sha256": "6bbecfdd6e0e6dcfcd39a11b52d4f52f0175e09fa703d1f969ece1038b5b1bcc",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/components/HiddenChannelBadge.tsx",
+      "sha256": "84bd7dd6b4c9eaa9b7dd0572c425de92861deff24747785a3a12adf5aa080a42",
       "type": "file"
     },
     {
@@ -4349,6 +4373,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/channelPipeline/ActionEditor.epgSources.test.tsx",
+      "sha256": "25cf0ce45418d0b8e536cbdc31b958dd678029d016e790488ebbd13be70f502f",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/channelPipeline/ActionEditor.startingNumber.test.tsx",
       "sha256": "8400f47344273a742c216ef4a0b8ac923e0e3df8f736d208c4403b4fb15558ec",
       "type": "file"
@@ -4356,13 +4386,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ActionEditor.test.tsx",
-      "sha256": "25b8c7c6422f0d4075e43d1726074f5f34f12beae863b2bb2314e04843012cf7",
+      "sha256": "87a733567704045d29c4e0971cdaab8ec38e82f00ad85d95ce8dcdd8c7b60e7d",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ActionEditor.tsx",
-      "sha256": "9f494492a9028c05232b1416ec2585ef047e96a7fd3992a717d3ea1ee2df592b",
+      "sha256": "2b4dcff9c29b0be2b9bb0e4bf06ba1855c5457105535678a7e4aa99a32f611c5",
       "type": "file"
     },
     {
@@ -5496,7 +5526,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/GuideTab.tsx",
-      "sha256": "5189558cdbb7fdd631df28f2677e2c4d47804cae38e97fcc51e5d9ac0ef26e97",
+      "sha256": "173eafac5bc9a1c6e7514c896fdd3ddcd24d3037e191754a7c99f81e93e58abb",
       "type": "file"
     },
     {
@@ -6738,7 +6768,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/channelPipeline.ts",
-      "sha256": "ac16dd1039a5c5511d408bc652939bc3520a4bdd74208a46aea8bef1c2bd8a32",
+      "sha256": "2da22cdde39e35abf3186539538a10c808089d38379b898dfc0cc971c027b265",
       "type": "file"
     },
     {
@@ -6768,7 +6798,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/index.ts",
-      "sha256": "8e395c8d7e7ab58af2a97d51ad9a50f06e87d6e2b239f7226912b61df0ca674f",
+      "sha256": "89ff5942e190b41778a9333d848e956abe11479947ddea7a3acfa5f25ff93d24",
       "type": "file"
     },
     {
@@ -7573,6 +7603,12 @@
     },
     {
       "executable": false,
+      "path": "mcp-server/tests/test_2eqie_event_date_window.py",
+      "sha256": "6c82a1133328f3ddab45c120419d7f915f12ce12aefd24d421cc8bb11c67d619",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "mcp-server/tests/test_2qhk4_create_channel_profile.py",
       "sha256": "f4de851526abdd958d1af77606e8915c2a7f4a631da939d91273cd1d6de4467d",
       "type": "file"
@@ -7593,6 +7629,12 @@
       "executable": false,
       "path": "mcp-server/tests/test_7bn6e_custom_channel_groups.py",
       "sha256": "a64194790634541fadf128becd45b87cec974701be47282808ae3f626561f34f",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "mcp-server/tests/test_7kawe_hidden_channels.py",
+      "sha256": "30fec5fceafa7e2b8a1af3ea5957e49b81257fbae623cf16ceacb0200a135c90",
       "type": "file"
     },
     {
@@ -7976,7 +8018,7 @@
     {
       "executable": false,
       "path": "mcp-server/tests/test_p2_streams.py",
-      "sha256": "f175c1b19cecdf4945aa2df01af2fce9a5bec25d96a9f6ae33473970a3d16346",
+      "sha256": "2d9bec54fab699535ae73a64e3f479b8deb7b206aae1ffc894f086bb950456ae",
       "type": "file"
     },
     {
@@ -8198,13 +8240,13 @@
     {
       "executable": false,
       "path": "mcp-server/tools/channel_pipeline.py",
-      "sha256": "7e6f72bde50ac99e096d916c1ad8d91e58eceaefd59d0aac2aa592571b59d498",
+      "sha256": "e68b3443d1d5142904dbde5bdc1e29d9cbb260fb3e351a99d2ea93ae88c34b69",
       "type": "file"
     },
     {
       "executable": false,
       "path": "mcp-server/tools/channels.py",
-      "sha256": "30a907e258056f4dff38a7cdd1763a648a2b248edb53c92a1f8f7a8e576f11a9",
+      "sha256": "e197848714a77e3c9097b9dbfcefcd8a4ef505414b30df4587441d783547c75d",
       "type": "file"
     },
     {
@@ -8300,7 +8342,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/streams.py",
-      "sha256": "c517d49a583c21580b1dcc548e5ce75cbddaac277408ca3cfa89e6efe36650c7",
+      "sha256": "77529efdfd7e5577442c181ffb60b8c65e613b46cea168f00aae2cdf997b8052",
       "type": "file"
     },
     {
@@ -14568,5 +14610,50 @@
     "previous_manifest_sha256": "12a3ebdd6eb60b51dea48283fcb280426bcec0310ee13576086390eb7d104c5f",
     "scope": "Third batch of Dispatcharr 0.19.0 features and fixes: Dispatcharr's own backup before a DBAS restore or a bulk commit of 50 or more channels with a list and download view, the Channel Pipeline merge-if-exists ledger fix, MCP get_epg_grid channel names, custom streams kept off provider streams on restore, and YAML-restored channel profile membership (beads ppx8o, najjh, 13dj6, mkhk1, gdjeu; base 134d36879, the 0.19.0-0006 merge). ppx8o adds backend/dispatcharr_backups.py (the guard, retention and outcome text), backend/routers/dispatcharr_backups.py (list, create, status and download routes), the backup-record model in backend/models.py with migration backend/alembic/versions/20261231_1200_0071_dispatcharr_backup_records.py, the Dispatcharr backup calls in backend/dispatcharr_client.py and their version gate in backend/dispatcharr_feature_gates.py, the router registration in backend/routers/__init__.py, the OpenAPI tag and the request-timeout exemptions for the bulk commit and the download in backend/main.py, the backup before a DBAS restore apply in backend/routers/backup.py (taken only after the restore's own refusals) and before a 50-channel bulk commit in backend/routers/channels.py, the MCP allow-list and refused download in backend/auth/mcp_capabilities.py, frontend/src/components/settings/DispatcharrBackupsCard.tsx in the Backup & Restore settings, frontend/src/components/DispatcharrBackupFailureNotice.tsx and frontend/src/utils/dispatcharrBackupFailure.ts with the failure and proceed-without choice in the DBAS restore modals and the Edit Mode exit dialog, and the MCP list_dispatcharr_backups and create_dispatcharr_backup tools in mcp-server/tools/dispatcharr_backups.py. najjh limits the ChannelPipelineExecution.rule relationship cascade in backend/models.py to save-update. 13dj6 names guide rows by tvg_id in mcp-server/tools/epg.py with the EPG entry endpoint in mcp-server/_endpoint_contracts.py. mkhk1 pairs custom streams only with custom streams in backend/dbas/stream_matcher.py, backend/dbas/importers/channels.py and backend/dbas/placeholder_rebind.py, reads the archive's locked custom account in backend/m3u_locked_account.py and backend/dbas/restore_orchestrator.py, records is_custom on embedded streams in backend/routers/backup.py, and counts dropped custom streams as a delivery shortfall in backend/dbas/restore_contracts.py and backend/tasks/dbas_restore.py. gdjeu adds backend/channel_profile_restore.py, called from backend/routers/backup.py. backend/pytest.ini gains the test marker ppx8o uses. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json, which move to 0.19.0-0007). Fifteen inventoried files are added, listed in added_files; none is removed, and no adaptation note changes. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
     "version": "0.19.0-0007"
+  },
+  "dispatcharr_v019_bugfix_batch4": {
+    "added_files": [
+      "backend/channel_pipeline_event_window.py",
+      "frontend/src/components/HiddenChannel.7kawe.test.tsx",
+      "frontend/src/components/HiddenChannelBadge.css",
+      "frontend/src/components/HiddenChannelBadge.tsx",
+      "frontend/src/components/channelPipeline/ActionEditor.epgSources.test.tsx",
+      "mcp-server/tests/test_2eqie_event_date_window.py",
+      "mcp-server/tests/test_7kawe_hidden_channels.py"
+    ],
+    "base_commit": "f74449246b59a642f7d17573847a9ec7d625af3b",
+    "beads": [
+      "enhancedchannelmanager-7kawe",
+      "enhancedchannelmanager-qllls",
+      "enhancedchannelmanager-2eqie",
+      "enhancedchannelmanager-cbhb7"
+    ],
+    "changed_files": {
+      "backend/channel_pipeline_engine.py": "d6432ce4fb0f3673f91652b59d906b612e4424d7ab66693c8b7d43901b1ceea8",
+      "backend/channel_pipeline_schema.py": "474daaac7fcc6d25c9f6d662f2881b86cfa39a30b3e176cea502955ec333f11f",
+      "backend/config.py": "4bbfa1b9bf4a3f6cf9bae51ae6dad17c738036bb124d4b87aa773efb07e13360",
+      "backend/dispatcharr_client.py": "25a9b93dd39552babdd2f32e26f90b505c3be44104e38c90050968e0ab095a4e",
+      "backend/main.py": "bb9a07a0a33b34053e43cb82e6ba3aec2d126e8ea9b9b1f247e112beb830e486",
+      "backend/operator_time.py": "572f01961df635a57cdf4e2c8519068f0e8e442a9996fb22bb0945dad813a6aa",
+      "backend/routers/backup.py": "072ae41b3588e105097413479b96ef0ec58b99158aa4dbab34454bedf72ffc7d",
+      "backend/routers/channel_pipeline.py": "9ec366beae635753c87cd2ca551fb1d4c5c3f5c1a0d4cd89093e465c80b94595",
+      "backend/routers/epg.py": "51c4e334798df89cdff9d373de6a08d80da8a59de2cdf057adc776d7a30473a6",
+      "backend/routers/stream_stats.py": "9adc6a1fb3a2e8795e693c47f4aecf7df56d7d16f936b5366f0f1484c7d8879e",
+      "backend/stream_prober.py": "40ba9c4043dfafee3e4aea75580841403b7382049e3e2e9f63f79ad99114e16e",
+      "frontend/package.json": "747ee8c29c09402945cd9b410ccb8b60ffa08359045b6495e79b67ab79d27799",
+      "frontend/src/components/ChannelListItem.tsx": "b32417471191fb1b09d318fcf68da27bed778bdd18566b24503b5832a7b7fba7",
+      "frontend/src/components/channelPipeline/ActionEditor.test.tsx": "25b8c7c6422f0d4075e43d1726074f5f34f12beae863b2bb2314e04843012cf7",
+      "frontend/src/components/channelPipeline/ActionEditor.tsx": "9f494492a9028c05232b1416ec2585ef047e96a7fd3992a717d3ea1ee2df592b",
+      "frontend/src/components/tabs/GuideTab.tsx": "5189558cdbb7fdd631df28f2677e2c4d47804cae38e97fcc51e5d9ac0ef26e97",
+      "frontend/src/types/channelPipeline.ts": "ac16dd1039a5c5511d408bc652939bc3520a4bdd74208a46aea8bef1c2bd8a32",
+      "frontend/src/types/index.ts": "8e395c8d7e7ab58af2a97d51ad9a50f06e87d6e2b239f7226912b61df0ca674f",
+      "mcp-server/tests/test_p2_streams.py": "f175c1b19cecdf4945aa2df01af2fce9a5bec25d96a9f6ae33473970a3d16346",
+      "mcp-server/tools/channel_pipeline.py": "7e6f72bde50ac99e096d916c1ad8d91e58eceaefd59d0aac2aa592571b59d498",
+      "mcp-server/tools/channels.py": "30a907e258056f4dff38a7cdd1763a648a2b248edb53c92a1f8f7a8e576f11a9",
+      "mcp-server/tools/streams.py": "c517d49a583c21580b1dcc548e5ce75cbddaac277408ca3cfa89e6efe36650c7"
+    },
+    "previous_manifest_sha256": "aa87144c6b5d60ba67dfc68354d76b7cbfdb53d58095d049e00378f74c2b9621",
+    "scope": "Fourth batch of Dispatcharr 0.19.0 fixes: channels hidden in Dispatcharr, the single-stream probe inside the request budget, the Create Channel event date window and the rule editor's EPG source picker (beads 7kawe, qllls, 2eqie, cbhb7; base f74449246, the 0.19.0-0007 merge). 7kawe sends visibility_filter=all on the channel list read in backend/dispatcharr_client.py so every ECM channel read includes channels hidden from Dispatcharr's output, adds the hidden_from_output channel field in frontend/src/types/index.ts, marks hidden channels with frontend/src/components/HiddenChannelBadge.tsx and frontend/src/components/HiddenChannelBadge.css in frontend/src/components/ChannelListItem.tsx, leaves them out of the Guide in frontend/src/components/tabs/GuideTab.tsx, and marks them in the MCP channel tools in mcp-server/tools/channels.py. qllls reads the one stream by id and bounds the single-stream probe by the request budget in backend/stream_prober.py and backend/routers/stream_stats.py, with the shared budget reader in backend/config.py used by backend/main.py, and passes the named timeout reason through mcp-server/tools/streams.py. 2eqie adds backend/channel_pipeline_event_window.py (date reading, window and validation), applies it in backend/channel_pipeline_engine.py and backend/channel_pipeline_schema.py with operator_now in backend/operator_time.py, documents the two create_channel keys in backend/routers/channel_pipeline.py and mcp-server/tools/channel_pipeline.py, and adds the window controls to frontend/src/components/channelPipeline/ActionEditor.tsx with frontend/src/types/channelPipeline.ts. cbhb7 answers 502 with a reason from the EPG source list in backend/routers/epg.py and gives the EPG source picker in frontend/src/components/channelPipeline/ActionEditor.tsx a loading, failure and retry state and per-source guide status labels. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json, which move to 0.19.0-0008). Seven inventoried files are added, listed in added_files; none is removed, and no adaptation note changes. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
+    "version": "0.19.0-0008"
   }
 }

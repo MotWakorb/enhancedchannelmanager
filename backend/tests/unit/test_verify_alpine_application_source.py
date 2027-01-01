@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1371
+    assert len(manifest["files"]) == 1378
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -628,6 +628,94 @@ NON_ADMIN_LOGIN_NOTICE_SYNC_EXCLUSION_ROLLBACK_REFUSAL_AND_LOCKED_STREAM_PROFILE
 )
 
 
+DISPATCHARR_V019_BUGFIX_BATCH4_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_pipeline_engine.py",
+        "backend/channel_pipeline_schema.py",
+        "backend/config.py",
+        "backend/dispatcharr_client.py",
+        "backend/operator_time.py",
+        "backend/routers/channel_pipeline.py",
+        "backend/routers/epg.py",
+        "backend/routers/stream_stats.py",
+        "backend/stream_prober.py",
+        "frontend/src/components/ChannelListItem.tsx",
+        "frontend/src/components/channelPipeline/ActionEditor.test.tsx",
+        "frontend/src/components/channelPipeline/ActionEditor.tsx",
+        "frontend/src/components/tabs/GuideTab.tsx",
+        "frontend/src/types/channelPipeline.ts",
+        "frontend/src/types/index.ts",
+        "mcp-server/tests/test_p2_streams.py",
+        "mcp-server/tools/channel_pipeline.py",
+        "mcp-server/tools/channels.py",
+        "mcp-server/tools/streams.py",
+    }
+)
+
+DISPATCHARR_V019_BUGFIX_BATCH4_ADDED_FILES = frozenset(
+    {
+        "backend/channel_pipeline_event_window.py",
+        "frontend/src/components/HiddenChannel.7kawe.test.tsx",
+        "frontend/src/components/HiddenChannelBadge.css",
+        "frontend/src/components/HiddenChannelBadge.tsx",
+        "frontend/src/components/channelPipeline/ActionEditor.epgSources.test.tsx",
+        "mcp-server/tests/test_2eqie_event_date_window.py",
+        "mcp-server/tests/test_7kawe_hidden_channels.py",
+    }
+)
+
+
+def _before_dispatcharr_v019_bugfix_batch4(manifest):
+    key = "dispatcharr_v019_bugfix_batch4"
+    update = manifest[key]
+    assert update["base_commit"] == "f74449246b59a642f7d17573847a9ec7d625af3b"
+    assert update["beads"] == [
+        "enhancedchannelmanager-7kawe",
+        "enhancedchannelmanager-qllls",
+        "enhancedchannelmanager-2eqie",
+        "enhancedchannelmanager-cbhb7",
+    ]
+    assert update["version"] == "0.19.0-0008"
+    assert update["previous_manifest_sha256"] == (
+        "aa87144c6b5d60ba67dfc68354d76b7cbfdb53d58095d049e00378f74c2b9621"
+    )
+    assert set(update["added_files"]) == DISPATCHARR_V019_BUGFIX_BATCH4_ADDED_FILES
+    assert "changed_adaptation_reasons" not in update
+    assert (
+        set(update["changed_files"])
+        == DISPATCHARR_V019_BUGFIX_BATCH4_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1371
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_dispatcharr_v019_bugfix_batch4_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_dispatcharr_v019_bugfix_batch4(manifest)
+    result = verifier.verify(ROOT, manifest)
+    key = "dispatcharr_v019_bugfix_batch4"
+    assert result[key] == manifest[key]
+
+
 DISPATCHARR_V019_FEATURES_BATCH3_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -688,6 +776,7 @@ DISPATCHARR_V019_FEATURES_BATCH3_ADDED_FILES = frozenset(
 
 
 def _before_dispatcharr_v019_features_batch3(manifest):
+    manifest = _before_dispatcharr_v019_bugfix_batch4(manifest)
     key = "dispatcharr_v019_features_batch3"
     update = manifest[key]
     assert update["base_commit"] == "134d3687901cbef30d1df6b97e394a08785eaaef"
