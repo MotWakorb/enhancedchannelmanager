@@ -117,9 +117,22 @@ def _failing_session():
 
 
 def _failing_prober():
-    prober = MagicMock()
-    prober._fetch_all_streams = AsyncMock(side_effect=_error())
-    return prober
+    # Bead qllls: the route reads its one stream through the real prober, and
+    # an unexpected failure there is the generic 500.
+    from stream_prober import StreamProber
+    return StreamProber(_FailingClient())
+
+
+def _unreadable_stream_prober():
+    # An HTTP failure reading the stream is the route's 502; its text can
+    # carry the provider URL, as the chained error here does.
+    from stream_prober import StreamProber
+    client = MagicMock()
+    error = _error()
+    read_error = httpx.ConnectError(str(error))
+    read_error.__cause__ = error
+    client.get_stream = AsyncMock(side_effect=read_error)
+    return StreamProber(client)
 
 
 SMTP_TEST_BODY = {
@@ -162,6 +175,10 @@ B2_ROUTE_FAILURES = [
      lambda: patch("routers.stream_stats.ensure_prober", return_value=_failing_prober()),
      "routers.stream_stats", "[STREAM-STATS-PROBE] Failed to probe stream 7",
      False, "ERROR", 500),
+    ("post", "/api/stream-stats/probe/8", None,
+     lambda: patch("routers.stream_stats.ensure_prober", return_value=_unreadable_stream_prober()),
+     "routers.stream_stats", "[STREAM-STATS-PROBE] Could not read stream 8 from Dispatcharr",
+     False, "ERROR", 502),
     ("get", "/api/streams?bypass_cache=true", None,
      lambda: patch("routers.streams.get_client", return_value=_FailingClient()),
      "routers.streams", "[STREAMS] Failed to fetch streams", True, "ERROR", 500),

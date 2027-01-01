@@ -232,6 +232,75 @@ describe('ActionEditor', () => {
     });
   });
 
+  // GH #1223 / bead 2eqie: the Create Channel event date window.
+  describe('create_channel event date window', () => {
+    it('is on by default with a 90-day look-ahead', () => {
+      render(
+        <ActionEditor action={{ type: 'create_channel' }} onChange={vi.fn()} onRemove={vi.fn()} />
+      );
+      expect(screen.getByRole('checkbox', { name: /skip events outside the date window/i })).toBeChecked();
+      expect(screen.getByRole('spinbutton', { name: /event look-ahead \(days\)/i })).toHaveValue(90);
+      expect(screen.getByText(/more than one day before today/i)).toBeInTheDocument();
+    });
+
+    it('shows the stored look-ahead in days', () => {
+      render(
+        <ActionEditor
+          action={{ type: 'create_channel', event_lookahead_minutes: 7 * 1440 }}
+          onChange={vi.fn()}
+          onRemove={vi.fn()}
+        />
+      );
+      expect(screen.getByRole('spinbutton', { name: /event look-ahead \(days\)/i })).toHaveValue(7);
+    });
+
+    it('turning it off stores event_date_window false and hides the look-ahead', async () => {
+      const user = userEvent.setup();
+      const onChange = vi.fn();
+      const { rerender } = render(
+        <ActionEditor action={{ type: 'create_channel' }} onChange={onChange} onRemove={vi.fn()} />
+      );
+      await user.click(screen.getByRole('checkbox', { name: /skip events outside the date window/i }));
+      expect(onChange).toHaveBeenLastCalledWith({ type: 'create_channel', event_date_window: false });
+
+      rerender(
+        <ActionEditor
+          action={{ type: 'create_channel', event_date_window: false }}
+          onChange={onChange}
+          onRemove={vi.fn()}
+        />
+      );
+      expect(screen.queryByRole('spinbutton', { name: /event look-ahead/i })).not.toBeInTheDocument();
+    });
+
+    it('turning it back on drops the key', async () => {
+      const user = userEvent.setup();
+      const onChange = vi.fn();
+      render(
+        <ActionEditor
+          action={{ type: 'create_channel', event_date_window: false }}
+          onChange={onChange}
+          onRemove={vi.fn()}
+        />
+      );
+      await user.click(screen.getByRole('checkbox', { name: /skip events outside the date window/i }));
+      expect(onChange).toHaveBeenLastCalledWith({ type: 'create_channel' });
+    });
+
+    it('stores the look-ahead in minutes', async () => {
+      const user = userEvent.setup();
+      const onChange = vi.fn();
+      render(
+        <ActionEditor action={{ type: 'create_channel' }} onChange={onChange} onRemove={vi.fn()} />
+      );
+      const input = screen.getByRole('spinbutton', { name: /event look-ahead \(days\)/i });
+      await user.clear(input);
+      await user.type(input, '14');
+      await user.tab();
+      expect(onChange).toHaveBeenLastCalledWith({ type: 'create_channel', event_lookahead_minutes: 14 * 1440 });
+    });
+  });
+
   describe('create_group action', () => {
     it('renders name template input', () => {
       render(

@@ -1210,7 +1210,7 @@ or digest notifications.
 
 | Endpoint | Description |
 |-|-|
-| `GET /api/epg/sources` | List EPG sources |
+| `GET /api/epg/sources` | List EPG sources, in every state: a source Dispatcharr has not downloaded yet (or whose download failed) is listed with `epg_data_count` 0 and its `status`. When Dispatcharr cannot be reached the answer is `502` `"Could not reach Dispatcharr to list EPG sources."`; a Dispatcharr error is `502` naming its status, and a Dispatcharr refusal is mapped as for the other EPG routes, never a bare `500` (bead `enhancedchannelmanager-cbhb7`) |
 | `GET /api/epg/sources/{id}` | Get EPG source details |
 | `POST /api/epg/sources` | Create EPG source (including dummy sources) |
 | `PATCH /api/epg/sources/{id}` | Update EPG source |
@@ -1432,7 +1432,7 @@ Operator team-alias dictionary for the Event Sync matcher's team-token layer (be
 | `GET /api/stream-stats/summary` | Get probe statistics summary |
 | `GET /api/stream-stats/{id}` | Get probe stats for a specific stream |
 | `POST /api/stream-stats/by-ids` | Get probe stats for multiple streams |
-| `POST /api/stream-stats/probe/{id}` | Probe a single stream |
+| `POST /api/stream-stats/probe/{id}` | Probe a single stream and return its result. It reads that one stream from Dispatcharr (`GET /api/channels/streams/{id}/`) and answers inside the request budget (`ECM_REQUEST_TIMEOUT_SECONDS`, default 30 s; GH #1304, bead `enhancedchannelmanager-qllls`). Its limit is the probe timeout plus the bitrate sample (plus the resolution and black screen passes when they are on) plus 5 s, and never more than the budget less 3 s: 27 s with the defaults. A probe that runs past it is stopped and returns 200 with `probe_status` `"timeout"`, `timed_out` `true`, `timeout_seconds` and a fixed `error_message`; that result is not saved and the stream gets no strike, so the earlier result stands. It waits at most 5 s for a probe slot (the capacity wait setting is for background runs), then returns `probe_status` `"skipped"` with the named reason. 404 when Dispatcharr has no such stream, 502 when the stream cannot be read from Dispatcharr. The bulk probe is unchanged and has no such limit |
 | `POST /api/stream-stats/probe/bulk` | Probe multiple streams |
 | `POST /api/stream-stats/probe/all` | Probe all streams (background task). Admin-only when authentication is on (bead 5k016), like every probe control; see [Who may write](#who-may-write). The M3U refresh that `refresh_m3us_before_probe` runs first is skipped only when the request sends `skip_m3u_refresh: true` |
 | `GET /api/stream-stats/probe/progress` | Get probe progress |
@@ -1895,6 +1895,21 @@ it under that rule's `errors`. Rules stored nested by an earlier release are
 flattened when ECM starts (top-level value kept on a conflict; one
 `auto_creation` journal entry per repaired rule), and are read flat even
 before that.
+
+**Create Channel event date window (GitHub #1223).** A `create_channel`
+action takes two optional keys. `event_date_window` (boolean, default `true`):
+a stream whose name carries an event date more than one day before today, or
+more than `event_lookahead_minutes` after the start of today, creates no
+channel. `event_lookahead_minutes` (integer 0 to 5256000, default 129600 = 90
+days; `null` means the default). Dates are read in the Settings timezone. The
+execution log (dry run and real run alike) records each skipped stream with an
+action of `type: "event_date_window"`, a `"Skipped: event date ..."`
+description and an `event_window` object (`status` is `after_window` for a past
+event or `before_window` for one beyond the look-ahead; `now`, `event_start`,
+`opens_at`, `closes_at` are timezone-aware ISO 8601 times; `date_text` is the
+text the date was read from). A dry run also lists it in `dry_run_results`
+with `would_create: false`. They count toward the run's
+`streams_skipped` total, not `streams_matched`. Invalid values are rejected at save time.
 
 **Previewing pending-merge deferrals (`preview_trigger`, GitHub #1018).** Only
 the unattended M3U-refresh run defers channel creation behind the Pending Merges

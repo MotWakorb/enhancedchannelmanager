@@ -169,7 +169,11 @@ export function GuideTab({
 
   // Sort channels by channel number, optionally filtered by profile and group
   const sortedChannels = useMemo(() => {
-    let filtered = [...channels].filter(ch => ch.channel_number !== null);
+    // A channel hidden in Dispatcharr (bead 7kawe) is left out, as it is from
+    // Dispatcharr's own TV Guide and every downstream client.
+    let filtered = [...channels].filter(
+      ch => ch.channel_number !== null && ch.hidden_from_output !== true
+    );
 
     // If a profile is selected, only show channels in that profile
     if (selectedProfile) {

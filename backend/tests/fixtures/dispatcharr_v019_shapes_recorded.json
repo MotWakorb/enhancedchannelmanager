@@ -4518,6 +4518,778 @@
      }
     }
    }
+  },
+  "channel_hidden_from_output": {
+   "provenance": "live",
+   "feature_beads": [
+    "7kawe"
+   ],
+   "note": "Channels carry hidden_from_output (Dispatcharr 0.25+); PATCH hidden_from_output=true hides one. The list, ids and summary reads leave hidden channels out unless visibility_filter=all is sent (visibility_filter=hidden returns only hidden ones; any other value, the default active included, returns only visible ones). The filter combines with channel_group. Retrieve by id still returns a hidden channel. The groups list channel_count counts hidden channels, while min_channel_number ignores them. Two synthetic channels: 701 visible, 702 hidden.",
+   "exchanges": {
+    "channel_create_to_hide": {
+     "method": "POST",
+     "path": "/api/channels/channels/",
+     "request_body": {
+      "name": "Synth Hidden One",
+      "channel_number": 702,
+      "channel_group_id": 1
+     },
+     "status_code": 201,
+     "body": {
+      "id": 2,
+      "channel_number": 702.0,
+      "name": "Synth Hidden One",
+      "channel_group_id": 1,
+      "tvg_id": null,
+      "tvc_guide_stationid": null,
+      "epg_data_id": null,
+      "streams": [],
+      "stream_profile_id": null,
+      "uuid": "8f728b13-d9bf-41c5-92a4-a729d47f1bf7",
+      "logo_id": null,
+      "user_level": 0,
+      "is_adult": false,
+      "is_catchup": false,
+      "catchup_days": 0,
+      "is_radio": false,
+      "hidden_from_output": false,
+      "auto_created": false,
+      "auto_created_by": null,
+      "auto_created_by_name": null,
+      "override": null,
+      "source_stream": null,
+      "effective_name": "Synth Hidden One",
+      "effective_channel_number": 702.0,
+      "effective_channel_group_id": 1,
+      "effective_logo_id": null,
+      "effective_tvg_id": null,
+      "effective_tvc_guide_stationid": null,
+      "effective_epg_data_id": null,
+      "effective_stream_profile_id": null,
+      "effective_is_radio": false
+     }
+    },
+    "channel_patch_hidden_true": {
+     "method": "PATCH",
+     "path": "/api/channels/channels/2/",
+     "request_body": {
+      "hidden_from_output": true
+     },
+     "status_code": 200,
+     "body": {
+      "id": 2,
+      "channel_number": 702.0,
+      "name": "Synth Hidden One",
+      "channel_group_id": 1,
+      "tvg_id": null,
+      "tvc_guide_stationid": null,
+      "epg_data_id": null,
+      "streams": [],
+      "stream_profile_id": null,
+      "uuid": "8f728b13-d9bf-41c5-92a4-a729d47f1bf7",
+      "logo_id": null,
+      "user_level": 0,
+      "is_adult": false,
+      "is_catchup": false,
+      "catchup_days": 0,
+      "is_radio": false,
+      "hidden_from_output": true,
+      "auto_created": false,
+      "auto_created_by": null,
+      "auto_created_by_name": null,
+      "override": null,
+      "source_stream": null,
+      "effective_name": "Synth Hidden One",
+      "effective_channel_number": 702.0,
+      "effective_channel_group_id": 1,
+      "effective_logo_id": null,
+      "effective_tvg_id": null,
+      "effective_tvc_guide_stationid": null,
+      "effective_epg_data_id": null,
+      "effective_stream_profile_id": null,
+      "effective_is_radio": false
+     }
+    },
+    "channels_list_default": {
+     "method": "GET",
+     "path": "/api/channels/channels/",
+     "query": {
+      "page": 1,
+      "page_size": 100
+     },
+     "status_code": 200,
+     "body": {
+      "count": 1,
+      "next": null,
+      "previous": null,
+      "results": [
+       {
+        "id": 1,
+        "channel_number": 701.0,
+        "name": "Synth Visible One",
+        "channel_group_id": 1,
+        "tvg_id": null,
+        "tvc_guide_stationid": null,
+        "epg_data_id": null,
+        "streams": [],
+        "stream_profile_id": null,
+        "uuid": "4d19eb07-8a18-4c78-8209-8b1fe3e8973c",
+        "logo_id": null,
+        "user_level": 0,
+        "is_adult": false,
+        "is_catchup": false,
+        "catchup_days": 0,
+        "is_radio": false,
+        "hidden_from_output": false,
+        "auto_created": false,
+        "auto_created_by": null,
+        "auto_created_by_name": null,
+        "override": null,
+        "source_stream": null,
+        "effective_name": "Synth Visible One",
+        "effective_channel_number": 701.0,
+        "effective_channel_group_id": 1,
+        "effective_logo_id": null,
+        "effective_tvg_id": null,
+        "effective_tvc_guide_stationid": null,
+        "effective_epg_data_id": null,
+        "effective_stream_profile_id": null,
+        "effective_is_radio": false
+       }
+      ],
+      "has_unassigned_epg_channels": true
+     }
+    },
+    "channels_list_visibility_all": {
+     "method": "GET",
+     "path": "/api/channels/channels/",
+     "query": {
+      "page": 1,
+      "page_size": 100,
+      "visibility_filter": "all"
+     },
+     "status_code": 200,
+     "body": {
+      "count": 2,
+      "next": null,
+      "previous": null,
+      "results": [
+       {
+        "id": 2,
+        "channel_number": 702.0,
+        "name": "Synth Hidden One",
+        "channel_group_id": 1,
+        "tvg_id": null,
+        "tvc_guide_stationid": null,
+        "epg_data_id": null,
+        "streams": [],
+        "stream_profile_id": null,
+        "uuid": "8f728b13-d9bf-41c5-92a4-a729d47f1bf7",
+        "logo_id": null,
+        "user_level": 0,
+        "is_adult": false,
+        "is_catchup": false,
+        "catchup_days": 0,
+        "is_radio": false,
+        "hidden_from_output": true,
+        "auto_created": false,
+        "auto_created_by": null,
+        "auto_created_by_name": null,
+        "override": null,
+        "source_stream": null,
+        "effective_name": "Synth Hidden One",
+        "effective_channel_number": 702.0,
+        "effective_channel_group_id": 1,
+        "effective_logo_id": null,
+        "effective_tvg_id": null,
+        "effective_tvc_guide_stationid": null,
+        "effective_epg_data_id": null,
+        "effective_stream_profile_id": null,
+        "effective_is_radio": false
+       },
+       {
+        "id": 1,
+        "channel_number": 701.0,
+        "name": "Synth Visible One",
+        "channel_group_id": 1,
+        "tvg_id": null,
+        "tvc_guide_stationid": null,
+        "epg_data_id": null,
+        "streams": [],
+        "stream_profile_id": null,
+        "uuid": "4d19eb07-8a18-4c78-8209-8b1fe3e8973c",
+        "logo_id": null,
+        "user_level": 0,
+        "is_adult": false,
+        "is_catchup": false,
+        "catchup_days": 0,
+        "is_radio": false,
+        "hidden_from_output": false,
+        "auto_created": false,
+        "auto_created_by": null,
+        "auto_created_by_name": null,
+        "override": null,
+        "source_stream": null,
+        "effective_name": "Synth Visible One",
+        "effective_channel_number": 701.0,
+        "effective_channel_group_id": 1,
+        "effective_logo_id": null,
+        "effective_tvg_id": null,
+        "effective_tvc_guide_stationid": null,
+        "effective_epg_data_id": null,
+        "effective_stream_profile_id": null,
+        "effective_is_radio": false
+       }
+      ],
+      "has_unassigned_epg_channels": true
+     }
+    },
+    "channels_list_visibility_active": {
+     "method": "GET",
+     "path": "/api/channels/channels/",
+     "query": {
+      "page": 1,
+      "page_size": 100,
+      "visibility_filter": "active"
+     },
+     "status_code": 200,
+     "body": {
+      "count": 1,
+      "next": null,
+      "previous": null,
+      "results": [
+       {
+        "id": 1,
+        "channel_number": 701.0,
+        "name": "Synth Visible One",
+        "channel_group_id": 1,
+        "tvg_id": null,
+        "tvc_guide_stationid": null,
+        "epg_data_id": null,
+        "streams": [],
+        "stream_profile_id": null,
+        "uuid": "4d19eb07-8a18-4c78-8209-8b1fe3e8973c",
+        "logo_id": null,
+        "user_level": 0,
+        "is_adult": false,
+        "is_catchup": false,
+        "catchup_days": 0,
+        "is_radio": false,
+        "hidden_from_output": false,
+        "auto_created": false,
+        "auto_created_by": null,
+        "auto_created_by_name": null,
+        "override": null,
+        "source_stream": null,
+        "effective_name": "Synth Visible One",
+        "effective_channel_number": 701.0,
+        "effective_channel_group_id": 1,
+        "effective_logo_id": null,
+        "effective_tvg_id": null,
+        "effective_tvc_guide_stationid": null,
+        "effective_epg_data_id": null,
+        "effective_stream_profile_id": null,
+        "effective_is_radio": false
+       }
+      ],
+      "has_unassigned_epg_channels": true
+     }
+    },
+    "channels_list_visibility_hidden": {
+     "method": "GET",
+     "path": "/api/channels/channels/",
+     "query": {
+      "page": 1,
+      "page_size": 100,
+      "visibility_filter": "hidden"
+     },
+     "status_code": 200,
+     "body": {
+      "count": 1,
+      "next": null,
+      "previous": null,
+      "results": [
+       {
+        "id": 2,
+        "channel_number": 702.0,
+        "name": "Synth Hidden One",
+        "channel_group_id": 1,
+        "tvg_id": null,
+        "tvc_guide_stationid": null,
+        "epg_data_id": null,
+        "streams": [],
+        "stream_profile_id": null,
+        "uuid": "8f728b13-d9bf-41c5-92a4-a729d47f1bf7",
+        "logo_id": null,
+        "user_level": 0,
+        "is_adult": false,
+        "is_catchup": false,
+        "catchup_days": 0,
+        "is_radio": false,
+        "hidden_from_output": true,
+        "auto_created": false,
+        "auto_created_by": null,
+        "auto_created_by_name": null,
+        "override": null,
+        "source_stream": null,
+        "effective_name": "Synth Hidden One",
+        "effective_channel_number": 702.0,
+        "effective_channel_group_id": 1,
+        "effective_logo_id": null,
+        "effective_tvg_id": null,
+        "effective_tvc_guide_stationid": null,
+        "effective_epg_data_id": null,
+        "effective_stream_profile_id": null,
+        "effective_is_radio": false
+       }
+      ],
+      "has_unassigned_epg_channels": true
+     }
+    },
+    "channels_list_group_filter_all": {
+     "method": "GET",
+     "path": "/api/channels/channels/",
+     "query": {
+      "page": 1,
+      "page_size": 100,
+      "channel_group": "Synth Hidden Group",
+      "visibility_filter": "all"
+     },
+     "status_code": 200,
+     "body": {
+      "count": 2,
+      "next": null,
+      "previous": null,
+      "results": [
+       {
+        "id": 2,
+        "channel_number": 702.0,
+        "name": "Synth Hidden One",
+        "channel_group_id": 1,
+        "tvg_id": null,
+        "tvc_guide_stationid": null,
+        "epg_data_id": null,
+        "streams": [],
+        "stream_profile_id": null,
+        "uuid": "8f728b13-d9bf-41c5-92a4-a729d47f1bf7",
+        "logo_id": null,
+        "user_level": 0,
+        "is_adult": false,
+        "is_catchup": false,
+        "catchup_days": 0,
+        "is_radio": false,
+        "hidden_from_output": true,
+        "auto_created": false,
+        "auto_created_by": null,
+        "auto_created_by_name": null,
+        "override": null,
+        "source_stream": null,
+        "effective_name": "Synth Hidden One",
+        "effective_channel_number": 702.0,
+        "effective_channel_group_id": 1,
+        "effective_logo_id": null,
+        "effective_tvg_id": null,
+        "effective_tvc_guide_stationid": null,
+        "effective_epg_data_id": null,
+        "effective_stream_profile_id": null,
+        "effective_is_radio": false
+       },
+       {
+        "id": 1,
+        "channel_number": 701.0,
+        "name": "Synth Visible One",
+        "channel_group_id": 1,
+        "tvg_id": null,
+        "tvc_guide_stationid": null,
+        "epg_data_id": null,
+        "streams": [],
+        "stream_profile_id": null,
+        "uuid": "4d19eb07-8a18-4c78-8209-8b1fe3e8973c",
+        "logo_id": null,
+        "user_level": 0,
+        "is_adult": false,
+        "is_catchup": false,
+        "catchup_days": 0,
+        "is_radio": false,
+        "hidden_from_output": false,
+        "auto_created": false,
+        "auto_created_by": null,
+        "auto_created_by_name": null,
+        "override": null,
+        "source_stream": null,
+        "effective_name": "Synth Visible One",
+        "effective_channel_number": 701.0,
+        "effective_channel_group_id": 1,
+        "effective_logo_id": null,
+        "effective_tvg_id": null,
+        "effective_tvc_guide_stationid": null,
+        "effective_epg_data_id": null,
+        "effective_stream_profile_id": null,
+        "effective_is_radio": false
+       }
+      ],
+      "has_unassigned_epg_channels": true
+     }
+    },
+    "channels_list_visibility_unknown_value": {
+     "method": "GET",
+     "path": "/api/channels/channels/",
+     "query": {
+      "page": 1,
+      "page_size": 100,
+      "visibility_filter": "bogus"
+     },
+     "status_code": 200,
+     "body": {
+      "count": 1,
+      "next": null,
+      "previous": null,
+      "results": [
+       {
+        "id": 1,
+        "channel_number": 701.0,
+        "name": "Synth Visible One",
+        "channel_group_id": 1,
+        "tvg_id": null,
+        "tvc_guide_stationid": null,
+        "epg_data_id": null,
+        "streams": [],
+        "stream_profile_id": null,
+        "uuid": "4d19eb07-8a18-4c78-8209-8b1fe3e8973c",
+        "logo_id": null,
+        "user_level": 0,
+        "is_adult": false,
+        "is_catchup": false,
+        "catchup_days": 0,
+        "is_radio": false,
+        "hidden_from_output": false,
+        "auto_created": false,
+        "auto_created_by": null,
+        "auto_created_by_name": null,
+        "override": null,
+        "source_stream": null,
+        "effective_name": "Synth Visible One",
+        "effective_channel_number": 701.0,
+        "effective_channel_group_id": 1,
+        "effective_logo_id": null,
+        "effective_tvg_id": null,
+        "effective_tvc_guide_stationid": null,
+        "effective_epg_data_id": null,
+        "effective_stream_profile_id": null,
+        "effective_is_radio": false
+       }
+      ],
+      "has_unassigned_epg_channels": true
+     }
+    },
+    "channel_get_hidden_by_id": {
+     "method": "GET",
+     "path": "/api/channels/channels/2/",
+     "status_code": 200,
+     "body": {
+      "id": 2,
+      "channel_number": 702.0,
+      "name": "Synth Hidden One",
+      "channel_group_id": 1,
+      "tvg_id": null,
+      "tvc_guide_stationid": null,
+      "epg_data_id": null,
+      "streams": [],
+      "stream_profile_id": null,
+      "uuid": "8f728b13-d9bf-41c5-92a4-a729d47f1bf7",
+      "logo_id": null,
+      "user_level": 0,
+      "is_adult": false,
+      "is_catchup": false,
+      "catchup_days": 0,
+      "is_radio": false,
+      "hidden_from_output": true,
+      "auto_created": false,
+      "auto_created_by": null,
+      "auto_created_by_name": null,
+      "override": null,
+      "source_stream": null,
+      "effective_name": "Synth Hidden One",
+      "effective_channel_number": 702.0,
+      "effective_channel_group_id": 1,
+      "effective_logo_id": null,
+      "effective_tvg_id": null,
+      "effective_tvc_guide_stationid": null,
+      "effective_epg_data_id": null,
+      "effective_stream_profile_id": null,
+      "effective_is_radio": false
+     }
+    },
+    "channel_ids_default": {
+     "method": "GET",
+     "path": "/api/channels/channels/ids/",
+     "status_code": 200,
+     "body": [
+      1
+     ]
+    },
+    "channel_ids_all": {
+     "method": "GET",
+     "path": "/api/channels/channels/ids/",
+     "query": {
+      "visibility_filter": "all"
+     },
+     "status_code": 200,
+     "body": [
+      2,
+      1
+     ]
+    },
+    "channel_summary_default": {
+     "method": "GET",
+     "path": "/api/channels/channels/summary/",
+     "status_code": 200,
+     "body": [
+      {
+       "id": 1,
+       "uuid": "4d19eb07-8a18-4c78-8209-8b1fe3e8973c",
+       "name": "Synth Visible One",
+       "logo_id": null,
+       "channel_number": 701.0,
+       "epg_data_id": null,
+       "channel_group_id": 1
+      }
+     ]
+    },
+    "channel_summary_all": {
+     "method": "GET",
+     "path": "/api/channels/channels/summary/",
+     "query": {
+      "visibility_filter": "all"
+     },
+     "status_code": 200,
+     "body": [
+      {
+       "id": 2,
+       "uuid": "8f728b13-d9bf-41c5-92a4-a729d47f1bf7",
+       "name": "Synth Hidden One",
+       "logo_id": null,
+       "channel_number": 702.0,
+       "epg_data_id": null,
+       "channel_group_id": 1
+      },
+      {
+       "id": 1,
+       "uuid": "4d19eb07-8a18-4c78-8209-8b1fe3e8973c",
+       "name": "Synth Visible One",
+       "logo_id": null,
+       "channel_number": 701.0,
+       "epg_data_id": null,
+       "channel_group_id": 1
+      }
+     ]
+    },
+    "groups_list": {
+     "method": "GET",
+     "path": "/api/channels/groups/",
+     "status_code": 200,
+     "body": [
+      {
+       "id": 1,
+       "name": "Synth Hidden Group",
+       "sort_order": null,
+       "min_channel_number": 701.0,
+       "channel_count": 2,
+       "is_custom": true,
+       "m3u_account_count": 0,
+       "m3u_accounts": []
+      }
+     ]
+    }
+   }
+  },
+  "stream_detail_for_single_probe": {
+   "provenance": "live",
+   "feature_beads": [
+    "qllls"
+   ],
+   "note": "Recorded 2027-01-01 on a separate throwaway stack (compose project zz-throwaway-probe-0008, same pinned 0.35.1 digest, version read with record-run-version.py) for GH #1304. The single-stream probe reads its one stream with GET /api/channels/streams/{id}/ instead of paging the whole list: the detail body carries the same fields as the list row (id, url, m3u_account, name), and a missing id is a 404 with a fixed detail. Redaction for this section only: the synthetic provider's host address became provider.example in every url; nothing else edited.",
+   "exchanges": {
+    "stream_detail": {
+     "method": "GET",
+     "path": "/api/channels/streams/1/",
+     "status_code": 200,
+     "body": {
+      "id": 1,
+      "name": "Synthetic fast 0",
+      "url": "http://provider.example/live/fast/1.ts",
+      "m3u_account": 2,
+      "logo_url": "",
+      "tvg_id": "synth.fast.0",
+      "local_file": null,
+      "current_viewers": 0,
+      "updated_at": "2027-01-01T04:07:25.947294Z",
+      "last_seen": "2027-01-01T04:07:25.946916Z",
+      "is_stale": false,
+      "is_adult": false,
+      "stream_profile_id": null,
+      "is_custom": false,
+      "channel_group": 2,
+      "stream_hash": "c559b0f1a8d28ddc8273e7d1694ceeab0bc9312c3c817fb2b52596973a31c68b",
+      "stream_stats": null,
+      "stream_stats_updated_at": null,
+      "stream_id": null,
+      "stream_chno": null,
+      "is_catchup": false,
+      "catchup_days": 0,
+      "is_radio": false
+     }
+    },
+    "stream_detail_missing": {
+     "method": "GET",
+     "path": "/api/channels/streams/999999/",
+     "status_code": 404,
+     "body": {
+      "detail": "No Stream matches the given query."
+     }
+    },
+    "streams_list_row": {
+     "method": "GET",
+     "path": "/api/channels/streams/",
+     "query": {
+      "page": 1,
+      "page_size": 500,
+      "m3u_account": 2
+     },
+     "status_code": 200,
+     "body": {
+      "count": 10,
+      "next": null,
+      "previous": null,
+      "results": [
+       {
+        "id": 1,
+        "name": "Synthetic fast 0",
+        "url": "http://provider.example/live/fast/1.ts",
+        "m3u_account": 2,
+        "logo_url": "",
+        "tvg_id": "synth.fast.0",
+        "local_file": null,
+        "current_viewers": 0,
+        "updated_at": "2027-01-01T04:07:25.947294Z",
+        "last_seen": "2027-01-01T04:07:25.946916Z",
+        "is_stale": false,
+        "is_adult": false,
+        "stream_profile_id": null,
+        "is_custom": false,
+        "channel_group": 2,
+        "stream_hash": "c559b0f1a8d28ddc8273e7d1694ceeab0bc9312c3c817fb2b52596973a31c68b",
+        "stream_stats": null,
+        "stream_stats_updated_at": null,
+        "stream_id": null,
+        "stream_chno": null,
+        "is_catchup": false,
+        "catchup_days": 0,
+        "is_radio": false
+       }
+      ],
+      "truncated": "10 rows served; only the row for id 1 is kept"
+     }
+    }
+   }
+  },
+  "epg_sources_before_first_download": {
+   "provenance": "live",
+   "feature_beads": [
+    "cbhb7"
+   ],
+   "note": "Recorded 2027-01-01 on the same pinned 0.35.1 image (compose project zz-throwaway-epgsrc-0008), synthetic XMLTV served by a sibling container. Dispatcharr lists an XMLTV source from the moment it is created, before any download: status idle then fetching with epg_data_count 0, then parsing with a rising count, then success. A source whose URL answers 404 stays listed with status error and epg_data_count 0. A dummy source reports epg_data_count 1 on creation. The list route never omits a source for its status (GH #1222).",
+   "exchanges": {
+    "create_xmltv_source": {
+     "method": "POST",
+     "path": "/api/epg/sources/",
+     "status_code": 201,
+     "body": {
+      "id": 4,
+      "name": "Synthetic Fresh XMLTV",
+      "source_type": "xmltv",
+      "url": "http://provider:8000/big.xml",
+      "username": null,
+      "is_active": true,
+      "file_path": null,
+      "refresh_interval": 24,
+      "cron_expression": "",
+      "priority": 0,
+      "status": "idle",
+      "last_message": null,
+      "created_at": "2027-01-01T04:16:43.750899Z",
+      "updated_at": null,
+      "custom_properties": {},
+      "epg_data_count": 0,
+      "has_channels": false
+     }
+    },
+    "list_right_after_create": {
+     "method": "GET",
+     "path": "/api/epg/sources/",
+     "status_code": 200,
+     "body_slice": "entries for a downloaded source, a source whose download failed (404), and the source created a moment earlier",
+     "body": [
+      {
+       "id": 1,
+       "name": "Synthetic XMLTV",
+       "source_type": "xmltv",
+       "url": "http://provider:8000/guide.xml",
+       "username": null,
+       "is_active": true,
+       "file_path": "/app/media/cached_epg/1.xml",
+       "refresh_interval": 24,
+       "cron_expression": "",
+       "priority": 0,
+       "status": "success",
+       "last_message": "No channels mapped to this EPG source (2 entries available)",
+       "created_at": "2027-01-01T04:03:32.289006Z",
+       "updated_at": "2027-01-01T04:03:32.842058Z",
+       "custom_properties": {},
+       "epg_data_count": 2,
+       "has_channels": false
+      },
+      {
+       "id": 3,
+       "name": "Synthetic Missing XMLTV",
+       "source_type": "xmltv",
+       "url": "http://provider:8000/missing.xml",
+       "username": null,
+       "is_active": true,
+       "file_path": null,
+       "refresh_interval": 24,
+       "cron_expression": "",
+       "priority": 0,
+       "status": "error",
+       "last_message": "EPG source 'Synthetic Missing XMLTV' returned 404 error - will retry on next scheduled run",
+       "created_at": "2027-01-01T04:16:18.791120Z",
+       "updated_at": null,
+       "custom_properties": {},
+       "epg_data_count": 0,
+       "has_channels": false
+      },
+      {
+       "id": 4,
+       "name": "Synthetic Fresh XMLTV",
+       "source_type": "xmltv",
+       "url": "http://provider:8000/big.xml",
+       "username": null,
+       "is_active": true,
+       "file_path": null,
+       "refresh_interval": 24,
+       "cron_expression": "",
+       "priority": 0,
+       "status": "fetching",
+       "last_message": null,
+       "created_at": "2027-01-01T04:16:43.750899Z",
+       "updated_at": null,
+       "custom_properties": {},
+       "epg_data_count": 0,
+       "has_channels": false
+      }
+     ]
+    }
+   }
   }
  }
 }

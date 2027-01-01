@@ -79,7 +79,7 @@ name. Use **Stream Group Is** to match the provider's M3U group instead, or
    | Merge Streams | Merge the stream into an existing channel |
    | Assign Logo | Assign a logo to the channel. **Rollback** of a run with no pre-run snapshot puts the old logo back, even over a later change; the confirmation lists any later change it would replace (see [Undo a pipeline run](../troubleshooting/recovery-patterns.md#rollback-puts-channel-fields-back-even-over-later-edits)). The same holds for Assign TVG-ID, Assign EPG and Assign Profile |
    | Assign TVG-ID | Set the TVG-ID for the channel |
-   | Assign EPG | Assign an EPG source: you pick the source, and ECM picks that source's best-matching entry for each channel (a saved rule stores the source's own id, not an id from an EPG match result). In a direct run, when the source is an ECM dummy EPG feed and it has no entry yet for a channel this run created, the assignment is deferred and retried once after the run regenerates and refreshes the feed; a retry that still finds no entry is recorded as a failed action for the rule. A planned run (prepare/commit) cannot regenerate the feed before committing, so there the assignment fails with a reason that says so instead of being deferred. A successful retry assigns the guide data and changes the channel's TVG-ID only when *set TVG-ID* is enabled on the action |
+   | Assign EPG | Assign an EPG source: you pick the source, and ECM picks that source's best-matching entry for each channel (a saved rule stores the source's own id, not an id from an EPG match result). In a direct run, when the source is an ECM dummy EPG feed and it has no entry yet for a channel this run created, the assignment is deferred and retried once after the run regenerates and refreshes the feed; a retry that still finds no entry is recorded as a failed action for the rule. A planned run (prepare/commit) cannot regenerate the feed before committing, so there the assignment fails with a reason that says so instead of being deferred. A successful retry assigns the guide data and changes the channel's TVG-ID only when *set TVG-ID* is enabled on the action. The source picker (here and in Assign Logo *From EPG source*) says *No EPG sources configured* only when Dispatcharr has none. A source with no guide data yet is listed with the reason (*downloading*, *not downloaded yet*, *last download failed* or *disabled*), because nothing matches it until its guide arrives. If the list cannot be loaded, the editor says so, with the reason and a **Retry** button |
    | Assign Profile | Assign a stream profile |
    | Set Channel Profile | Enable the selected channel profile(s) and remove the channel from all others (exclusive membership) |
    | Set Channel Number | Set the channel number. Only **Rollback** of a run with no pre-run snapshot can put the old number back; **Undo this run** (the snapshot restore most runs use) never changes channel numbers. Rollback puts the old number back like the other channel fields, even if somebody changed it after the run; the confirmation lists any later number it would replace and any channel that already uses the number it restores (see [Undo a pipeline run](../troubleshooting/recovery-patterns.md#rollback-puts-channel-fields-back-even-over-later-edits)) |
@@ -119,6 +119,34 @@ name. Use **Stream Group Is** to match the provider's M3U group instead, or
      match the channel to a guide entry by name. Outside the web UI (the API and MCP
      tools), inheriting is what happens when the setting is left out or
      empty; only an explicit "none" suppresses it.
+   - **Skip events outside the date window**: on by default. Event
+     listings often carry the event's date in the stream name, for example
+     *"Cycling: Example Tour @ Aug 26 14:45 PM"* or *"... | Sun Jun 6 2027
+     12:56AM ET"*. When a name carries a date, no channel is created if that
+     date is more than one day before today (an event dated yesterday still
+     counts, because an overnight event may still be live), or further ahead
+     than **Event look-ahead (days)**, 90 by default. Names without a date
+     are unaffected. Details:
+     - "Today" is the calendar date in the timezone set under **Settings**,
+       the same clock the rule's active date window uses.
+     - A date without a year ("Aug 26") takes the year that puts it nearest
+       to today. A month with a year ("June 2027") covers the whole month. A
+       year on its own ("2027 Example Classic") is not treated as a date.
+     - A numeric date such as `12/08 14:00` can mean 12 August or
+       8 December. The stream is skipped only when both readings are outside
+       the window. A numeric date counts only when a year or a time follows
+       it, so "24/7" is never read as a date.
+     - The dry run lists each skipped stream, still under this rule, with
+       the reason, for example *"Skipped: event date 2026-08-26 (read from
+       "Aug 26") is in the past (today is 2026-12-14); no channel created"*.
+       A real run skips exactly the same streams.
+     - A channel this rule created earlier for an event that is now outside
+       the window is no longer matched by the rule, so the rule's orphan
+       setting applies to it (by default the channel is deleted).
+     - Untick the box to create channels whatever date a name carries. Over
+       the API and MCP tools the settings are `event_date_window` (true or
+       false) and `event_lookahead_minutes` (the look-ahead in minutes,
+       default 129600, which is 90 days).
    - **Channel Numbering**: **Auto (sequential from 1)** by default, or a
      fixed starting number. This is the setting behind the "Auto gotcha" in
      [Channel Sort vs. Channel Numbering](sort-vs-numbering.md#the-auto-gotcha).

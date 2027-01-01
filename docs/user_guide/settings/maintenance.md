@@ -73,6 +73,15 @@ for at most **30 seconds**; after that it waits or defers. A skipped result does
 not change previous stream health or add a failure strike. Click the skipped
 count in probe history to inspect the specific reason.
 
+A probe of one stream through the API or the `probe_single_stream` MCP tool
+answers inside ECM's request time limit (30 seconds unless
+`ECM_REQUEST_TIMEOUT_SECONDS` changes it). It waits at most 5 seconds for a
+probe slot instead of the **Capacity wait timeout**. A probe that cannot finish
+in time (27 seconds with the default settings) is stopped and reported as
+**timeout** with that reason. That result is not saved: the stream keeps its
+earlier result and gets no strike. For a stream that is slow to start, such as
+one behind several redirects, run a bulk probe, which has no such limit.
+
 If Dispatcharr's live status page (`/proxy/ts/status`) turns ECM away in a way
 waiting cannot fix (it redirects to a login page, or answers 401, 403 or 404),
 the probe run stops at the first refusal instead of waiting out each stream. It

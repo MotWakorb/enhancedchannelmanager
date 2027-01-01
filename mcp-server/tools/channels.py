@@ -359,6 +359,10 @@ def register(mcp: FastMCP):
             min_streams: Only show channels with at least this many streams
             limit: Maximum results to return (default 50)
             compact: If True, output pipe-delimited format optimized for agent consumption (ignores limit, shows all)
+
+        Channels hidden in Dispatcharr (left out of its M3U, EPG, HDHR and XC
+        output) are listed too and marked "[hidden in Dispatcharr]"; in compact
+        output the hidden column reads "yes".
         """
         try:
             client = get_ecm_client()
@@ -416,13 +420,16 @@ def register(mcp: FastMCP):
                 return f"No channels found{filter_desc}."
 
             if compact:
-                lines = ["number|id|name|streams"]
+                # bead 7kawe: "hidden" is "yes" for a channel hidden in
+                # Dispatcharr (left out of its M3U/EPG/HDHR/XC output).
+                lines = ["number|id|name|streams|hidden"]
                 for c in channels:
                     num = _fmt_channel_number(c.get("channel_number", "?"))
                     cid = c.get("id", "?")
                     name = c.get("name", "Unknown")
                     stream_count = len(c.get("streams", []))
-                    lines.append(f"{num}|{cid}|{name}|{stream_count}")
+                    hidden = "yes" if c.get("hidden_from_output") is True else ""
+                    lines.append(f"{num}|{cid}|{name}|{stream_count}|{hidden}")
                 return "\n".join(lines)
 
             shown = channels[:limit]
@@ -435,7 +442,11 @@ def register(mcp: FastMCP):
                 # bd-0emgo.6: lead with both identifiers, explicitly labelled,
                 # so callers don't mistake the channel #number for the API id
                 # (mutate/lookup tools need id=<cid>, not the channel number).
-                lines.append(f"  #{num} (id={cid}): {name} — {stream_count} streams")
+                hidden = (
+                    " [hidden in Dispatcharr]"
+                    if c.get("hidden_from_output") is True else ""
+                )
+                lines.append(f"  #{num} (id={cid}): {name} — {stream_count} streams{hidden}")
 
             if total > len(shown):
                 lines.append(f"  ... and {total - len(shown)} more")
@@ -467,6 +478,12 @@ def register(mcp: FastMCP):
                 f"  Streams: {len(stream_ids)} (IDs: {stream_ids[:10]}{'...' if len(stream_ids) > 10 else ''})",
                 f"  Auto-created: {c.get('auto_created', False)}",
             ]
+            # bead 7kawe: absent on a Dispatcharr older than 0.25.
+            if "hidden_from_output" in c:
+                lines.append(
+                    "  Hidden in Dispatcharr: "
+                    f"{'Yes (left out of M3U, EPG, HDHR and XC output)' if c.get('hidden_from_output') is True else 'No'}"
+                )
 
             return "\n".join(lines)
         except Exception as e:

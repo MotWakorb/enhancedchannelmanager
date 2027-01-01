@@ -2319,6 +2319,18 @@ def get_http_port() -> int:
         return 6100
 
 
+def get_request_timeout_seconds() -> float:
+    """The per-request budget of ``main.request_timeout_middleware`` (bd-w3z4h).
+
+    Read from ``ECM_REQUEST_TIMEOUT_SECONDS`` (default 30), an app-level
+    runtime setting that is not persisted to settings.json. A handler that
+    runs past it gets a 504 for its caller while it keeps running, so a
+    handler that bounds its own work (the single-stream probe, bead qllls)
+    reads the same value here to finish inside it.
+    """
+    return float(os.environ.get("ECM_REQUEST_TIMEOUT_SECONDS", "30"))
+
+
 def detect_local_bridge_gateways() -> list[str]:
     """Best-effort auto-detect local Docker bridge-gateway IPs (bd-mlcla).
 

@@ -245,6 +245,9 @@ class GuideMigrationApplyRequest(BaseModel):
 # EPG Sources CRUD
 # ---------------------------------------------------------------------------
 
+_LIST_SOURCES_UNREACHABLE_DETAIL = "Could not reach Dispatcharr to list EPG sources."
+
+
 @router.get("/sources")
 async def get_epg_sources():
     """List all EPG sources."""
@@ -257,6 +260,25 @@ async def get_epg_sources():
         logger.debug("[EPG] Fetched %d EPG sources in %.1fms", len(result), elapsed_ms)
         return result
     except Exception as e:
+        # GH #1222 (bead cbhb7): the Channel Pipeline action editor shows this
+        # failure in place of the source list, so name an unreachable or failing
+        # Dispatcharr instead of a bare, unlogged "Internal server error".
+        if isinstance(e, httpx.TransportError):
+            logger.warning(
+                "[EPG] Could not reach Dispatcharr to list EPG sources: %s", redact_exception_text(e),
+            )
+            raise HTTPException(status_code=502, detail=_LIST_SOURCES_UNREACHABLE_DETAIL)
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning(
+                "[EPG] Dispatcharr refused to list EPG sources: %s", redact_exception_text(e),
+            )
+            raise mapped
+        upstream_detail = upstream_error_detail(e)
+        if upstream_detail is not None:
+            logger.warning("[EPG] Dispatcharr failed to list EPG sources: %s", upstream_detail)
+            raise HTTPException(status_code=502, detail=upstream_detail)
+        logger.error("[EPG] Failed to list EPG sources: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 

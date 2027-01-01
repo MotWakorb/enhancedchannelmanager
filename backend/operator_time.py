@@ -134,6 +134,11 @@ def get_user_timezone() -> tzinfo:
         return timezone.utc
 
 
+def operator_now() -> datetime:
+    """The current instant, timezone-aware, in the operator's timezone."""
+    return datetime.now(get_user_timezone())
+
+
 def operator_today() -> date:
     """Today's calendar date in the operator's timezone."""
     return datetime.now(get_user_timezone()).date()

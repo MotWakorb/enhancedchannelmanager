@@ -34,6 +34,7 @@ from dispatcharr_client import get_client
 from config import (
     get_settings,
     get_http_port,
+    get_request_timeout_seconds,
     CONFIG_DIR,
     CONFIG_FILE,
     MCP_SERVICE_FILE,
@@ -194,7 +195,7 @@ handle authentication automatically when accessed through the web UI.
 Login endpoints are rate-limited to 5 requests per minute per IP address.
     """,
 
-    version="0.19.0-0007",
+    version="0.19.0-0008",
     openapi_tags=tags_metadata,
     docs_url="/api/docs",
     redoc_url="/api/redoc",
@@ -513,7 +514,7 @@ async def metrics_endpoint():
 # Exempt paths (streaming / long-poll): /api/health is fast so included;
 # endpoints that stream responses or generate large XMLTV exports may need
 # explicit exemption if they legitimately exceed the budget.
-_REQUEST_TIMEOUT_SECONDS = float(os.environ.get("ECM_REQUEST_TIMEOUT_SECONDS", "30"))
+_REQUEST_TIMEOUT_SECONDS = get_request_timeout_seconds()
 # Paths that legitimately stream or take longer than the default budget.
 # XMLTV generation for large catalogs can take 10-30s; keep them above the budget
 # by exempting here until we move XMLTV to a background cache refresh.

@@ -28,6 +28,11 @@ export interface Channel {
   is_radio?: boolean;
   effective_is_radio?: boolean;
   override?: { is_radio?: boolean | null; [field: string]: unknown } | null;
+  // Dispatcharr 0.25+ (bead enhancedchannelmanager-7kawe): true when the
+  // channel is hidden from Dispatcharr's downstream output (M3U, EPG, HDHR,
+  // XC). ECM lists hidden channels (it sends visibility_filter=all) and marks
+  // them; the channel keeps its number. Absent on an older Dispatcharr.
+  hidden_from_output?: boolean;
   // Client-side only: temporary logo URL for staged channels before commit
   _stagedLogoUrl?: string;
 }

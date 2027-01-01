@@ -6,6 +6,7 @@ import type { Channel } from '../types';
 import { openInVLC } from '../utils/vlc';
 import { CatchupBadge } from './CatchupBadge';
 import { RadioBadge } from './RadioBadge';
+import { HiddenChannelBadge } from './HiddenChannelBadge';
 import { channelIsRadio } from '../utils/radioFlag';
 import { ImmediateActionNote } from './ImmediateActionNote';
 
@@ -573,6 +574,8 @@ export const ChannelListItem = memo(function ChannelListItem({
           {/* Radio channel — bead enhancedchannelmanager-svpj0. Dispatcharr's
               resolved flag (the override wins on an auto-created channel). */}
           <RadioBadge isRadio={channelIsRadio(channel)} />
+          {/* Hidden from Dispatcharr's output — bead enhancedchannelmanager-7kawe. */}
+          <HiddenChannelBadge hidden={channel.hidden_from_output} />
           {proposedNormalizedName && !isEditingName && (
             <button
               type="button"

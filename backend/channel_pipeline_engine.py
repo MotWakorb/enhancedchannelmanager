@@ -40,6 +40,11 @@ from models import (
     ChannelPipelineSnapshot,
     StreamStats
 )
+from channel_pipeline_event_window import (
+    SKIP_ACTION_TYPE as EVENT_WINDOW_SKIP_ACTION_TYPE,
+    evaluate_event_window,
+    event_date_window_for_actions,
+)
 from channel_pipeline_schema import (
     Action,
     ActionType,
@@ -58,7 +63,7 @@ from channel_number_apply import _slot_key, numbers_match_baseline
 from group_delete_refusals import is_m3u_association_refusal
 from log_utils import redact_exception, redact_log_diagnostic, stored_exception_text
 from operator_names import UNNAMED_M3U_ACCOUNT, display_name, name_phrase
-from operator_time import operator_today
+from operator_time import operator_now, operator_today
 from smart_sort_evaluator import (
     StreamFacts,
     bitrate_rank,
@@ -4840,6 +4845,11 @@ class ChannelPipelineEngine:
         _channel_cap = results.get("channel_cap", 0)
         _cap_active = bool(_channel_cap) and not dry_run
         _admitted_provider_cohorts = set()
+        # Bead 2eqie (GH #1223): the Create Channel event date window. One
+        # operator-timezone instant for the whole run, so every stream is
+        # judged against the same clock; windows are read once per rule.
+        _event_window_now = operator_now()
+        _event_windows: dict = {}
         # Cover the first live action and every later checkpoint with the same
         # journal cleanup boundary as the later pipeline passes.
         processing_failed = False
@@ -4899,6 +4909,23 @@ class ChannelPipelineEngine:
                                 stream.stream_name, stream.stream_id, winning_rule.name)
                     results["streams_skipped_struck"] = results.get("streams_skipped_struck", 0) + 1
                     continue
+
+                if winning_rule.id not in _event_windows:
+                    _event_windows[winning_rule.id] = event_date_window_for_actions(
+                        winning_rule.get_actions()
+                    )
+                _event_window = _event_windows[winning_rule.id]
+                if _event_window is not None:
+                    _verdict = evaluate_event_window(
+                        stream.stream_name or "", now=_event_window_now,
+                        window=_event_window,
+                    )
+                    if _verdict.skip:
+                        self._record_event_window_skip(
+                            results, stream, winning_rule, stream_rules_log,
+                            _verdict, dry_run,
+                        )
+                        continue
 
                 results["streams_matched"] += 1
                 logger.debug(
@@ -7617,6 +7644,58 @@ class ChannelPipelineEngine:
     # =========================================================================
     # Pass 4: Reconciliation
     # =========================================================================
+
+    @staticmethod
+    def _record_event_window_skip(
+        results, stream, winning_rule, stream_rules_log, verdict, dry_run,
+    ) -> None:
+        """Log a stream the event date window kept from creating a channel.
+
+        Bead 2eqie (GH #1223). The rule still won the stream (no lower rule
+        picks it up), so the entry carries the rule evaluation plus one
+        skipped action with the reason and the computed times. A dry run and
+        a real run write the same entry.
+        """
+        logger.info(
+            "[AUTO-CREATE-ENGINE] Rule '%s': skipping stream id=%s, event date "
+            "outside the window (%s, event_start=%s)",
+            winning_rule.name, stream.stream_id, verdict.status,
+            verdict.event_start.isoformat() if verdict.event_start else None,
+        )
+        results["streams_skipped_event_date"] = (
+            results.get("streams_skipped_event_date", 0) + 1
+        )
+        # The persisted run total (execution.streams_skipped) counts it too,
+        # so the run summary is not silent about the skip.
+        results["streams_skipped"] += 1
+        for rl in stream_rules_log:
+            if rl["rule_id"] == winning_rule.id and rl["matched"]:
+                rl["was_winner"] = True
+                break
+        results["execution_log"].append({
+            "stream_id": stream.stream_id,
+            "stream_name": stream.stream_name,
+            "m3u_account_id": stream.m3u_account_id,
+            "rules_evaluated": stream_rules_log,
+            "actions_executed": [{
+                "type": EVENT_WINDOW_SKIP_ACTION_TYPE,
+                "description": verdict.description,
+                "success": True,
+                "entity_id": None,
+                "error": None,
+                "event_window": verdict.as_dict(),
+            }],
+        })
+        if dry_run:
+            results["dry_run_results"].append({
+                "stream_id": stream.stream_id,
+                "stream_name": stream.stream_name,
+                "rule_id": winning_rule.id,
+                "rule_name": winning_rule.name,
+                "action": verdict.description,
+                "would_create": False,
+                "would_modify": False,
+            })
 
     async def _reconcile_orphans(
         self,
