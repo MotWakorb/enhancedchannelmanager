@@ -942,29 +942,25 @@ class TestProbeSingleStream:
 
     @pytest.mark.asyncio
     async def test_probes_stream(self, async_client):
-        """Probes a single stream by ID."""
+        """Probes a single stream by ID inside the request budget (bead qllls)."""
         mock_prober = AsyncMock()
-        mock_prober._fetch_all_streams.return_value = [
-            {"id": 42, "url": "http://example.com/42", "name": "ESPN"},
-        ]
-        mock_prober.probe_stream.return_value = {
-            "stream_id": 42, "status": "success",
+        mock_prober.probe_single_stream.return_value = {
+            "stream_id": 42, "probe_status": "success",
         }
 
         with patch("routers.stream_stats.ensure_prober", return_value=mock_prober):
             response = await async_client.post("/api/stream-stats/probe/42")
 
         assert response.status_code == 200
-        mock_prober.probe_stream.assert_called_once_with(
-            42, "http://example.com/42", "ESPN",
-            stream=mock_prober._fetch_all_streams.return_value[0],
-        )
+        assert response.json() == {"stream_id": 42, "probe_status": "success"}
+        mock_prober.probe_single_stream.assert_awaited_once_with(42, request_budget=30.0)
+        mock_prober._fetch_all_streams.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_returns_404_when_stream_not_found(self, async_client):
         """Returns 404 when stream doesn't exist."""
         mock_prober = AsyncMock()
-        mock_prober._fetch_all_streams.return_value = []
+        mock_prober.probe_single_stream.return_value = None
 
         with patch("routers.stream_stats.ensure_prober", return_value=mock_prober):
             response = await async_client.post("/api/stream-stats/probe/99999")

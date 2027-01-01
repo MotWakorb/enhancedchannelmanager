@@ -5102,6 +5102,96 @@
      ]
     }
    }
+  },
+  "stream_detail_for_single_probe": {
+   "provenance": "live",
+   "feature_beads": [
+    "qllls"
+   ],
+   "note": "Recorded 2027-01-01 on a separate throwaway stack (compose project zz-throwaway-probe-0008, same pinned 0.35.1 digest, version read with record-run-version.py) for GH #1304. The single-stream probe reads its one stream with GET /api/channels/streams/{id}/ instead of paging the whole list: the detail body carries the same fields as the list row (id, url, m3u_account, name), and a missing id is a 404 with a fixed detail. Redaction for this section only: the synthetic provider's host address became provider.example in every url; nothing else edited.",
+   "exchanges": {
+    "stream_detail": {
+     "method": "GET",
+     "path": "/api/channels/streams/1/",
+     "status_code": 200,
+     "body": {
+      "id": 1,
+      "name": "Synthetic fast 0",
+      "url": "http://provider.example/live/fast/1.ts",
+      "m3u_account": 2,
+      "logo_url": "",
+      "tvg_id": "synth.fast.0",
+      "local_file": null,
+      "current_viewers": 0,
+      "updated_at": "2027-01-01T04:07:25.947294Z",
+      "last_seen": "2027-01-01T04:07:25.946916Z",
+      "is_stale": false,
+      "is_adult": false,
+      "stream_profile_id": null,
+      "is_custom": false,
+      "channel_group": 2,
+      "stream_hash": "c559b0f1a8d28ddc8273e7d1694ceeab0bc9312c3c817fb2b52596973a31c68b",
+      "stream_stats": null,
+      "stream_stats_updated_at": null,
+      "stream_id": null,
+      "stream_chno": null,
+      "is_catchup": false,
+      "catchup_days": 0,
+      "is_radio": false
+     }
+    },
+    "stream_detail_missing": {
+     "method": "GET",
+     "path": "/api/channels/streams/999999/",
+     "status_code": 404,
+     "body": {
+      "detail": "No Stream matches the given query."
+     }
+    },
+    "streams_list_row": {
+     "method": "GET",
+     "path": "/api/channels/streams/",
+     "query": {
+      "page": 1,
+      "page_size": 500,
+      "m3u_account": 2
+     },
+     "status_code": 200,
+     "body": {
+      "count": 10,
+      "next": null,
+      "previous": null,
+      "results": [
+       {
+        "id": 1,
+        "name": "Synthetic fast 0",
+        "url": "http://provider.example/live/fast/1.ts",
+        "m3u_account": 2,
+        "logo_url": "",
+        "tvg_id": "synth.fast.0",
+        "local_file": null,
+        "current_viewers": 0,
+        "updated_at": "2027-01-01T04:07:25.947294Z",
+        "last_seen": "2027-01-01T04:07:25.946916Z",
+        "is_stale": false,
+        "is_adult": false,
+        "stream_profile_id": null,
+        "is_custom": false,
+        "channel_group": 2,
+        "stream_hash": "c559b0f1a8d28ddc8273e7d1694ceeab0bc9312c3c817fb2b52596973a31c68b",
+        "stream_stats": null,
+        "stream_stats_updated_at": null,
+        "stream_id": null,
+        "stream_chno": null,
+        "is_catchup": false,
+        "catchup_days": 0,
+        "is_radio": false
+       }
+      ],
+      "truncated": "10 rows served; only the row for id 1 is kept"
+     }
+    }
+   }
   }
  }
 }

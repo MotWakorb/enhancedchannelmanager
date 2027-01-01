@@ -445,6 +445,47 @@ PROBE_MAX_IN_FLIGHT = 10
 PROBE_BACKOFF_REASON = "Probe skipped: provider is in rate-limit backoff"
 PROBE_RAMP_FULL_REASON = "Probe skipped: provider probe ramp capacity is full"
 
+# GH #1304, bead qllls: the single-stream probe (POST /api/stream-stats/probe/
+# {id}, MCP probe_single_stream) answers inside the HTTP request, so it is
+# bounded by ECM's request budget (ECM_REQUEST_TIMEOUT_SECONDS). Past that
+# budget the caller got a 504 while the probe ran on and kept its capacity
+# slot, so the NEXT single probe waited behind it and 504'd in turn: with
+# Max Concurrent 1 that is roughly every other call. The bulk probe runs in
+# the background and has no such budget, which is why it succeeded on the
+# same streams.
+#
+# The single probe's own limit is the time its configured phases may take
+# (probe timeout, bitrate sample, and the optional resolution and black
+# screen passes) plus SINGLE_PROBE_MARGIN_SECONDS, and never more than the
+# request budget less SINGLE_PROBE_REQUEST_HEADROOM_SECONDS, which leaves time
+# to cancel the probe, join its media cleanup and answer.
+SINGLE_PROBE_MARGIN_SECONDS = 5.0
+SINGLE_PROBE_REQUEST_HEADROOM_SECONDS = 3.0
+# Shortest limit: one chance to be admitted and read the stream.
+SINGLE_PROBE_MIN_SECONDS = 1.0
+# After the limit, how long the answer waits for the cancelled probe's media
+# cleanup; inside SINGLE_PROBE_REQUEST_HEADROOM_SECONDS.
+SINGLE_PROBE_CLEANUP_WAIT_SECONDS = 2.0
+# How long a single probe waits for a probe slot, at most (the configured
+# capacity wait, default 300 s, is for background runs). Busy past this, it
+# returns its named capacity skip at once instead of holding the request.
+SINGLE_PROBE_CAPACITY_WAIT_SECONDS = 5
+
+
+def _retrieve_probe_outcome(task: asyncio.Task) -> None:
+    """Consume a cancelled single probe's outcome so none goes unretrieved."""
+    if not task.cancelled():
+        task.exception()
+
+
+def single_probe_timeout_reason(seconds: float) -> str:
+    """The fixed text a single-stream probe returns when it runs out of time."""
+    return (
+        f"Probe timed out: not finished within the {seconds:g}-second "
+        "single-stream probe limit. The earlier result for this stream is "
+        "kept; the bulk probe has no such limit."
+    )
+
 # Per-account ramp-up configuration
 RAMP_INITIAL_LIMIT = 1         # Start each account at 1 concurrent probe
 RAMP_INCREMENT = 1             # Increase allowed concurrency by 1 after each successful window
@@ -1990,6 +2031,86 @@ class StreamProber:
                 await self._cancel_and_join_probe_tasks((child,))
             finally:
                 self._bulk_probe_tasks.discard(child)
+
+    def single_probe_limit(self, request_budget: float) -> float:
+        """Seconds a single-stream probe may run; see SINGLE_PROBE_MARGIN_SECONDS."""
+        phases = float(self.probe_timeout + self.bitrate_sample_duration)
+        if self.use_resdet_for_resolution:
+            phases += self.probe_timeout
+        if self.black_screen_detection_enabled:
+            phases += self.black_screen_sample_duration
+        limit = min(phases + SINGLE_PROBE_MARGIN_SECONDS,
+                    request_budget - SINGLE_PROBE_REQUEST_HEADROOM_SECONDS)
+        return max(SINGLE_PROBE_MIN_SECONDS, limit)
+
+    async def probe_single_stream(self, stream_id: int, *, request_budget: float) -> dict | None:
+        """Probe one stream on demand, finishing inside ``request_budget`` seconds.
+
+        GH #1304, bead qllls. Reads only this stream from Dispatcharr (the old
+        route paged through the whole stream list first, one page per 500
+        streams, on every call). Admission waits at most
+        SINGLE_PROBE_CAPACITY_WAIT_SECONDS for a slot. Past
+        ``single_probe_limit`` the probe is cancelled and the result names
+        the timeout (``probe_status`` "timeout", ``timed_out`` true) once its
+        media cleanup is done or SINGLE_PROBE_CLEANUP_WAIT_SECONDS have
+        passed; its capacity is released when the cleanup ends. That result is not
+        saved: running out of the request's time is not evidence about the
+        stream, and a slow stream the bulk probe would measure keeps its
+        earlier result and gets no strike. The media path, admission and
+        saving are ``probe_stream``'s, shared with the bulk probe.
+
+        Returns None when Dispatcharr has no such stream. Any other failure
+        to read the stream raises.
+        """
+        started = self._capacity_now()
+        limit = self.single_probe_limit(request_budget)
+
+        def remaining() -> float:
+            return max(0.0, limit - (self._capacity_now() - started))
+
+        def timed_out(name: str | None) -> dict:
+            logger.warning("[STREAM-PROBE] Stream %s: single-stream probe stopped at its %gs limit",
+                           stream_id, limit)
+            return {"stream_id": stream_id, "stream_name": name, "probe_status": "timeout",
+                    "error_message": single_probe_timeout_reason(limit),
+                    "timed_out": True, "timeout_seconds": limit}
+
+        try:
+            stream = await asyncio.wait_for(self.client.get_stream(stream_id),
+                                            timeout=min(10.0, remaining()))
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                return None
+            raise
+        except TimeoutError:
+            if remaining() <= 0:
+                return timed_out(None)
+            raise
+        # Identity and route are checked by probe_stream's admission, which
+        # reads the stream again and refuses a mismatch by name.
+        name = stream.get("name") if isinstance(stream, dict) else None
+        url = stream.get("url") if isinstance(stream, dict) else None
+        probe = asyncio.create_task(self.probe_stream(
+            stream_id, url, name, stream=stream if isinstance(stream, dict) else None,
+            _capacity_wait_timeout=min(self.probe_capacity_wait_timeout,
+                                       SINGLE_PROBE_CAPACITY_WAIT_SECONDS),
+        ))
+        try:
+            done, _pending = await asyncio.wait({probe}, timeout=remaining())
+        except asyncio.CancelledError:
+            await self._cancel_and_join_probe_tasks((probe,))
+            raise
+        if probe in done:
+            return probe.result()
+        # Cancelled inside admission or media, probe_stream joins its media
+        # cleanup (subprocess kill, relay and upstream close) and only then
+        # releases its reservation. Answer once that is done, or after
+        # SINGLE_PROBE_CLEANUP_WAIT_SECONDS: the probe task stays tracked in
+        # _probe_tasks and keeps its slot until its cleanup finishes.
+        self._cancel_probe_tasks((probe,))
+        probe.add_done_callback(_retrieve_probe_outcome)
+        await asyncio.wait({probe}, timeout=SINGLE_PROBE_CLEANUP_WAIT_SECONDS)
+        return timed_out(name)
 
     def cancel_probe(self) -> dict:
         """Cancel an in-progress probe operation.
