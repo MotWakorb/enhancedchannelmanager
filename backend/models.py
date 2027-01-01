@@ -3115,8 +3115,15 @@ class ChannelPipelineExecution(Base):
     # Timestamps
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
-    # Relationship to rule
-    rule = relationship("ChannelPipelineRule", lazy="joined")
+    # Relationship to rule. No "merge" cascade (bead
+    # enhancedchannelmanager-najjh): the engine reloads a run's execution row
+    # with this rule joined in, then saves the row with session.merge() once
+    # the run ends. With the default cascade that merge also wrote the rule as
+    # it was BEFORE the run over the rule as it is now, which erased the
+    # managed_channel_ids ledger the run had just written. The rule's next run
+    # then took its own channels for hand-built ones and created duplicates.
+    # rule_id is a plain column and is still saved by the merge.
+    rule = relationship("ChannelPipelineRule", lazy="joined", cascade="save-update")
 
     __table_args__ = (
         Index("idx_auto_exec_rule", rule_id),

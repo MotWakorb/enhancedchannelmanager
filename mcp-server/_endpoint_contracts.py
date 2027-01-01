@@ -701,6 +701,13 @@ ENDPOINTS: dict[str, Endpoint] = {
         path="/api/epg/grid",
         query_params=frozenset({"start", "end", "channel_profile_id"}),
     ),
+    # get_epg_grid reads one EPG entry's tvg_id to name a channel whose own
+    # tvg_id differs from its linked entry's (bead enhancedchannelmanager-13dj6).
+    "epg_data_get": Endpoint(
+        name="epg_data_get",
+        method="GET",
+        path="/api/epg/data/{data_id}",
+    ),
     "dummy_epg_list_profiles": Endpoint(
         name="dummy_epg_list_profiles",
         method="GET",
