@@ -382,6 +382,18 @@ If you are on a fresh install and the instance has no channels you care about, a
 
 ---
 
+## A channel profile restored from a YAML export has every channel enabled
+
+**Symptom:** After a YAML section restore of **Channel profiles**, a profile that carried only some of your channels now carries all of them. Or the restore's warnings say *Channel profile &lt;name&gt; was restored with every channel enabled, not its &lt;n&gt; saved channels: …*
+
+**What happened:** A YAML restore deletes the channel profiles and creates them again. Dispatcharr enables every channel in a new profile unless it is asked to start empty, which Dispatcharr 0.30.0 and later support. Earlier ECM releases did not ask, so every restored profile came back with every channel enabled and the restore said nothing.
+
+ECM now creates each profile empty and then enables exactly the channels the export saved for it. A saved channel is found on this install by its name and number when the export also holds the **Channels** section, and by its id otherwise, which is right when you restore onto the install the export came from. A saved channel this install does not have is left out, and a warning says how many. On a Dispatcharr older than 0.30.0, or when ECM cannot read the Dispatcharr version or its channel list, the profile is still created with every channel enabled, and the warning above names it.
+
+**Fix:** For each profile a warning names, open it in Dispatcharr and turn off the channels it should not carry, or upgrade Dispatcharr to 0.30.0 or later and run the restore again. A DBAS restore re-applies each profile's channel selection itself and is not affected.
+
+---
+
 ## A stream profile is locked and cannot be deleted
 
 **Symptom:** The **Stream Profiles** dialog in M3U Manager shows a warning that names one or more locked stream profiles that are not Dispatcharr built-ins. Or Dispatcharr answers "This profile is locked and cannot be deleted." when you try to remove a stream profile that came from a restore.

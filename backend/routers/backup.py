@@ -9103,6 +9103,13 @@ async def _restore_section(data: dict, section_key: str) -> dict:
     if section_key in _DISPATCHARR_RESTORERS:
         dispatcharr_data = data.get("dispatcharr", {})
         items = dispatcharr_data.get(section_key, [])
+        if section_key == "channel_profiles":
+            # Bead gdjeu: a profile's saved channel ids are mapped onto this
+            # install's channels through the export's own channels section.
+            channels = dispatcharr_data.get("channels")
+            return await _restore_channel_profiles(
+                items, archived_channels=channels if isinstance(channels, list) else None,
+            )
         return await _DISPATCHARR_RESTORERS[section_key](items)
 
     raise ValueError("No restore handler for section: %s" % section_key)
@@ -9810,26 +9817,21 @@ async def _restore_channel_groups(items: list) -> dict:
     return {"warnings": warnings}
 
 
-async def _restore_channel_profiles(items: list) -> dict:
-    """Delete all channel profiles and recreate from YAML via Dispatcharr API."""
+async def _restore_channel_profiles(items: list, archived_channels: Optional[list] = None) -> dict:
+    """Delete all channel profiles and recreate them, with their saved channels.
+
+    Bead gdjeu: Dispatcharr's profile create ignores the saved ``channels`` list
+    and enables every channel, so the selection is applied after the create;
+    ``archived_channels`` (the YAML's channels section) maps the saved ids onto
+    this install's channels. See :mod:`channel_profile_restore`.
+    """
     client = get_client()
     if not client:
         return {"warnings": ["Dispatcharr not connected — skipped channel profiles restore"]}
-    warnings = []
-    existing = await client.get_channel_profiles() or []
-    for prof in existing:
-        try:
-            await client.delete_channel_profile(prof["id"])
-        except Exception as e:
-            warnings.append("Failed to delete channel profile %s: %s" % (
-                prof.get("name"), _restore_warning_reason("delete channel profile", e)))
-    for item in items:
-        create_data = {k: v for k, v in item.items() if k not in ("id",)}
-        try:
-            await client.create_channel_profile(create_data)
-        except Exception as e:
-            warnings.append("Failed to create channel profile %s: %s" % (
-                item.get("name"), _restore_warning_reason("create channel profile", e)))
+    from channel_profile_restore import recreate_channel_profiles
+    warnings = await recreate_channel_profiles(
+        client, items, archived_channels, _restore_warning_reason,
+    )
     return {"warnings": warnings}
 
 
