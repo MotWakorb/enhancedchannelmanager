@@ -2,8 +2,8 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "ecm-0.19.0-0008",
-  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.19.0-0008/ecm-d8ee957403e76f4ef6b97e8c5d987c9ed7cd18b8124af99edeb886fd26e4c654",
+  "name": "ecm-0.19.0-0009",
+  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.19.0-0009/ecm-8aa7c90d584990f8cf0cceee29e41d63e419b60f901951a659848993910405a4",
   "creationInfo": {
     "created": "2026-11-18T20:52:32Z",
     "creators": [
@@ -18,7 +18,7 @@
     {
       "SPDXID": "SPDXRef-Package-ecm",
       "name": "enhanced-channel-manager",
-      "versionInfo": "0.19.0-0008",
+      "versionInfo": "0.19.0-0009",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -976,9 +976,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.isaacs.nonrecursive-glob-match-1.1.0",
+      "SPDXID": "SPDXRef-Package-npm-.isaacs.nonrecursive-glob-match-1.1.15",
       "name": "@isaacs/nonrecursive-glob-match",
-      "versionInfo": "1.1.0",
+      "versionInfo": "1.1.15",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -989,7 +989,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40isaacs/nonrecursive-glob-match@1.1.0"
+          "referenceLocator": "pkg:npm/%40isaacs/nonrecursive-glob-match@1.1.15"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -2686,9 +2686,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-brace-expansion-5.0.12",
+      "SPDXID": "SPDXRef-Package-npm-brace-expansion-5.1.6",
       "name": "brace-expansion",
-      "versionInfo": "5.0.12",
+      "versionInfo": "5.1.6",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -2699,7 +2699,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/brace-expansion@5.0.12"
+          "referenceLocator": "pkg:npm/brace-expansion@5.1.6"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -5061,9 +5061,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-minimatch-11.0.13",
+      "SPDXID": "SPDXRef-Package-npm-minimatch-11.0.25",
       "name": "minimatch",
-      "versionInfo": "11.0.13",
+      "versionInfo": "11.0.25",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -5074,7 +5074,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/minimatch@11.0.13"
+          "referenceLocator": "pkg:npm/minimatch@11.0.25"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -8804,7 +8804,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.isaacs.nonrecursive-glob-match-1.1.0",
+      "spdxElementId": "SPDXRef-Package-npm-.isaacs.nonrecursive-glob-match-1.1.15",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9184,7 +9184,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-brace-expansion-5.0.12",
+      "spdxElementId": "SPDXRef-Package-npm-brace-expansion-5.1.6",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9714,7 +9714,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-minimatch-11.0.13",
+      "spdxElementId": "SPDXRef-Package-npm-minimatch-11.0.25",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
