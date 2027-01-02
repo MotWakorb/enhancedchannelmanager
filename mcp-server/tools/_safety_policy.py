@@ -88,6 +88,8 @@ get_stream_warning_exclusions update_stream_warning_exclusions
 claim_custom_channel_group release_custom_channel_group
 reorder_channel_groups reset_channel_group_order
 list_dispatcharr_backups create_dispatcharr_backup
+get_auto_hide_settings update_auto_hide_settings preview_auto_hide
+list_auto_hidden_channels show_auto_hidden_channel
 """.split())
 
 _READ_ONLY_TOOLS = frozenset(name for name in _ALL_TOOLS if name.startswith((

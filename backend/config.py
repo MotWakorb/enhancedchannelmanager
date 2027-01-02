@@ -870,6 +870,17 @@ class DispatcharrSettings(BaseModel):
     # Entries ECM dropped because they no longer resolve, each with a
     # "reason", shown until an admin dismisses them.
     stream_warning_exclusions_dropped: list[dict] = []
+    # Auto-hide channels whose streams all fail probes (bead vw2e3, GH #1269;
+    # channel_health_visibility.py). OFF by default: off, a probe run changes
+    # nothing it did not change before. Written ONLY through PATCH
+    # /api/channel-health-visibility/settings; the settings form never sends
+    # them and the save carries them over. ``auto_hide_broken_flags`` names the
+    # probe flags that count a stream that answered as broken (a failed or
+    # timed-out probe always does); ``auto_hide_outage_guard_percent`` is the
+    # largest share of the channels a run checked that it may hide at once.
+    auto_hide_broken_channels_enabled: bool = False
+    auto_hide_broken_flags: list[str] = ["black_screen", "low_fps"]
+    auto_hide_outage_guard_percent: int = 25
     # Auto-creation pre-run snapshot retention (ADR-010 §D7 / uc51o.3). Two
     # bounds, whichever fires first, pruned by CleanupTask BEFORE the VACUUM
     # step. Without these, a per-run ~570-channel snapshot captured on every

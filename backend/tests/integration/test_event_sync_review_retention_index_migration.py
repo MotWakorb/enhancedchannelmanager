@@ -117,6 +117,9 @@ def test_migration_0052_adds_and_round_trips_retention_index(tmp_path):
         # 0071 (ppx8o): the Dispatcharr backup records table.
         from models import DispatcharrBackupRecord
         DispatcharrBackupRecord.__table__.create(engine)
+        # 0072 (vw2e3): the auto-hidden channels table.
+        from models import AutoHiddenChannel
+        AutoHiddenChannel.__table__.create(engine)
         # 0069 (lpx5d): the moved-destination flag on sync targets.
         with engine.begin() as conn:
             conn.execute(text(

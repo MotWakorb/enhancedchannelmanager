@@ -473,6 +473,17 @@ _STANDARD_ARTIFACT_TABLES: dict[str, str] = {
         "taken, and the next capture is stored quietly instead of logging every "
         "group and stream as added."
     ),
+    # bead vw2e3. Trade-off: restored onto another Dispatcharr, a row's
+    # channel id can name a different channel. Every row carries the channel's
+    # uuid and a mismatch releases the row before anything acts on it, so ECM
+    # never shows a channel there that the operator hid by hand.
+    "auto_hidden_channels": (
+        "Which channels ECM auto-hid because every stream failed its probe, and "
+        "which of them the operator showed again (channel id, uuid, name, number, "
+        "reason, per-stream verdicts). Without it a restore would leave ECM's "
+        "hides looking like hand hides, which ECM never shows again, and would "
+        "forget the operator's overrides."
+    ),
 }
 
 # Every other table a model declares, with the reason a STANDARD artifact drops

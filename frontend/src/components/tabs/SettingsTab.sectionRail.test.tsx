@@ -50,6 +50,10 @@ vi.mock('../../services/api', () => ({
   getM3UDigestSettings: vi.fn(),
   updateM3UDigestSettings: vi.fn(),
   sendTestM3UDigest: vi.fn(),
+  // bead vw2e3: the auto-hide section's reads stay pending, so it renders its
+  // heading (a rail entry) without a result.
+  getAutoHideSettings: vi.fn(() => new Promise(() => {})),
+  getAutoHiddenChannels: vi.fn(() => new Promise(() => {})),
 }));
 
 vi.mock('../../services/channelPipelineApi', () => ({
@@ -200,6 +204,7 @@ describe('Settings section rail — complete from first paint (bead b32co)', () 
 
     await expectRail(container, [
       ['Stream Probing', 'settings-maintenance-section-stream-probing'],
+      ['Hide Channels Whose Streams All Fail', 'settings-maintenance-section-auto-hide-broken-channels'],
       ['Reset Probe State', 'settings-maintenance-section-reset-probe-state'],
       ['Probe History', 'settings-maintenance-section-probe-history'],
       ['Orphaned Channel Groups', 'settings-maintenance-section-orphaned-channel-groups'],
@@ -407,6 +412,7 @@ describe('Settings section rail — the probe-progress banner is not a section (
     // backend-scheduled probe starts under the reader.
     await expectRail(container, [
       ['Stream Probing', 'settings-maintenance-section-stream-probing'],
+      ['Hide Channels Whose Streams All Fail', 'settings-maintenance-section-auto-hide-broken-channels'],
       ['Reset Probe State', 'settings-maintenance-section-reset-probe-state'],
       ['Probe History', 'settings-maintenance-section-probe-history'],
       ['Orphaned Channel Groups', 'settings-maintenance-section-orphaned-channel-groups'],

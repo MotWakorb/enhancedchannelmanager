@@ -373,6 +373,13 @@ export const STUB_ROUTES: StubRoute[] = [
   { match: /\/api\/channel-groups\/hidden/, body: envelope([]) },
   { match: /\/api\/channel-groups\/auto-created/, body: envelope([]) },
   { match: /\/api\/channel-groups/, body: envelope(stubChannelGroups) },
+  // bead vw2e3: auto-hide channels whose streams all fail probes.
+  { match: /\/api\/channel-health-visibility\/settings/, body: {
+    enabled: false, broken_flags: ['black_screen', 'low_fps'], outage_guard_percent: 25,
+    available_flags: ['black_screen', 'low_fps', 'low_bitrate'],
+    support: { supported: true, reason: null, dispatcharr_version: '0.35.1', min_dispatcharr_version: '0.25' },
+  } },
+  { match: /\/api\/channel-health-visibility\/channels/, body: { channels: [] } },
   { match: /\/api\/channel-profiles\/create-options/, body: { start_empty: {
     supported: true, reason: null, dispatcharr_version: '0.35.1', min_dispatcharr_version: '0.30',
   } } },

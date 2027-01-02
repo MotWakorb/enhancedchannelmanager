@@ -515,6 +515,16 @@ Manager when their group doesn't have Auto Channel Sync enabled.
 and channels whose group reference doesn't resolve. This is the same data
 the debug bundle generator writes, without generating a full bundle.
 
+### Hide channels whose streams all fail
+
+**Hide Channels Whose Streams All Fail**, below Stream Probing, hides a
+channel from every client when all its streams fail a complete probe run,
+and shows it again when one recovers. It is off by default and needs
+Dispatcharr 0.25 or later. It has its own **Outage guard** (default 25%): a
+run that would hide more than that share of the channels it checked hides
+none and warns you. Each change saves immediately. See [Hide Channels Whose
+Streams All Fail](../channels-streams/auto-hide-broken-channels.md).
+
 ## Going deeper
 
 - [Scheduled Tasks](scheduled-tasks.md): where probing, struck-stream cleanup, and other maintenance tasks are actually scheduled and run.

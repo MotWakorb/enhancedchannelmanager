@@ -4457,3 +4457,72 @@ class DispatcharrBackupRecord(Base):
             f"<DispatcharrBackupRecord(id={self.id}, kind={self.kind}, "
             f"status={self.status})>"
         )
+
+
+class AutoHiddenChannel(Base):
+    """A channel ECM hid in Dispatcharr because every stream failed its probe.
+
+    Bead enhancedchannelmanager-vw2e3 (GH #1269). ECM hides a channel by
+    setting Dispatcharr's global ``hidden_from_output`` (0.25+), which leaves
+    it out of every client's M3U, EPG, HDHR and XC output. A channel with no
+    row here was hidden by someone else (the operator, by hand) and ECM never
+    shows it again; only a channel with a row can be shown automatically.
+
+    ``state``:
+
+    * ``hiding``: written BEFORE the Dispatcharr update (write-ahead), so a
+      hide that landed although its response was lost is still known to be
+      ECM's. The next run promotes it to ``hidden`` when Dispatcharr says the
+      channel is hidden, and drops the row when it is not.
+    * ``hidden``: ECM hid the channel and it is still hidden.
+    * ``operator_shown``: ECM hid it, and the operator showed it again while it
+      was still broken. ECM does not hide it again until one of its streams
+      probes healthy; then the row is removed and normal auto-hide applies.
+
+    ``channel_uuid`` ties the row to one Dispatcharr channel: a row whose id
+    now names a channel with another uuid (a restore onto another Dispatcharr)
+    is released, never applied. ``channel_number`` is the number the channel
+    had when ECM hid it. ``evidence`` is JSON: the per-stream verdicts.
+    """
+    __tablename__ = "auto_hidden_channels"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    channel_id = Column(Integer, nullable=False, unique=True)
+    channel_uuid = Column(String(64), nullable=True)
+    channel_name = Column(String(255), nullable=False, default="")
+    channel_number = Column(Float, nullable=True)
+    channel_group_id = Column(Integer, nullable=True)
+    state = Column(String(20), nullable=False, default="hiding")
+    reason = Column(Text, nullable=False, default="")
+    evidence = Column(Text, nullable=True)
+    hidden_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    operator_shown_at = Column(DateTime, nullable=True)
+
+    __table_args__ = (
+        Index("idx_auto_hidden_channels_state", "state"),
+    )
+
+    def to_dict(self) -> dict:
+        try:
+            evidence = json.loads(self.evidence) if self.evidence else []
+        except (TypeError, ValueError):
+            evidence = []
+        return {
+            "channel_id": self.channel_id,
+            "channel_uuid": self.channel_uuid,
+            "channel_name": self.channel_name,
+            "channel_number": self.channel_number,
+            "channel_group_id": self.channel_group_id,
+            "state": self.state,
+            "reason": self.reason,
+            "evidence": evidence,
+            "hidden_at": self.hidden_at.isoformat() + "Z" if self.hidden_at else None,
+            "updated_at": self.updated_at.isoformat() + "Z" if self.updated_at else None,
+            "operator_shown_at": (
+                self.operator_shown_at.isoformat() + "Z" if self.operator_shown_at else None
+            ),
+        }
+
+    def __repr__(self):
+        return f"<AutoHiddenChannel(channel_id={self.channel_id}, state={self.state})>"

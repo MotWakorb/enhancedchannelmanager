@@ -1714,4 +1714,31 @@ ENDPOINTS: dict[str, Endpoint] = {
         # StreamWarningExclusionsUpdate; the tool sends deltas, never group_ids.
         request_fields=frozenset({"add", "remove", "dismiss_dropped"}),
     ),
+    # bead vw2e3: auto-hide channels whose streams all fail probes.
+    "auto_hide_settings_get": Endpoint(
+        name="auto_hide_settings_get",
+        method="GET",
+        path="/api/channel-health-visibility/settings",
+    ),
+    "auto_hide_settings_update": Endpoint(
+        name="auto_hide_settings_update",
+        method="PATCH",
+        path="/api/channel-health-visibility/settings",
+        request_fields=frozenset({"enabled", "broken_flags", "outage_guard_percent"}),  # AutoHideSettingsUpdate
+    ),
+    "auto_hide_preview": Endpoint(
+        name="auto_hide_preview",
+        method="GET",
+        path="/api/channel-health-visibility/preview",
+    ),
+    "auto_hide_channels": Endpoint(
+        name="auto_hide_channels",
+        method="GET",
+        path="/api/channel-health-visibility/channels",
+    ),
+    "auto_hide_show_channel": Endpoint(
+        name="auto_hide_show_channel",
+        method="POST",
+        path="/api/channel-health-visibility/channels/{channel_id}/show",
+    ),
 }

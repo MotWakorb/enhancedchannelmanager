@@ -94,6 +94,7 @@ nav:
       - Preview Streams and Channels: user_guide/channels-streams/stream-preview.md
       - Radio Channels and Streams: user_guide/channels-streams/radio.md
       - Channels Hidden in Dispatcharr: user_guide/channels-streams/hidden-channels.md
+      - Hide Channels Whose Streams All Fail: user_guide/channels-streams/auto-hide-broken-channels.md
       - Channel Groups and Tags: user_guide/channels-streams/channel-groups-and-tags.md
       - Find Out What Changed on a Channel: user_guide/channels-streams/the-journal.md
       - Put Logos on Channels: user_guide/channels-streams/logos.md

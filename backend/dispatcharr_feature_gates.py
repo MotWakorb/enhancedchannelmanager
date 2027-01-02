@@ -34,6 +34,7 @@ RADIO_FLAG = "radio_flag"
 M3U_ACCOUNT_HASH_KEY = "m3u_account_hash_key"
 M3U_REFRESH_ACCOUNT_INFO = "m3u_refresh_account_info"
 DISPATCHARR_NATIVE_BACKUP = "dispatcharr_native_backup"
+CHANNEL_HIDE_FROM_OUTPUT = "channel_hide_from_output"
 
 
 @dataclass(frozen=True)
@@ -76,6 +77,13 @@ FEATURE_GATES: dict[str, FeatureGate] = {
     # the routes fall through to the SPA and answer HTML, not an error.
     DISPATCHARR_NATIVE_BACKUP: FeatureGate(
         since=(0, 15), what="Taking and downloading Dispatcharr's own backups",
+    ),
+    # Bead vw2e3: Channel.hidden_from_output (left out of M3U, EPG, HDHR and XC
+    # output) and the channel list's visibility_filter arrived in Dispatcharr
+    # 0.25. An older Dispatcharr drops the unknown PATCH field without an
+    # error, so ECM's auto-hide would report hides that never happened.
+    CHANNEL_HIDE_FROM_OUTPUT: FeatureGate(
+        since=(0, 25), what="Hiding channels from Dispatcharr's output",
     ),
 }
 

@@ -285,7 +285,7 @@ In-app notification bell with history, active task pinning, and external alert m
 
 The MCP sidecar bounds stateful HTTP sessions: idle sessions expire after 30 minutes, and at most 10,000 sessions are retained. An expired session returns 404 and the client must initialize again; open GET streams and in-progress requests keep a session active.
 
-ECM includes an MCP (Model Context Protocol) server: an optional sidecar container that exposes ECM's functionality to Claude — **Claude Desktop**, **Claude Code**, or any MCP-capable client — so you can manage your install in plain language instead of clicking through the UI. **217 tools across 14 domains** (channels, channel groups, streams, M3U accounts, EPG sources, channel pipeline, scheduled tasks, stats, system/backup, notifications, profiles, normalization, deduplication, Emby integration), plus an `overview` resource that gives Claude a one-shot snapshot of your install.
+ECM includes an MCP (Model Context Protocol) server: an optional sidecar container that exposes ECM's functionality to Claude — **Claude Desktop**, **Claude Code**, or any MCP-capable client — so you can manage your install in plain language instead of clicking through the UI. **222 tools across 14 domains** (channels, channel groups, streams, M3U accounts, EPG sources, channel pipeline, scheduled tasks, stats, system/backup, notifications, profiles, normalization, deduplication, Emby integration), plus an `overview` resource that gives Claude a one-shot snapshot of your install.
 
 Everything Claude does runs against your live ECM through the API — it's the same operations the UI performs, just driven by conversation. Mutating actions report the resulting state back (e.g. the new channel's group and number) so you can confirm the change took effect.
 
@@ -455,9 +455,9 @@ If running ECM locally, use `localhost` as your host. If the MCP container is on
 
 **For the full reference** — step-by-step connection setup, key rotation details, and troubleshooting — see **[docs/user_guide/integrations/mcp.md](docs/user_guide/integrations/mcp.md)**.
 
-### Available Tools (217)
+### Available Tools (222)
 
-The table below covers the most-used tools. **Settings > MCP Integration > Available Tools** in ECM lists all 217.
+The table below covers the most-used tools. **Settings > MCP Integration > Available Tools** in ECM lists all 222.
 
 | Tool | Description |
 |-|-|
@@ -498,7 +498,7 @@ The table below covers the most-used tools. **Settings > MCP Integration > Avail
 | `get_groups_with_streams` | List groups with stream count info |
 | `get_stream_warning_exclusions` | List groups the channels-without-streams warning skips |
 | `update_stream_warning_exclusions` | Add or remove groups the channels-without-streams warning skips |
-| **Streams (19)** | |
+| **Streams (24)** | |
 | `list_streams` | List streams with group/provider/search filtering |
 | `search_streams` | Search streams by name across all providers |
 | `get_streams_by_ids` | Fetch detailed info for specific stream IDs |
@@ -518,6 +518,11 @@ The table below covers the most-used tools. **Settings > MCP Integration > Avail
 | `preview_fuzzy_matches` | Preview scored stream→channel fuzzy matches without writing anything |
 | `match_streams_to_channels` | Match streams to channels by name similarity |
 | `set_stream_radio` | Mark a custom stream as radio or not (Dispatcharr 0.32+); a provider stream is refused with the reason |
+| `get_auto_hide_settings` | Auto-hide for channels whose streams all fail probes: on/off, broken flags, outage guard, Dispatcharr 0.25 support |
+| `update_auto_hide_settings` | Turn auto-hide on or off, choose the broken flags, set the outage guard (1-100%) |
+| `preview_auto_hide` | What auto-hide would hide or show now, with the outage guard; changes nothing |
+| `list_auto_hidden_channels` | Channels ECM auto-hid, with the reason, and operator overrides |
+| `show_auto_hidden_channel` | Show a channel ECM auto-hid now (an override until one of its streams probes healthy) |
 | **M3U** | |
 | `list_m3u_accounts` | List all M3U provider accounts |
 | `get_m3u_account` | Get detailed account info |
@@ -655,7 +660,7 @@ docker exec enhancedchannelmanager python /app/reset_password.py -u admin -p 'si
 |-|-|
 | Frontend | React 18, TypeScript, Vite, @dnd-kit |
 | Backend | Python, FastAPI, 20+ modular API routers |
-| MCP Server | Python, FastMCP, Streamable HTTP transport, 217 tools |
+| MCP Server | Python, FastMCP, Streamable HTTP transport, 222 tools |
 | Deployment | Docker Compose, two containers (ECM + MCP) |
 
 ## API Reference
