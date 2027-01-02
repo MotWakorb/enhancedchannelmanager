@@ -127,6 +127,36 @@ describe('AutoHideBrokenChannelsSection', () => {
     await waitFor(() => expect(screen.getByTestId('auto-hidden-channels')).toHaveTextContent('Shown again while broken (1)'));
   });
 
+  // Build 0.19.0-0009 integration: an answer without the settings' shape (the
+  // browser harness answers unknown routes with []) crashed the whole
+  // Settings tab on `broken_flags.includes`. It is now a load error.
+  it('shows a load error, not a crash, when the settings answer has an unexpected shape', async () => {
+    vi.mocked(api.getAutoHideSettings).mockResolvedValue([] as unknown as api.AutoHideSettings);
+    render(<AutoHideBrokenChannelsSection />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the auto-hide settings');
+    expect(screen.queryByRole('checkbox', { name: /Hide channels whose streams all fail probes/ })).not.toBeInTheDocument();
+  });
+
+  it('does not save an unexpected answer to a change', async () => {
+    vi.mocked(api.updateAutoHideSettings).mockResolvedValue({} as unknown as api.AutoHideSettings);
+    const user = userEvent.setup();
+    render(<AutoHideBrokenChannelsSection />);
+    const lowBitrate = await screen.findByRole('checkbox', { name: 'Low bitrate' });
+    await waitFor(() => expect(lowBitrate).toBeEnabled());
+    await user.click(lowBitrate);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not saved');
+    expect(screen.getByRole('checkbox', { name: 'Low FPS' })).toBeChecked();
+  });
+
+  it('reports an unexpected preview answer as a failed preview', async () => {
+    vi.mocked(api.previewAutoHide).mockResolvedValue([] as unknown as api.AutoHidePreview);
+    const user = userEvent.setup();
+    render(<AutoHideBrokenChannelsSection />);
+    await user.click(await screen.findByRole('button', { name: 'Preview' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Preview failed');
+    expect(screen.queryByTestId('auto-hide-preview')).not.toBeInTheDocument();
+  });
+
   it('is read-only for a non-admin', async () => {
     render(<AutoHideBrokenChannelsSection readOnly />);
     const toggle = await screen.findByRole('checkbox', { name: /Hide channels whose streams all fail probes/ });

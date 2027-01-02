@@ -29,6 +29,40 @@ interface AutoHideBrokenChannelsSectionProps {
   readOnly?: boolean;
 }
 
+// An answer without the expected shape (an older backend, a proxy error page
+// read as JSON, a harness that answers unknown routes with []) must not crash
+// the whole Settings tab: it is reported as a failed load, save or preview.
+function readSettings(value: unknown): api.AutoHideSettings {
+  const candidate = value as Partial<api.AutoHideSettings> | null;
+  if (
+    !candidate || typeof candidate !== 'object' || Array.isArray(candidate)
+    || typeof candidate.enabled !== 'boolean'
+    || !Array.isArray(candidate.broken_flags)
+    || !Array.isArray(candidate.available_flags)
+    || typeof candidate.outage_guard_percent !== 'number'
+    || !candidate.support || typeof candidate.support !== 'object'
+  ) {
+    throw new Error('ECM sent an unexpected answer for the auto-hide settings');
+  }
+  return candidate as api.AutoHideSettings;
+}
+
+const PREVIEW_LISTS = [
+  'would_hide', 'blocked_by_guard', 'would_show', 'overrides_kept', 'overrides_cleared', 'hidden_by_hand',
+] as const;
+
+function readPreview(value: unknown): api.AutoHidePreview {
+  const candidate = value as Partial<api.AutoHidePreview> | null;
+  if (
+    !candidate || typeof candidate !== 'object' || Array.isArray(candidate)
+    || !candidate.guard || typeof candidate.guard !== 'object'
+    || PREVIEW_LISTS.some(key => !Array.isArray(candidate[key]))
+  ) {
+    throw new Error('ECM sent an unexpected answer for the preview');
+  }
+  return candidate as api.AutoHidePreview;
+}
+
 function channelLabel(entry: { channel_name: string; channel_number: number | null }) {
   return entry.channel_number !== null && entry.channel_number !== undefined
     ? `${entry.channel_number} ${entry.channel_name}`
@@ -76,7 +110,7 @@ export function AutoHideBrokenChannelsSection({ readOnly = false }: AutoHideBrok
     let cancelled = false;
     (async () => {
       try {
-        const current = await api.getAutoHideSettings();
+        const current = readSettings(await api.getAutoHideSettings());
         if (cancelled) return;
         setSettings(current);
         setGuardDraft(String(current.outage_guard_percent));
@@ -93,7 +127,7 @@ export function AutoHideBrokenChannelsSection({ readOnly = false }: AutoHideBrok
     setSaving(true);
     setSaveError(null);
     try {
-      const next = await api.updateAutoHideSettings(update);
+      const next = readSettings(await api.updateAutoHideSettings(update));
       setSettings(next);
       setGuardDraft(String(next.outage_guard_percent));
     } catch (err) {
@@ -120,7 +154,7 @@ export function AutoHideBrokenChannelsSection({ readOnly = false }: AutoHideBrok
     setPreviewing(true);
     setPreviewError(null);
     try {
-      setPreview(await api.previewAutoHide());
+      setPreview(readPreview(await api.previewAutoHide()));
     } catch (err) {
       logger.error('Auto-hide preview failed', err);
       setPreviewError(err instanceof Error ? err.message : 'The preview failed');

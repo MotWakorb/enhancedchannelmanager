@@ -12,7 +12,7 @@ import subprocess
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST_SHA256 = "496ab4126abdb0c33c0eb51c5e0e9d53b36eb1a625cdd218ef7c13aad5fcf148"
+MANIFEST_SHA256 = "4964c6454ed11ce340f53bf5f5919df1bc2789bd4efcda78f39dcb71fd21317d"
 IGNORED_DIRECTORIES = frozenset(
     {
         "node_modules",
