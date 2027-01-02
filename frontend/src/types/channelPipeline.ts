@@ -131,6 +131,19 @@ export interface Action {
   event_date_window?: boolean;
   /** create_channel look-ahead in minutes (the editor shows days). Default 129600 (90 days). */
   event_lookahead_minutes?: number;
+  /**
+   * create_channel event schedule (GH #1224). Absent or null: unset, and the
+   * date window above applies unchanged. When set, the channel appears this
+   * many minutes before the event's start time and replaces the look-ahead.
+   */
+  event_show_before_minutes?: number | null;
+  /** create_channel assumed event length in minutes. Default 180. */
+  event_duration_minutes?: number | null;
+  /**
+   * create_channel: minutes after the assumed end (start + length) when the
+   * stream stops counting, so orphan cleanup removes its channel.
+   */
+  event_remove_after_minutes?: number | null;
   channel_number?: string | number;
   value?: string;
   /** set_radio (bead svpj0): true marks the channel as radio, false as not radio. Default true. */

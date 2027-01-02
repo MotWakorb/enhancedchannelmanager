@@ -1927,6 +1927,38 @@ text the date was read from). A dry run also lists it in `dry_run_results`
 with `would_create: false`. They count toward the run's
 `streams_skipped` total, not `streams_matched`. Invalid values are rejected at save time.
 
+**Create Channel event schedule (GitHub #1224).** Three more optional keys on a
+`create_channel` action, each an integer number of minutes or `null` (unset).
+With neither `event_show_before_minutes` nor `event_remove_after_minutes` set,
+the window above is unchanged. The event's start is the date plus a clock time
+read right after it (`20:00`, `8:15 PM`, `8pm`, optionally followed by
+ET/CT/MT/PT, their standard/daylight forms, UTC or GMT; otherwise the Settings
+timezone); a date with no time starts at local midnight and ends at the end of
+that local day.
+
+| Key | Range | Meaning |
+|-|-|-|
+| `event_show_before_minutes` | 0 to 5256000 | The window opens this long before the start, replacing `event_lookahead_minutes`. Before it opens no channel is created. |
+| `event_duration_minutes` | 1 to 10080, default 180 | The assumed event length; the end is start plus this. Ignored for a name with a date but no time: that is an all-day event whose end is the next local midnight (the real one on a DST change day). |
+| `event_remove_after_minutes` | 0 to 43200 | The window closes this long after the assumed end, replacing the 2-day grace. The stream then no longer counts for the rule, so Pass 4 removes its channel per `orphan_action`. |
+
+With a schedule key set, each `event_window` object in the execution log also
+carries `appears_at`, `ends_at`, `removes_at` (ISO 8601), `time_read` (whether
+a time was read) and `reason` (`not_yet_open` or `event_ended` for a skip). A
+skipped stream's description names when its channel appears (`"Not yet: ...
+appears at ..."`) or that the event ended (`"Event ended: ..."`). Pass 4
+removals it causes append the reason to the orphan entry's description (`event
+ended (...)`, or `event moved later (...)` for a postponed event) and write an
+`auto_creation` journal entry, `action_type` `event_window_remove`;
+window-driven creates write `event_window_create`. With `orphan_action`
+`none`, the channel is kept and the log gets an `event_window_kept` entry. A
+dry run adds `event_window` to each affected `dry_run_results` row and one row
+per warning with `event_schedule_warning: true` and a `warning_code`
+(`event_schedule_needs_rule_schedule`: ECM does not run rules at event times;
+`event_schedule_orphan_cleanup_none`: nothing will be removed). A prepared
+MCP run plan ignores the verdicts' observational `now` when it is checked for
+drift at commit.
+
 **Previewing pending-merge deferrals (`preview_trigger`, GitHub #1018).** Only
 the unattended M3U-refresh run defers channel creation behind the Pending Merges
 queue, so a plain dry run (trigger `api`) predicts creation for those streams,

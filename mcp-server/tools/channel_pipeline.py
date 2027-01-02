@@ -653,6 +653,8 @@ _ACTION_INT_KEYS = frozenset({
     "starting_number", "group_id",
     # create_channel event date window (bead 2eqie / GH #1223):
     "event_lookahead_minutes",
+    # create_channel event schedule (bead njvjm / GH #1224):
+    "event_show_before_minutes", "event_duration_minutes", "event_remove_after_minutes",
 })
 _ACTION_INT_LIST_KEYS = frozenset({
     "target_channel_in_group", "target_channel_not_in_group", "channel_profile_ids",
@@ -810,6 +812,43 @@ def _action_descriptor(a: dict) -> str:
         if a.get(key) not in (None, ""):
             return str(a[key])
     return "?"
+
+
+def _format_event_schedule_rows(rows: list, schedule: list | None = None) -> list[str]:
+    """Dry-run lines for a Create Channel event schedule (bead njvjm).
+
+    ``rows`` are a dry run's ``dry_run_results``; ``schedule`` is a prepared
+    plan preview's ``event_schedule`` (a plan run has no dry-run rows).
+    """
+    warnings = [
+        f"{row.get('stream_name') or '?'}: {row.get('action', '')}"
+        for row in rows if row.get("event_schedule_warning")
+    ]
+    scheduled = [
+        (row.get("stream_name") or "?", row.get("action", ""))
+        for row in rows
+        if not row.get("event_schedule_warning") and row.get("event_window")
+        and not row.get("would_create")
+    ]
+    for row in schedule or []:
+        if row.get("warning_code"):
+            warnings.append(
+                f"{row.get('stream_name') or '?'}: Warning: {row.get('description', '')}"
+            )
+        else:
+            scheduled.append((row.get("stream_name") or "?", row.get("description", "")))
+    lines: list[str] = []
+    if warnings:
+        lines.append("\n  Event schedule warnings:")
+        for text in dict.fromkeys(warnings):
+            lines.append(f"    {text}")
+    if scheduled:
+        lines.append("\n  Event schedule (appears at / leaves because):")
+        for name, text in scheduled[:20]:
+            lines.append(f"    {name} — {text}")
+        if len(scheduled) > 20:
+            lines.append(f"    ... and {len(scheduled) - 20} more")
+    return lines
 
 
 def _format_analyze_result(result: dict, source: str) -> str:
@@ -1118,6 +1157,14 @@ def register(mcp: FastMCP):
                         lines.append(f"    {name}{num_str}")
                 if len(created) > 20:
                     lines.append(f"    ... and {len(created) - 20} more")
+
+            # Bead njvjm (GH #1224): a rule's event schedule in the dry run —
+            # warnings first, then when skipped events' channels appear and
+            # why channels leave (the rows carrying event_window).
+            if dry_run:
+                lines.extend(_format_event_schedule_rows(
+                    result.get("dry_run_results") or [], result.get("event_schedule"),
+                ))
 
             return "\n".join(lines)
         except Exception as e:
@@ -1439,7 +1486,23 @@ def register(mcp: FastMCP):
                                    event date that is past, i.e. more than one day before today, or more
                                    than event_lookahead_minutes ahead is skipped with the reason in the
                                    run log; false creates regardless of dates),
-                                   event_lookahead_minutes (int 0-5256000, default 129600 = 90 days)
+                                   event_lookahead_minutes (int 0-5256000, default 129600 = 90 days),
+                                   EVENT SCHEDULE (GH #1224; all optional, omitted/null = unset, which
+                                   keeps the date-window behaviour above exactly):
+                                   event_show_before_minutes (int 0-5256000: the channel appears this
+                                   long before the event START, date plus the time read after it, e.g.
+                                   "Jan 1 2027 20:00" / "8:15 PM ET"; a date-only name starts at local
+                                   midnight; before that there is NO channel; replaces the look-ahead),
+                                   event_duration_minutes (int 1-10080, default 180: assumed length;
+                                   a date-only name is an all-day event ending at the next local
+                                   midnight instead),
+                                   event_remove_after_minutes (int 0-43200: after the assumed end +
+                                   this, the next run removes the channel per orphan_action with an
+                                   'event ended' reason; orphan_action 'none' keeps it, with a warning).
+                                   ECM does not run rules at event times: give the rule its own
+                                   schedule (create_task_schedule for auto_creation with rule_ids).
+                                   A dry run lists when each skipped event's channel appears and why
+                                   channels leave.
                   merge_streams — params: target (auto/existing_channel/new_channel),
                                    find_channel_by (name_exact/name_regex/tvg_id) + find_channel_value,
                                    max_streams_per_channel, remove_non_matching (bool),

@@ -929,6 +929,36 @@ class ActionExecutor:
         if len(self._journal_buffer) >= self._journal_flush_threshold:
             self._flush_journal_buffer()
 
+    def journal_event_window(
+        self, *, action_type: str, channel_id: int, channel_name: Optional[str],
+        description: str, before_value: Optional[dict], after_value: Optional[dict],
+    ) -> None:
+        """Journal a create or removal driven by a rule's event schedule.
+
+        Bead enhancedchannelmanager-njvjm (GH #1224): only window-driven
+        creates (``event_window_create``) and removals
+        (``event_window_remove``) are journaled, with the reason in the
+        description and the event times in ``after_value``. Same buffer and
+        rules as the other executor journal writers: a None ``_execution_id``
+        disables it, and a plan-only run discards the buffer on flush.
+        """
+        if self._execution_id is None:
+            return
+        self._journal_buffer.append({
+            "category": "auto_creation",
+            "action_type": action_type,
+            "entity_id": channel_id,
+            "entity_name": channel_name,
+            "description": description,
+            "before_value": before_value,
+            "after_value": after_value,
+            "user_initiated": False,
+            "mutation_source": journal.MUTATION_SOURCE_AUTO_CREATION,
+            "batch_id": str(self._execution_id),
+        })
+        if len(self._journal_buffer) >= self._journal_flush_threshold:
+            self._flush_journal_buffer()
+
     def _journal_manual_channel_block(
         self, channel: dict, stream_ctx: StreamContext, action_type: str
     ) -> None:

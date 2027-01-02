@@ -389,9 +389,47 @@ class CommitPipelinePlanRequest(BaseModel):
     phase: str = "execute"
 
 
+#: Execution-log action types a Create Channel event schedule writes
+#: (bead njvjm); a prepared plan's preview lists them for MCP.
+_EVENT_SCHEDULE_LOG_TYPES = frozenset({
+    "event_date_window", "event_window_kept", "event_schedule_warning",
+})
+
+
+def _event_schedule_view(result: dict) -> list:
+    """When event channels appear and why they leave, from a run's log.
+
+    Bead njvjm (GH #1224). A prepared (plan) run is a real-mode run, so it
+    has no ``dry_run_results``; its preview carries these rows instead. Only
+    a scheduled window's entries qualify: they carry ``appears_at``, or are
+    warnings, or are removals with an event reason.
+    """
+    rows = []
+    for entry in result.get("execution_log") or []:
+        for action in entry.get("actions_executed") or []:
+            window = action.get("event_window") or {}
+            scheduled = "appears_at" in window
+            if action.get("type") == "event_schedule_warning":
+                rows.append({
+                    "stream_name": entry.get("stream_name"),
+                    "description": action.get("description"),
+                    "warning_code": action.get("warning_code"),
+                })
+            elif scheduled and (
+                action.get("type") in _EVENT_SCHEDULE_LOG_TYPES
+                or str(entry.get("stream_name", "")).startswith("[Orphan]")
+            ):
+                rows.append({
+                    "stream_name": entry.get("stream_name"),
+                    "description": action.get("description"),
+                    "event_window": {k: v for k, v in window.items() if k != "now"},
+                })
+    return rows
+
+
 def _pipeline_plan_view(result: dict) -> dict:
     """Keep only exact actions/targets and non-sensitive counters in a plan."""
-    return {
+    view = {
         "dry_run_results": result.get("dry_run_results", []),
         "streams_evaluated": result.get("streams_evaluated", 0),
         "streams_matched": result.get("streams_matched", 0),
@@ -404,6 +442,10 @@ def _pipeline_plan_view(result: dict) -> dict:
         "channels_moved": result.get("channels_moved", 0),
         "rule_match_counts": result.get("rule_match_counts", {}),
     }
+    event_schedule = _event_schedule_view(result)
+    if event_schedule:
+        view["event_schedule"] = event_schedule
+    return view
 
 
 class ImportYAMLRequest(BaseModel):
@@ -2461,10 +2503,38 @@ async def _compute_pipeline_plan_payload(request: RunPipelineRequest) -> dict:
     return payload
 
 
+def _without_event_window_clock(rows):
+    """``rows`` with each event-window verdict's ``now`` removed.
+
+    Bead njvjm: the Create Channel event window (2eqie) records the instant
+    it judged each stream against, so a plan prepared at one second and
+    re-planned at commit a few seconds later differed in that value alone
+    and the commit was refused as drift. ``now`` is observational; the
+    verdict's status and times, which decide the writes, are kept.
+    """
+    if not isinstance(rows, list):
+        return rows
+    cleaned = []
+    for row in rows:
+        if isinstance(row, dict):
+            row = dict(row)
+            if isinstance(row.get("event_window"), dict):
+                row["event_window"] = {
+                    k: v for k, v in row["event_window"].items() if k != "now"
+                }
+            if isinstance(row.get("actions_executed"), list):
+                row["actions_executed"] = _without_event_window_clock(row["actions_executed"])
+        cleaned.append(row)
+    return cleaned
+
+
 def _canonical_pipeline_decision(payload: dict) -> dict:
     """Remove observational timing only; retain every decision-bearing value."""
     result = dict(payload["result"])
     result.pop("duration_seconds", None)
+    for key in ("execution_log", "dry_run_results"):
+        if key in result:
+            result[key] = _without_event_window_clock(result[key])
     return {
         "write_plan": payload["write_plan"], "result": result,
         "snapshot": payload["snapshot"],
@@ -5599,7 +5669,10 @@ async def get_auto_creation_action_schema():
                 "if_exists": {"type": "string", "enum": ["skip", "merge", "update"], "default": "skip", "description": "Behavior if channel exists"},
                 "tvg_id_mode": {"type": "string", "enum": ["inherit", "none"], "default": "inherit", "description": "Optional; omitted or JSON null uses 'inherit'. Use the string 'none' to suppress inheritance. 'inherit' copies the stream's tvg_id onto a NEW channel; 'none' creates the channel without it and skips THIS action's tvg_id back-fill when if_exists is 'update'. Existing tvg_ids and EPG assignments are never cleared, and other actions (assign_epg with set_tvg_id, assign_tvg_id) can still set one."},
                 "event_date_window": {"type": "boolean", "default": True, "description": "Event date window (GH #1223). When true (default), a stream whose NAME carries an event date outside the window is skipped: no channel is created and the execution log says why. Past: the date is more than one day before today. Too far ahead: the date is more than event_lookahead_minutes after the start of today. Dates are read in the Settings timezone; names with no confident date are never skipped, and a numeric date that reads both day-first and month-first is skipped only when both readings are outside. false creates channels regardless of dates in names."},
-                "event_lookahead_minutes": {"type": "integer", "default": 129600, "minimum": 0, "maximum": 5256000, "description": "How far ahead of an event's start (in minutes; the editor shows days) a channel may be created. Default 129600 (90 days, the {date+N} range cap). Omitted or JSON null uses the default. Ignored when event_date_window is false."}
+                "event_lookahead_minutes": {"type": "integer", "default": 129600, "minimum": 0, "maximum": 5256000, "description": "How far ahead of an event's start (in minutes; the editor shows days) a channel may be created. Default 129600 (90 days, the {date+N} range cap). Omitted or JSON null uses the default. Ignored when event_date_window is false."},
+                "event_show_before_minutes": {"type": "integer", "optional": True, "minimum": 0, "maximum": 5256000, "description": "Event schedule (GH #1224). When set, the channel appears this many minutes before the event's START (the date plus the time of day read after it, e.g. 'Jan 1 2027 20:00' or '8:15 PM ET'; a date with no time starts at local midnight in the Settings timezone). Before that there is no channel at all; the dry run says when it will appear. Replaces event_lookahead_minutes. Omitted or JSON null: unset (the look-ahead applies)."},
+                "event_duration_minutes": {"type": "integer", "default": 180, "minimum": 1, "maximum": 10080, "description": "Event schedule: the assumed event length in minutes (providers list only a start). Default 180, as dummy EPG. Ignored for a date-only name, which is an all-day event ending at the next local midnight. Used with event_remove_after_minutes."},
+                "event_remove_after_minutes": {"type": "integer", "optional": True, "minimum": 0, "maximum": 43200, "description": "Event schedule: the stream stops counting for the rule this many minutes after the assumed end (start + event_duration_minutes; for a name with a date but no time, an all-day event, the next local midnight), so the next run removes its channel per the rule's orphan_action, with an 'event ended' reason; orphan_action 'none' keeps it (with a warning). Omitted or JSON null: unset (the 2-day grace applies). ECM does not run rules at event times: give the rule its own schedule."}
             }
         },
         {
