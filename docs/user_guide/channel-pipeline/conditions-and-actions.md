@@ -147,6 +147,51 @@ name. Use **Stream Group Is** to match the provider's M3U group instead, or
        the API and MCP tools the settings are `event_date_window` (true or
        false) and `event_lookahead_minutes` (the look-ahead in minutes,
        default 129600, which is 90 days).
+   - **Event schedule** (under the date window): three optional settings
+     that place the channel around the event itself rather than around its
+     day. Leave **Show before** and **Remove after** empty and the rule works
+     exactly as the date window above describes.
+     - **Show before the start (minutes)**: the channel appears this long
+       before the event starts. Before that there is no channel at all, and
+       the dry run says when it will appear, for example *"Not yet: event
+       starts 2027-01-01 20:00 CST (read from "Jan 1 2027"); its channel
+       appears at 2027-01-01 17:00 CST (3 hour(s) before the start)"*. When
+       set, it replaces **Event look-ahead (days)**, which is greyed out.
+     - **Assumed event length (minutes)**: 180 by default, as for the dummy
+       EPG. Listings give a start time but never an end, so the end is the
+       start plus this length.
+     - **Remove after the end (minutes)**: this long after the assumed end,
+       the next run removes the channel. Removal follows the rule's **Orphan
+       Cleanup** setting (delete, delete and clean up groups, or move to
+       Uncategorized), and the run log and dry run say why, for example
+       *"Deleted orphaned channel 'Cycling: Example Stage': event ended
+       (assumed end 2027-01-01 11:00 CST, removal time 2027-01-01 11:30
+       CST)"*. With Orphan Cleanup set to **None** nothing is removed: the
+       editor and the dry run warn about that, and the run log says which
+       channels were kept.
+     - The start time is the time written right after the date in the
+       stream name, in 12- or 24-hour form (`20:00`, `8:15 PM`, `8pm`).
+       ET, CT, MT and PT (with their standard and daylight forms) and
+       UTC/GMT after the time are honoured; any other time is read in the
+       Settings timezone. A name with a date but no time starts at midnight
+       in the Settings timezone, so for such names set **Remove after**
+       generously: the assumed end is counted from midnight.
+     - If an event moves later (the date or time in the name changes to
+       outside the show-before window), its channel is removed, with the
+       reason "event moved later", and created again when the new window
+       opens.
+     - Creates and removals that the schedule causes are recorded in the
+       journal (category Auto-Creation, with the reason and the event times).
+     - ECM does not run the rule at each event's time. A channel appears or
+       leaves only when the rule runs, so give the rule its own schedule
+       (**Settings > Scheduled Tasks > Auto-Create Channels**, with this rule
+       selected) that runs at least as often as the smallest offset you set.
+       The editor and the dry run remind you.
+     - Event Sync rules (and the channels they promote) do not use the
+       schedule.
+     - Over the API and MCP tools the settings are
+       `event_show_before_minutes`, `event_duration_minutes` and
+       `event_remove_after_minutes` (minutes; omitted or `null` means unset).
    - **Channel Numbering**: **Auto (sequential from 1)** by default, or a
      fixed starting number. This is the setting behind the "Auto gotcha" in
      [Channel Sort vs. Channel Numbering](sort-vs-numbering.md#the-auto-gotcha).

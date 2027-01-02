@@ -946,6 +946,7 @@ export function RuleBuilder({
                         orderNumber={index + 1}
                         totalItems={actions.length}
                         onReorder={newPos => handleReorderAction(index, newPos)}
+                        orphanAction={orphanAction}
                       />
                     ))}
                   </ActionFieldValidityContext.Provider>
