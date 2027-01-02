@@ -61,6 +61,8 @@ When authentication is on, a write that changes something every user shares is a
 |-|-|
 | `POST /api/channel-groups`, `PATCH` and `DELETE /api/channel-groups/{id}`, `DELETE /api/channel-groups/orphaned`, `POST /api/channel-groups/{id}/restore`, `POST /api/channel-groups/{id}/claim-custom` and `/release-custom`, `POST /api/channel-groups/order` and `/order/reset` | change channel groups |
 | `PUT /api/channel-groups/stream-warning-exclusions` | change which channel groups the channels-without-streams warning skips |
+| `PATCH /api/channel-health-visibility/settings` | change the auto-hide settings for channels whose streams fail probes |
+| `POST /api/channel-health-visibility/channels/{id}/show` | show a channel ECM auto-hid |
 | `POST /api/channel-profiles`, `PATCH` and `DELETE /api/channel-profiles/{id}`, `PATCH /api/channel-profiles/{id}/channels/bulk-update` and `/channels/{channel_id}`, and the same two under `/api/created-channel-profiles` | change channel profiles |
 | `POST /api/stream-profiles` | create stream profiles |
 | `POST /api/epg/sources`, `PATCH` and `DELETE /api/epg/sources/{id}` | change EPG sources |
@@ -648,6 +650,20 @@ Two limits on that advisory, both real:
 - **The MCP `delete_channel_group` tool does not relay it.** The tool reports hidden-versus-deleted, the `channels_deleted` count when it asked for deletions, and performs a read-back, but it does not surface `channels_moved` or `journalRowsUnwritten`. An agent that needs them must read the REST response.
 
 **`DELETE /api/channel-groups/orphaned` is not covered by any of this.** It still writes a single summary `cleanup` row and discards the result, so a failed write there is silent. It is one of the sixty-five call sites bead `enhancedchannelmanager-ftidn` deliberately leaves open.
+
+## Channel Health Visibility (auto-hide broken channels)
+
+Bead `enhancedchannelmanager-vw2e3` (GH #1269). Off by default. After a complete probe run (the whole scope of a Stream Probe, not `stream_ids_filter`, not cancelled) ECM hides each channel in the run's groups whose streams were all probed in that run and all broken (probe `failed` or `timeout`, or `success` with a chosen flag), by PATCHing Dispatcharr's `hidden_from_output: true` (0.25+, every client). It shows a channel it hid once one stream's latest probe is `success` without a chosen flag. Other results (`error`, `pending`, a stream not probed in the run, no streams) change nothing. A write-ahead row in `auto_hidden_channels` precedes every hide; ECM only ever shows channels with a row, so a channel hidden by hand is never shown. A channel ECM hid that was shown again while broken becomes an override (`operator_shown`) and is not hidden again until one of its streams probes healthy. A run that would hide more than `outage_guard_percent` of the channels it checked (in scope, with streams) hides none and raises a warning notification plus an `auto_hide_guard` journal row. Journal rows (category `channel`): `auto_hide` (with `channel_number` and per-stream verdicts), `auto_show`, `auto_hide_override`, `auto_hide_override_clear`, `auto_hide_released` (the channel was deleted, its uuid changed, or it was hidden again by hand after an override), `auto_hide_guard`.
+
+| Endpoint | Description |
+|-|-|
+| `GET /api/channel-health-visibility/settings` | `{"enabled", "broken_flags", "outage_guard_percent", "available_flags", "support": {"supported", "reason", "dispatcharr_version", "min_dispatcharr_version"}}`. Defaults: off, `["black_screen", "low_fps"]`, 25. `support` is the Dispatcharr 0.25 gate; an unreadable version counts as unsupported, with the reason |
+| `PATCH /api/channel-health-visibility/settings` | Body: any of `enabled` (bool), `broken_flags` (subset of `black_screen`, `low_fps`, `low_bitrate`), `outage_guard_percent` (integer 1-100). Any other field is refused by name (`422`), for every caller. `enabled: true` is refused (`409`, nothing saved) when Dispatcharr cannot hide channels. Admin-only; journaled (category `settings`). Stored in `settings.json`, so backups carry it |
+| `GET /api/channel-health-visibility/preview` | What a complete run over every group would do now, by each stream's latest result. Changes nothing. `would_hide`, `blocked_by_guard`, `would_show`, `overrides_kept`, `overrides_cleared`, `hidden_by_hand`, `pending_reconcile` (each entry `{channel_id, channel_name, channel_number, channel_group_id, reason, streams: [{stream_id, verdict, reason}]}`) and `guard: {checked, would_hide, share_percent, threshold_percent, blocked}`. `503` when Dispatcharr's channels cannot be read |
+| `GET /api/channel-health-visibility/channels` | `{"channels": [...]}`: ECM's rows (`channel_id`, `channel_uuid`, `channel_name`, `channel_number` at hide time, `state`: `hiding`/`hidden`/`operator_shown`, `reason`, `evidence`, timestamps) |
+| `POST /api/channel-health-visibility/channels/{id}/show` | Show a channel ECM hid and record the override (`operator_shown`). `404` for a channel ECM did not hide (hidden by hand), `409` before Dispatcharr 0.25. Admin-only; journaled (`auto_hide_override`) |
+
+All five are on the MCP allow-list and no field is refused to the MCP key (`get_auto_hide_settings`, `update_auto_hide_settings`, `preview_auto_hide`, `list_auto_hidden_channels`, `show_auto_hidden_channel`). The `auto_hidden_channels` table is in the standard backup artifact.
 
 ## Channel Merges (Stream Deduplication)
 

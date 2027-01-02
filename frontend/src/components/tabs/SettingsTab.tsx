@@ -16,6 +16,7 @@ import { MCPSettingsSection } from '../settings/MCPSettingsSection';
 import { AlertMethodsSection } from '../settings/AlertMethodsSection';
 import { EventSyncTeamAliasesSection } from '../settings/EventSyncTeamAliasesSection';
 import { StreamWarningExclusionsSection } from '../settings/StreamWarningExclusionsSection';
+import { AutoHideBrokenChannelsSection } from '../settings/AutoHideBrokenChannelsSection';
 import { DigestPatternList } from '../settings/DigestPatternList';
 import {
   SettingsSectionHeader,
@@ -5777,6 +5778,9 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
           {probeProgress.deferred_reason || PROBE_DEFERRED_MESSAGE}
         </p>
       )}
+
+      {/* bead vw2e3: hide channels whose streams all fail probes. */}
+      <AutoHideBrokenChannelsSection readOnly={!isAdminUser} />
 
       {/* Reset Probe State — rendered UNCONDITIONALLY, and that is the whole
           point (bead enhancedchannelmanager-xg9gp).

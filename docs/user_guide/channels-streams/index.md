@@ -28,6 +28,7 @@ Document the core ECM workflow: viewing channels and streams, editing them, assi
 | [Assign Streams to Channels](assign-streams-to-channels.md) | The matching workflow: manual assignment, the impact of normalization on auto-matching, what happens when a stream's source moves. |
 | [Radio Channels and Streams](radio.md) | Marking a channel or stream as radio (audio only), what survives an M3U refresh, and why a provider stream's flag cannot be changed. |
 | [Channels Hidden in Dispatcharr](hidden-channels.md) | What the **Hidden in Dispatcharr** badge means, and how rules, probing and cleanup treat a channel hidden from Dispatcharr's output. |
+| [Hide Channels Whose Streams All Fail](auto-hide-broken-channels.md) | Opt-in: hide a channel from every client when all its streams fail probes, show it again when one recovers, the operator override and the outage guard. |
 | [Preview Streams and Channels](stream-preview.md) | Playing a stream or channel in the browser: the three playback modes, and the modal's Open in VLC / Download M3U / Copy URL actions. |
 | [Channel Groups and Tags](channel-groups-and-tags.md) | When to use channel groups vs. tags, how Dispatcharr consumes them, ordering semantics. |
 | [Find Out What Changed on a Channel](the-journal.md) | The Journal page: what changes ECM records, how to filter by entity, how to find the change that broke something. |

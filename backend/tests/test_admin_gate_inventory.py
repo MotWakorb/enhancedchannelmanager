@@ -795,8 +795,19 @@ _DISPATCHARR_NATIVE_BACKUP = {
     ("GET", "/api/dispatcharr-backups/status/{task_id}"),
 }
 
+# bead vw2e3: auto-hide channels whose streams all fail probes. Admin-only
+# with named refusals; the MCP update_auto_hide_settings and
+# show_auto_hidden_channel tools call both (MCP policy: every user-facing
+# action has MCP coverage). The settings route refuses unknown fields by name
+# for every caller.
+_CHANNEL_HEALTH_VISIBILITY = {
+    ("PATCH", "/api/channel-health-visibility/settings"),
+    ("POST", "/api/channel-health-visibility/channels/{channel_id}/show"),
+}
+
 MCP_ADMITTED: frozenset = frozenset(
     _CHANNEL_AUTOMATION
+    | _CHANNEL_HEALTH_VISIBILITY
     | _LIVE_STREAM_CONTROL
     | _CUSTOM_CHANNEL_GROUPS
     | _CHANNEL_GROUP_ORDER

@@ -52,6 +52,14 @@ MCP_ALLOWED_ROUTES: frozenset[tuple[str, str]] = frozenset({
     # sends Dispatcharr the complete list; reset accepts no field.
     ("POST", "/api/channel-groups/order"),
     ("POST", "/api/channel-groups/order/reset"),
+    # bead vw2e3: auto-hide channels whose streams all fail probes. MCP may
+    # read and change the three settings (the outage guard included), preview,
+    # list ECM's hides and show one again; no field is refused to it.
+    ("GET", "/api/channel-health-visibility/channels"),
+    ("POST", "/api/channel-health-visibility/channels/{channel_id}/show"),
+    ("GET", "/api/channel-health-visibility/preview"),
+    ("GET", "/api/channel-health-visibility/settings"),
+    ("PATCH", "/api/channel-health-visibility/settings"),
     ("GET", "/api/channel-merges"),
     ("POST", "/api/channel-merges"),
     ("POST", "/api/channel-merges/{merge_id}/accept"),

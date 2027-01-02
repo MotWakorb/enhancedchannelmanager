@@ -29,6 +29,8 @@ from . import (
     stream_warning_exclusions,
     # bead ppx8o — appended at the END to keep the integration merge mechanical.
     dispatcharr_backups,
+    # bead vw2e3 — appended at the END to keep the integration merge mechanical.
+    channel_health_visibility,
 )
 
 _MODULES = [
@@ -55,6 +57,7 @@ _MODULES = [
     event_sync_aliases,
     stream_warning_exclusions,
     dispatcharr_backups,
+    channel_health_visibility,
 ]
 
 

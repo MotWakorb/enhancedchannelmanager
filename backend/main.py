@@ -161,6 +161,7 @@ tags_metadata = [
     {"name": "Backup", "description": "Backup and restore ECM configuration"},
     {"name": "Lookup Tables", "description": "Named key→value tables used by the dummy EPG template engine"},
     {"name": "Observability", "description": "Telemetry endpoints — frontend runtime error reporting (ADR-006)"},
+    {"name": "Channel Health Visibility", "description": "Auto-hide channels whose streams all fail probes: settings, preview, the channels ECM hid, and showing one again (bd-vw2e3)"},
     {"name": "Channel Merges", "description": "Interactive stream-to-channel deduplication — candidate lookup and merge queue (ADR-008, bd-1v4ht)"},
     {"name": "Event Sync Reviews", "description": "Event Sync ambiguous-match review queue — fingerprint-keyed accept/reject decisions (bead ti939.3.2)"},
     {"name": "Profile Conflict Reviews", "description": "Human review queue for contradictory M3U channel-profile settings"},
