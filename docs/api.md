@@ -1917,12 +1917,13 @@ With neither `event_show_before_minutes` nor `event_remove_after_minutes` set,
 the window above is unchanged. The event's start is the date plus a clock time
 read right after it (`20:00`, `8:15 PM`, `8pm`, optionally followed by
 ET/CT/MT/PT, their standard/daylight forms, UTC or GMT; otherwise the Settings
-timezone); a date with no time starts at local midnight.
+timezone); a date with no time starts at local midnight and ends at the end of
+that local day.
 
 | Key | Range | Meaning |
 |-|-|-|
 | `event_show_before_minutes` | 0 to 5256000 | The window opens this long before the start, replacing `event_lookahead_minutes`. Before it opens no channel is created. |
-| `event_duration_minutes` | 1 to 10080, default 180 | The assumed event length; the end is start plus this. |
+| `event_duration_minutes` | 1 to 10080, default 180 | The assumed event length; the end is start plus this. Ignored for a name with a date but no time: that is an all-day event whose end is the next local midnight (the real one on a DST change day). |
 | `event_remove_after_minutes` | 0 to 43200 | The window closes this long after the assumed end, replacing the 2-day grace. The stream then no longer counts for the rule, so Pass 4 removes its channel per `orphan_action`. |
 
 With a schedule key set, each `event_window` object in the execution log also

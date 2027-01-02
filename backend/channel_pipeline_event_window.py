@@ -43,7 +43,9 @@ action place the channel around the event itself instead of around its day:
   Policy: before it opens there is no channel at all;
 * ``event_duration_minutes``: the assumed event length
   (``DEFAULT_EVENT_DURATION_MINUTES``, 180, as dummy EPG). Providers list a
-  start, never an end;
+  start, never an end. A name with a date but no time is an all-day event:
+  its end is the end of its local day (the next local midnight) whatever
+  the duration;
 * ``event_remove_after_minutes``: the window closes this long after the
   assumed end (start + duration), replacing the 2-day grace. Once it closes
   the stream no longer counts for the rule, so Pass 4 (orphan cleanup)
@@ -469,9 +471,18 @@ def _describe_scheduled(
             f"Not yet: event starts {_clock_text(start)} ({read}); its channel "
             f"appears at {_clock_text(opens_at)} ({lead}). No channel created"
         )
+    if reading.clock is None:
+        length = (
+            "an all-day event, assumed to end at the end of its day, "
+            f"{_clock_text(ends_at)}"
+        )
+    else:
+        length = (
+            f"assumed to end {_clock_text(ends_at)} "
+            f"({_minutes_text(window.duration_minutes)} long)"
+        )
     return (
-        f"Event ended: it started {_clock_text(start)} ({read}), assumed to end "
-        f"{_clock_text(ends_at)} ({_minutes_text(window.duration_minutes)} long); "
+        f"Event ended: it started {_clock_text(start)} ({read}), {length}; "
         f"removal time {_clock_text(closes_at)} has passed. No channel created"
     )
 
@@ -499,8 +510,16 @@ def evaluate_event_window(
     for reading in readings:
         if scheduled:
             start = _at(reading.first, reading, tz)
-            last_start = _at(reading.last, reading, tz)
-            ends_at = last_start + timedelta(minutes=window.duration_minutes)
+            if reading.clock is None:
+                # A date with no time is an all-day event: it ends at the
+                # end of its (last) local day, the next local midnight, so
+                # an evening event is never removed before it starts. The
+                # date arithmetic keeps a DST day at its real length.
+                ends_at = _start_of(reading.last + timedelta(days=1), tz)
+            else:
+                ends_at = _at(reading.last, reading, tz) + timedelta(
+                    minutes=window.duration_minutes
+                )
             if window.show_before_minutes is None:
                 opens_at = _start_of(reading.first, tz) - timedelta(
                     minutes=window.before_start_minutes
@@ -684,8 +703,9 @@ def departure_text(verdict: EventWindowVerdict) -> str:
             f"the channel returns at {_clock_text(verdict.opens_at)})"
         )
     if verdict.ends_at is not None:
+        end = "end of day" if verdict.scheduled and not verdict.time_read else "assumed end"
         return (
-            f"event ended (assumed end {_clock_text(verdict.ends_at)}, removal "
+            f"event ended ({end} {_clock_text(verdict.ends_at)}, removal "
             f"time {_clock_text(verdict.closes_at)})"
         )
     return f"event ended (its window closed at {_clock_text(verdict.closes_at)})"

@@ -1493,8 +1493,10 @@ def register(mcp: FastMCP):
                                    long before the event START, date plus the time read after it, e.g.
                                    "Jan 1 2027 20:00" / "8:15 PM ET"; a date-only name starts at local
                                    midnight; before that there is NO channel; replaces the look-ahead),
-                                   event_duration_minutes (int 1-10080, default 180: assumed length),
-                                   event_remove_after_minutes (int 0-43200: after start + duration +
+                                   event_duration_minutes (int 1-10080, default 180: assumed length;
+                                   a date-only name is an all-day event ending at the next local
+                                   midnight instead),
+                                   event_remove_after_minutes (int 0-43200: after the assumed end +
                                    this, the next run removes the channel per orphan_action with an
                                    'event ended' reason; orphan_action 'none' keeps it, with a warning).
                                    ECM does not run rules at event times: give the rule its own

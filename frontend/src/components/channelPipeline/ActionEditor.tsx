@@ -594,8 +594,9 @@ function EventDateWindowField({
           <span className="field-hint">
             Event schedule. Show before: the channel appears this long before the event starts (the time after the
             date in the name; a date with no time starts at midnight in the Settings timezone), and replaces the
-            look-ahead. Remove after: this long after the assumed end (start plus length) the next run removes the
-            channel as the rule&apos;s Orphan Cleanup says. Leave both empty to keep the date window as it is.
+            look-ahead. Remove after: this long after the assumed end (start plus length; for a date with no time,
+            the end of that day) the next run removes the channel as the rule&apos;s Orphan Cleanup says. Leave
+            both empty to keep the date window as it is.
           </span>
           {!readonly && eventScheduleWarnings(action, orphanAction).map(text => (
             <div className="action-warning" key={text}>

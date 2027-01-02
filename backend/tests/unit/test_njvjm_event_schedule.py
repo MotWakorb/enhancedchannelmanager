@@ -211,11 +211,59 @@ class TestRemoveAfter:
         assert verdict.closes_at == datetime(2027, 1, 1, 11, 0, tzinfo=TZ)
         assert verdict.status == STATUS_AFTER_WINDOW
 
-    def test_date_only_name_ends_from_local_midnight(self):
-        verdict = _verdict("Cycling | Jan 1 2027", remove_after_minutes=60)
-        assert verdict.closes_at == datetime(2027, 1, 1, 4, 0, tzinfo=TZ)
+    # A date with no time is an all-day event: it ends at the end of its
+    # local day (the next local midnight), not start + duration, so an
+    # evening event is never removed before it starts.
+    def test_date_only_name_is_kept_through_its_day(self):
+        name = "Cycling: Example Stage | Jan 1 2027"
+        at_nine_pm = datetime(2027, 1, 1, 21, 0, tzinfo=TZ)
+        verdict = _verdict(name, now=at_nine_pm, remove_after_minutes=30)
+        assert verdict.status == STATUS_INSIDE
+        assert verdict.ends_at == datetime(2027, 1, 2, tzinfo=TZ)
+        assert verdict.closes_at == datetime(2027, 1, 2, 0, 30, tzinfo=TZ)
+        still = _verdict(name, now=datetime(2027, 1, 2, 0, 29, tzinfo=TZ),
+                         remove_after_minutes=30)
+        assert still.status == STATUS_INSIDE
+
+    def test_date_only_name_is_removed_after_end_of_day_plus_remove_after(self):
+        verdict = _verdict("Cycling: Example Stage | Jan 1 2027",
+                           now=datetime(2027, 1, 2, 0, 31, tzinfo=TZ),
+                           remove_after_minutes=30)
         assert verdict.status == STATUS_AFTER_WINDOW
         assert "no time in the name" in verdict.description
+        assert "end of its day" in verdict.description
+        assert "180" not in verdict.description
+
+    def test_date_only_duration_is_ignored(self):
+        verdict = _verdict("Cycling | Jan 1 2027", remove_after_minutes=0,
+                           duration_minutes=60)
+        assert verdict.ends_at == datetime(2027, 1, 2, tzinfo=TZ)
+
+    def test_end_of_day_is_the_real_next_local_midnight_on_a_dst_day(self):
+        # 2027-03-14: America/Chicago springs forward, a 23-hour day.
+        verdict = _verdict("Cycling | Mar 14 2027",
+                           now=datetime(2027, 3, 14, 12, 0, tzinfo=TZ),
+                           remove_after_minutes=30)
+        assert verdict.event_start == datetime(2027, 3, 14, tzinfo=TZ)
+        assert verdict.ends_at == datetime(2027, 3, 15, tzinfo=TZ)
+        assert verdict.closes_at == datetime(2027, 3, 15, 0, 30, tzinfo=TZ)
+        # Same-zone aware subtraction is wall-clock in Python; compare in UTC.
+        utc = ZoneInfo("UTC")
+        assert (verdict.closes_at.astimezone(utc) - verdict.event_start.astimezone(utc)
+                == timedelta(hours=23, minutes=30))
+        # +24h from midnight would have been 01:00 CDT on Mar 15.
+        assert verdict.ends_at.utcoffset() == timedelta(hours=-5)
+
+    def test_date_only_show_before_still_counts_from_midnight(self):
+        verdict = _verdict("Cycling | Jan 2 2027", show_before_minutes=180)
+        assert verdict.opens_at == datetime(2027, 1, 1, 21, 0, tzinfo=TZ)
+
+    def test_month_only_name_ends_at_the_end_of_its_last_day(self):
+        verdict = _verdict("Cycling: Example Classic June 2027",
+                           now=datetime(2027, 6, 30, 23, 0, tzinfo=TZ),
+                           remove_after_minutes=0)
+        assert verdict.ends_at == datetime(2027, 7, 1, tzinfo=TZ)
+        assert verdict.status == STATUS_INSIDE
 
     def test_without_show_before_the_open_is_0008s(self):
         verdict = _verdict("Cycling | Feb 20 2027 20:00", remove_after_minutes=30)

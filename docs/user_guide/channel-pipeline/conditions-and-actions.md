@@ -159,7 +159,8 @@ name. Use **Stream Group Is** to match the provider's M3U group instead, or
        set, it replaces **Event look-ahead (days)**, which is greyed out.
      - **Assumed event length (minutes)**: 180 by default, as for the dummy
        EPG. Listings give a start time but never an end, so the end is the
-       start plus this length.
+       start plus this length. It does not apply to a name with a date but
+       no time (see below).
      - **Remove after the end (minutes)**: this long after the assumed end,
        the next run removes the channel. Removal follows the rule's **Orphan
        Cleanup** setting (delete, delete and clean up groups, or move to
@@ -173,9 +174,15 @@ name. Use **Stream Group Is** to match the provider's M3U group instead, or
        stream name, in 12- or 24-hour form (`20:00`, `8:15 PM`, `8pm`).
        ET, CT, MT and PT (with their standard and daylight forms) and
        UTC/GMT after the time are honoured; any other time is read in the
-       Settings timezone. A name with a date but no time starts at midnight
-       in the Settings timezone, so for such names set **Remove after**
-       generously: the assumed end is counted from midnight.
+       Settings timezone.
+     - A name with a date but no time is treated as an all-day event. Its
+       channel appears at midnight (in the Settings timezone) minus **Show
+       before**, and its end is the end of that day, the next midnight,
+       whatever the assumed length. So *"Cycling | Jan 1 2027"* with
+       **Remove after** 30 keeps its channel all of 1 January and is
+       removed by the first run after 00:30 on 2 January; the run log says
+       *"event ended (end of day 2027-01-02 00:00 CST, ...)"*. On a
+       daylight-saving change day the end is still the real next midnight.
      - If an event moves later (the date or time in the name changes to
        outside the show-before window), its channel is removed, with the
        reason "event moved later", and created again when the new window
