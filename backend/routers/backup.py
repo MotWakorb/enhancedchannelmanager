@@ -192,7 +192,7 @@ LEGACY_RESTORE_DIRS = ["uploads/logos", "tls", "m3u_uploads"]
 # scripts/check_version_consistency.py that used to fail the PR on divergence
 # were removed. Do NOT rename it, change its shape, or repurpose it. It is an INFORMATIONAL human-readable string ("which
 # ECM build produced this artifact") — it is NOT a compatibility gate.
-APP_VERSION = "0.19.0-0008"
+APP_VERSION = "0.19.0-0009"
 
 # DBAS backup-artifact schema version (ADR-008 D1 / ADR-012 D1). This is a
 # DEDICATED, MONOTONIC INTEGER that is DISTINCT from the human-readable
@@ -472,6 +472,17 @@ _STANDARD_ARTIFACT_TABLES: dict[str, str] = {
         "rows tell the change detector the baseline was lost rather than never "
         "taken, and the next capture is stored quietly instead of logging every "
         "group and stream as added."
+    ),
+    # bead vw2e3. Trade-off: restored onto another Dispatcharr, a row's
+    # channel id can name a different channel. Every row carries the channel's
+    # uuid and a mismatch releases the row before anything acts on it, so ECM
+    # never shows a channel there that the operator hid by hand.
+    "auto_hidden_channels": (
+        "Which channels ECM auto-hid because every stream failed its probe, and "
+        "which of them the operator showed again (channel id, uuid, name, number, "
+        "reason, per-stream verdicts). Without it a restore would leave ECM's "
+        "hides looking like hand hides, which ECM never shows again, and would "
+        "forget the operator's overrides."
     ),
 }
 

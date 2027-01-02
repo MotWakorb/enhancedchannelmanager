@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1378
+    assert len(manifest["files"]) == 1390
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -628,6 +628,110 @@ NON_ADMIN_LOGIN_NOTICE_SYNC_EXCLUSION_ROLLBACK_REFUSAL_AND_LOCKED_STREAM_PROFILE
 )
 
 
+DISPATCHARR_V019_FEATURES_BATCH5_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/auth/mcp_capabilities.py",
+        "backend/channel_pipeline_engine.py",
+        "backend/channel_pipeline_event_window.py",
+        "backend/channel_pipeline_executor.py",
+        "backend/config.py",
+        "backend/credential_sentinel.py",
+        "backend/dispatcharr_feature_gates.py",
+        "backend/models.py",
+        "backend/routers/__init__.py",
+        "backend/routers/channel_pipeline.py",
+        "backend/stream_prober.py",
+        "frontend/package-lock.json",
+        "frontend/src/components/ChannelListItem.tsx",
+        "frontend/src/components/HiddenChannelBadge.css",
+        "frontend/src/components/HiddenChannelBadge.tsx",
+        "frontend/src/components/channelPipeline/ActionEditor.test.tsx",
+        "frontend/src/components/channelPipeline/ActionEditor.tsx",
+        "frontend/src/components/channelPipeline/RuleBuilder.test.tsx",
+        "frontend/src/components/channelPipeline/RuleBuilder.tsx",
+        "frontend/src/components/settings/mcpToolCategories.ts",
+        "frontend/src/components/tabs/SettingsTab.sectionRail.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.tsx",
+        "frontend/src/devHarness/apiStub.ts",
+        "frontend/src/services/api.ts",
+        "frontend/src/types/channelPipeline.ts",
+        "mcp-server/_endpoint_contracts.py",
+        "mcp-server/tools/__init__.py",
+        "mcp-server/tools/_safety_policy.py",
+        "mcp-server/tools/channel_pipeline.py",
+    }
+)
+
+DISPATCHARR_V019_FEATURES_BATCH5_ADDED_FILES = frozenset(
+    {
+        "backend/alembic/versions/20270101_1200_0072_auto_hidden_channels.py",
+        "backend/channel_health_visibility.py",
+        "backend/routers/channel_health_visibility.py",
+        "frontend/src/components/HiddenChannelBadge.vw2e3.test.tsx",
+        "frontend/src/components/settings/AutoHideBrokenChannelsSection.css",
+        "frontend/src/components/settings/AutoHideBrokenChannelsSection.test.tsx",
+        "frontend/src/components/settings/AutoHideBrokenChannelsSection.tsx",
+        "frontend/src/constants/autoHide.ts",
+        "frontend/src/hooks/useAutoHiddenChannels.ts",
+        "mcp-server/tests/test_njvjm_event_schedule.py",
+        "mcp-server/tests/test_vw2e3_auto_hide.py",
+        "mcp-server/tools/channel_health_visibility.py",
+    }
+)
+
+
+def _before_dispatcharr_v019_features_batch5(manifest):
+    key = "dispatcharr_v019_features_batch5"
+    update = manifest[key]
+    assert update["base_commit"] == "b7f4f5174a9fb541d4512c6156dd529cf2139a99"
+    assert update["beads"] == [
+        "enhancedchannelmanager-vw2e3",
+        "enhancedchannelmanager-njvjm",
+        "enhancedchannelmanager-kc67x",
+        "enhancedchannelmanager-abvvq",
+        "enhancedchannelmanager-vte6p",
+    ]
+    assert update["version"] == "0.19.0-0009"
+    assert update["previous_manifest_sha256"] == (
+        "60034bd91eb524267524311ef9c567bbf88611977e4a4e711496dcd9c705b62e"
+    )
+    assert set(update["added_files"]) == DISPATCHARR_V019_FEATURES_BATCH5_ADDED_FILES
+    assert "changed_adaptation_reasons" not in update
+    assert (
+        set(update["changed_files"])
+        == DISPATCHARR_V019_FEATURES_BATCH5_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1378
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_dispatcharr_v019_features_batch5_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_dispatcharr_v019_features_batch5(manifest)
+    result = verifier.verify(ROOT, manifest)
+    key = "dispatcharr_v019_features_batch5"
+    assert result[key] == manifest[key]
+
+
 DISPATCHARR_V019_BUGFIX_BATCH4_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -667,6 +771,7 @@ DISPATCHARR_V019_BUGFIX_BATCH4_ADDED_FILES = frozenset(
 
 
 def _before_dispatcharr_v019_bugfix_batch4(manifest):
+    manifest = _before_dispatcharr_v019_features_batch5(manifest)
     key = "dispatcharr_v019_bugfix_batch4"
     update = manifest[key]
     assert update["base_commit"] == "f74449246b59a642f7d17573847a9ec7d625af3b"

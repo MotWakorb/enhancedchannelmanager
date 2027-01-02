@@ -42,8 +42,10 @@ from models import (
 )
 from channel_pipeline_event_window import (
     SKIP_ACTION_TYPE as EVENT_WINDOW_SKIP_ACTION_TYPE,
+    departure_text as event_window_departure_text,
     evaluate_event_window,
     event_date_window_for_actions,
+    event_schedule_warnings,
 )
 from channel_pipeline_schema import (
     Action,
@@ -4850,6 +4852,14 @@ class ChannelPipelineEngine:
         # judged against the same clock; windows are read once per rule.
         _event_window_now = operator_now()
         _event_windows: dict = {}
+        # Bead njvjm (GH #1224): a scheduled window's skip verdicts, per rule
+        # and stream, so Pass 4 can say why an event channel leaves. Transient:
+        # popped before the results are returned.
+        results["event_window_departures"] = {}
+        if dry_run or plan_only:
+            self._record_event_schedule_warnings(
+                results, rules, _event_windows, dry_run,
+            )
         # Cover the first live action and every later checkpoint with the same
         # journal cleanup boundary as the later pipeline passes.
         processing_failed = False
@@ -4915,6 +4925,10 @@ class ChannelPipelineEngine:
                         winning_rule.get_actions()
                     )
                 _event_window = _event_windows[winning_rule.id]
+                # Bead njvjm: the verdict of a scheduled window for a dated
+                # stream that is admitted (journaled on create, shown in the
+                # dry run). None for an unscheduled (0008) window.
+                _scheduled_verdict = None
                 if _event_window is not None:
                     _verdict = evaluate_event_window(
                         stream.stream_name or "", now=_event_window_now,
@@ -4925,7 +4939,13 @@ class ChannelPipelineEngine:
                             results, stream, winning_rule, stream_rules_log,
                             _verdict, dry_run,
                         )
+                        if _verdict.scheduled:
+                            results["event_window_departures"].setdefault(
+                                winning_rule.id, {}
+                            )[stream.stream_id] = _verdict
                         continue
+                    if _verdict.scheduled and _verdict.event_start is not None:
+                        _scheduled_verdict = _verdict
 
                 results["streams_matched"] += 1
                 logger.debug(
@@ -5053,6 +5073,9 @@ class ChannelPipelineEngine:
                         if action_result.pending_merge_deferred:
                             dry_entry["would_defer"] = True
                             dry_entry["pending_merge_id"] = action_result.pending_merge_id
+                        # Bead njvjm: when the channel leaves (removes_at).
+                        if _scheduled_verdict is not None and action_result.created:
+                            dry_entry["event_window"] = _scheduled_verdict.as_dict()
                         results["dry_run_results"].append(dry_entry)
 
                 # Add stream log entry (only for matched streams)
@@ -5063,6 +5086,13 @@ class ChannelPipelineEngine:
                     "rules_evaluated": stream_rules_log,
                     "actions_executed": actions_log
                 })
+
+                # Bead njvjm: journal a window-driven create with its reason.
+                if _scheduled_verdict is not None and not dry_run:
+                    for _cid in sorted(exec_ctx.created_channel_ids):
+                        self._journal_event_window_create(
+                            executor, _cid, stream, winning_rule, _scheduled_verdict,
+                        )
 
                 # Aggregate results from execution context
                 results["channels_created"] += exec_ctx.channels_created
@@ -5465,6 +5495,7 @@ class ChannelPipelineEngine:
 
             # Drop the transient cap budget (not part of the API surface).
             results.pop("channel_cap", None)
+            results.pop("event_window_departures", None)
 
             return results
         except BaseException:
@@ -7687,7 +7718,7 @@ class ChannelPipelineEngine:
             }],
         })
         if dry_run:
-            results["dry_run_results"].append({
+            entry = {
                 "stream_id": stream.stream_id,
                 "stream_name": stream.stream_name,
                 "rule_id": winning_rule.id,
@@ -7695,7 +7726,137 @@ class ChannelPipelineEngine:
                 "action": verdict.description,
                 "would_create": False,
                 "would_modify": False,
+            }
+            # Bead njvjm: a scheduled window's row carries appears_at /
+            # removes_at, so a preview can say when the channel will appear.
+            if verdict.scheduled:
+                entry["event_window"] = verdict.as_dict()
+            results["dry_run_results"].append(entry)
+
+    @staticmethod
+    def _record_event_schedule_warnings(results, rules, windows, dry_run) -> None:
+        """Preview warnings for rules with a scheduled event window.
+
+        Written to the execution log of a dry run and of a prepared (plan)
+        run, whose preview MCP shows; a dry run also lists them in
+        ``dry_run_results``.
+
+        Bead njvjm (GH #1224). Policy: ECM does not run rules at event
+        times, and removal follows Orphan Cleanup. Each rule's
+        window is read once into ``windows`` (the Pass 2 cache). Event Sync
+        rules are out of scope (v1) and never warned.
+        """
+        for rule in rules:
+            if getattr(rule, "is_event_sync", None) and rule.is_event_sync() is True:
+                continue
+            if rule.id not in windows:
+                windows[rule.id] = event_date_window_for_actions(rule.get_actions())
+            for warning in event_schedule_warnings(
+                windows[rule.id], orphan_action=getattr(rule, "orphan_action", None),
+            ):
+                label = f"[Event schedule] Rule '{rule.name}'"
+                if dry_run:
+                    results["dry_run_results"].append({
+                        "stream_id": None,
+                        "stream_name": label,
+                        "rule_id": rule.id,
+                        "rule_name": rule.name,
+                        "action": f"Warning: {warning['message']}",
+                        "would_create": False,
+                        "would_modify": False,
+                        "event_schedule_warning": True,
+                        "warning_code": warning["code"],
+                    })
+                results["execution_log"].append({
+                    "stream_id": None,
+                    "stream_name": label,
+                    "m3u_account_id": None,
+                    "rules_evaluated": [],
+                    "actions_executed": [{
+                        "type": "event_schedule_warning",
+                        "description": warning["message"],
+                        "success": True,
+                        "entity_id": None,
+                        "error": None,
+                        "warning_code": warning["code"],
+                    }],
+                })
+
+    @staticmethod
+    def _journal_event_window_create(executor, channel_id, stream, rule, verdict) -> None:
+        """Journal a channel created because its event's window is open (njvjm)."""
+        channel = executor._channel_by_id.get(channel_id) or {}
+        executor.journal_event_window(
+            action_type="event_window_create",
+            channel_id=channel_id,
+            channel_name=channel.get("name") or stream.stream_name,
+            description=(
+                f"Created {name_phrase(channel or {'name': stream.stream_name}, 'channel')} "
+                f"for rule '{rule.name}': the event is inside the rule's event schedule. It starts "
+                f"{verdict.event_start.strftime('%Y-%m-%d %H:%M %Z')}; the channel "
+                f"leaves after {verdict.closes_at.strftime('%Y-%m-%d %H:%M %Z')} "
+                "per the rule's Orphan Cleanup setting"
+            ),
+            before_value=None,
+            after_value={
+                "rule_id": rule.id,
+                "stream_id": stream.stream_id,
+                "stream_name": stream.stream_name,
+                **{k: v for k, v in verdict.as_dict().items() if k != "now"},
+            },
+        )
+
+    @staticmethod
+    def _event_window_departure(channel: dict, departures: dict):
+        """The skip verdict of a scheduled window for one of ``channel``'s streams."""
+        if not departures or not channel:
+            return None
+        for item in channel.get("streams") or ():
+            stream_id = item.get("id") if isinstance(item, dict) else item
+            if stream_id in departures:
+                return departures[stream_id]
+        return None
+
+    def _record_event_window_kept(
+        self, rule, candidate_ids, executor, departures, results, dry_run,
+    ) -> None:
+        """Orphan Cleanup is None: say which ended event channels stay (njvjm)."""
+        for channel_id in sorted(candidate_ids):
+            channel = executor._channel_by_id.get(channel_id)
+            verdict = self._event_window_departure(channel, departures)
+            if verdict is None:
+                continue
+            channel_name = display_name(channel, "(no name)")
+            description = (
+                f"Kept {name_phrase(channel, 'channel')}: "
+                f"{event_window_departure_text(verdict)}, but Orphan Cleanup is "
+                f"None for rule '{rule.name}', so nothing is removed"
+            )
+            results["execution_log"].append({
+                "stream_id": None,
+                "stream_name": f"[Event schedule] {channel_name}",
+                "m3u_account_id": None,
+                "rules_evaluated": [],
+                "actions_executed": [{
+                    "type": "event_window_kept",
+                    "description": description,
+                    "success": True,
+                    "entity_id": channel_id,
+                    "error": None,
+                    "event_window": verdict.as_dict(),
+                }],
             })
+            if dry_run:
+                results["dry_run_results"].append({
+                    "stream_id": None,
+                    "stream_name": f"[Event schedule] {channel_name}",
+                    "rule_id": rule.id,
+                    "rule_name": rule.name,
+                    "action": description,
+                    "would_create": False,
+                    "would_modify": False,
+                    "event_window": verdict.as_dict(),
+                })
 
     async def _reconcile_orphans(
         self,
@@ -7787,9 +7948,23 @@ class ChannelPipelineEngine:
                     rule.name, orphan_action, rule.managed_channel_ids is not None
                 )
 
+                # Bead njvjm: skip verdicts of this rule's scheduled event
+                # window (empty for 0008 windows and Event Sync rules).
+                event_departures = (
+                    {} if event_sync_promote_group_id is not None
+                    else results.get("event_window_departures", {}).get(rule.id, {})
+                )
+
                 # orphan_action "none" means skip reconciliation entirely for this rule
                 if orphan_action == 'none':
                     current_ids = set(rule_channel_order.get(rule.id, []))
+                    if event_departures and rule.managed_channel_ids is not None:
+                        self._record_event_window_kept(
+                            rule,
+                            (set(rule.get_managed_channel_ids()) - current_ids)
+                            & set(executor._channel_by_id),
+                            executor, event_departures, results, dry_run,
+                        )
                     if current_ids and not dry_run:
                         rule.set_managed_channel_ids(list(current_ids))
                         session.query(ChannelPipelineRule).filter(
@@ -7895,6 +8070,12 @@ class ChannelPipelineEngine:
                     # Operator-facing: names, never ID numbers (ly1ns).
                     channel_name = display_name(channel, "(no name)")
                     channel_phrase = name_phrase(executor._channel_by_id.get(channel_id), "channel")
+                    # Bead njvjm: the event-schedule reason, when that is why.
+                    event_verdict = self._event_window_departure(channel, event_departures)
+                    event_reason = (
+                        f": {event_window_departure_text(event_verdict)}"
+                        if event_verdict is not None else ""
+                    )
 
                     if dry_run:
                         action_desc = {
@@ -7903,15 +8084,18 @@ class ChannelPipelineEngine:
                             "delete_and_cleanup_groups": f"Would delete orphaned {channel_phrase} + cleanup empty groups",
                         }.get(orphan_action, f"Would delete orphaned {channel_phrase}")
 
-                        results["dry_run_results"].append({
+                        dry_entry = {
                             "stream_id": None,
                             "stream_name": f"[Orphan] {channel_name}",
                             "rule_id": rule.id,
                             "rule_name": rule.name,
-                            "action": action_desc,
+                            "action": action_desc + event_reason,
                             "would_create": False,
                             "would_modify": orphan_action == "move_uncategorized"
-                        })
+                        }
+                        if event_verdict is not None:
+                            dry_entry["event_window"] = event_verdict.as_dict()
+                        results["dry_run_results"].append(dry_entry)
                         results["channels_removed"] += 1
                         continue
 
@@ -7928,6 +8112,27 @@ class ChannelPipelineEngine:
                         if action_result.success:
                             results["channels_removed"] += 1
 
+                    if event_verdict is not None and action_result.success:
+                        executor.journal_event_window(
+                            action_type="event_window_remove",
+                            channel_id=channel_id,
+                            channel_name=channel_name,
+                            description=(
+                                f"{action_result.description} for rule "
+                                f"'{rule.name}'{event_reason}"
+                            ),
+                            before_value={
+                                "rule_id": rule.id,
+                                "orphan_action": orphan_action,
+                                "channel_group_id": channel.get("channel_group_id"),
+                                "channel_number": channel.get("channel_number"),
+                            },
+                            after_value={
+                                k: v for k, v in event_verdict.as_dict().items()
+                                if k != "now"
+                            },
+                        )
+
                     # Log the cleanup action
                     results["execution_log"].append({
                         "stream_id": None,
@@ -7936,10 +8141,12 @@ class ChannelPipelineEngine:
                         "rules_evaluated": [],
                         "actions_executed": [{
                             "type": action_result.action_type,
-                            "description": action_result.description,
+                            "description": action_result.description + event_reason,
                             "success": action_result.success,
                             "entity_id": channel_id,
-                            "error": action_result.error
+                            "error": action_result.error,
+                            **({"event_window": event_verdict.as_dict()}
+                               if event_verdict is not None else {}),
                         }]
                     })
 

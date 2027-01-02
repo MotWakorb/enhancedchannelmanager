@@ -1,3 +1,4 @@
+import { AUTO_HIDE_CHANGED_EVENT } from '../constants/autoHide';
 import type {
   Channel,
   ChannelGroup,
@@ -6430,4 +6431,113 @@ export async function deleteSyncTarget(id: number): Promise<JournalRowsUnwritten
   return fetchJson<JournalRowsUnwrittenResponse>(`${API_BASE}/sync-targets/${id}`, {
     method: 'DELETE',
   });
+}
+
+// ---------------------------------------------------------------------------
+// Auto-hide channels whose streams all fail probes (bead vw2e3, GH #1269)
+// ---------------------------------------------------------------------------
+
+export type AutoHideBrokenFlag = 'black_screen' | 'low_fps' | 'low_bitrate';
+
+export interface DispatcharrFeatureSupport {
+  supported: boolean;
+  reason: string | null;
+  dispatcharr_version: string | null;
+  min_dispatcharr_version: string;
+}
+
+export interface AutoHideSettings {
+  enabled: boolean;
+  broken_flags: AutoHideBrokenFlag[];
+  outage_guard_percent: number;
+  available_flags: AutoHideBrokenFlag[];
+  support: DispatcharrFeatureSupport;
+}
+
+export interface AutoHideSettingsUpdate {
+  enabled?: boolean;
+  broken_flags?: AutoHideBrokenFlag[];
+  outage_guard_percent?: number;
+}
+
+export interface AutoHideStreamVerdict {
+  stream_id: number;
+  verdict: 'broken' | 'healthy' | 'unknown';
+  reason: string;
+  name?: string;
+}
+
+export interface AutoHidePreviewChannel {
+  channel_id: number;
+  channel_name: string;
+  channel_number: number | null;
+  channel_group_id: number | null;
+  reason: string;
+  streams: AutoHideStreamVerdict[];
+}
+
+export interface AutoHideGuard {
+  checked: number;
+  would_hide: number;
+  share_percent: number;
+  threshold_percent: number;
+  blocked: boolean;
+}
+
+export interface AutoHidePreview {
+  settings: Omit<AutoHideSettings, 'support'>;
+  would_hide: AutoHidePreviewChannel[];
+  blocked_by_guard: AutoHidePreviewChannel[];
+  would_show: AutoHidePreviewChannel[];
+  overrides_kept: AutoHidePreviewChannel[];
+  overrides_cleared: AutoHidePreviewChannel[];
+  hidden_by_hand: AutoHidePreviewChannel[];
+  pending_reconcile: { channel_id: number; channel_name: string; kind: string; reason: string }[];
+  guard: AutoHideGuard;
+  support: DispatcharrFeatureSupport;
+}
+
+export interface AutoHiddenChannel {
+  channel_id: number;
+  channel_uuid: string | null;
+  channel_name: string;
+  channel_number: number | null;
+  channel_group_id: number | null;
+  state: 'hiding' | 'hidden' | 'operator_shown';
+  reason: string;
+  evidence: AutoHideStreamVerdict[];
+  hidden_at: string | null;
+  updated_at: string | null;
+  operator_shown_at: string | null;
+}
+
+export { AUTO_HIDE_CHANGED_EVENT };
+
+export async function getAutoHideSettings(): Promise<AutoHideSettings> {
+  return fetchJson(`${API_BASE}/channel-health-visibility/settings`);
+}
+
+export async function updateAutoHideSettings(update: AutoHideSettingsUpdate): Promise<AutoHideSettings> {
+  return fetchJson<AutoHideSettings>(`${API_BASE}/channel-health-visibility/settings`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(update),
+  });
+}
+
+export async function previewAutoHide(): Promise<AutoHidePreview> {
+  return fetchJson(`${API_BASE}/channel-health-visibility/preview`);
+}
+
+export async function getAutoHiddenChannels(): Promise<{ channels: AutoHiddenChannel[] }> {
+  return fetchJson(`${API_BASE}/channel-health-visibility/channels`);
+}
+
+export async function showAutoHiddenChannel(channelId: number): Promise<AutoHiddenChannel> {
+  const result = await fetchJson<AutoHiddenChannel>(
+    `${API_BASE}/channel-health-visibility/channels/${channelId}/show`,
+    { method: 'POST' },
+  );
+  window.dispatchEvent(new CustomEvent(AUTO_HIDE_CHANGED_EVENT));
+  return result;
 }

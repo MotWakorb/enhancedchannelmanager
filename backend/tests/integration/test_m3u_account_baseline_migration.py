@@ -122,6 +122,9 @@ def test_upgrade_replay_keeps_rows_and_fills_a_create_all_table(tmp_path):
         # 0071 (ppx8o): the Dispatcharr backup records table.
         from models import DispatcharrBackupRecord
         DispatcharrBackupRecord.__table__.create(engine)
+        # 0072 (vw2e3): the auto-hidden channels table.
+        from models import AutoHiddenChannel
+        AutoHiddenChannel.__table__.create(engine)
         command.upgrade(cfg, "0068")
         first = _rows(engine)
         assert set(first) == {3, 4, 5, 12}
@@ -190,6 +193,9 @@ def test_smart_bootstrap_replays_0068_when_create_all_built_the_table(tmp_path):
         # 0071 (ppx8o): the Dispatcharr backup records table.
         from models import DispatcharrBackupRecord
         DispatcharrBackupRecord.__table__.create(engine)
+        # 0072 (vw2e3): the auto-hidden channels table.
+        from models import AutoHiddenChannel
+        AutoHiddenChannel.__table__.create(engine)
         # 0069 (lpx5d): the moved-destination flag on sync targets.
         with engine.begin() as conn:
             conn.execute(text(

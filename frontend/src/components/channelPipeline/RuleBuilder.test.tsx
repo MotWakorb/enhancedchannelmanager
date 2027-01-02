@@ -92,6 +92,36 @@ describe('RuleBuilder', () => {
     });
   });
 
+  // GH #1224 / bead njvjm: the rule's Orphan Cleanup reaches the Create
+  // Channel event schedule, which warns that 'none' removes nothing.
+  describe('event schedule warning', () => {
+    const scheduledRule = (orphan_action: ChannelPipelineRule['orphan_action']): ChannelPipelineRule => ({
+      id: 3,
+      name: 'Cycling',
+      enabled: true,
+      priority: 0,
+      conditions: [{ type: 'stream_name_contains', value: 'Cycling' }],
+      actions: [{ type: 'create_channel', event_remove_after_minutes: 30 }],
+      run_on_refresh: false,
+      stop_on_first_match: true,
+      orphan_action,
+      match_count: 0,
+      created_at: '2027-01-01T00:00:00Z',
+      updated_at: '2027-01-01T00:00:00Z',
+    });
+
+    it('warns when Orphan Cleanup is None', () => {
+      render(<RuleBuilder rule={scheduledRule('none')} onSave={vi.fn()} onCancel={vi.fn()} />);
+      expect(screen.getByText(/orphan cleanup is none/i)).toBeInTheDocument();
+      expect(screen.getByText(/does not run rules at event times/i)).toBeInTheDocument();
+    });
+
+    it('does not warn about Orphan Cleanup when it deletes', () => {
+      render(<RuleBuilder rule={scheduledRule('delete')} onSave={vi.fn()} onCancel={vi.fn()} />);
+      expect(screen.queryByText(/orphan cleanup is none/i)).not.toBeInTheDocument();
+    });
+  });
+
   describe('form fields', () => {
     it('allows entering rule name', async () => {
       const user = userEvent.setup();

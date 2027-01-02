@@ -34,3 +34,14 @@
 .hidden-channel-badge .hidden-channel-badge__text {
   line-height: inherit;
 }
+
+/* vw2e3: ECM hid the channel itself. Words, not colour: a separator dot and
+   the text "auto-hidden by ECM". */
+.hidden-channel-badge .hidden-channel-badge__auto {
+  line-height: inherit;
+}
+
+.hidden-channel-badge .hidden-channel-badge__auto::before {
+  content: '\00B7';
+  margin-right: 3px;
+}

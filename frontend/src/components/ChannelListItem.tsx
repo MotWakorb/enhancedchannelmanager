@@ -575,7 +575,7 @@ export const ChannelListItem = memo(function ChannelListItem({
               resolved flag (the override wins on an auto-created channel). */}
           <RadioBadge isRadio={channelIsRadio(channel)} />
           {/* Hidden from Dispatcharr's output — bead enhancedchannelmanager-7kawe. */}
-          <HiddenChannelBadge hidden={channel.hidden_from_output} />
+          <HiddenChannelBadge hidden={channel.hidden_from_output} channelId={channel.id} />
           {proposedNormalizedName && !isEditingName && (
             <button
               type="button"

@@ -212,7 +212,6 @@ const FIND_BY_OPTIONS = [
   { value: 'tvg_id', label: 'TVG-ID' },
 ] as const;
 
-// Reorder control with position number + up/down arrows
 // The EPG source list behind Assign EPG and Assign Logo "From EPG source"
 // (GH #1222, bead `enhancedchannelmanager-cbhb7`). "No EPG sources configured"
 // is a claim about Dispatcharr, so it is only made once the list has ARRIVED
@@ -294,6 +293,7 @@ function EpgSourcesHint({ load, onRetry }: { load: EpgSourcesLoad; onRetry: () =
   );
 }
 
+// Reorder control with position number + up/down arrows
 function OrderNumberInput({ orderNumber, totalItems, onReorder }: {
   orderNumber: number;
   totalItems: number;
@@ -366,6 +366,8 @@ export interface ActionEditorProps {
   orderNumber?: number;
   totalItems?: number;
   onReorder?: (newPosition: number) => void;
+  /** The rule's Orphan Cleanup setting, for the event schedule warning (GH #1224). */
+  orphanAction?: string;
 }
 
 // ============================================================================
@@ -377,21 +379,132 @@ const MINUTES_PER_DAY = 1440;
 const DEFAULT_EVENT_LOOKAHEAD_DAYS = 90;
 const MAX_EVENT_LOOKAHEAD_DAYS = 3650;
 
+// Event schedule (GH #1224, bead njvjm): minutes, as the backend stores them
+// (channel_pipeline_event_window._SCHEDULE_PARAMS).
+const DEFAULT_EVENT_DURATION_MINUTES = 180;
+type ScheduleKey = 'event_show_before_minutes' | 'event_duration_minutes' | 'event_remove_after_minutes';
+const SCHEDULE_LIMITS: Record<ScheduleKey, { min: number; max: number }> = {
+  event_show_before_minutes: { min: 0, max: MAX_EVENT_LOOKAHEAD_DAYS * MINUTES_PER_DAY },
+  event_duration_minutes: { min: 1, max: 7 * MINUTES_PER_DAY },
+  event_remove_after_minutes: { min: 0, max: 30 * MINUTES_PER_DAY },
+};
+
+function withoutKey(action: Action, key: ScheduleKey): Action {
+  const rest = { ...action };
+  delete rest[key];
+  return rest;
+}
+
+/**
+ * One event-schedule minutes input. Empty means unset (the key is dropped);
+ * ``defaultValue`` is shown when unset and, when typed, also drops the key,
+ * so a rule that never changed it stores nothing.
+ */
+function ScheduleMinutesInput({
+  inputId,
+  label,
+  field,
+  action,
+  onChange,
+  readonly,
+  defaultValue,
+}: {
+  inputId: string;
+  label: string;
+  field: ScheduleKey;
+  action: Action;
+  onChange: (action: Action) => void;
+  readonly?: boolean;
+  defaultValue?: number;
+}) {
+  const raw = action[field];
+  const stored = typeof raw === 'number' ? raw : null;
+  const shown = stored ?? defaultValue ?? null;
+  const [text, setText] = useState(shown === null ? '' : String(shown));
+  useEffect(() => { setText(shown === null ? '' : String(shown)); }, [shown]);
+
+  const commit = (value: string) => {
+    const trimmed = value.trim();
+    if (trimmed === '') {
+      if (defaultValue !== undefined) {
+        setText(String(defaultValue));
+      }
+      if (stored !== null) onChange(withoutKey(action, field));
+      return;
+    }
+    const minutes = Number(trimmed);
+    const { min, max } = SCHEDULE_LIMITS[field];
+    if (!Number.isInteger(minutes) || minutes < min || minutes > max) {
+      setText(shown === null ? '' : String(shown));
+      return;
+    }
+    if (minutes === stored) return;
+    if (defaultValue !== undefined && minutes === defaultValue) {
+      if (stored !== null) onChange(withoutKey(action, field));
+      return;
+    }
+    onChange({ ...action, [field]: minutes });
+  };
+
+  return (
+    <>
+      <label htmlFor={inputId}>{label}</label>
+      <input
+        id={inputId}
+        type="number"
+        className="action-input"
+        min={SCHEDULE_LIMITS[field].min}
+        max={SCHEDULE_LIMITS[field].max}
+        step={1}
+        value={text}
+        placeholder={defaultValue === undefined ? 'Not set' : undefined}
+        onChange={e => setText(e.target.value)}
+        onBlur={() => commit(text)}
+        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commit(text); } }}
+        disabled={readonly}
+      />
+    </>
+  );
+}
+
+/** The editor's copy of event_schedule_warnings (channel_pipeline_event_window). */
+function eventScheduleWarnings(action: Action, orphanAction?: string): string[] {
+  const showBefore = typeof action.event_show_before_minutes === 'number' ? action.event_show_before_minutes : null;
+  const removeAfter = typeof action.event_remove_after_minutes === 'number' ? action.event_remove_after_minutes : null;
+  if (showBefore === null && removeAfter === null) return [];
+  const offsets = [showBefore, removeAfter].filter((v): v is number => typeof v === 'number' && v > 0);
+  const cadence = offsets.length ? `every ${Math.min(...offsets)} minutes or more often` : 'every few minutes';
+  const warnings = [
+    'ECM does not run rules at event times: an event channel appears or is removed only when this rule runs. '
+      + 'Give the rule its own schedule (Settings > Scheduled Tasks > Auto-Create Channels, with this rule selected) '
+      + `that runs ${cadence}.`,
+  ];
+  if (removeAfter !== null && (orphanAction ?? 'delete') === 'none') {
+    warnings.push(
+      'Orphan Cleanup is None: channels whose event ended are kept. Nothing will be removed until Orphan Cleanup is set to delete or move.',
+    );
+  }
+  return warnings;
+}
+
 function EventDateWindowField({
   id,
   action,
   onChange,
   readonly,
+  orphanAction,
 }: {
   id: string;
   action: Action;
   onChange: (action: Action) => void;
   readonly?: boolean;
+  orphanAction?: string;
 }) {
   const enabled = action.event_date_window !== false;
   const storedDays = typeof action.event_lookahead_minutes === 'number'
     ? Math.round(action.event_lookahead_minutes / MINUTES_PER_DAY)
     : DEFAULT_EVENT_LOOKAHEAD_DAYS;
+  const showBeforeSet = typeof action.event_show_before_minutes === 'number';
   const [daysText, setDaysText] = useState(String(storedDays));
   useEffect(() => { setDaysText(String(storedDays)); }, [storedDays]);
 
@@ -442,7 +555,7 @@ function EventDateWindowField({
             onChange={e => setDaysText(e.target.value)}
             onBlur={() => commitDays(daysText)}
             onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commitDays(daysText); } }}
-            disabled={readonly}
+            disabled={readonly || showBeforeSet}
           />
         </>
       )}
@@ -451,6 +564,48 @@ function EventDateWindowField({
           ? 'When a stream name carries an event date, no channel is created if that date is more than one day before today, or further ahead than the look-ahead. Names without a date are unaffected. Dry runs list each skipped stream with its reason. A channel this rule made earlier for such an event is handled by the rule\'s orphan setting.'
           : 'Channels are created whatever date a stream name carries.'}
       </span>
+      {enabled && (
+        <>
+          <ScheduleMinutesInput
+            inputId={`${id}-event-show-before`}
+            label="Show before the start (minutes)"
+            field="event_show_before_minutes"
+            action={action}
+            onChange={onChange}
+            readonly={readonly}
+          />
+          <ScheduleMinutesInput
+            inputId={`${id}-event-duration`}
+            label="Assumed event length (minutes)"
+            field="event_duration_minutes"
+            action={action}
+            onChange={onChange}
+            readonly={readonly}
+            defaultValue={DEFAULT_EVENT_DURATION_MINUTES}
+          />
+          <ScheduleMinutesInput
+            inputId={`${id}-event-remove-after`}
+            label="Remove after the end (minutes)"
+            field="event_remove_after_minutes"
+            action={action}
+            onChange={onChange}
+            readonly={readonly}
+          />
+          <span className="field-hint">
+            Event schedule. Show before: the channel appears this long before the event starts (the time after the
+            date in the name; a date with no time starts at midnight in the Settings timezone), and replaces the
+            look-ahead. Remove after: this long after the assumed end (start plus length; for a date with no time,
+            the end of that day) the next run removes the channel as the rule&apos;s Orphan Cleanup says. Leave
+            both empty to keep the date window as it is.
+          </span>
+          {!readonly && eventScheduleWarnings(action, orphanAction).map(text => (
+            <div className="action-warning" key={text}>
+              <span className="material-icons">warning</span>
+              {text}
+            </div>
+          ))}
+        </>
+      )}
     </div>
   );
 }
@@ -469,6 +624,7 @@ export function ActionEditor({
   orderNumber,
   totalItems,
   onReorder,
+  orphanAction,
 }: ActionEditorProps) {
   const id = useId();
   const [typeSelectOpen, setTypeSelectOpen] = useState(false);
@@ -979,7 +1135,13 @@ export function ActionEditor({
 
         {/* Event date window for create_channel (GH #1223) */}
         {action.type === 'create_channel' && (
-          <EventDateWindowField id={id} action={action} onChange={onChange} readonly={readonly} />
+          <EventDateWindowField
+            id={id}
+            action={action}
+            onChange={onChange}
+            readonly={readonly}
+            orphanAction={orphanAction}
+          />
         )}
 
         {/* Channel Numbering for create_channel */}

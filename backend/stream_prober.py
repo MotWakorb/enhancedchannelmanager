@@ -5156,6 +5156,20 @@ class StreamProber:
         await self._report_reorder_residue()
         return reordered
 
+    async def _auto_hide_after_probe(self, run_started_at, channel_group_ids) -> dict:
+        """Run the auto-hide pass (channel_health_visibility) after a complete run."""
+        try:
+            import channel_health_visibility
+
+            return await channel_health_visibility.run_after_probe(
+                self.client,
+                run_started_at=run_started_at,
+                channel_group_ids=channel_group_ids,
+            )
+        except Exception as e:  # noqa: BLE001 - never fails the probe run
+            logger.error("[STREAM-PROBE] Auto-hide pass failed: %s", redact_exception_text(e))
+            return {"status": "failed"}
+
     def _note_reorder_journal(self, result, *, context: str) -> None:
         """Count one smart-sort row this batch could not journal (bead ftidn).
 
@@ -5682,6 +5696,13 @@ class StreamProber:
                 except Exception as e:
                     logger.error("[STREAM-PROBE] Auto-reorder failed: %s", redact_exception_text(e))
                     raise
+
+            # Bead vw2e3: hide channels whose streams all failed, show ECM-hidden
+            # ones that recovered. Complete runs only: every stream in the run's
+            # groups, not a re-probe of chosen streams. Off by default; a failure
+            # here is logged and never fails the probe run.
+            if stream_ids_filter is None and not self._probe_cancelled:
+                await self._auto_hide_after_probe(start_time, resolved_group_ids)
 
             # Publish reprobe scope only after the complete scheduled run succeeds.
             if stream_ids_filter is None and not self._probe_cancelled and not self._probe_progress_skipped_count:

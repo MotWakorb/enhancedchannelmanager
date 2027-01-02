@@ -301,6 +301,135 @@ describe('ActionEditor', () => {
     });
   });
 
+  // GH #1224 / bead njvjm: the event schedule on the same window.
+  describe('create_channel event schedule', () => {
+    const showBefore = () => screen.getByRole('spinbutton', { name: /show before the start \(minutes\)/i });
+    const length = () => screen.getByRole('spinbutton', { name: /assumed event length \(minutes\)/i });
+    const removeAfter = () => screen.getByRole('spinbutton', { name: /remove after the end \(minutes\)/i });
+
+    it('is unset by default, with no warnings, so a rule keeps the date window', () => {
+      render(
+        <ActionEditor action={{ type: 'create_channel' }} onChange={vi.fn()} onRemove={vi.fn()} />
+      );
+      expect(showBefore()).toHaveValue(null);
+      expect(removeAfter()).toHaveValue(null);
+      expect(length()).toHaveValue(180);
+      expect(screen.queryByText(/does not run rules at event times/i)).not.toBeInTheDocument();
+    });
+
+    it('stores show-before in minutes and drops it when cleared', async () => {
+      const user = userEvent.setup();
+      const onChange = vi.fn();
+      const { rerender } = render(
+        <ActionEditor action={{ type: 'create_channel' }} onChange={onChange} onRemove={vi.fn()} />
+      );
+      await user.type(showBefore(), '180');
+      await user.tab();
+      expect(onChange).toHaveBeenLastCalledWith({ type: 'create_channel', event_show_before_minutes: 180 });
+
+      rerender(
+        <ActionEditor
+          action={{ type: 'create_channel', event_show_before_minutes: 180 }}
+          onChange={onChange}
+          onRemove={vi.fn()}
+        />
+      );
+      await user.clear(showBefore());
+      await user.tab();
+      expect(onChange).toHaveBeenLastCalledWith({ type: 'create_channel' });
+    });
+
+    it('show-before replaces the day look-ahead', () => {
+      render(
+        <ActionEditor
+          action={{ type: 'create_channel', event_show_before_minutes: 120 }}
+          onChange={vi.fn()}
+          onRemove={vi.fn()}
+        />
+      );
+      expect(screen.getByRole('spinbutton', { name: /event look-ahead \(days\)/i })).toBeDisabled();
+    });
+
+    it('stores a length only when it differs from the 180-minute default', async () => {
+      const user = userEvent.setup();
+      const onChange = vi.fn();
+      render(
+        <ActionEditor
+          action={{ type: 'create_channel', event_remove_after_minutes: 30 }}
+          onChange={onChange}
+          onRemove={vi.fn()}
+        />
+      );
+      await user.clear(length());
+      await user.type(length(), '150');
+      await user.tab();
+      expect(onChange).toHaveBeenLastCalledWith({
+        type: 'create_channel', event_remove_after_minutes: 30, event_duration_minutes: 150,
+      });
+    });
+
+    it('rejects an out-of-range value and keeps the stored one', async () => {
+      const user = userEvent.setup();
+      const onChange = vi.fn();
+      render(
+        <ActionEditor action={{ type: 'create_channel' }} onChange={onChange} onRemove={vi.fn()} />
+      );
+      await user.type(removeAfter(), '-5');
+      await user.tab();
+      expect(onChange).not.toHaveBeenCalled();
+      expect(removeAfter()).toHaveValue(null);
+    });
+
+    it('warns that ECM does not run rules at event times', () => {
+      render(
+        <ActionEditor
+          action={{ type: 'create_channel', event_show_before_minutes: 180, event_remove_after_minutes: 30 }}
+          onChange={vi.fn()}
+          onRemove={vi.fn()}
+          orphanAction="delete"
+        />
+      );
+      expect(screen.getByText(/does not run rules at event times/i)).toBeInTheDocument();
+      expect(screen.getByText(/every 30 minutes or more often/i)).toBeInTheDocument();
+      expect(screen.queryByText(/orphan cleanup is none/i)).not.toBeInTheDocument();
+    });
+
+    it('warns that nothing is removed when Orphan Cleanup is None', () => {
+      render(
+        <ActionEditor
+          action={{ type: 'create_channel', event_remove_after_minutes: 30 }}
+          onChange={vi.fn()}
+          onRemove={vi.fn()}
+          orphanAction="none"
+        />
+      );
+      expect(screen.getByText(/orphan cleanup is none/i)).toBeInTheDocument();
+    });
+
+    it('is hidden when the date window is off', () => {
+      render(
+        <ActionEditor
+          action={{ type: 'create_channel', event_date_window: false }}
+          onChange={vi.fn()}
+          onRemove={vi.fn()}
+        />
+      );
+      expect(screen.queryByRole('spinbutton', { name: /show before the start/i })).not.toBeInTheDocument();
+    });
+  });
+
+  // bead vte6p: the reorder-control comment labels OrderNumberInput again.
+  it('keeps the reorder-control comment directly above OrderNumberInput', () => {
+    const source = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/channelPipeline/ActionEditor.tsx'),
+      'utf8',
+    );
+    const lines = source.split('\n');
+    const at = lines.findIndex(line => line.startsWith('// Reorder control with position number'));
+    expect(at).toBeGreaterThan(-1);
+    expect(lines[at + 1]).toMatch(/^function OrderNumberInput\(/);
+  });
+
   describe('create_group action', () => {
     it('renders name template input', () => {
       render(

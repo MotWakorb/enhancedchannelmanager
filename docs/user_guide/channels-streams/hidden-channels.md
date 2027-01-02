@@ -2,11 +2,11 @@
 
 Dispatcharr 0.25 and later can **hide** a channel from its output. A hidden channel is left out of Dispatcharr's M3U playlist, EPG, HDHomeRun and Xtream Codes output, so your players stop seeing it, but the channel still exists in Dispatcharr with its streams, settings and channel number.
 
-ECM lists hidden channels and manages them like any other channel. You hide or show a channel in Dispatcharr itself; ECM does not have a hide or show control yet.
+ECM lists hidden channels and manages them like any other channel. You hide or show a channel by hand in Dispatcharr itself. ECM can also hide a channel whose streams all fail probes and show it again when one recovers, if you turn that on: see [Hide Channels Whose Streams All Fail](auto-hide-broken-channels.md). It never shows a channel you hid by hand.
 
 ## What you see
 
-In the Channel Manager a hidden channel carries a **Hidden in Dispatcharr** badge (a crossed-out eye icon and the words) next to its name. Hover over the badge for what it means. This is not the same as ECM's hidden *channel groups*, which only hide a group from ECM's own channel list.
+In the Channel Manager a hidden channel carries a **Hidden in Dispatcharr** badge (a crossed-out eye icon and the words) next to its name. Hover over the badge for what it means. When ECM hid the channel itself, the badge adds **auto-hidden by ECM** and the hover text gives the reason. This is not the same as ECM's hidden *channel groups*, which only hide a group from ECM's own channel list.
 
 The **Guide** tab leaves hidden channels out, as Dispatcharr's own TV Guide and your players do.
 

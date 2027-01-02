@@ -61,6 +61,8 @@ When authentication is on, a write that changes something every user shares is a
 |-|-|
 | `POST /api/channel-groups`, `PATCH` and `DELETE /api/channel-groups/{id}`, `DELETE /api/channel-groups/orphaned`, `POST /api/channel-groups/{id}/restore`, `POST /api/channel-groups/{id}/claim-custom` and `/release-custom`, `POST /api/channel-groups/order` and `/order/reset` | change channel groups |
 | `PUT /api/channel-groups/stream-warning-exclusions` | change which channel groups the channels-without-streams warning skips |
+| `PATCH /api/channel-health-visibility/settings` | change the auto-hide settings for channels whose streams fail probes |
+| `POST /api/channel-health-visibility/channels/{id}/show` | show a channel ECM auto-hid |
 | `POST /api/channel-profiles`, `PATCH` and `DELETE /api/channel-profiles/{id}`, `PATCH /api/channel-profiles/{id}/channels/bulk-update` and `/channels/{channel_id}`, and the same two under `/api/created-channel-profiles` | change channel profiles |
 | `POST /api/stream-profiles` | create stream profiles |
 | `POST /api/epg/sources`, `PATCH` and `DELETE /api/epg/sources/{id}` | change EPG sources |
@@ -648,6 +650,20 @@ Two limits on that advisory, both real:
 - **The MCP `delete_channel_group` tool does not relay it.** The tool reports hidden-versus-deleted, the `channels_deleted` count when it asked for deletions, and performs a read-back, but it does not surface `channels_moved` or `journalRowsUnwritten`. An agent that needs them must read the REST response.
 
 **`DELETE /api/channel-groups/orphaned` is not covered by any of this.** It still writes a single summary `cleanup` row and discards the result, so a failed write there is silent. It is one of the sixty-five call sites bead `enhancedchannelmanager-ftidn` deliberately leaves open.
+
+## Channel Health Visibility (auto-hide broken channels)
+
+Bead `enhancedchannelmanager-vw2e3` (GH #1269). Off by default. After a complete probe run (the whole scope of a Stream Probe, not `stream_ids_filter`, not cancelled) ECM hides each channel in the run's groups whose streams were all probed in that run and all broken (probe `failed` or `timeout`, or `success` with a chosen flag), by PATCHing Dispatcharr's `hidden_from_output: true` (0.25+, every client). It shows a channel it hid once one stream's latest probe is `success` without a chosen flag. Other results (`error`, `pending`, a stream not probed in the run, no streams) change nothing. A write-ahead row in `auto_hidden_channels` precedes every hide; ECM only ever shows channels with a row, so a channel hidden by hand is never shown. A channel ECM hid that was shown again while broken becomes an override (`operator_shown`) and is not hidden again until one of its streams probes healthy. A run that would hide more than `outage_guard_percent` of the channels it checked (in scope, with streams) hides none and raises a warning notification plus an `auto_hide_guard` journal row. Journal rows (category `channel`): `auto_hide` (with `channel_number` and per-stream verdicts), `auto_show`, `auto_hide_override`, `auto_hide_override_clear`, `auto_hide_released` (the channel was deleted, its uuid changed, or it was hidden again by hand after an override), `auto_hide_guard`.
+
+| Endpoint | Description |
+|-|-|
+| `GET /api/channel-health-visibility/settings` | `{"enabled", "broken_flags", "outage_guard_percent", "available_flags", "support": {"supported", "reason", "dispatcharr_version", "min_dispatcharr_version"}}`. Defaults: off, `["black_screen", "low_fps"]`, 25. `support` is the Dispatcharr 0.25 gate; an unreadable version counts as unsupported, with the reason |
+| `PATCH /api/channel-health-visibility/settings` | Body: any of `enabled` (bool), `broken_flags` (subset of `black_screen`, `low_fps`, `low_bitrate`), `outage_guard_percent` (integer 1-100). Any other field is refused by name (`422`), for every caller. `enabled: true` is refused (`409`, nothing saved) when Dispatcharr cannot hide channels. Admin-only; journaled (category `settings`). Stored in `settings.json`, so backups carry it |
+| `GET /api/channel-health-visibility/preview` | What a complete run over every group would do now, by each stream's latest result. Changes nothing. `would_hide`, `blocked_by_guard`, `would_show`, `overrides_kept`, `overrides_cleared`, `hidden_by_hand`, `pending_reconcile` (each entry `{channel_id, channel_name, channel_number, channel_group_id, reason, streams: [{stream_id, verdict, reason}]}`) and `guard: {checked, would_hide, share_percent, threshold_percent, blocked}`. `503` when Dispatcharr's channels cannot be read |
+| `GET /api/channel-health-visibility/channels` | `{"channels": [...]}`: ECM's rows (`channel_id`, `channel_uuid`, `channel_name`, `channel_number` at hide time, `state`: `hiding`/`hidden`/`operator_shown`, `reason`, `evidence`, timestamps) |
+| `POST /api/channel-health-visibility/channels/{id}/show` | Show a channel ECM hid and record the override (`operator_shown`). `404` for a channel ECM did not hide (hidden by hand), `409` before Dispatcharr 0.25. Admin-only; journaled (`auto_hide_override`) |
+
+All five are on the MCP allow-list and no field is refused to the MCP key (`get_auto_hide_settings`, `update_auto_hide_settings`, `preview_auto_hide`, `list_auto_hidden_channels`, `show_auto_hidden_channel`). The `auto_hidden_channels` table is in the standard backup artifact.
 
 ## Channel Merges (Stream Deduplication)
 
@@ -1910,6 +1926,38 @@ event or `before_window` for one beyond the look-ahead; `now`, `event_start`,
 text the date was read from). A dry run also lists it in `dry_run_results`
 with `would_create: false`. They count toward the run's
 `streams_skipped` total, not `streams_matched`. Invalid values are rejected at save time.
+
+**Create Channel event schedule (GitHub #1224).** Three more optional keys on a
+`create_channel` action, each an integer number of minutes or `null` (unset).
+With neither `event_show_before_minutes` nor `event_remove_after_minutes` set,
+the window above is unchanged. The event's start is the date plus a clock time
+read right after it (`20:00`, `8:15 PM`, `8pm`, optionally followed by
+ET/CT/MT/PT, their standard/daylight forms, UTC or GMT; otherwise the Settings
+timezone); a date with no time starts at local midnight and ends at the end of
+that local day.
+
+| Key | Range | Meaning |
+|-|-|-|
+| `event_show_before_minutes` | 0 to 5256000 | The window opens this long before the start, replacing `event_lookahead_minutes`. Before it opens no channel is created. |
+| `event_duration_minutes` | 1 to 10080, default 180 | The assumed event length; the end is start plus this. Ignored for a name with a date but no time: that is an all-day event whose end is the next local midnight (the real one on a DST change day). |
+| `event_remove_after_minutes` | 0 to 43200 | The window closes this long after the assumed end, replacing the 2-day grace. The stream then no longer counts for the rule, so Pass 4 removes its channel per `orphan_action`. |
+
+With a schedule key set, each `event_window` object in the execution log also
+carries `appears_at`, `ends_at`, `removes_at` (ISO 8601), `time_read` (whether
+a time was read) and `reason` (`not_yet_open` or `event_ended` for a skip). A
+skipped stream's description names when its channel appears (`"Not yet: ...
+appears at ..."`) or that the event ended (`"Event ended: ..."`). Pass 4
+removals it causes append the reason to the orphan entry's description (`event
+ended (...)`, or `event moved later (...)` for a postponed event) and write an
+`auto_creation` journal entry, `action_type` `event_window_remove`;
+window-driven creates write `event_window_create`. With `orphan_action`
+`none`, the channel is kept and the log gets an `event_window_kept` entry. A
+dry run adds `event_window` to each affected `dry_run_results` row and one row
+per warning with `event_schedule_warning: true` and a `warning_code`
+(`event_schedule_needs_rule_schedule`: ECM does not run rules at event times;
+`event_schedule_orphan_cleanup_none`: nothing will be removed). A prepared
+MCP run plan ignores the verdicts' observational `now` when it is checked for
+drift at commit.
 
 **Previewing pending-merge deferrals (`preview_trigger`, GitHub #1018).** Only
 the unattended M3U-refresh run defers channel creation behind the Pending Merges
